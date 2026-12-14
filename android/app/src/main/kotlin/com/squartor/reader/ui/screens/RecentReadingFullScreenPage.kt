@@ -420,14 +420,6 @@ fun RecentReadingFullScreenPage(
         }
     }
 
-    val topSkylightBrush = remember(palette.primary, isLight) {
-        val peakAlpha = if (isLight) 0.085f else 0.10f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peakAlpha),
-            0.48f to palette.primary.copy(alpha = peakAlpha * 0.34f),
-            1.00f to Color.Transparent,
-        )
-    }
     // 单行顶栏(44) + 搜索槽(展开 56)；分段筛选已迁移至底部悬浮液态玻璃小 Dock，顶部释放更大阅读画布
     val topBarHeightDp = topInset + 10.dp + 44.dp
 
@@ -443,14 +435,6 @@ fun RecentReadingFullScreenPage(
                 .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(pageBackdrop) else Modifier)
                 .background(canvasBg),
         ) {
-            // Subtle skylight atmosphere matching ReadingNow / Comic Browse
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .background(topSkylightBrush),
-            )
-
             AnimatedContent(
                 targetState = Pair(isListView, selectedFilter),
                 transitionSpec = {

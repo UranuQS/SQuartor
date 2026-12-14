@@ -197,34 +197,11 @@ internal fun OnlineDetailHeroCoverSection(
                         ),
                 )
             } else {
-                // Subtle ambient fallback while cover loads or when coverless,
-                // smoothly faded to canvasBg at the bottom so zero hard horizontal seam ever appears.
+                // Pure Apple canvas when coverless or before cover loads (zero ambient radial halo).
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawBehind {
-                            drawRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        auraPrimary.copy(alpha = if (isDark) 0.28f else 0.18f),
-                                        auraSecondary.copy(alpha = if (isDark) 0.10f else 0.06f),
-                                        Color.Transparent,
-                                    ),
-                                    center = Offset(size.width * 0.5f, size.height * 0.30f),
-                                    radius = size.width * 0.85f,
-                                ),
-                            )
-                        }
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.58f to Color.Transparent,
-                                    0.86f to canvasBg.copy(alpha = 0.92f),
-                                    1.0f to canvasBg,
-                                ),
-                            ),
-                        ),
+                        .background(canvasBg),
                 )
             }
         }

@@ -722,14 +722,14 @@ internal fun HeroBackdropShelfGlowAndStackLayer(
     isDoubleBackSeriesClosing: Boolean,
     isLight: Boolean,
     shelfGlowAccent: Color?,
-    heroGlowBitmap: ImageBitmap,
-    heroGlowColorFilter: ColorFilter,
+    @Suppress("UNUSED_PARAMETER") heroGlowBitmap: ImageBitmap,
+    @Suppress("UNUSED_PARAMETER") heroGlowColorFilter: ColorFilter,
     activeReaderBookIdState: State<String?>,
     heroExpandX: Animatable<Float, AnimationVector1D>,
     heroExpandY: Animatable<Float, AnimationVector1D>,
     resolveHeroCoverCompositeAlpha: () -> Float,
     resolveCoverBoxState: (FloatArray) -> Boolean,
-    resolveBottomFadeAttenuation: () -> Float = { 1f },
+    @Suppress("UNUSED_PARAMETER") resolveBottomFadeAttenuation: () -> Float = { 1f },
 ) {
     val stackBackFill = remember(shelfGlowAccent, isLight) {
         val base = shelfGlowAccent ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
@@ -754,6 +754,7 @@ internal fun HeroBackdropShelfGlowAndStackLayer(
             .fillMaxSize()
             .zIndex(0.9f)
             .drawBehind {
+                if (!isDoubleBackSeriesClosing) return@drawBehind
                 val tx = heroExpandX.value.coerceIn(0f, 1f)
                 val ty = heroExpandY.value.coerceIn(0f, 1f)
                 val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
@@ -769,36 +770,6 @@ internal fun HeroBackdropShelfGlowAndStackLayer(
                 val curTop = scratch[HeroGeo.HOST_TOP]
                 val curW = scratch[HeroGeo.HOST_W]
                 val curH = scratch[HeroGeo.HOST_H]
-                val peakAlpha = if (isGrid3Landing) {
-                    when {
-                        shelfGlowAccent != null && isLight -> 0.14f
-                        shelfGlowAccent != null -> 0.18f
-                        isLight -> 0.08f
-                        else -> 0.10f
-                    }
-                } else {
-                    when {
-                        shelfGlowAccent != null && isLight -> 0.19f
-                        shelfGlowAccent != null -> 0.27f
-                        isLight -> 0.11f
-                        else -> 0.14f
-                    }
-                }
-                val glowRadius = curH * (if (isGrid3Landing) 0.64f else 0.72f)
-                val glowCx = curLeft + curW * 0.50f
-                val glowCy = curTop + curH * (if (isGrid3Landing) 0.54f else 0.52f)
-                val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                val glowAttenuation = resolveBottomFadeAttenuation().coerceIn(0f, 1f)
-                drawImage(
-                    image = heroGlowBitmap,
-                    dstOffset = IntOffset(
-                        (glowCx - glowRadius).roundToInt(),
-                        (glowCy - glowRadius).roundToInt(),
-                    ),
-                    dstSize = IntSize(diameterPx, diameterPx),
-                    alpha = (peakAlpha * chromeReveal * glowAttenuation).coerceIn(0f, 1f),
-                    colorFilter = heroGlowColorFilter,
-                )
                 if (isDoubleBackSeriesClosing) {
                     if (isGrid3Landing) {
                         // Match ShelfBookGridPager top-peeking 2-layer stacked series cards 1:1

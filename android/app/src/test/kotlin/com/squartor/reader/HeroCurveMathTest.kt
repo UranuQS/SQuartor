@@ -90,8 +90,10 @@ class HeroCurveMathTest {
         val heroDark = resolveHeroSlotShadowConfig(HeroLandingSlotKind.ReadingNowHero, isLight = false, sampleAmbient)
         assertEquals(11f, heroLight.elevationDp, 0.01f)
         assertEquals(15f, heroDark.elevationDp, 0.01f)
-        assertEquals(0.56f, heroLight.tint.alpha, 0.01f)
-        assertEquals(0.82f, heroDark.tint.alpha, 0.01f)
+        assertEquals(0.28f, heroLight.tint.alpha, 0.01f)
+        assertEquals(0.62f, heroDark.tint.alpha, 0.01f)
+        assertEquals(0f, heroLight.tint.red, 0.001f)
+        assertEquals(0f, heroDark.tint.red, 0.001f)
 
         val shelfListLight = resolveHeroSlotShadowConfig(HeroLandingSlotKind.ShelfList, isLight = true, sampleAmbient)
         val shelfListDark = resolveHeroSlotShadowConfig(HeroLandingSlotKind.ShelfList, isLight = false, sampleAmbient)

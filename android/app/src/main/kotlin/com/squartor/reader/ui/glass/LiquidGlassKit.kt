@@ -345,6 +345,27 @@ fun rememberIos27Glass(
     }
 }
 
+/**
+ * Single source of truth for Apple Light Mode floating Liquid Glass ambient elevation shadow
+ * (shared 1:1 by `rememberRawIos27Glass`, `SinglePassAgslLiquidGlass`, `trueRefractionFusedDockGlass`,
+ * and `SinglePassAgslPopoverGlassLayer` resting-anchor handoff — zero duplicated magic numbers).
+ *
+ * Calibrated directly to real iOS 26/27 floating toolbar pills on pure #FFFFFF canvas:
+ * concentric, feather-soft 2D Gaussian halo (`Blur = 15dp / σ = 7.5dp`, `Y = 2dp`, `Black @ 4.4%`)
+ * giving ~4 RGB top, ~5 RGB sides, ~6.2 RGB bottom lift with zero drooping bottom pouch or cutoff ring.
+ */
+internal object AppleFloatingGlassShadowSpec {
+    val lightBlurRadiusDp: Dp = 15.dp
+    val lightOffsetYDp: Dp = 2.dp
+    const val lightOpacity: Float = 0.044f
+
+    fun padPx(blurRadiusPx: Float, offsetYPx: Float): Int {
+        val sigma = (blurRadiusPx * 0.5f).coerceAtLeast(1f)
+        // 3.2 * sigma guarantees Gaussian tail < 0.004 * opacity (< 0.05 RGB) at layer edge with zero clipping seam.
+        return kotlin.math.ceil(sigma * 3.2f + kotlin.math.abs(offsetYPx) + 2f).toInt().coerceAtLeast(1)
+    }
+}
+
 @Composable
 private fun rememberRawIos27Glass(
     style: ReadingStyle = LocalReadingStyle.current,
@@ -389,11 +410,7 @@ private fun rememberRawIos27Glass(
         } else {
             0.06f + blur * 0.52f
         }
-        val baseDimming = if (isDark) {
-            0f
-        } else {
-            0.014f + blur * 0.010f
-        }
+        val baseDimming = 0f
         val baseSaturation = when {
             saturationOverride.isFinite() -> saturationOverride
             isDark -> 1.12f
@@ -456,19 +473,14 @@ private fun rememberRawIos27Glass(
                 isDark = isDark,
             )
         }
-        // iOS 26 zero-heavy-shadow Fresnel calibration:
-        // - Dark floating controls: 0.dp / 0f shadow (pure bright specular rim over deep crystal tint).
-        // - Light floating controls: razor-tight 2.4.dp / 0.6.dp / 0.095f Fresnel contact edge
-        //   (peak ~5.5% right at the contour, vanishes within 2.4dp -> clean droplet edge on #FFFFFF
-        //   paper with ZERO wide muddy grey shadow halo, still 100% synced inside Vitro SDF stretch/fusion).
-        // - ReaderSheet: clean restrained modal elevation.
+        // Single unified Apple Light Mode floating glass shadow (Dark mode stays 0 shadow).
         val shadowRadiusDp = when (variant) {
             Ios27GlassVariant.Card,
             Ios27GlassVariant.FusibleCard,
             Ios27GlassVariant.SubtlePill,
             Ios27GlassVariant.AccentPill -> 0.dp
             Ios27GlassVariant.ReaderSheet -> 12.dp
-            else -> if (isDark) 0.dp else 2.4.dp
+            else -> if (isDark) 0.dp else AppleFloatingGlassShadowSpec.lightBlurRadiusDp
         }
         val shadowOffsetDp = when (variant) {
             Ios27GlassVariant.Card,
@@ -476,7 +488,7 @@ private fun rememberRawIos27Glass(
             Ios27GlassVariant.SubtlePill,
             Ios27GlassVariant.AccentPill -> 0.dp
             Ios27GlassVariant.ReaderSheet -> 2.dp
-            else -> if (isDark) 0.dp else 0.6.dp
+            else -> if (isDark) 0.dp else AppleFloatingGlassShadowSpec.lightOffsetYDp
         }
         val shadowOpacity = when (variant) {
             Ios27GlassVariant.Card,
@@ -484,7 +496,7 @@ private fun rememberRawIos27Glass(
             Ios27GlassVariant.SubtlePill,
             Ios27GlassVariant.AccentPill -> 0f
             Ios27GlassVariant.ReaderSheet -> if (isDark) 0.22f else 0.07f
-            else -> if (isDark) 0f else 0.095f
+            else -> if (isDark) 0f else AppleFloatingGlassShadowSpec.lightOpacity
         }
 
         basePreset.copy(
@@ -547,7 +559,7 @@ internal fun ios27ChromeTint(baseTintAlpha: Float, isDark: Boolean): Color {
             alpha = (0.26f + baseTintAlpha * 0.65f).coerceIn(0.24f, 0.44f),
         )
     } else {
-        Color(0xFFFAFAFC).copy(
+        Color.White.copy(
             alpha = baseTintAlpha.coerceIn(0f, 0.26f),
         )
     }

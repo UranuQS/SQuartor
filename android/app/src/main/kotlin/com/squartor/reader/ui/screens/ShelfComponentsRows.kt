@@ -406,13 +406,6 @@ internal fun ShelfListRowItem(
         }
     }
 
-    val glowCenterColor = chromaticCoverAccent ?: (if (isLight) Color(0xFF64748B) else Color(0xFF94A3B8))
-    val glowPeakAlpha = when {
-        chromaticCoverAccent != null && isLight -> 0.19f
-        chromaticCoverAccent != null -> 0.27f
-        isLight -> 0.11f
-        else -> 0.14f
-    }
     val stackPalette = remember(chromaticCoverAccent, isLight) {
         resolveShelfSeriesStackPalette(
             chromaticCoverAccent = chromaticCoverAccent,
@@ -438,9 +431,7 @@ internal fun ShelfListRowItem(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val heroSlotAlpha = LocalHeroBookSlotAlpha.current
-        val glowBitmap = remember { ShelfBookGlowBitmapCache.get() }
-        val glowColorFilter = remember(glowCenterColor) { ColorFilter.tint(glowCenterColor) }
-        // 封面展台：外层不裁切绘制「局部封面微光底座 + 多卷物理叠册轮廓 + 预烘焙外缘柔影」，内层锁齐精确 Hero 坐标并绘制精装书脊压痕
+        // 封面展台：外层不裁切绘制「多卷物理叠册轮廓 + 预烘焙外缘柔影」，内层锁齐精确 Hero 坐标并绘制精装书脊压痕（纯画布零封面氛围光）
         Box(
             modifier = Modifier
                 .size(width = coverWidth, height = coverHeight)
@@ -455,24 +446,7 @@ internal fun ShelfListRowItem(
                         heroSlotAlpha(leadBook.id).coerceIn(0f, 1f)
                     }
                     if (slotAlpha <= 0.002f) return@drawBehind
-                    // 1. 局部封面主色漫反射微光（预烘焙单张 64px 纹理 + ColorFilter，零逐帧 Brush/Shader 分配）
-                    if (!powerSave) {
-                        val glowRadius = size.height * 0.72f
-                        val glowCenter = Offset(size.width * 0.50f, size.height * 0.52f)
-                        val peak = (glowPeakAlpha * slotAlpha).coerceIn(0f, 1f)
-                        val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                        drawImage(
-                            image = glowBitmap,
-                            dstOffset = IntOffset(
-                                (glowCenter.x - glowRadius).roundToInt(),
-                                (glowCenter.y - glowRadius).roundToInt(),
-                            ),
-                            dstSize = IntSize(diameterPx, diameterPx),
-                            alpha = peak,
-                            colorFilter = glowColorFilter,
-                        )
-                    }
-                    // 2. 多卷系列「物理叠册」清晰阶梯书堆（与 ShelfSeriesModal 共用同一绘制函数，落位零突变）
+                    // 1. 多卷系列「物理叠册」清晰阶梯书堆（与 ShelfSeriesModal 共用同一绘制函数，落位零突变）
                     if (volumeCount > 1) {
                         drawShelfSeriesRestingBackCards(
                             leadLeft = 0f,

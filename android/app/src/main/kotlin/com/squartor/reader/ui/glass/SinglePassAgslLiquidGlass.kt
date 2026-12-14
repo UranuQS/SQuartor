@@ -106,9 +106,10 @@ half4 main(float2 coord) {
 
     float shadowA = 0.0;
     if (uShadow.z > 0.001 && cover < 0.999) {
-        float spread = max(uShadow.x, 1.0);
+        float sigma = max(uShadow.x * 0.5, 1.0);
         float below = signedDistance(p - float2(0.0, uShadow.y), uFrame.zw, uCorners);
-        shadowA = uShadow.z * (1.0 - smoothstep(-spread, spread, below)) * (1.0 - cover);
+        float g = 1.0 / (1.0 + exp(clamp(1.702 * below / sigma, -12.0, 12.0)));
+        shadowA = uShadow.z * g * (1.0 - cover);
     }
     if (cover <= 0.001) {
         return shadowA > 0.001 ? half4(0.0, 0.0, 0.0, half(shadowA)) : half4(0.0);
@@ -133,7 +134,7 @@ half4 main(float2 coord) {
     float3 pale = color * (1.0 + veil);
     float3 deep = pale;
     if (veil >= 0.0) {
-        pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.34 * luma);
+        pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.32 * luma);
         float lift = 0.19 * pow(1.0 - luma, 16.0);
         float shade = pow(max(luma - 0.33, 0.0), 1.5);
         float3 vivid = max(mix(float3(luma), color, 1.0 + 0.18 * veil), 0.0);
@@ -226,7 +227,7 @@ half4 main(float2 coord) {
     float cover = clamp(0.5 - sd, 0.0, 1.0);
     float shadowA = 0.0;
     if (uShadow.z > 0.001 && cover < 0.999) {
-        float spread = max(uShadow.x, 1.0);
+        float sigma = max(uShadow.x * 0.5, 1.0);
         float below = sdCapsule(coord - float2(0.0, uShadow.y) - uFrame0.xy, uFrame0.zw, uRadius0);
         if (uHasSecond > 0.5) {
             float below1 = sdCapsule(coord - float2(0.0, uShadow.y) - uFrame1.xy, uFrame1.zw, uRadius1);
@@ -234,7 +235,8 @@ half4 main(float2 coord) {
             float hs = clamp(0.5 + 0.5 * (below - below1) / b, 0.0, 1.0);
             below = mix(below, below1, hs) - uBlend * hs * (1.0 - hs);
         }
-        shadowA = uShadow.z * (1.0 - smoothstep(-spread, spread, below)) * (1.0 - cover);
+        float g = 1.0 / (1.0 + exp(clamp(1.702 * below / sigma, -12.0, 12.0)));
+        shadowA = uShadow.z * g * (1.0 - cover);
     }
     if (cover <= 0.001) {
         return shadowA > 0.001 ? half4(0.0, 0.0, 0.0, half(shadowA)) : half4(0.0);
@@ -259,7 +261,7 @@ half4 main(float2 coord) {
     float3 pale = color * (1.0 + veil);
     float3 deep = pale;
     if (veil >= 0.0) {
-        pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.34 * luma);
+        pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.32 * luma);
         float lift = 0.19 * pow(1.0 - luma, 16.0);
         float shade = pow(max(luma - 0.33, 0.0), 1.5);
         float3 vivid = max(mix(float3(luma), color, 1.0 + 0.18 * veil), 0.0);
@@ -679,7 +681,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 val shadowRadPx = if (shadowOp > 0.001f) g.shadowRadius.toPx() * sScale else 0f
                 val shadowOffPx = if (shadowOp > 0.001f) g.shadowOffset.toPx() * sScale else 0f
                 val padPx = if (shadowOp > 0.001f && shadowRadPx > 0.1f) {
-                    ceil(shadowRadPx + abs(shadowOffPx) + 2f).toInt().coerceAtLeast(1)
+                    AppleFloatingGlassShadowSpec.padPx(shadowRadPx, shadowOffPx)
                 } else {
                     0
                 }
@@ -1276,24 +1278,29 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val lightSat = (1.24f + blur * 0.14f).coerceAtLeast(1.22f)
                 val darkSat = 1.04f
                 val effSat = lightSat * lightFrac + darkSat * darkFrac
-                val effDimming = (0.014f + blur * 0.010f) * lightFrac
+                val effDimming = 0f
                 val lightHi = 0.98f + blur * 0.14f
                 val darkHi = 0.94f + blur * 0.14f
                 val effHighlight = lightHi * lightFrac + darkHi * darkFrac
 
                 val ease = 0.25f * blur + 0.75f * blur * blur
-                val lightTint = Color(0xFFFAFAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
+                val lightTint = Color.White.copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
                 val darkTint = Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f))
                 val baseTint = lerpColor(lightTint, darkTint, darkFrac)
                 val adaptiveVeil = latestAdaptiveVeil()
 
-                // Optional razor-tight 2.4dp Fresnel contact edge matching Ios27GlassVariant.Chrome
-                // when enabled via shadowScaleProvider (e.g. Online Browse face A/B comparison vs Shelf).
+                // Single unified Apple Light Mode floating glass shadow
                 val sScale = latestShadowScaleProvider().coerceIn(0f, 1.5f)
-                val shadowOp = if (appIsLight && sScale > 0.001f) (0.095f * sScale * lightFrac).coerceIn(0f, 0.25f) else 0f
-                val shadowRadPx = if (shadowOp > 0.001f) 2.4.dp.toPx() * sScale else 0f
-                val shadowOffPx = if (shadowOp > 0.001f) 0.6.dp.toPx() * sScale else 0f
-                val shadowReservePx = ceil(2.4.dp.toPx() + 0.6.dp.toPx() + 2f)
+                val shadowOp = if (appIsLight && sScale > 0.001f) {
+                    (AppleFloatingGlassShadowSpec.lightOpacity * sScale * lightFrac).coerceIn(0f, 0.25f)
+                } else {
+                    0f
+                }
+                val baseShadowRadPx = AppleFloatingGlassShadowSpec.lightBlurRadiusDp.toPx()
+                val baseShadowOffPx = AppleFloatingGlassShadowSpec.lightOffsetYDp.toPx()
+                val shadowRadPx = if (shadowOp > 0.001f) baseShadowRadPx * sScale else 0f
+                val shadowOffPx = if (shadowOp > 0.001f) baseShadowOffPx * sScale else 0f
+                val shadowReservePx = AppleFloatingGlassShadowSpec.padPx(baseShadowRadPx, baseShadowOffPx).toFloat()
                 val padPx = maxOf(
                     2f + if (hasOrb) ceil(blendPx * 0.5f) else 0f,
                     shadowReservePx,

@@ -202,9 +202,10 @@ half4 main(float2 coord) {
     float cover = clamp(0.5 - sd, 0.0, 1.0);
     float shadowA = 0.0;
     if (uShadow.z > 0.001 && cover < 0.999) {
-        float spread = max(uShadow.x, 1.0);
+        float sigma = max(uShadow.x * 0.5, 1.0);
         float below = evalPopoverField(coord - float2(0.0, uShadow.y)).x;
-        shadowA = uShadow.z * (1.0 - smoothstep(-spread, spread, below)) * (1.0 - cover);
+        float g = 1.0 / (1.0 + exp(clamp(1.702 * below / sigma, -12.0, 12.0)));
+        shadowA = uShadow.z * g * (1.0 - cover);
     }
     if (cover <= 0.001) {
         float sa = shadowA * uAlpha;
@@ -235,7 +236,7 @@ half4 main(float2 coord) {
     float3 pale = color * (1.0 + veil);
     float3 deep = pale;
     if (veil >= 0.0) {
-        pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.34 * luma);
+        pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.32 * luma);
         float lift = 0.19 * pow(1.0 - luma, 16.0);
         float shade = pow(max(luma - 0.33, 0.0), 1.5);
         float3 vivid = max(mix(float3(luma), color, 1.0 + 0.18 * veil), 0.0);
@@ -415,7 +416,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 val defaultPanelTint = if (latestIsDark) {
                     Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
                 } else {
-                    Color(0xFFFAFAFC).copy(alpha = (0.12f + ease * 0.24f).coerceIn(0.12f, 0.34f) * 0.85f)
+                    Color.White.copy(alpha = (0.12f + ease * 0.24f).coerceIn(0.12f, 0.34f) * 0.85f)
                 }
                 val panelTint = if (latestPanelTintOverride.isSpecified) {
                     latestPanelTintOverride
@@ -431,7 +432,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         Color(0xFF1E1E28).copy(alpha = (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f)
                     }
                 } else {
-                    Color(0xFFFAFAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f)
+                    Color.White.copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f)
                 }
                 val anchorTint = if (latestAnchorTintOverride.isSpecified) {
                     latestAnchorTintOverride
@@ -510,9 +511,9 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val shadowOffYPx: Float
                     val shadowOp: Float
                     if (hasRestingLightShadow) {
-                        val restSpreadPx = 2.4.dp.toPx()
-                        val restOffYPx = 0.6.dp.toPx()
-                        val restOp = 0.095f
+                        val restSpreadPx = AppleFloatingGlassShadowSpec.lightBlurRadiusDp.toPx()
+                        val restOffYPx = AppleFloatingGlassShadowSpec.lightOffsetYDp.toPx()
+                        val restOp = AppleFloatingGlassShadowSpec.lightOpacity
                         shadowSpreadPx = restSpreadPx + (panelShadowSpreadPx - restSpreadPx) * shadowT
                         shadowOffYPx = restOffYPx + (panelShadowOffYPx - restOffYPx) * shadowT
                         shadowOp = restOp + (panelShadowOp - restOp) * shadowT
@@ -522,7 +523,11 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         shadowOp = panelShadowOp * shadowT
                     }
                     val neckPadPx = if (snap.hasAnchorBody) ceil(snap.neckBlendPx * 0.5f) else 0f
-                    val padPx = max(panelShadowSpreadPx + panelShadowOffYPx + 12.dp.toPx(), neckPadPx + 14.dp.toPx())
+                    val shadowPadPx = AppleFloatingGlassShadowSpec.padPx(
+                        max(panelShadowSpreadPx, AppleFloatingGlassShadowSpec.lightBlurRadiusDp.toPx()),
+                        max(panelShadowOffYPx, AppleFloatingGlassShadowSpec.lightOffsetYDp.toPx()),
+                    ).toFloat()
+                    val padPx = max(shadowPadPx + 4.dp.toPx(), neckPadPx + 14.dp.toPx())
 
                     var minX = pRect.left
                     var minY = pRect.top
@@ -633,7 +638,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val effDarkSat = anchorDarkSat + (panelDarkSat - anchorDarkSat) * tMat
                     val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + effDarkSat * darkF
 
-                    val effDimming = (0.014f + blur * 0.010f) * lightF
+                    val effDimming = 0f
                     val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.94f + blur * 0.14f) * darkF
 
                     val anchorDarkRimGain = if (isDockAnchorNow) 0.06f else 0.09f

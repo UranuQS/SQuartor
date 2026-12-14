@@ -300,7 +300,7 @@ fun GlobalAudiobookMiniBar(
         if (!isLight) {
             Color.Black.copy(alpha = (ease * 0.26f).coerceIn(0f, 0.28f))
         } else {
-            Color(0xFFFAFAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
+            Color.White.copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
         }
     }
     val rawMiniBarGlass = rememberIos27Glass(

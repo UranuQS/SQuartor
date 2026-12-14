@@ -540,8 +540,8 @@ class GlassDockComposeTest {
             assertTrue("Floating $floating should enable Vitro native SDF shadow radius", g.shadowRadius > 0.dp)
             assertTrue("Floating $floating should enable Vitro native SDF shadow opacity", g.shadowOpacity > 0f)
             if (floating != Ios27GlassVariant.ReaderSheet) {
-                assertTrue("Light floating $floating Fresnel contact edge should stay tight (<=4dp): ${g.shadowRadius}", g.shadowRadius <= 4.dp)
-                assertTrue("Light floating $floating Fresnel contact edge should stay whisper-light (<=0.12f): ${g.shadowOpacity}", g.shadowOpacity <= 0.12f)
+                assertTrue("Light floating $floating airy shadow radius should stay <=16dp: ${g.shadowRadius}", g.shadowRadius <= 16.dp)
+                assertTrue("Light floating $floating airy shadow opacity should stay whisper-light (<=0.12f): ${g.shadowOpacity}", g.shadowOpacity <= 0.12f)
             }
         }
         for (inline in listOf(

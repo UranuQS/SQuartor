@@ -1089,8 +1089,8 @@ class BugfixAndPerformanceRegressionPart3Test {
             unifiedCanvasBackground = lightCanvas,
         )
         assertEquals(androidx.compose.ui.graphics.Color.White, dLightCol)
-        assertEquals(0.74f, dLightPeak, 0.001f)
-        assertEquals(146f, dLightH, 0.01f)
+        assertEquals(0.90f, dLightPeak, 0.001f)
+        assertEquals(188f, dLightH, 0.01f)
 
         val (sLightCol, sLightPeak, sLightH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
             useShelfSpec = true,
@@ -1098,8 +1098,8 @@ class BugfixAndPerformanceRegressionPart3Test {
             unifiedCanvasBackground = lightCanvas,
         )
         assertEquals(lightCanvas, sLightCol)
-        assertEquals(0.80f, sLightPeak, 0.001f)
-        assertEquals(146f, sLightH, 0.01f)
+        assertEquals(0.94f, sLightPeak, 0.001f)
+        assertEquals(188f, sLightH, 0.01f)
 
         val (sDarkCol, sDarkPeak, sDarkH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
             useShelfSpec = true,

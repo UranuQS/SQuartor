@@ -345,23 +345,6 @@ internal fun ReaderBookInfoSheet(
             LocalKyantBackdrop provides null,
             LocalGlassDarkTheme provides glass.dark,
         ) {
-            // Subtle cover-color radial ambient wash near top of sheet
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(260.dp)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                coverGlowColor.copy(alpha = if (glass.dark) 0.24f else 0.16f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(480f, 120f),
-                            radius = 680f,
-                        ),
-                    ),
-            )
-
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 58.dp, bottom = 28.dp),
@@ -403,7 +386,7 @@ internal fun ReaderBookInfoSheet(
                                 .shadow(
                                     elevation = if (glass.dark) 18.dp else 14.dp,
                                     shape = RoundedCornerShape(16.dp),
-                                    ambientColor = coverGlowColor.copy(alpha = 0.35f),
+                                    ambientColor = Color.Black.copy(alpha = 0.28f),
                                     spotColor = Color.Black.copy(alpha = 0.28f),
                                 )
                                 .clip(RoundedCornerShape(16.dp))

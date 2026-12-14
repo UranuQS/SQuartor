@@ -422,25 +422,10 @@ internal fun ShelfManagementDialogsAndSheets(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val auraBrush = remember(palette.primary, isLight) {
-                    Brush.radialGradient(
-                        colors = listOf(
-                            palette.primary.copy(alpha = if (isLight) 0.15f else 0.24f),
-                            Color.Transparent,
-                        ),
-                    )
-                }
                 Box(
                     modifier = Modifier
                         .width(124.dp)
-                        .height(66.dp)
-                        .drawBehind {
-                            drawCircle(
-                                brush = auraBrush,
-                                radius = size.width * 0.52f,
-                                center = Offset(size.width * 0.5f, size.height * 0.56f),
-                            )
-                        },
+                        .height(66.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selectedPreviewBooks.isNotEmpty()) {

@@ -429,68 +429,22 @@ internal object SettingsAtmosphereGlowBitmapCache {
         fullW: Int,
         fullH: Int,
         baseCanvas: Color,
-        accentColor: Color,
-        isLight: Boolean,
-        topGlowHeightPx: Int,
-        bottomGlowColor: Color = accentColor,
-        bottomGlowHeightPx: Int = 0,
+        @Suppress("UNUSED_PARAMETER") accentColor: Color,
+        @Suppress("UNUSED_PARAMETER") isLight: Boolean,
+        @Suppress("UNUSED_PARAMETER") topGlowHeightPx: Int,
+        @Suppress("UNUSED_PARAMETER") bottomGlowColor: Color = accentColor,
+        @Suppress("UNUSED_PARAMETER") bottomGlowHeightPx: Int = 0,
     ): ImageBitmap {
         val dsW = (fullW / 4).coerceIn(64, 360)
         val dsH = (fullH / 4).coerceIn(64, 720)
         var key = dsW.toLong()
         key = 31L * key + dsH.toLong()
         key = 31L * key + baseCanvas.toArgb().toLong()
-        key = 31L * key + accentColor.toArgb().toLong()
-        key = 31L * key + bottomGlowColor.toArgb().toLong()
-        key = 31L * key + if (isLight) 1L else 0L
-        key = 31L * key + topGlowHeightPx.toLong()
-        key = 31L * key + bottomGlowHeightPx.toLong()
         cache[key]?.let { return it }
 
         val bmp = android.graphics.Bitmap.createBitmap(dsW, dsH, android.graphics.Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
         canvas.drawColor(baseCanvas.toArgb())
-
-        val w = dsW.toFloat()
-        val h = dsH.toFloat()
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.DITHER_FLAG)
-        val verticalScale = dsH.toFloat() / fullH.coerceAtLeast(1).toFloat()
-        val topHeight = (topGlowHeightPx * verticalScale).coerceIn(1f, h)
-        val topPeakAlpha = if (isLight) 0.085f else 0.095f
-        paint.shader = android.graphics.LinearGradient(
-            0f,
-            0f,
-            0f,
-            topHeight,
-            intArrayOf(
-                accentColor.copy(alpha = topPeakAlpha).toArgb(),
-                accentColor.copy(alpha = topPeakAlpha * 0.36f).toArgb(),
-                accentColor.copy(alpha = 0f).toArgb(),
-            ),
-            floatArrayOf(0f, 0.52f, 1f),
-            android.graphics.Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, 0f, w, topHeight, paint)
-
-        if (!isLight && bottomGlowHeightPx > 1) {
-            val botHeight = (bottomGlowHeightPx * verticalScale).coerceIn(1f, h)
-            val botTop = (h - botHeight).coerceAtLeast(0f)
-            val botPeakAlpha = 0.085f
-            paint.shader = android.graphics.LinearGradient(
-                0f,
-                botTop,
-                0f,
-                h,
-                intArrayOf(
-                    bottomGlowColor.copy(alpha = 0f).toArgb(),
-                    bottomGlowColor.copy(alpha = botPeakAlpha * 0.34f).toArgb(),
-                    bottomGlowColor.copy(alpha = botPeakAlpha).toArgb(),
-                ),
-                floatArrayOf(0f, 0.56f, 1f),
-                android.graphics.Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(0f, botTop, w, h, paint)
-        }
 
         val imageBitmap = bmp.asImageBitmap()
         cache[key] = imageBitmap

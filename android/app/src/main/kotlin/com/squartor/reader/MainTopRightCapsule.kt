@@ -747,21 +747,22 @@ internal fun SharedTopRightActionCapsule(
                 }
                 .drawWithContent {
                     val pillVis = resolveRightPillVis()
+                    val agslOwnsVisibleWidth = preserveRightOuterAgslShadow &&
+                        com.squartor.reader.ui.glass.RenderPerfLabState.singlePassAgslGlass
                     val maxW = size.width.coerceAtLeast(minPillPx)
                     val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
                     if (pillVis > 0.005f && computeWideShellAlpha(clampedVisibleW) > 0.005f) {
-                        if (maxW - clampedVisibleW > 0.75f && size.height > 2f) {
+                        if (!agslOwnsVisibleWidth && maxW - clampedVisibleW > 0.75f && size.height > 2f) {
                             val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
                             val left = (size.width - clampedVisibleW).coerceAtLeast(0f)
-                            val pad = if (preserveRightOuterAgslShadow) 10.dp.toPx() else 0f
                             rightWideClipPath.rewind()
                             rightWideClipPath.addRoundRect(
                                 RoundRect(
-                                    left = left - pad,
-                                    top = -pad,
-                                    right = size.width + pad,
-                                    bottom = size.height + pad,
-                                    cornerRadius = CornerRadius(r + pad, r + pad),
+                                    left = left,
+                                    top = 0f,
+                                    right = size.width,
+                                    bottom = size.height,
+                                    cornerRadius = CornerRadius(r, r),
                                 ),
                             )
                             clipPath(rightWideClipPath) {

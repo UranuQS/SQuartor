@@ -192,12 +192,6 @@ internal fun ComicUpdateListRow(
     val rawImageBmp = remember(rawBmp) {
         rawBmp?.takeIf { !it.isRecycled }?.asImageBitmap()
     }
-    val glowColor = remember(book.id, book.coverPath, coverTick, palette.primary) {
-        CoverAssetCache.getAmbientColor(book, palette.primary)
-    }
-    val glowBitmap = remember { ShelfBookGlowBitmapCache.get() }
-    val glowColorFilter = remember(glowColor) { ColorFilter.tint(glowColor) }
-    val glowPeakAlpha = if (isLight) 0.14f else 0.25f
 
     val isNovel = book.format == BookFormat.webNovel || (book.remoteNovelMeta != null && book.remoteComicMeta == null)
     val unit = if (isNovel) "章" else "话"
@@ -299,19 +293,6 @@ internal fun ComicUpdateListRow(
                     .drawBehind {
                         val gAlpha = heroSlotAlpha.coerceIn(0f, 1f)
                         if (!powerSave && gAlpha > 0.002f) {
-                            val glowRadius = size.height * 0.66f
-                            val glowCenter = Offset(size.width * 0.50f, size.height * 0.52f)
-                            val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                            drawImage(
-                                image = glowBitmap,
-                                dstOffset = IntOffset(
-                                    (glowCenter.x - glowRadius).roundToInt(),
-                                    (glowCenter.y - glowRadius).roundToInt(),
-                                ),
-                                dstSize = IntSize(diameterPx, diameterPx),
-                                alpha = (glowPeakAlpha * gAlpha).coerceIn(0f, 1f),
-                                colorFilter = glowColorFilter,
-                            )
                             drawShelfLeadCoverRestingShadow(
                                 left = 0f,
                                 top = 0f,

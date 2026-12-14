@@ -1269,17 +1269,7 @@ internal fun AboutSubPage(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .drawBehind {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        0f to accentColor.copy(alpha = if (isLight) 0.26f else 0.34f),
-                                        1f to Color.Transparent,
-                                    ),
-                                    radius = size.minDimension * 0.72f,
-                                )
-                            },
+                        modifier = Modifier.size(64.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Image(

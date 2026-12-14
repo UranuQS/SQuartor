@@ -37,11 +37,9 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.LightWaterfallFilter
 import com.squartor.reader.model.LightWaterfallTransitionStyle
 import com.squartor.reader.ui.glass.CoverAssetCache
-import com.squartor.reader.ui.glass.GeminiCornerGlowBrushCache
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.computeWaterfallColorWashPalette
 import com.squartor.reader.ui.glass.rememberWaterfallTransitionShader
-import com.squartor.reader.ui.glass.drawGeminiCornerAmbientGlow
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -524,31 +522,14 @@ internal fun ReadingNowTopWaterfallAmbient(
             }
         }
 
-        // Layer 2: Unfiltered scatter glow + 2-mode flowing organic light curtain (`auroraWave` / `prismCloud`)
+        // Layer 2: Flowing floor dissolve into pure Apple White (#FFFFFF) / Apple Black (#000000)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val logicalH = logicalHeightPx?.coerceAtLeast(size.height) ?: size.height
-            val upperStageBottom = (logicalH * 0.71f).coerceAtMost(size.height)
             val (liveHeroGlow, liveSecondaryGlow) = glowColorsState?.value ?: (heroGlow to secondaryGlow)
             brushCache.ensureForSize(Size(size.width, logicalH), liveHeroGlow, liveSecondaryGlow)
             val currentFlowSeconds = resolveWaterfallFlowSeconds()
             val phase = currentFlowSeconds * 0.48f
-            val driftX1 = sin(phase) * size.width * 0.08f
             val driftY1 = cos(phase * 0.72f) * logicalH * 0.032f
-            val pulse = 0.88f + 0.12f * ((sin(phase * 0.90f) + 1f) * 0.5f)
-
-            // Draw scatter glow BEFORE dissolve curtain so upper highlights melt seamlessly into pure #FFFFFF / #000000
-            brushCache.centerGlowBrush?.let { brush ->
-                val r = brushCache.centerGlowRadius
-                if (r > 1f) {
-                    val cx = size.width * 0.68f + driftX1
-                    val cy = logicalH * 0.48f + driftY1
-                    clipRect(bottom = upperStageBottom) {
-                        withTransform({ translate(left = cx, top = cy) }) {
-                            drawCircle(brush = brush, radius = r, center = Offset.Zero, alpha = pulse)
-                        }
-                    }
-                }
-            }
 
             if (transitionShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 transitionShader.shader.setFloatUniform(
@@ -579,13 +560,12 @@ internal fun ReadingNowTopWaterfallAmbient(
             } else {
                 drawRect(brush = floorDissolveBrush, size = size)
                 prismCloudBrushes?.let { clouds ->
-                    // Continuous wrap-around horizontal drift across [-0.35w .. 1.35w] so prism clouds glide
-                    // endlessly left/right without stiff reversal or seams.
+                    // Continuous wrap-around horizontal drift across [-0.35w .. 1.35w] at the waterfall seam only
+                    // (lower-stage ambient glow behind Recent covers removed for pure Apple canvas).
                     val span = 1.70f
                     val x1Frac = (((0.22f + currentFlowSeconds * 0.042f) % span) + span) % span - 0.35f
                     val x2Frac = (((0.74f - currentFlowSeconds * 0.031f) % span) + span) % span - 0.35f
                     val x3Frac = (((0.48f + currentFlowSeconds * 0.024f) % span) + span) % span - 0.35f
-                    val xLowCoversFrac = 0.50f + 0.18f * kotlin.math.sin((currentFlowSeconds * 0.26f).toDouble()).toFloat()
                     val w = size.width
                     val h = size.height
                     withTransform({
@@ -606,12 +586,6 @@ internal fun ReadingNowTopWaterfallAmbient(
                     }) {
                         drawCircle(brush = clouds[2], radius = 1f, center = Offset.Zero)
                     }
-                    withTransform({
-                        translate(left = w * xLowCoversFrac, top = h * 0.715f - driftY1 * 0.14f)
-                        scale(scaleX = w * 0.54f, scaleY = h * 0.125f, pivot = Offset.Zero)
-                    }) {
-                        drawCircle(brush = clouds[3], radius = 1f, center = Offset.Zero)
-                    }
                 }
             }
         }
@@ -621,18 +595,12 @@ internal fun ReadingNowTopWaterfallAmbient(
 @Composable
 internal fun ReadingNowBottomCornerAmbient(
     palette: AppPalette,
-    lowerPrimary: Color,
-    flowTimeProvider: () -> Float,
-    topLimitFraction: Float,
+    @Suppress("UNUSED_PARAMETER") lowerPrimary: Color,
+    @Suppress("UNUSED_PARAMETER") flowTimeProvider: () -> Float,
+    @Suppress("UNUSED_PARAMETER") topLimitFraction: Float,
     shouldDrawProvider: () -> Boolean = { true },
 ) {
     val isLight = palette.isLight
-    val geminiBrushCache = remember(isLight, lowerPrimary) {
-        GeminiCornerGlowBrushCache(
-            isLight = isLight,
-            primaryColor = lowerPrimary,
-        )
-    }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         if (!shouldDrawProvider()) return@Canvas
@@ -642,11 +610,6 @@ internal fun ReadingNowBottomCornerAmbient(
             drawRect(
                 color = palette.unifiedDarkCanvas,
                 topLeft = Offset(0f, size.height * 0.55f),
-            )
-            drawGeminiCornerAmbientGlow(
-                brushCache = geminiBrushCache,
-                flowSeconds = flowTimeProvider(),
-                topLimitFraction = topLimitFraction,
             )
         }
     }

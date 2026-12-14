@@ -334,15 +334,14 @@ data class AppPalette(
     val accentText: Color get() = if (isLight) primary else primarySoft
 
     /**
-     * Crisp neutral elevated dark canvas (#0A0B0F) shared across Shelf, ReadingNow lower stage,
-     * AnnotationsWall, and Online Comic Search; theme hue is applied strictly as a subtle dithered
-     * ambient whisper near the bottom Dock rather than tinting the entire body.
+     * Standard Apple OLED Black (#000000) and Apple White (#FFFFFF) canvas shared across Shelf,
+     * ReadingNow lower stage, AnnotationsWall, Online Discover/Detail, Updates, and Recent Reading.
      */
     val unifiedDarkCanvas: Color
-        get() = Color(0xFF0C0C11)
+        get() = Color(0xFF000000)
 
     val unifiedCanvasBackground: Color
-        get() = if (isLight) Color(0xFFF5F5F7) else unifiedDarkCanvas
+        get() = if (isLight) Color(0xFFFFFFFF) else unifiedDarkCanvas
 }
 
 @Immutable
@@ -555,7 +554,7 @@ fun buildPaletteFromSeed(
         AppPalette(
             id = id,
             label = label,
-            background = Color(0xFFF5F5F7),
+            background = Color(0xFFFFFFFF),
             surface = Color(0xFFFFFFFF),
             card = Color(0xFFFFFFFF),
             cardAlt = Color(0xFFEEEEF0),

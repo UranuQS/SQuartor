@@ -155,13 +155,6 @@ internal fun ShelfUnifiedTrayBookCell(
         palette.accentText.copy(alpha = 0.88f),
         selectProgress.coerceIn(0f, 1f),
     )
-    val glowCenterColor = chromaticCoverAccent ?: (if (isLight) Color(0xFF64748B) else Color(0xFF94A3B8))
-    val glowPeakAlpha = when {
-        chromaticCoverAccent != null && isLight -> 0.15f
-        chromaticCoverAccent != null -> 0.21f
-        isLight -> 0.08f
-        else -> 0.10f
-    }
     val stackBackFill = remember(chromaticCoverAccent, isLight) {
         val base = chromaticCoverAccent ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
         if (isLight) lerpColor(Color(0xFFE9EDF5), base, 0.24f) else lerpColor(Color(0xFF262B38), base, 0.34f)
@@ -190,10 +183,8 @@ internal fun ShelfUnifiedTrayBookCell(
     ) {
         Spacer(modifier = Modifier.height(5.dp))
 
-        val glowBitmap = remember { ShelfBookGlowBitmapCache.get() }
-        val glowColorFilter = remember(glowCenterColor) { ColorFilter.tint(glowCenterColor) }
         remember { ShelfSpineEdgeFadeBitmapCache.get() }
-        // 精装封面展台（局部微光 + 顶部多卷物理叠册 + 书脊压痕 + 多选勾选态）
+        // 精装封面展台（顶部多卷物理叠册 + 书脊压痕 + 多选勾选态；纯画布零封面氛围光）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -209,24 +200,7 @@ internal fun ShelfUnifiedTrayBookCell(
                         heroSlotAlpha(leadBook.id).coerceIn(0f, 1f)
                     }
                     if (slotAlpha <= 0.002f) return@drawBehind
-                    // 1. 克制局部封面微光底座（预烘焙单张纹理 + ColorFilter，零逐帧 Brush/Shader 分配）
-                    if (!powerSave) {
-                        val glowRadius = size.height * 0.64f
-                        val glowCenter = Offset(size.width * 0.50f, size.height * 0.54f)
-                        val peak = (glowPeakAlpha * slotAlpha).coerceIn(0f, 1f)
-                        val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                        drawImage(
-                            image = glowBitmap,
-                            dstOffset = IntOffset(
-                                (glowCenter.x - glowRadius).roundToInt(),
-                                (glowCenter.y - glowRadius).roundToInt(),
-                            ),
-                            dstSize = IntSize(diameterPx, diameterPx),
-                            alpha = peak,
-                            colorFilter = glowColorFilter,
-                        )
-                    }
-                    // 2. 多卷系列顶部物理叠册（在封面上方清晰探出两层内收书脊，无需卷数角标即可直观识别系列）
+                    // 多卷系列顶部物理叠册（在封面上方清晰探出两层内收书脊，无需卷数角标即可直观识别系列）
                     if (volumeCount > 1) {
                         val strokePx = 0.95.dp.toPx()
                         val rBack = 4.5.dp.toPx()

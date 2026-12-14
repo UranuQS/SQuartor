@@ -1811,18 +1811,6 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
-    val popoverSkylightHeightPx = with(LocalDensity.current) { (topInset + 166.dp).toPx().coerceAtLeast(1f) }
-    val popoverSkylightBrush = remember(palette.primary, palette.isLight, popoverSkylightHeightPx) {
-        val peakAlpha = if (palette.isLight) 0.085f else 0.095f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peakAlpha),
-            0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
-            1.00f to Color.Transparent,
-            startY = 0f,
-            endY = popoverSkylightHeightPx,
-        )
-    }
-
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -1830,11 +1818,6 @@ internal fun ReadingNowOnlineComicSearchFace(
             .drawBehind {
                 if (anyPopoverBackdropActive) {
                     drawRect(canvasBg)
-                    val skyH = popoverSkylightHeightPx.coerceAtMost(size.height)
-                    drawRect(
-                        brush = popoverSkylightBrush,
-                        size = androidx.compose.ui.geometry.Size(size.width, skyH),
-                    )
                 }
             },
     ) {
@@ -1917,8 +1900,6 @@ internal fun ReadingNowOnlineComicSearchFace(
             localWallBackdrop = localWallBackdrop,
             needLocalWallBackdrop = needLocalWallBackdrop,
             canvasBg = canvasBg,
-            popoverSkylightHeightPx = popoverSkylightHeightPx,
-            popoverSkylightBrush = popoverSkylightBrush,
             browseMode = browseMode,
             enabledSources = enabledSources,
             enabledNovelSources = enabledNovelSources,

@@ -155,16 +155,8 @@ internal fun OnlineComicGridCard(
         }
     }
 
-    val initialAccentColor = remember(comicKey, initialCachedCover, palette.primary, palette.primarySoft, palette.isLight) {
-        val rawSeed = OnlineComicCoverAccentCache.peekOrSeed(comicKey, null, initialCachedCover)
-        resolveOnlineComicAccentTokens(rawSeed, palette).accent
-    }
-    val glowAccentAnim = remember(comicKey) { androidx.compose.animation.Animatable(initialAccentColor) }
-    val latestPaletteState = rememberUpdatedState(palette)
-
-    // ONE merged coroutine per card: loads cover bitmap, reads pre-seeded cover accent (0ms hit),
-    // and smoothly crossfades the aura purely in drawBehind phase (was 3 separate coroutines!).
-    LaunchedEffect(comic.sourceKey, comic.cover, isLightNovel, novelRepo, palette.isLight, palette.primary) {
+    // Load cover bitmap off the main thread for crisp zero-jank display.
+    LaunchedEffect(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
         var bmp = coverBitmapState.value?.takeIf { !it.isRecycled }
         if (bmp == null && comic.cover.isNotBlank() && !coverLoadFailed) {
             bmp = if (isLightNovel && novelRepo != null) {
@@ -180,23 +172,7 @@ internal fun OnlineComicGridCard(
                 coverLoadFailed = true
             }
         }
-        val rawAccent = OnlineComicCoverAccentCache.peekOrSeed(comicKey, null, bmp)
-            ?: bmp?.let { OnlineComicCoverAccentCache.resolve(comicKey, it) }
-        val targetAccent = resolveOnlineComicAccentTokens(rawAccent, latestPaletteState.value).accent
-        if (glowAccentAnim.value != targetAccent) {
-            glowAccentAnim.animateTo(
-                targetValue = targetAccent,
-                animationSpec = tween(240, easing = FastOutSlowInEasing),
-            )
-        }
     }
-    val glowColorFilterCache = remember(comicKey) {
-        object {
-            var lastColor: Color = Color.Unspecified
-            var filter: ColorFilter? = null
-        }
-    }
-    val glowPeakAlpha = if (isLight) 0.15f else 0.21f
 
     val titleDisplay = comic.title.ifBlank { "未命名漫画" }.displayAppZh()
     val subtitleRaw = remember(comic.subtitle, comic.sourceName, showSourceInSubtitle) {
@@ -250,7 +226,6 @@ internal fun OnlineComicGridCard(
             },
     ) {
         Spacer(modifier = Modifier.height(stackHeadroomDp))
-        val glowBitmap = remember { ShelfBookGlowBitmapCache.get() }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -263,29 +238,6 @@ internal fun OnlineComicGridCard(
                 .drawBehind {
                     val gAlpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
                     if (!powerSave && gAlpha > 0.002f) {
-                        val curGlowColor = glowAccentAnim.value
-                        val cf = if (glowColorFilterCache.lastColor == curGlowColor && glowColorFilterCache.filter != null) {
-                            glowColorFilterCache.filter!!
-                        } else {
-                            ColorFilter.tint(curGlowColor).also {
-                                glowColorFilterCache.lastColor = curGlowColor
-                                glowColorFilterCache.filter = it
-                            }
-                        }
-                        // 1:1 ShelfBookGridTiles.kt:218-233 continuous slotAlpha-driven cover aura + resting shadow (ZERO pop flash on Hero land!)
-                        val glowRadius = size.height * 0.64f
-                        val glowCenter = Offset(size.width * 0.50f, size.height * 0.54f)
-                        val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                        drawImage(
-                            image = glowBitmap,
-                            dstOffset = IntOffset(
-                                (glowCenter.x - glowRadius).roundToInt(),
-                                (glowCenter.y - glowRadius).roundToInt(),
-                            ),
-                            dstSize = IntSize(diameterPx, diameterPx),
-                            alpha = (glowPeakAlpha * gAlpha).coerceIn(0f, 1f),
-                            colorFilter = cf,
-                        )
                         drawShelfLeadCoverRestingShadow(
                             left = 0f,
                             top = 0f,
@@ -467,8 +419,6 @@ internal fun OnlineComicListRow(
         label = "onlineComicListCoverAccent",
     )
     val rowAccent = chromaticCoverAccent
-    val glowCenterColor = chromaticCoverAccent
-    val glowPeakAlpha = if (isLight) 0.19f else 0.27f
 
     val authorEyebrow = remember(comic.subtitle, comic.sourceName, showSourceBadge) {
         val author = comic.subtitle.trim()
@@ -569,8 +519,6 @@ internal fun OnlineComicListRow(
                 }
                 .padding(horizontal = 0.dp, vertical = rowVerticalPad),
         ) {
-            val glowBitmap = remember { ShelfBookGlowBitmapCache.get() }
-            val glowColorFilter = remember(glowCenterColor) { ColorFilter.tint(glowCenterColor) }
             Box(
                 modifier = Modifier
                     .size(width = coverWidth, height = coverHeight)
@@ -582,19 +530,6 @@ internal fun OnlineComicListRow(
                     .drawBehind {
                         val gAlpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
                         if (!powerSave && gAlpha > 0.002f) {
-                            val glowRadius = size.height * 0.72f
-                            val glowCenter = Offset(size.width * 0.50f, size.height * 0.52f)
-                            val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                            drawImage(
-                                image = glowBitmap,
-                                dstOffset = IntOffset(
-                                    (glowCenter.x - glowRadius).roundToInt(),
-                                    (glowCenter.y - glowRadius).roundToInt(),
-                                ),
-                                dstSize = IntSize(diameterPx, diameterPx),
-                                alpha = (glowPeakAlpha * gAlpha).coerceIn(0f, 1f),
-                                colorFilter = glowColorFilter,
-                            )
                             drawShelfLeadCoverRestingShadow(
                                 left = 0f,
                                 top = 0f,

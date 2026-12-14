@@ -364,15 +364,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
     val fallbackPopoverHost = rememberVitroPopoverHostState()
     val effectivePopoverHost = existingPopoverHost ?: fallbackPopoverHost
 
-    val topSkylightBrush = remember(palette.primary, isLight) {
-        val peakAlpha = if (isLight) 0.085f else 0.10f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peakAlpha),
-            0.48f to palette.primary.copy(alpha = peakAlpha * 0.34f),
-            1.00f to Color.Transparent,
-        )
-    }
-
     val activeTabIdx = selectedMediaTab.ordinal
     val updatesMiniDockLabels = remember { listOf("全部", "漫画", "轻小说") }
 
@@ -536,14 +527,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(pageBackdrop) else Modifier)
                 .background(canvasBg),
         ) {
-            // Subtle skylight atmosphere matching ReadingNow & RecentReadingFullScreenPage
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .background(topSkylightBrush),
-            )
-
             if (collectedBooks.isEmpty()) {
                 val emptyTitle = when {
                     comicEnabled && novelEnabled -> "暂无收藏的在线作品"

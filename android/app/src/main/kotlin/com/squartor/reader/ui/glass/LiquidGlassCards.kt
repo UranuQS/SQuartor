@@ -621,17 +621,16 @@ fun Modifier.vitroInteractiveCard(
         Modifier.drawWithContent {
             val maxW = size.width.coerceAtLeast(1f)
             val visW = clipVisibleWidthPxProvider().coerceIn(1f, maxW)
-            if (maxW - visW > 0.75f && size.height > 2f) {
+            if (!preserveOuterAgslShadow && maxW - visW > 0.75f && size.height > 2f) {
                 val r = (minOf(visW, size.height) * 0.5f).coerceAtLeast(0.5f)
-                val pad = if (preserveOuterAgslShadow) 10.dp.toPx() else 0f
                 clipWidthPath.rewind()
                 clipWidthPath.addRoundRect(
                     RoundRect(
-                        left = -pad,
-                        top = -pad,
-                        right = visW + pad,
-                        bottom = size.height + pad,
-                        cornerRadius = CornerRadius(r + pad, r + pad),
+                        left = 0f,
+                        top = 0f,
+                        right = visW,
+                        bottom = size.height,
+                        cornerRadius = CornerRadius(r, r),
                     ),
                 )
                 clipPath(clipWidthPath) {

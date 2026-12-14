@@ -118,15 +118,6 @@ internal fun SeriesHullRimAndFlyingCoversLayer(
     val chromaticCoverAccent = remember(rawCoverColor, isLightTheme) {
         resolveCoverShelfAccent(rawCoverColor = rawCoverColor, isLight = isLightTheme)
     }
-    val glowBitmap = remember { ShelfBookGlowBitmapCache.get() }
-    val glowCenterColor = chromaticCoverAccent ?: (if (isLightTheme) Color(0xFF64748B) else Color(0xFF94A3B8))
-    val glowColorFilter = remember(glowCenterColor) { ColorFilter.tint(glowCenterColor) }
-    val glowPeakAlpha = when {
-        chromaticCoverAccent != null && isLightTheme -> if (resolvedIsFromCompactList) 0.19f else 0.15f
-        chromaticCoverAccent != null -> if (resolvedIsFromCompactList) 0.27f else 0.21f
-        isLightTheme -> if (resolvedIsFromCompactList) 0.11f else 0.08f
-        else -> if (resolvedIsFromCompactList) 0.14f else 0.10f
-    }
 
     val stackPalette = remember(chromaticCoverAccent, isLightTheme, resolvedIsFromCompactList) {
         resolveShelfSeriesStackPalette(
@@ -203,32 +194,10 @@ internal fun SeriesHullRimAndFlyingCoversLayer(
                     }
                 }
 
-                // 2. Shelf chromatic ambient glow + exact 2 resting pastel stack back-cards
-                //    Matching ShelfListRowItem / ShelfUnifiedTrayBookCell 1:1 at T=0 so open Frame 0
-                //    and close landing handoff have ZERO stack mutation (fixes Fig 7 -> Fig 8).
+                // 2. Exact 2 resting pastel stack back-cards matching ShelfListRowItem / ShelfUnifiedTrayBookCell 1:1
                 val hideGlowForDoubleBack = dismissedDuringReaderCloseState.value &&
                     resolvedIsReaderOverlayActiveState.value
                 if (!hideGlowForDoubleBack && !morphState.settledOpenState.value) {
-                    val glowReveal = 1f - smoothstepSeries((boundsT / 0.22f).coerceIn(0f, 1f))
-                    if (!powerSave) {
-                        val peak = (glowPeakAlpha * glowReveal).coerceIn(0f, 1f)
-                        if (peak > 0.004f) {
-                            val glowRadius = hullState.originH * if (resolvedIsFromCompactList) 0.72f else 0.64f
-                            val cx = hullState.originLeft + hullState.originW * 0.50f
-                            val cy = hullState.originTop + hullState.originH * if (resolvedIsFromCompactList) 0.52f else 0.54f
-                            val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                            drawImage(
-                                image = glowBitmap,
-                                dstOffset = IntOffset(
-                                    (cx - glowRadius).roundToInt(),
-                                    (cy - glowRadius).roundToInt(),
-                                ),
-                                dstSize = IntSize(diameterPx, diameterPx),
-                                alpha = peak,
-                                colorFilter = glowColorFilter,
-                            )
-                        }
-                    }
                     if (drawerBlock.books.size > 1) {
                         val backCardSpan = if (isSeriesOpen) 0.22f else 0.28f
                         val backCardsAlpha = 1f - smoothstepSeries((boundsT / backCardSpan).coerceIn(0f, 1f))

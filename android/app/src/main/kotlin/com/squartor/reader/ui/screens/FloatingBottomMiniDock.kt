@@ -163,7 +163,7 @@ internal fun resolveDiscoveryMiniDockAnchorTint(
     val ease = 0.25f * blur + 0.75f * blur * blur
     val baseTintA = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f
     val combinedA = (1f - (1f - baseTintA) * (1f - MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA)).coerceIn(0f, 0.92f)
-    return Color(0xFFFAFAFC).copy(alpha = combinedA)
+    return Color.White.copy(alpha = combinedA)
 }
 
 internal enum class UnifiedMiniDockMode {
@@ -1489,7 +1489,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                         // On clean Light Mode pages (Discovery / Shelf / Annotations), add soft milky
                                         // porcelain frost matching Main Dock's calm readability over colorful covers.
                                         val cleanLightVeil = if (appPalette.isLight && cleanW > 0.004f) {
-                                            Color(0xFFFAFAFC).copy(alpha = (MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA * cleanW).coerceIn(0f, 0.30f))
+                                            Color.White.copy(alpha = (MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA * cleanW).coerceIn(0f, 0.30f))
                                         } else {
                                             Color.Transparent
                                         }
@@ -1502,7 +1502,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     fallbackColorProvider = {
                                         val df = evalEffectiveDarkFrac()
                                         lerpColor(
-                                            Color(0xFFFAFAFC).copy(alpha = 0.94f),
+                                            Color.White.copy(alpha = 0.94f),
                                             Color(0xFF1F1E2A).copy(alpha = 0.92f),
                                             df,
                                         )

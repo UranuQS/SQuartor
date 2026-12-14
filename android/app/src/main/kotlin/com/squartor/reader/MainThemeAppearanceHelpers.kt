@@ -181,13 +181,13 @@ internal fun MainListBottomScrollEdgeFadeHost(
         // Tab 0, Tab 1, and Tab 2 AnnotationsWall apply a smooth dithered bottom dissolve
         // (`DITHER_FLAG` + 9-stop S-curve, 0 banding) covering behind the Bottom Floating Mini-Dock
         // + Main Navigation Dock so bright row-4 covers melt calmly beneath double floating glass.
-        0 -> (if (isLight) Color.White else shelfBg) to (if (isLight) 0.74f else 0.92f)
-        1 -> shelfBg to (if (isLight) 0.80f else 0.95f)
+        0 -> (if (isLight) Color.White else shelfBg) to (if (isLight) 0.90f else 0.92f)
+        1 -> shelfBg to (if (isLight) 0.94f else 0.95f)
         2 -> {
             val flipP = statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
             val landT = ((flipP - 0.72f) / 0.28f).coerceIn(0f, 1f)
             val smoothLand = landT * landT * (3f - 2f * landT)
-            (if (isLight) palette.background else shelfBg) to lerp(0f, if (isLight) 0.74f else 0.93f, smoothLand)
+            (if (isLight) palette.background else shelfBg) to lerp(0f, if (isLight) 0.90f else 0.93f, smoothLand)
         }
         // Tab 3 Settings is a static single-screen Bento layout with theme atmosphere glow;
         // keep bottom unobstructed so the floating liquid glass Dock refracts the ambient glow cleanly.
@@ -206,7 +206,7 @@ internal fun MainListBottomScrollEdgeFadeHost(
                 style = AndroidPaint.Style.FILL
             }
             val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-            val lightWeights: FloatArray = floatArrayOf(0.00f, 0.045f, 0.135f, 0.275f, 0.455f, 0.655f, 0.835f, 0.955f, 1.00f)
+            val lightWeights: FloatArray = floatArrayOf(0.00f, 0.07f, 0.21f, 0.44f, 0.68f, 0.85f, 0.95f, 0.99f, 1.00f)
             val darkWeights: FloatArray = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
             val colors: IntArray = IntArray(9)
         }
@@ -215,7 +215,7 @@ internal fun MainListBottomScrollEdgeFadeHost(
     Spacer(
         modifier = modifier
             .fillMaxWidth()
-            .height(bottomInset + if (isLight) 146.dp else 188.dp)
+            .height(bottomInset + 188.dp)
             .drawBehind {
                 if (!com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade ||
                     hideDockState.value ||

@@ -964,48 +964,6 @@ internal fun OnlineComicDetailFullScreenContent(
     }
 
     val canvasBg = palette.unifiedCanvasBackground
-    // Exact 1:1 mirror of ReadingNowOnlineComicSearchFace's top ambient skylight (with explicit
-    // endY = skylightHPx so Compose never stretches the gradient across the full 2400px DrawScope!).
-    val coverlessLandingSkylightHeightDp = topInset + 166.dp
-    val coverlessLandingSkylightHeightPx = with(density) { coverlessLandingSkylightHeightDp.toPx() }
-    val coverlessLandingSkylightBrush = remember(palette.primary, palette.isLight, coverlessLandingSkylightHeightPx) {
-        val peakAlpha = if (palette.isLight) 0.085f else 0.095f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peakAlpha),
-            0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
-            1.00f to Color.Transparent,
-            startY = 0f,
-            endY = coverlessLandingSkylightHeightPx.coerceAtLeast(1f),
-        )
-    }
-    // Exact 1:1 mirror of MainSharedTopWaterfallAmbientProducer's dark-mode DitheredDockBottomThemeGlow
-    // so coverless bottom-band rows match resting Discover RGB pixel-for-pixel on Frame 0 & Unmount!
-    val coverlessLandingBottomGlowHeightDp = remember(navBottom) {
-        com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) + 160.dp
-    }
-    val coverlessLandingBottomGlowHeightPx = with(density) { coverlessLandingBottomGlowHeightDp.toPx() }
-    val coverlessLandingBottomGlowBrush = remember(
-        palette.primary,
-        palette.primarySoft,
-        isDark,
-        coverlessLandingBottomGlowHeightPx,
-        windowHeightPx,
-    ) {
-        if (isDark && coverlessLandingBottomGlowHeightPx > 1f) {
-            val glowAccent = lerpColor(palette.primary, palette.primarySoft, 0.35f)
-            val peakAlpha = 0.085f
-            val glowTop = (windowHeightPx - coverlessLandingBottomGlowHeightPx).coerceAtLeast(0f)
-            Brush.verticalGradient(
-                0.00f to glowAccent.copy(alpha = 0f),
-                0.56f to glowAccent.copy(alpha = peakAlpha * 0.34f),
-                1.00f to glowAccent.copy(alpha = peakAlpha),
-                startY = glowTop,
-                endY = windowHeightPx,
-            )
-        } else {
-            null
-        }
-    }
     // Use the same vibrant-cover extraction as the app-wide book-cover theme pipeline, seeded
     // synchronously from CoverAssetCache when already in shelf so Frame 0 needs ZERO mid-flight
     // 4x animateColorAsState recomposition storms. Cache-miss extraction defers until spring settle.
@@ -1683,28 +1641,6 @@ internal fun OnlineComicDetailFullScreenContent(
                 landingClipCornerPx = readingNowHeroCardCornerPx,
             )
         }
-        // [0.9] Exact OnlineBrowseCards resting slot ambient glow handoff for ShelfList / ShelfGrid3 launches
-        if (!powerSave &&
-            originContainer != null &&
-            !suppressCloseHeroFlight &&
-            !isCoverlessRowContainerMorph &&
-            (launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
-                launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3)
-        ) {
-            OnlineComicDetailSlotAmbientGlowLayer(
-                isGrid3Slot = launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3,
-                sourceBookForAmbient = sourceBookForAmbient,
-                onlineBrowseGlowAccent = onlineBrowseGlowAccent,
-                isDark = isDark,
-                heroProgress = heroProgress,
-                resolveCoverBoxState = resolveCoverBoxState,
-                bottomFadeScrimHeightPx = landingFadeVisuals.landingBottomFadeHeightPx,
-                bottomFadeScrimPeakAlpha = landingFadeVisuals.landingBottomFadePeakAlpha,
-                restingSlotAlpha = launch.restingSlotAlpha,
-                restingSlotAlphaProvider = resolveActiveRestingSlotAlpha,
-            )
-        }
-
         // [1 + 2] Unified zero-allocation physical-R-corner hardware clipped card container
         val matchedOrbStartBg = remember(localFlipHostForOrb, isDark, isOrbContainerMorph) {
             val published = localFlipHostForOrb?.standaloneDetailOrbFillColor ?: Color.Unspecified
@@ -1762,37 +1698,10 @@ internal fun OnlineComicDetailFullScreenContent(
                             }
                         } else if (isCoverlessRowContainerMorph) {
                             if (pNow < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
-                                // Keep the coverless curtain backing 100% opaque throughout flight
+                                // Keep the coverless curtain backing 100% opaque pure Apple canvas throughout flight
                                 // so underlying static list dividers never bleed through to create
-                                // double lines beside the moving top/bottom curtain hairlines;
-                                // mirror BOTH top skylight AND dark-mode DitheredDockBottomThemeGlow
-                                // pixel-for-pixel at pNow = 0!
+                                // double lines beside the moving top/bottom curtain hairlines.
                                 drawRect(color = canvasBg)
-                                val skylightBlend = heroFlightSmoothstep01(((1f - pNow) / 0.72f).coerceIn(0f, 1f))
-                                if (skylightBlend > 0.004f && coverlessLandingSkylightHeightPx > 1f) {
-                                    drawRect(
-                                        brush = coverlessLandingSkylightBrush,
-                                        topLeft = Offset.Zero,
-                                        size = Size(size.width, coverlessLandingSkylightHeightPx),
-                                        alpha = skylightBlend,
-                                    )
-                                }
-                                val bottomGlowBrush = coverlessLandingBottomGlowBrush
-                                if (bottomGlowBrush != null && coverlessLandingBottomGlowHeightPx > 1f) {
-                                    val bottomGlowBlend = computeBottomBandLandingVeilBlend(
-                                        progress = pNow,
-                                        closing = isClosing,
-                                    )
-                                    if (bottomGlowBlend > 0.003f) {
-                                        val glowTop = (size.height - coverlessLandingBottomGlowHeightPx).coerceAtLeast(0f)
-                                        drawRect(
-                                            brush = bottomGlowBrush,
-                                            topLeft = Offset(0f, glowTop),
-                                            size = Size(size.width, (size.height - glowTop).coerceAtLeast(0f)),
-                                            alpha = bottomGlowBlend,
-                                        )
-                                    }
-                                }
                             }
                         } else {
                             val detailA = computeOnlineComicDetailAlpha(

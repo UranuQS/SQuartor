@@ -56,7 +56,7 @@ internal fun ColdStartBreathingSplashOverlay(
 
     // 冷启动去背景图标居中静态展示：严格保持亮度恒定（alpha=1）与大小恒定（88.dp），与系统启动窗 1:1 零跳变，就绪后单次平滑淡出
     val iconRes = if (palette.isLight) R.drawable.ic_squartor_mark_light else R.drawable.ic_squartor_mark_dark
-    val splashBgColor = if (palette.isLight) Color(0xFFF5F5F7) else Color(0xFF000000)
+    val splashBgColor = if (palette.isLight) Color(0xFFFFFFFF) else Color(0xFF000000)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier

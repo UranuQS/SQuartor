@@ -179,15 +179,6 @@ internal fun RetiringOnlineComicDetailOverlayLayer(
             val retiringSlotElevPx = with(density) { retiringSlotShadow.elevationDp.dp.toPx() }
             val retiringSlotTint = if (retiringSlotElevPx >= 0.5f) retiringSlotShadow.tint else Color.Transparent
             val shadowTint = if (flight.isDark) Color(0x8A000000) else Color(0x360C111E)
-            val retiringGlowBitmap = remember { ShelfBookGlowBitmapCache.get() }
-            val retiringGlowFilter = remember(flight.slotGlowColor) {
-                if (flight.slotGlowColor != Color.Unspecified) ColorFilter.tint(flight.slotGlowColor) else null
-            }
-            val retiringIsGrid3 = flight.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3
-            val retiringDrawsSlotGlow = retiringGlowFilter != null &&
-                flight.slotGlowPeakAlpha > 0.002f &&
-                (flight.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
-                    flight.sourceSlotKind == HeroLandingSlotKind.ShelfList)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -214,30 +205,7 @@ internal fun RetiringOnlineComicDetailOverlayLayer(
                         val cornerPx = heroFlightLerpFloat(flight.startCornerPx, deviceCornerPx, t)
                             .coerceIn(0f, minOf(bounds.width, bounds.height) * 0.5f)
 
-                        // 0.9. Exact resting slot chromatic ambient glow beneath outer drop shadow
-                        if (retiringDrawsSlotGlow) {
-                            val glowFade = (1f - (t / 0.24f)).coerceIn(0f, 1f)
-                            val smoothGlow = glowFade * glowFade * (3f - 2f * glowFade)
-                            val glowA = (flight.slotGlowPeakAlpha * smoothGlow).coerceIn(0f, 1f)
-                            if (glowA > 0.002f && bounds.width > 2f && bounds.height > 2f) {
-                                val glowRadius = bounds.height * (if (retiringIsGrid3) 0.64f else 0.72f)
-                                val glowCx = left + bounds.width * 0.50f
-                                val glowCy = top + bounds.height * (if (retiringIsGrid3) 0.54f else 0.52f)
-                                val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                                drawImage(
-                                    image = retiringGlowBitmap,
-                                    dstOffset = IntOffset(
-                                        (glowCx - glowRadius).roundToInt(),
-                                        (glowCy - glowRadius).roundToInt(),
-                                    ),
-                                    dstSize = IntSize(diameterPx, diameterPx),
-                                    alpha = glowA,
-                                    colorFilter = retiringGlowFilter,
-                                )
-                            }
-                        }
-
-                        // 1. Prebaked 9-patch outer drop shadow (smoothly blends into ReadingNowHero colored glow!)
+                        // 1. Prebaked 9-patch outer drop shadow (pure neutral shadow; zero chromatic ambient glow)
                         val riseBlend = heroFlightSmoothstep01((t - 0.10f) / 0.22f)
                         val fullScreenFade = 1f - heroFlightSmoothstep01((t - 0.86f) / 0.12f)
                         val elevPx = heroFlightLerpFloat(retiringSlotElevPx, maxElevationPx, riseBlend) * fullScreenFade
@@ -409,7 +377,7 @@ internal fun computeCoverlessCurtainTopPx(
 }
 
 internal val UNIFIED_BOTTOM_FADE_POSITIONS = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-internal val UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS = floatArrayOf(0.00f, 0.045f, 0.135f, 0.275f, 0.455f, 0.655f, 0.835f, 0.955f, 1.00f)
+internal val UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS = floatArrayOf(0.00f, 0.07f, 0.21f, 0.44f, 0.68f, 0.85f, 0.95f, 0.99f, 1.00f)
 internal val UNIFIED_BOTTOM_FADE_DARK_WEIGHTS = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
 
 /**
@@ -422,11 +390,11 @@ internal fun resolveUnifiedBottomDockFadeSpec(
     isLight: Boolean,
     unifiedCanvasBackground: Color,
 ): Triple<Color, Float, Float> {
-    val extraHeightDp = if (isLight) 146f else 188f
+    val extraHeightDp = 188f
     return if (useShelfSpec) {
-        Triple(unifiedCanvasBackground, if (isLight) 0.80f else 0.95f, extraHeightDp)
+        Triple(unifiedCanvasBackground, if (isLight) 0.94f else 0.95f, extraHeightDp)
     } else {
-        Triple(if (isLight) Color.White else unifiedCanvasBackground, if (isLight) 0.74f else 0.92f, extraHeightDp)
+        Triple(if (isLight) Color.White else unifiedCanvasBackground, if (isLight) 0.90f else 0.92f, extraHeightDp)
     }
 }
 

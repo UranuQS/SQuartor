@@ -1188,19 +1188,20 @@ internal fun SharedTopLeftTitlePill(
                 }
                 .drawWithContent {
                     if (resolveLeftPillVis() <= 0.005f) return@drawWithContent
+                    val agslOwnsVisibleWidth = preserveLeftOuterAgslShadow &&
+                        com.squartor.reader.ui.glass.RenderPerfLabState.singlePassAgslGlass
                     val maxW = size.width.coerceAtLeast(minPillPx)
                     val clampedVisibleW = resolveLeftWidthPx().coerceIn(minPillPx, maxW)
-                    if (maxW - clampedVisibleW > 0.75f && size.height > 2f) {
+                    if (!agslOwnsVisibleWidth && maxW - clampedVisibleW > 0.75f && size.height > 2f) {
                         val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
-                        val pad = if (preserveLeftOuterAgslShadow) 10.dp.toPx() else 0f
                         leftGlassClipPath.rewind()
                         leftGlassClipPath.addRoundRect(
                             RoundRect(
-                                left = -pad,
-                                top = -pad,
-                                right = clampedVisibleW + pad,
-                                bottom = size.height + pad,
-                                cornerRadius = CornerRadius(r + pad, r + pad),
+                                left = 0f,
+                                top = 0f,
+                                right = clampedVisibleW,
+                                bottom = size.height,
+                                cornerRadius = CornerRadius(r, r),
                             ),
                         )
                         clipPath(leftGlassClipPath) {

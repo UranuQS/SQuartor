@@ -515,14 +515,6 @@ internal fun BookMetaEditBottomSheet(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val auraBrush = remember(palette.primary, isLight) {
-                    Brush.radialGradient(
-                        colors = listOf(
-                            palette.primary.copy(alpha = if (isLight) 0.16f else 0.26f),
-                            Color.Transparent,
-                        ),
-                    )
-                }
                 val launchCoverPicker = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     coverPickerLauncher.launch(
@@ -530,15 +522,7 @@ internal fun BookMetaEditBottomSheet(
                     )
                 }
                 Box(
-                    modifier = Modifier
-                        .size(width = 104.dp, height = 98.dp)
-                        .drawBehind {
-                            drawCircle(
-                                brush = auraBrush,
-                                radius = size.width * 0.56f,
-                                center = Offset(size.width * 0.5f, size.height * 0.52f),
-                            )
-                        },
+                    modifier = Modifier.size(width = 104.dp, height = 98.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(

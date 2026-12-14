@@ -155,31 +155,9 @@ internal fun rememberDualFaceFlipVisuals(
             radius = 1f,
         )
     }
-    val bottomGlowColor = remember(palette.primary, palette.primarySoft) {
-        lerpColor(palette.primary, palette.primarySoft, 0.35f)
-    }
-    val bottomGlowBrush = remember(bottomGlowColor, isDark, safeBottomPx) {
-        if (!isDark) {
-            null
-        } else {
-            Brush.verticalGradient(
-                0.00f to Color.Transparent,
-                0.56f to bottomGlowColor.copy(alpha = DUAL_FACE_FLIP_BOTTOM_GLOW_ALPHA * 0.34f),
-                1.00f to bottomGlowColor.copy(alpha = DUAL_FACE_FLIP_BOTTOM_GLOW_ALPHA),
-                startY = 0f,
-                endY = safeBottomPx,
-            )
-        }
-    }
-    val topSkylightBrush = remember(palette.primary, isDark, safeTopPx) {
-        val peak = if (!isDark) 0.085f else 0.095f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peak),
-            0.52f to palette.primary.copy(alpha = peak * 0.36f),
-            1.00f to Color.Transparent,
-            startY = 0f,
-            endY = safeTopPx,
-        )
+    val bottomGlowBrush: Brush? = null
+    val topSkylightBrush = remember {
+        Brush.verticalGradient(colors = listOf(Color.Transparent, Color.Transparent))
     }
     val rimStroke = remember(densityVal) { Stroke(width = 1.0f * densityVal) }
     val rimBrush = remember(isDark) {
@@ -455,21 +433,12 @@ internal fun DrawScope.drawDualFaceFlipStageBackdrop(
     }
 }
 
-internal fun DrawScope.drawDualFaceFlipTopSkylight(visuals: DualFaceFlipVisuals) {
-    drawRect(
-        brush = visuals.topSkylightBrush,
-        topLeft = Offset.Zero,
-        size = Size(size.width, visuals.topSkylightHeightPx),
-    )
+internal fun DrawScope.drawDualFaceFlipTopSkylight(@Suppress("UNUSED_PARAMETER") visuals: DualFaceFlipVisuals) {
+    // Pure Apple canvas: no top skylight glow.
 }
 
-internal fun DrawScope.drawDualFaceFlipBottomGlow(visuals: DualFaceFlipVisuals) {
-    val glowBrush = visuals.bottomGlowBrush ?: return
-    val glowH = visuals.bottomGlowHeightPx
-    val glowTop = (size.height - glowH).coerceAtLeast(0f)
-    withTransform({ translate(top = glowTop) }) {
-        drawRect(brush = glowBrush, size = Size(size.width, glowH))
-    }
+internal fun DrawScope.drawDualFaceFlipBottomGlow(@Suppress("UNUSED_PARAMETER") visuals: DualFaceFlipVisuals) {
+    // Pure Apple canvas: no bottom ambient glow.
 }
 
 /**

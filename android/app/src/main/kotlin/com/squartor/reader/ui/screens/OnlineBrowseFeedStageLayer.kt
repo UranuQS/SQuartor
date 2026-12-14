@@ -165,8 +165,6 @@ internal fun OnlineBrowseFeedStageLayer(
     localWallBackdrop: GlassBackdrop,
     needLocalWallBackdrop: Boolean,
     canvasBg: Color,
-    popoverSkylightHeightPx: Float,
-    popoverSkylightBrush: Brush,
     browseMode: OnlineBrowseMode,
     enabledSources: List<VeneraSourceRecord>,
     enabledNovelSources: List<LegadoBookSource>,
@@ -262,11 +260,6 @@ internal fun OnlineBrowseFeedStageLayer(
             .drawBehind {
                 if (needLocalWallBackdrop) {
                     drawRect(canvasBg)
-                    val skyH = popoverSkylightHeightPx.coerceAtMost(size.height)
-                    drawRect(
-                        brush = popoverSkylightBrush,
-                        size = Size(size.width, skyH),
-                    )
                 }
             },
     ) {

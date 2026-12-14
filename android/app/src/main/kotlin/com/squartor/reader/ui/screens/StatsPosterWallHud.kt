@@ -366,15 +366,6 @@ internal fun EmptyPosterWallState(
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "emptyWallPlaceholderAlpha",
     )
-    val canvasBg = palette.unifiedCanvasBackground
-    val topSkylightBrush = remember(palette.primary, palette.isLight) {
-        val peakAlpha = if (palette.isLight) 0.085f else 0.095f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peakAlpha),
-            0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
-            1.00f to Color.Transparent,
-        )
-    }
     Box(
         modifier = Modifier.fillMaxSize(),
     ) {

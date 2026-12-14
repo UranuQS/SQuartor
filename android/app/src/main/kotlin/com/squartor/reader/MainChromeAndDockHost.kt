@@ -63,7 +63,6 @@ import com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop
 import com.squartor.reader.ui.glass.VitroPopoverHostState
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
 import com.squartor.reader.ui.glass.computeMainDockBottomDp
-import com.squartor.reader.ui.screens.DitheredDockBottomThemeGlow
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
@@ -899,29 +898,12 @@ internal fun MainSharedTopWaterfallAmbientProducer(
     }
 
     val homeStageSurfaceBg = palette.unifiedCanvasBackground
-    val sharedNavBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val sharedDockBottom = computeMainDockBottomDp(sharedNavBarBottom)
-    val sharedTopSkylightBrush = remember(palette.primary, palette.isLight) {
-        val peakAlpha = if (palette.isLight) 0.085f else 0.095f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peakAlpha),
-            0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
-            1.00f to Color.Transparent,
-        )
-    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(homeStageSurfaceBg),
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(sharedStatusTopInset + 166.dp)
-                .background(sharedTopSkylightBrush),
-        )
         val waterfallTickState = remember {
             derivedStateOf {
                 if (isTabPagerTransitioningState.value && waterfallSlideCache.frozenTickForTransition >= 0) {
@@ -1148,19 +1130,6 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                     .fillMaxWidth()
                     .height(sharedStatusTopInset + if (palette.isLight) 14.dp else 22.dp)
                     .background(sharedStatusScrimBrush),
-            )
-        }
-        if (!palette.isLight) {
-            val unifiedBottomGlowColor = remember(palette.primary, palette.primarySoft) {
-                lerpColor(palette.primary, palette.primarySoft, 0.35f)
-            }
-            DitheredDockBottomThemeGlow(
-                accentColor = unifiedBottomGlowColor,
-                peakAlpha = 0.085f,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(sharedDockBottom + 160.dp),
             )
         }
     }

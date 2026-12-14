@@ -325,26 +325,25 @@ internal data class HeroSlotShadowConfig(
 internal fun resolveHeroSlotShadowConfig(
     slotKind: HeroLandingSlotKind,
     isLight: Boolean,
-    readingNowAmbientColor: Color,
+    @Suppress("UNUSED_PARAMETER") readingNowAmbientColor: Color,
 ): HeroSlotShadowConfig {
     return when (slotKind) {
-        // Calibrated directly for PrebakedOuterShadow (whose CLEAR inner cutout has ~0.46 peak outer alpha):
-        // shared 1:1 between ReadingNow resting Hero cover and MainHeroTransitions [0.8] so t=0.000 and
-        // t=0.001 are 100% pixel-identical in both Light and Dark modes (zero shadow pop on open/close).
+        // Pure neutral physical cover shadow (zero colored ambient halo) shared 1:1 between
+        // resting covers and MainHeroTransitions [0.8].
         HeroLandingSlotKind.ReadingNowHero -> HeroSlotShadowConfig(
             elevationDp = if (isLight) 11f else 15f,
             tint = if (isLight) {
-                lerpColor(readingNowAmbientColor, Color.Black, 0.58f).copy(alpha = 0.56f)
+                Color.Black.copy(alpha = 0.28f)
             } else {
-                lerpColor(readingNowAmbientColor, Color.Black, 0.42f).copy(alpha = 0.82f)
+                Color.Black.copy(alpha = 0.62f)
             },
         )
         HeroLandingSlotKind.ComicDetailCover -> HeroSlotShadowConfig(
             elevationDp = if (isLight) 11f else 14f,
             tint = if (isLight) {
-                lerpColor(readingNowAmbientColor, Color.Black, 0.44f).copy(alpha = 0.30f)
+                Color.Black.copy(alpha = 0.22f)
             } else {
-                lerpColor(readingNowAmbientColor, Color.Black, 0.34f).copy(alpha = 0.48f)
+                Color.Black.copy(alpha = 0.54f)
             },
         )
         HeroLandingSlotKind.ShelfList -> HeroSlotShadowConfig(

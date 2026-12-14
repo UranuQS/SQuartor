@@ -92,7 +92,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal fun iosSettingsCanvasBackground(palette: AppPalette): Color =
-    if (palette.isLight) Color(0xFFF2F4F9) else Color(0xFF07080D)
+    if (palette.isLight) Color(0xFFF2F2F7) else Color(0xFF000000)
 
 internal fun settingsMonochromeIconTint(palette: AppPalette): Color =
     if (palette.isLight) Color(0xFF161E30).copy(alpha = 0.84f)

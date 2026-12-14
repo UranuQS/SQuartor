@@ -1285,17 +1285,7 @@ fun ShelfScreen(
                 }
             }
             val shelfFilterSlidingRef = remember { booleanArrayOf(false) }
-            val shelfSearchSkylightHeightPx = with(LocalDensity.current) { (topInset + 166.dp).toPx().coerceAtLeast(1f) }
-            val shelfSearchSkylightBrush = remember(palette.primary, palette.isLight, shelfSearchSkylightHeightPx) {
-                val peakAlpha = if (palette.isLight) 0.085f else 0.095f
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    0.00f to palette.primary.copy(alpha = peakAlpha),
-                    0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
-                    1.00f to Color.Transparent,
-                    startY = 0f,
-                    endY = shelfSearchSkylightHeightPx,
-                )
-            }
+            val shelfSearchTopFillHeightPx = with(LocalDensity.current) { (topInset + 262.dp).toPx().coerceAtLeast(1f) }
             Box(
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -1352,18 +1342,10 @@ fun ShelfScreen(
                                 val openFrac = searchExpandAnim.value.coerceIn(0f, 1f)
                                 if (targetSearchVisible || openFrac > 0.004f) {
                                     val fillA = if (targetSearchVisible) 1f else openFrac
-                                    val topFillH = (shelfSearchSkylightHeightPx + 96.dp.toPx()).coerceAtMost(size.height)
+                                    val topFillH = shelfSearchTopFillHeightPx.coerceAtMost(size.height)
                                     drawRect(
                                         color = shelfCanvasBackground.copy(alpha = fillA),
                                         size = androidx.compose.ui.geometry.Size(size.width, topFillH),
-                                    )
-                                    drawRect(
-                                        brush = shelfSearchSkylightBrush,
-                                        size = androidx.compose.ui.geometry.Size(
-                                            size.width,
-                                            shelfSearchSkylightHeightPx.coerceAtMost(size.height),
-                                        ),
-                                        alpha = fillA,
                                     )
                                 }
                             },

@@ -96,99 +96,12 @@ half4 main(float2 fragCoord) {
  */
 @Composable
 internal fun AboutLiquidMeshOrbsCanopy(
-    isLight: Boolean,
-    powerSave: Boolean,
+    @Suppress("UNUSED_PARAMETER") isLight: Boolean,
+    @Suppress("UNUSED_PARAMETER") powerSave: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val isRobolectric = remember {
-        "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
-    }
-    val timeSecState = remember { mutableFloatStateOf(0.8f) }
-    LaunchedEffect(powerSave, isRobolectric) {
-        if (powerSave || isRobolectric) return@LaunchedEffect
-        var startNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (startNanos == 0L) startNanos = frameNanos
-                val elapsedSec = ((frameNanos - startNanos) / 1_000_000_000.0).toFloat()
-                // Wrap cleanly at a very long period (20 minutes) to preserve float precision forever
-                timeSecState.floatValue = 0.8f + (elapsedSec % 1200f)
-            }
-        }
-    }
-
-    val useAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isRobolectric
-    val agslShader = remember(useAgsl) {
-        if (useAgsl) {
-            runCatching { RuntimeShader(ABOUT_LIQUID_MESH_ORBS_AGSL) }.getOrNull()
-        } else {
-            null
-        }
-    }
-    val agslPaint = remember(agslShader) {
-        if (agslShader != null) {
-            android.graphics.Paint().apply {
-                isAntiAlias = true
-                shader = agslShader
-            }
-        } else {
-            null
-        }
-    }
-
+    // Pure Apple canvas: keep semantic header slot without emitting ambient orb glow.
     androidx.compose.foundation.Canvas(
         modifier = modifier.semantics { contentDescription = "SQuartor 液态流光氛围" },
-    ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 1f || h <= 1f) return@Canvas
-        val t = timeSecState.floatValue
-        if (agslShader != null && agslPaint != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            agslShader.setFloatUniform("uRes", w, h)
-            agslShader.setFloatUniform("uTime", t)
-            agslShader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
-            drawContext.canvas.nativeCanvas.drawRect(0f, 0f, w, h, agslPaint)
-        } else {
-            val aScale = if (isLight) 0.72f else 1.0f
-            val orbs = arrayOf(
-                Triple(
-                    androidx.compose.ui.geometry.Offset(
-                        w * (0.32f + 0.28f * kotlin.math.sin(t * 0.58f)),
-                        h * (0.26f + 0.14f * kotlin.math.sin(t * 0.88f)),
-                    ),
-                    w * 0.78f,
-                    Color(if (isLight) 0xFFF4789E else 0xFFF66C94).copy(alpha = 0.48f * aScale),
-                ),
-                Triple(
-                    androidx.compose.ui.geometry.Offset(
-                        w * (0.72f + 0.24f * kotlin.math.cos(t * 0.48f)),
-                        h * (0.36f + 0.13f * kotlin.math.sin(t * 0.66f + 1.4f)),
-                    ),
-                    w * 0.74f,
-                    Color(if (isLight) 0xFFFCB08B else 0xFFFBA880).copy(alpha = 0.38f * aScale),
-                ),
-                Triple(
-                    androidx.compose.ui.geometry.Offset(
-                        w * (0.48f + 0.26f * kotlin.math.sin(t * 0.40f + 2.5f)),
-                        h * (0.18f + 0.11f * kotlin.math.cos(t * 0.74f)),
-                    ),
-                    w * 0.72f,
-                    Color(if (isLight) 0xFFA8B0FC else 0xFF9298FF).copy(alpha = 0.38f * aScale),
-                ),
-            )
-            for ((center, radius, color) in orbs) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to color,
-                        0.5f to color.copy(alpha = color.alpha * 0.36f),
-                        1f to Color.Transparent,
-                        center = center,
-                        radius = radius,
-                    ),
-                    radius = radius,
-                    center = center,
-                )
-            }
-        }
-    }
+    ) {}
 }

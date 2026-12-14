@@ -594,21 +594,8 @@ internal fun LiquidGlassEmptyStateCard(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(72.dp),
+            modifier = Modifier.size(52.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                iconTint.copy(alpha = if (isDark) 0.24f else 0.16f),
-                                Color.Transparent,
-                            ),
-                        ),
-                        shape = CircleShape,
-                    ),
-            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
