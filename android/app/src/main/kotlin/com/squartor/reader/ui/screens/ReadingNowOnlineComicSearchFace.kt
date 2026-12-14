@@ -342,10 +342,35 @@ internal fun ReadingNowOnlineComicSearchFace(
     var categorySchemaLoading by remember { mutableStateOf(false) }
     var showCategoryPanel by remember { mutableStateOf(false) }
     var categoryAnchorRect by remember { mutableStateOf<Rect?>(null) }
+    var rawCategoryAnchorVisibility by remember { mutableFloatStateOf(1f) }
     var categoryAnchorVisibility by remember { mutableFloatStateOf(1f) }
     var showPageJumpMenu by remember { mutableStateOf(false) }
     var pageJumpAnchorRect by remember { mutableStateOf<Rect?>(null) }
+    var rawPageJumpAnchorVisibility by remember { mutableFloatStateOf(1f) }
     var pageJumpAnchorVisibility by remember { mutableFloatStateOf(1f) }
+
+    // 1-frame atomic open handoff (matching StatsScreen / MainTopLeftCapsule): wait for VitroPopoverOverlayHost
+    // to paint its Frame-0 glass pill BEFORE hiding UnifiedFloatingBottomMiniDock (eliminates 2-frame open blink).
+    LaunchedEffect(Unit) {
+        snapshotFlow { rawCategoryAnchorVisibility }.collect { rawVis ->
+            if (rawVis < 0.99f && categoryAnchorVisibility >= 0.99f) {
+                androidx.compose.runtime.withFrameNanos { }
+            }
+            if (rawCategoryAnchorVisibility < 0.99f || rawVis >= 0.99f) {
+                categoryAnchorVisibility = rawCategoryAnchorVisibility
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { rawPageJumpAnchorVisibility }.collect { rawVis ->
+            if (rawVis < 0.99f && pageJumpAnchorVisibility >= 0.99f) {
+                androidx.compose.runtime.withFrameNanos { }
+            }
+            if (rawPageJumpAnchorVisibility < 0.99f || rawVis >= 0.99f) {
+                pageJumpAnchorVisibility = rawPageJumpAnchorVisibility
+            }
+        }
+    }
 
     val selectedSource = remember(selectedSourceKey, enabledSources) {
         enabledSources.firstOrNull { it.key == selectedSourceKey }
@@ -768,14 +793,16 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
         fun alignComicExplore(raw: List<VeneraComicSummary>, hasMore: Boolean): List<VeneraComicSummary> {
             if (!isPagedNow || raw.isEmpty()) return raw
+            val isGrid3Now = flipHost?.viewModeState?.value != OnlineComicViewMode.List
             val carryIn = if (safePage > 1) exploreCarryoverByKey["${src.key}::$safePage"].orEmpty() else emptyList()
             val aligned = alignPagedFeedSlice(
                 rawItems = raw,
                 carryoverIn = carryIn,
                 hasMore = hasMore,
-                pageUnit = 9,
+                pageUnit = if (isGrid3Now) 9 else 3,
                 keyOf = { "${it.sourceKey}::${it.id}" },
                 trimFullPagesWhenNoMore = true,
+                reserveNextSlot = isGrid3Now,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
                 exploreCarryoverByKey["${src.key}::${safePage + 1}"] = aligned.carryoverOut
@@ -980,14 +1007,16 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
         fun alignTagComics(raw: List<VeneraComicSummary>, hasMore: Boolean, streamKey: String): List<VeneraComicSummary> {
             if (!isPagedTagNow || raw.isEmpty()) return raw
+            val isGrid3Now = flipHost?.viewModeState?.value != OnlineComicViewMode.List
             val carryIn = if (safePage > 1) tagCarryoverByKey["$streamKey::$safePage"].orEmpty() else emptyList()
             val aligned = alignPagedFeedSlice(
                 rawItems = raw,
                 carryoverIn = carryIn,
                 hasMore = hasMore,
-                pageUnit = 9,
+                pageUnit = if (isGrid3Now) 9 else 3,
                 keyOf = { "${it.sourceKey}::${it.id}" },
                 trimFullPagesWhenNoMore = true,
+                reserveNextSlot = isGrid3Now,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
                 tagCarryoverByKey["$streamKey::${safePage + 1}"] = aligned.carryoverOut
@@ -1422,12 +1451,14 @@ internal fun ReadingNowOnlineComicSearchFace(
     val isContinuousScrollFlow = feedBrowseFlow == OnlineFeedBrowseFlow.ContinuousScroll
     SideEffect {
         novelController.isPagedBrowseFlow = !isContinuousScrollFlow
+        novelController.isListViewMode = viewMode == OnlineComicViewMode.List
     }
     var lastObservedBrowseFlow by remember { mutableStateOf(feedBrowseFlow) }
     LaunchedEffect(feedBrowseFlow) {
         if (lastObservedBrowseFlow != feedBrowseFlow) {
             lastObservedBrowseFlow = feedBrowseFlow
             novelController.isPagedBrowseFlow = !isContinuousScrollFlow
+            novelController.isListViewMode = viewMode == OnlineComicViewMode.List
             if (browseMode == OnlineBrowseMode.LightNovel) {
                 if (activeNovelSource != null && novelController.activeKind != null) {
                     novelController.loadExplore(activeNovelSource, novelController.activeKind, page = 1, forceRefresh = false)
@@ -1936,12 +1967,22 @@ internal fun ReadingNowOnlineComicSearchFace(
         pageJumpAnchorRect = pageJumpAnchorRect,
         onDismissPageJumpMenu = { showPageJumpMenu = false },
         onPageJumpPresentingChanged = { pageJumpPopoverPresenting = it },
-        onPageJumpAnchorVisibilityChanged = { pageJumpAnchorVisibility = it },
+        onPageJumpAnchorVisibilityChanged = { vis ->
+            rawPageJumpAnchorVisibility = vis
+            if (vis >= 0.99f) {
+                pageJumpAnchorVisibility = 1f
+            }
+        },
         showCategoryPanel = showCategoryPanel,
         categoryAnchorRect = categoryAnchorRect,
         onDismissCategoryPanel = { showCategoryPanel = false },
         onCategoryPanelPresentingChanged = { categoryPanelPresenting = it },
-        onCategoryAnchorVisibilityChanged = { categoryAnchorVisibility = it },
+        onCategoryAnchorVisibilityChanged = { vis ->
+            rawCategoryAnchorVisibility = vis
+            if (vis >= 0.99f) {
+                categoryAnchorVisibility = 1f
+            }
+        },
         novelLoginDialogSource = novelLoginDialogSource,
         onOpenNovelLoginDialog = { src -> novelLoginDialogSource = src },
         onDismissNovelLoginDialog = { novelLoginDialogSource = null },

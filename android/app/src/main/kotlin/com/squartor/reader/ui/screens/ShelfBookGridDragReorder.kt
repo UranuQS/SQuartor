@@ -240,7 +240,10 @@ internal fun rememberShelfBookGridPageFlipController(
     val latestMaxPageIndex by rememberUpdatedState(maxPageIndex)
     val latestOnVisualStateChanged by rememberUpdatedState(onVisualStateChanged)
 
-    LaunchedEffect(totalPages, isActiveRenderTarget) {
+    val lastResetNonceRef = remember(handle) { intArrayOf(handle.resetNonce) }
+    LaunchedEffect(totalPages, isActiveRenderTarget, handle.resetNonce) {
+        val resetRequested = lastResetNonceRef[0] != handle.resetNonce
+        lastResetNonceRef[0] = handle.resetNonce
         if (isActiveRenderTarget) {
             handle.totalPages = totalPages
         }
@@ -248,7 +251,18 @@ internal fun rememberShelfBookGridPageFlipController(
         if (handle.settledPage != clamped) {
             handle.settledPage = clamped
         }
-        if (activeFlipJob == null && !handle.isDraggingOrRebounding) {
+        if (resetRequested) {
+            activeFlipToken++
+            activeFlipJob?.cancel()
+            activeFlipJob = null
+            handle.transitioningFromPage = null
+            handle.isDraggingOrRebounding = false
+            handle.dragOffsetState.floatValue = 0f
+            if (abs(pagePosAnim.value - clamped.toFloat()) > 0.001f) {
+                pagePosAnim.snapTo(clamped.toFloat())
+            }
+            latestOnVisualStateChanged()
+        } else if (activeFlipJob == null && !handle.isDraggingOrRebounding) {
             if (abs(pagePosAnim.value - clamped.toFloat()) > 0.001f) {
                 pagePosAnim.snapTo(clamped.toFloat())
             }

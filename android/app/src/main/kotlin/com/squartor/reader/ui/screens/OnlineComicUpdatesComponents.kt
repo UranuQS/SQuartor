@@ -1,8 +1,8 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -47,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,6 +73,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -108,6 +110,7 @@ import com.squartor.reader.ui.glass.VitroPopoverOverlayHost
 import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.ios27DockMilkyTintColor
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
@@ -302,7 +305,59 @@ internal fun OnlineComicUpdatesFullScreenPage(
 
     val pageBackdrop = rememberGlassBackdrop()
     val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
-    val effectiveBackdrop = if (useRealtimeBackdrop) pageBackdrop else null
+    val isRobolectric = remember { Build.FINGERPRINT.contains("robolectric", ignoreCase = true) }
+    val pagePreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
+        blurLevel = readingStyle.glassBlurLevel,
+        material = surfaceMaterial,
+        enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+        liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
+    )
+    val pagePreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
+        blurLevel = readingStyle.glassBlurLevel,
+        material = surfaceMaterial,
+        enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+    )
+    val usePagePreBlur = useRealtimeBackdrop &&
+        !isRobolectric &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        pagePreBlurScale > 0f &&
+        pagePreBlurDp > 0.01f
+    val pagePreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
+        enabled = usePagePreBlur,
+    )
+    val pageCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    var pageCoordsReady by remember { mutableStateOf(false) }
+    val lastPopoverOpenBakeRef = remember { booleanArrayOf(false) }
+    DisposableEffect(pagePreBlur) {
+        onDispose { pagePreBlur.releaseOffscreen() }
+    }
+    LaunchedEffect(usePagePreBlur, pageCoordsReady, isLight, surfaceMaterial, readingStyle.glassBlurLevel) {
+        if (usePagePreBlur && pageCoordsReady) {
+            withFrameNanos { }
+            pagePreBlur.notifyReadyIfBaked()
+        }
+    }
+    val parentPreBlurredBackdrops = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
+    val parentPreBlurredLayers = com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers.current
+    val updatesPreBlurredBackdrops = remember(usePagePreBlur, pagePreBlur, parentPreBlurredBackdrops) {
+        if (usePagePreBlur && pagePreBlur.backdrop != null) {
+            parentPreBlurredBackdrops + pagePreBlur
+        } else {
+            parentPreBlurredBackdrops
+        }
+    }
+    val updatesPreBlurredLayers = remember(usePagePreBlur, pagePreBlur, parentPreBlurredLayers) {
+        if (usePagePreBlur && pagePreBlur.backdrop != null) {
+            parentPreBlurredLayers + pagePreBlur.outputLayer
+        } else {
+            parentPreBlurredLayers
+        }
+    }
+    val effectiveBackdrop = when {
+        !useRealtimeBackdrop -> null
+        usePagePreBlur && pagePreBlur.backdrop != null -> pagePreBlur.backdrop
+        else -> pageBackdrop
+    }
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val existingPopoverHost = LocalVitroPopoverHost.current
@@ -371,29 +426,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
     fun resolveSourcePillVis(): Float =
         if (!sourceCommittedPresenting && !showSourceMenu) 1f else sourceCommittedOrbVisState.floatValue.coerceIn(0f, 1f)
 
-    // UI_DESIGN_SPEC §4 close-landing elastic scale rebound (centered, zero XY drift)
-    val sourceLandScale = remember { Animatable(1f) }
-    LaunchedEffect(powerSave) {
-        var armed = false
-        snapshotFlow { resolveSourcePillVis() >= 0.15f }.collect { landed ->
-            if (!landed) {
-                armed = true
-            } else {
-                if (armed && !powerSave) {
-                    sourceLandScale.snapTo(0.86f)
-                    sourceLandScale.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                        initialVelocity = 1.6f,
-                    )
-                } else {
-                    sourceLandScale.snapTo(1f)
-                }
-                armed = false
-            }
-        }
-    }
-
     val sourceChevronRotation by animateFloatAsState(
         targetValue = if (showSourceMenu) 180f else 0f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
@@ -449,15 +481,58 @@ internal fun OnlineComicUpdatesFullScreenPage(
         )
     }
 
+    CompositionLocalProvider(
+        com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides updatesPreBlurredBackdrops,
+        com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides updatesPreBlurredLayers,
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(canvasBg),
     ) {
-        // Layer 0: Open-Canvas Content (recorded into pageBackdrop for live top glass refraction)
+        // Layer 0: Open-Canvas Content (recorded into pageBackdrop & pre-blurred into pagePreBlur for single-pass AGSL glass!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        pageCoordsRef[0] = coords
+                        if (!pageCoordsReady) pageCoordsReady = true
+                    }
+                }
+                .drawWithContent {
+                    this@drawWithContent.drawContent()
+                    if (usePagePreBlur) {
+                        val fullBlurPx = pagePreBlurDp.dp.toPx()
+                        val popoverOpenNow = showSourceMenu || sourceCommittedPresenting || sourceRawPresentingState.value
+                        val modeTransitioned = lastPopoverOpenBakeRef[0] != popoverOpenNow
+                        if (modeTransitioned) {
+                            lastPopoverOpenBakeRef[0] = popoverOpenNow
+                            pagePreBlur.requestGlassPaneRefresh()
+                        }
+                        if (popoverOpenNow) {
+                            pagePreBlur.bakeFrom(
+                                drawScope = this,
+                                sourceBackdrop = pageBackdrop,
+                                fullResBlurPx = fullBlurPx,
+                                downsampleScale = pagePreBlurScale,
+                                sourceCoords = pageCoordsRef[0],
+                                minBakeIntervalMs = if (modeTransitioned) 0L else 48L,
+                            )
+                        } else {
+                            pagePreBlur.bakeDualBands(
+                                drawScope = this,
+                                sourceBackdrop = pageBackdrop,
+                                fullResBlurPx = fullBlurPx,
+                                downsampleScale = pagePreBlurScale,
+                                topBandPx = 156.dp.toPx(),
+                                bottomBandPx = 188.dp.toPx(),
+                                sourceCoords = pageCoordsRef[0],
+                                minBakeIntervalMs = if (modeTransitioned) 0L else 28L,
+                            )
+                        }
+                    }
+                }
                 .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(pageBackdrop) else Modifier)
                 .background(canvasBg),
         ) {
@@ -971,9 +1046,10 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     )
                 }
                 if (availableSourcesForTab.isNotEmpty()) {
-                    // Sibling Glass Shell (`isInteractive = false` -> 1:1 SinglePassAgslLiquidGlass / Vitro parity
-                    // with VitroGlassPopoverMenu) + Live GPU PopoverAnchorPortal (1:1 MainTopLeftCapsule pattern):
-                    // `suspendVitroBlur` NEVER toggles on visibility -> zero GlassNode teardown flash on close!
+                    // Sibling Glass Shell (`isInteractive = false` + ios27DockMilkyTintColor matching
+                    // StandaloneFloatingSegmentedMiniDock & SinglePassAgslPopoverGlassLayer 1:1) + Live GPU
+                    // PopoverAnchorPortal: pure Glasmio Grow morph with zero legacy close-landing bounce!
+                    val sourcePillDockTint = ios27DockMilkyTintColor(palette = palette, style = readingStyle)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -990,12 +1066,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                 tier = GlassPressTier.CapsuleItem,
                                 isDarkSurface = isDark,
                                 onClick = { showSourceMenu = true },
-                            )
-                            .graphicsLayer {
-                                val s = sourceLandScale.value
-                                scaleX = s
-                                scaleY = s
-                            },
+                            ),
                     ) {
                         Box(
                             modifier = Modifier
@@ -1017,6 +1088,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                     style = readingStyle,
                                     variant = Ios27GlassVariant.Chrome,
                                     backdrop = isolatedBottomBackdrop,
+                                    tintOverride = sourcePillDockTint,
                                     isInteractive = false,
                                     showContrastBorder = false,
                                     shadowScale = 1f,
@@ -1112,6 +1184,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 fallbackBackdrop = effectiveBackdrop,
             )
         }
+    }
     }
 
     // Unified Detail Page host for Online Light Novel rows opened from Updates (publishes into MainOnlineComicDetailSlot z=65f)

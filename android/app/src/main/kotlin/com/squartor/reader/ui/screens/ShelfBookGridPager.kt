@@ -161,6 +161,7 @@ internal class ShelfBookGridPagerHandle {
     var transitioningFromPage by mutableStateOf<Int?>(null)
     var isDraggingOrRebounding by mutableStateOf(false)
     val dragOffsetState = mutableFloatStateOf(0f)
+    var resetNonce by mutableIntStateOf(0)
     var onChevronFlipRequested: (() -> Unit)? = null
 
     fun resetToFirstPage() {
@@ -168,6 +169,7 @@ internal class ShelfBookGridPagerHandle {
         transitioningFromPage = null
         isDraggingOrRebounding = false
         dragOffsetState.floatValue = 0f
+        resetNonce++
     }
 }
 
@@ -486,8 +488,15 @@ internal fun ShelfListContinuousScroll(
     onBlockLongClick: (ShelfBookBlock) -> Unit,
     onEditMeta: (BookEntry) -> Unit,
     topInset: Dp = 0.dp,
+    sortResetKey: Any = Unit,
 ) {
     val listState = rememberLazyListState()
+    val prevSortResetKeyRef = remember { arrayOf<Any?>(sortResetKey) }
+    val sortChangedNow = prevSortResetKeyRef[0] != sortResetKey
+    if (sortChangedNow) {
+        prevSortResetKeyRef[0] = sortResetKey
+        listState.requestScrollToItem(0, 0)
+    }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
     val topDividerDp = topEdgeClearance + 2.dp
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
@@ -510,6 +519,10 @@ internal fun ShelfListContinuousScroll(
     val prevListIndexByKey = remember { HashMap<String, Int>() }
     val jumpedUpListKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
     val currentListKeys = remember(blocks) { blocks.map { it.key } }
+    if (sortChangedNow) {
+        prevListIndexByKey.clear()
+        jumpedUpListKeys.clear()
+    }
     if (prevListIndexByKey.isNotEmpty()) {
         val hasDownwardShift = currentListKeys.indices.any { i ->
             val oldIdx = prevListIndexByKey[currentListKeys[i]]
@@ -532,6 +545,19 @@ internal fun ShelfListContinuousScroll(
     val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val allowDockAutoHide = isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f
+    var listSortResetInitialized by remember { mutableStateOf(false) }
+    LaunchedEffect(sortResetKey) {
+        if (!listSortResetInitialized) {
+            listSortResetInitialized = true
+            return@LaunchedEffect
+        }
+        sharedTopChromeHost?.mainDockScrollHidden = false
+        listState.scrollToItem(0, 0)
+        androidx.compose.runtime.withFrameNanos { }
+        if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+            listState.scrollToItem(0, 0)
+        }
+    }
     LaunchedEffect(listState, allowDockAutoHide) {
         if (!allowDockAutoHide || sharedTopChromeHost == null) return@LaunchedEffect
         snapshotFlow { !listState.canScrollBackward }
@@ -692,6 +718,7 @@ internal fun ShelfGridContinuousScroll(
     onBlockClick: (ShelfBookBlock, Rect?) -> Unit,
     onBlockLongClick: (ShelfBookBlock) -> Unit,
     topInset: Dp = 0.dp,
+    sortResetKey: Any = Unit,
 ) {
     val latestIsActiveTarget = rememberUpdatedState(isActiveRenderTarget)
     val gridState = remember {
@@ -700,6 +727,12 @@ internal fun ShelfGridContinuousScroll(
                 isBusy = { !latestIsActiveTarget.value },
             ),
         )
+    }
+    val prevSortResetKeyRef = remember { arrayOf<Any?>(sortResetKey) }
+    val sortChangedNow = prevSortResetKeyRef[0] != sortResetKey
+    if (sortChangedNow) {
+        prevSortResetKeyRef[0] = sortResetKey
+        gridState.requestScrollToItem(0, 0)
     }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
     val colGapDp = 10.5.dp
@@ -728,6 +761,10 @@ internal fun ShelfGridContinuousScroll(
     val prevGridIndexByKey = remember { HashMap<String, Int>() }
     val jumpedUpGridKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
     val currentGridKeys = remember(blocks) { blocks.map { it.key } }
+    if (sortChangedNow) {
+        prevGridIndexByKey.clear()
+        jumpedUpGridKeys.clear()
+    }
     if (prevGridIndexByKey.isNotEmpty()) {
         val hasDownwardShift = currentGridKeys.indices.any { i ->
             val oldIdx = prevGridIndexByKey[currentGridKeys[i]]
@@ -750,6 +787,19 @@ internal fun ShelfGridContinuousScroll(
     val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val allowDockAutoHide = isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f
+    var gridSortResetInitialized by remember { mutableStateOf(false) }
+    LaunchedEffect(sortResetKey) {
+        if (!gridSortResetInitialized) {
+            gridSortResetInitialized = true
+            return@LaunchedEffect
+        }
+        sharedTopChromeHost?.mainDockScrollHidden = false
+        gridState.scrollToItem(0, 0)
+        androidx.compose.runtime.withFrameNanos { }
+        if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+            gridState.scrollToItem(0, 0)
+        }
+    }
     LaunchedEffect(gridState, allowDockAutoHide) {
         if (!allowDockAutoHide || sharedTopChromeHost == null) return@LaunchedEffect
         snapshotFlow { !gridState.canScrollBackward }

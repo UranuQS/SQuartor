@@ -620,6 +620,7 @@ internal class VitroPopoverEntry(
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
+    anchorTintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
@@ -647,6 +648,7 @@ internal class VitroPopoverEntry(
     var anchorContent by mutableStateOf(anchorContent)
     var anchorPortal by mutableStateOf(anchorPortal)
     var tintOverride by mutableStateOf(tintOverride)
+    var anchorTintOverride by mutableStateOf(anchorTintOverride)
     var saturationOverride by mutableFloatStateOf(saturationOverride)
     var textShadow by mutableStateOf(textShadow)
     var placement by mutableStateOf(placement)
@@ -680,6 +682,7 @@ internal class VitroMorphingPanelEntry(
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color,
+    anchorTintOverride: Color = Color.Unspecified,
     scrimAlpha: Float = 0f,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
@@ -704,6 +707,7 @@ internal class VitroMorphingPanelEntry(
     var anchorContent by mutableStateOf(anchorContent)
     var anchorPortal by mutableStateOf(anchorPortal)
     var tintOverride by mutableStateOf(tintOverride)
+    var anchorTintOverride by mutableStateOf(anchorTintOverride)
     var scrimAlpha by mutableFloatStateOf(scrimAlpha)
     var onPresentingChanged by mutableStateOf(onPresentingChanged)
     var onOrbVisibilityChanged by mutableStateOf(onOrbVisibilityChanged)

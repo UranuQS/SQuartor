@@ -138,6 +138,26 @@ import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+internal const val MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA: Float = 0.28f
+
+/**
+ * Computes the exact resting glass tint of [UnifiedFloatingBottomMiniDock] on clean Light Mode pages
+ * (composing base glass tint + [MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA] porcelain veil) so Glasmio `Grow`
+ * popovers/panels expanding from & collapsing back into the Mini-Dock hand off with 0 brightness or
+ * contrast jump. Dark Mode has zero clean-light veil and already matches bit-for-bit via `isDockAnchor`.
+ */
+internal fun resolveDiscoveryMiniDockAnchorTint(
+    isDark: Boolean,
+    blurLevel: Float,
+): Color {
+    if (isDark) return Color.Unspecified
+    val blur = blurLevel.coerceIn(0f, 1f)
+    val ease = 0.25f * blur + 0.75f * blur * blur
+    val baseTintA = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f
+    val combinedA = (1f - (1f - baseTintA) * (1f - MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA)).coerceIn(0f, 0.92f)
+    return Color(0xFFFAFAFC).copy(alpha = combinedA)
+}
+
 internal enum class UnifiedMiniDockMode {
     None,
     Discovery,
@@ -1333,7 +1353,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                         // On clean Light Mode pages (Discovery / Shelf / Annotations), add soft milky
                                         // porcelain frost matching Main Dock's calm readability over colorful covers.
                                         val cleanLightVeil = if (appPalette.isLight && cleanW > 0.004f) {
-                                            Color(0xFFFAFAFC).copy(alpha = (0.28f * cleanW).coerceIn(0f, 0.30f))
+                                            Color(0xFFFAFAFC).copy(alpha = (MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA * cleanW).coerceIn(0f, 0.30f))
                                         } else {
                                             Color.Transparent
                                         }

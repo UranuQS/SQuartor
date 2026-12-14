@@ -174,12 +174,13 @@ internal fun resolveTopContentRowMaxLogicalIndex(
 }
 
 /**
- * Aligns a paginated feed slice (plus any carryover from the previous page) to `k * pageUnit - 1`
- * items when `hasMore == true`, so appending the single "下一页" action slot fills the final
- * vertical snap page to 100% with ZERO orphaned gaps and ZERO dropped books (leftovers seamlessly
- * prepend onto the next page).
- * - Cover-rich Grid3/ListView use `pageUnit = 9` (`9k + 8` simultaneously fills 3×3 Grid AND 3-row List!).
- * - Coverless text-only lists use `pageUnit = rowsPerPage` (`4k + 3` or `5k + 4`).
+ * Aligns a paginated feed slice (plus any carryover from the previous page) to fill vertical snap
+ * pages cleanly with ZERO orphaned gaps and ZERO dropped books (leftovers seamlessly prepend onto
+ * the next page):
+ * - When [reserveNextSlot] is `true` (3×3 Grid where the cover-shaped "下一页" deck card occupies
+ *   the 9th slot): aligns to `k * pageUnit - 1` (`9k + 8`).
+ * - When [reserveNextSlot] is `false` (ListView & coverless text lists where "下一页" renders as
+ *   a compact footer bar rather than stealing a full ~200dp row): aligns to `k * pageUnit`.
  */
 internal fun <T> alignPagedFeedSlice(
     rawItems: List<T>,
@@ -188,6 +189,7 @@ internal fun <T> alignPagedFeedSlice(
     pageUnit: Int,
     keyOf: (T) -> String,
     trimFullPagesWhenNoMore: Boolean = false,
+    reserveNextSlot: Boolean = true,
 ): AlignedPagedSlice<T> {
     val seen = HashSet<String>(carryoverIn.size + rawItems.size + 4)
     val combined = ArrayList<T>(carryoverIn.size + rawItems.size)
@@ -212,10 +214,14 @@ internal fun <T> alignPagedFeedSlice(
             carryoverOut = emptyList(),
         )
     }
-    val targetCount = when {
-        combined.size >= unit - 1 -> ((combined.size + 1) / unit) * unit - 1
-        unit == 9 && combined.size >= 3 -> ((combined.size + 1) / 3) * 3 - 1
-        else -> combined.size
+    val targetCount = if (reserveNextSlot) {
+        when {
+            combined.size >= unit - 1 -> ((combined.size + 1) / unit) * unit - 1
+            unit == 9 && combined.size >= 3 -> ((combined.size + 1) / 3) * 3 - 1
+            else -> combined.size
+        }
+    } else {
+        if (combined.size >= unit) (combined.size / unit) * unit else combined.size
     }.coerceIn(1, combined.size)
     return AlignedPagedSlice(
         displayed = combined.subList(0, targetCount).toList(),
@@ -227,15 +233,17 @@ internal fun buildOnlineVerticalPagedSlots(
     itemCount: Int,
     hasNextRemotePage: Boolean,
     slotsPerPage: Int,
+    appendNextSlotSentinel: Boolean = true,
 ): List<List<Int>> {
     if (itemCount <= 0) return emptyList()
     val perPage = slotsPerPage.coerceAtLeast(1)
-    val totalSlots = itemCount + if (hasNextRemotePage) 1 else 0
+    val appendSentinel = hasNextRemotePage && appendNextSlotSentinel
+    val totalSlots = itemCount + if (appendSentinel) 1 else 0
     val raw = ArrayList<Int>(totalSlots)
     for (i in 0 until itemCount) {
         raw.add(i)
     }
-    if (hasNextRemotePage) {
+    if (appendSentinel) {
         raw.add(ONLINE_PAGED_NEXT_SLOT_SENTINEL)
     }
     return raw.chunked(perPage)
@@ -498,7 +506,11 @@ internal fun OnlineBrowseFeedGridView(
             filterAutoLoadPages < 4
         ) {
             filterAutoLoadPages += 1
-            onLoadMoreSourceSearch(key)
+            if (isNovelSearchTarget) {
+                novelController.loadMoreSearch(key)
+            } else {
+                onLoadMoreSourceSearch(key)
+            }
         }
     }
     val activeLoadingMore = when {
@@ -535,6 +547,46 @@ internal fun OnlineBrowseFeedGridView(
         !activeLoading &&
         activeComics.isNotEmpty()
     val feedGridState = rememberLazyGridState()
+    // Keep single-source search drill-down anchored cleanly at index 0 whenever sort or filters change.
+    val singleSearchRefineResetKey = remember(
+        isSingleSearch,
+        singleSearchSortMode,
+        singleSearchStatusFilter,
+        singleSearchEngineFilter,
+        singleSearchTagFilter,
+    ) {
+        if (!isSingleSearch) {
+            null
+        } else {
+            listOf(
+                singleSearchSortMode,
+                singleSearchStatusFilter,
+                singleSearchEngineFilter,
+                singleSearchTagFilter,
+            )
+        }
+    }
+    val prevSingleSearchRefineKeyRef = remember { arrayOf<Any?>(singleSearchRefineResetKey) }
+    if (prevSingleSearchRefineKeyRef[0] != singleSearchRefineResetKey) {
+        prevSingleSearchRefineKeyRef[0] = singleSearchRefineResetKey
+        if (singleSearchRefineResetKey != null) {
+            feedGridState.requestScrollToItem(0, 0)
+        }
+    }
+    var singleSearchRefineResetInit by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(singleSearchRefineResetKey) {
+        if (!singleSearchRefineResetInit) {
+            singleSearchRefineResetInit = true
+            return@LaunchedEffect
+        }
+        if (singleSearchRefineResetKey != null) {
+            feedGridState.scrollToItem(0, 0)
+            androidx.compose.runtime.withFrameNanos { }
+            if (feedGridState.firstVisibleItemIndex != 0 || feedGridState.firstVisibleItemScrollOffset != 0) {
+                feedGridState.scrollToItem(0, 0)
+            }
+        }
+    }
     if (!useVerticalSnapPager) {
         SideEffect { activeFeedScrollCheckRef[0] = { feedGridState.isScrollInProgress } }
     }

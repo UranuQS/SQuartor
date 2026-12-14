@@ -20,7 +20,7 @@
 - **内嵌 WebView 网页登录抽屉高度与视口规范**：
   - 含内嵌 `WebView` 的登录/过盾抽屉，在网页页签下统一启用 `InWindowVitroBottomSheet(fillHeightSymmetric = true, enableDragToDismiss = false)`，使弹窗顶部（状态栏下 `14.dp`）与底部（导航栏上 `14.dp`）对称铺展，`WebView` 占满剩余垂直空间（`weight(1f)`），并注入通用 `dvh/dialog` 视口兜底避免现代前端模态框塌缩。
 - **已安装书源列表行统一规范（漫画 / 轻小说 1:1 统一）**：
-  - 书源设置中的漫画源与轻小说源统一采用单行 `60.dp` 列表项：左侧展示书源名 + 能力副标题与内联登录态（已登录显示 `6.dp` 翡翠绿点 `emeraldCol` + `已登录`，未登录显示 `· 未登录`），右侧统一为 `30.dp` `[···]` 圆形操作球（带 §4 落位弹性回弹）+ `Ios27GlassToggle`；点击整行或 `[···]` 弹出 `VitroGlassPopoverMenu` 统一承接「登录账号 / 账号管理」「修改源地址 / 源设置」「移除书源」，严禁在书源行下方另起一行堆叠静态登录按钮。
+  - 书源设置中的漫画源与轻小说源统一采用单行 `60.dp` 列表项：左侧展示书源名 + 能力副标题与内联登录态（已登录显示 `6.dp` 翡翠绿点 `emeraldCol` + `已登录`，未登录显示 `· 未登录`），右侧统一为 `30.dp` `[···]` 圆形操作球 + `Ios27GlassToggle`；点击整行或 `[···]` 弹出 `VitroGlassPopoverMenu` 统一承接「登录账号 / 账号管理」「修改源地址 / 源设置」「移除书源」，严禁在书源行下方另起一行堆叠静态登录按钮。
 - **居中封面光晕区（涉书操作适用）**：
   - 在顶栏下方居中展示书籍/系列封面缩略预览，底层叠加柔和主题色径向光晕（Radial Aura），封面带轻阴影与细描边；若支持更换封面，点击封面或下方轻胶囊即可直接调起系统选图并即时预览。
 - **全宽圆角磨砂输入槽**：
@@ -49,14 +49,17 @@
 
 ---
 
-## 4. 按钮弹出层回收惯性回弹规范（Close-Landing Elastic Rebound）
+## 4. 弹出菜单与形变浮层统一展开/收起规范（Glasmio `Grow` 原位融合，严禁原地震一下）
 
-凡触发液态玻璃弹出菜单（`VitroGlassPopoverMenu`）、形变浮层（`VitroGlassMorphingPanel`）或抽屉/浮窗的圆形/胶囊触发按钮（包括底部 Dock `+` 球、顶栏胶囊按钮、阅读器目录/Aa/听书球、系列展开页单卷 `···` 按钮等），在浮层关闭回收归位至原按钮时，**必须执行统一的落位惯性回弹（“抖一下”物理回弹）**：
+凡由液态玻璃按钮、胶囊或底栏 Mini-Dock 触发的弹出菜单（`VitroGlassPopoverMenu`）与形变浮层（`VitroGlassMorphingPanel`），全应用统一采用 **Glasmio V2 `Grow` + `CoverAnchor` 双叶液态玻璃融合动效**，并严格遵守以下红线：
 
-- **触发时机**：监听 `onOrbVisibilityChanged` / `orbVisibilityProvider`；当触发按钮在浮层展开期间隐身（`< 0.15f`）并重新显形归位（`>= 0.15f`）时触发。
-- **物理参数基准**：`orbLandScale` 先 `snapTo(0.84f ~ 0.86f)`，随后以欠阻尼弹簧 `spring(dampingRatio = 0.36f, stiffness = 460f)`、`initialVelocity = 1.6f` 回弹至 `1.0f`。
-- **省电模式兼容**：`LocalPowerSaveMode.current == true` 时自动跳过回弹，直接落位 `1.0f`。
-- **渲染约束**：缩放必须施加在 `graphicsLayer` 或 `drawWithContent` 中心缩放阶段，严禁改变外层布局尺寸或导致玻璃 `GlassBackdrop` 坐标重算闪烁。
+- **统一展开锚定模式**：液态玻璃胶囊/球触发的菜单必须使用 `placement = VitroPopoverPlacement.CoverAnchor` + `opening = LiquidGlassPopupOpening.Grow`，让菜单直接从触发胶囊本体原位液态膨胀生长、收起时顺滑融合回原胶囊；**严禁**对液态玻璃胶囊使用脱离原位的 `AdjacentVertical` 悬浮框或硬切换显隐。
+- **零闪现原子交接与材质 1:1 一致**：
+  - 触发源必须挂载在提供 `SharedPreBlurredVitroBackdrop`（`LocalPreBlurredVitroBackdrops`）的同级上下文中，确保菜单与触发源共同走单通道真折射 `SinglePassAgslPopoverGlassLayer`（禁止落入单盒 fallback 造成收起时 `openProgress = 0.08f` 突变）；
+  - 展开首帧必须通过 `withFrameNanos { }` 延迟 1 帧再隐藏原生触发胶囊，同时通过实时 GPU `PopoverAnchorPortal` 把触发胶囊前景移交给浮层绘制，保证展开与收起全程 0 帧空白闪烁；
+  - 若触发源叠加了特定磨砂面纱（如浅色 Mini-Dock 的 `cleanLightVeil`），必须通过 `anchorTintOverride` 传入与静止态 1:1 等价的复合材质参数，杜绝收起交接瞬间亮度与模糊度突变。
+- **严禁落位“原地震一下”二次回弹（已彻底废除）**：Glasmio `Grow` 本身已具备自然的玻璃收口阻尼，**绝对禁止**在浮层收起落位后对触发按钮再追加二次缩放/位移回弹（严禁 `snapTo(0.84f..0.86f)`、`dampingRatio = 0.36f` 或 `initialVelocity = -1.35f / 1.6f` 等遗留“抖一下/震一下”逻辑）。
+- **省电模式兼容**：`LocalPowerSaveMode.current == true` 时直接无动画瞬切落位，不残留离屏层。
 
 ---
 
@@ -101,9 +104,9 @@ SQuartor 的全站统一视觉语言由 **「一个视觉主角 + 一种克制�
 
 1. **全应用列表/网格统一 `tanh` 阻尼拉动回弹（严禁使用 Android 原生拉伸）**：
    - 书架页、漫画探索/搜索页等主滚动列表与网格，统一使用与书架页一致的 `tanh` 阻尼位移回弹（`maxPullDp = 36.dp`，松手以 `spring(dampingRatio = 0.62f, stiffness = 420f)` 回弹归位），**禁止**使用系统默认的 `rememberPlatformOverscrollFactory()` 拉伸形变。
-2. **文本触发型下拉菜单统一落位回弹惯性（`C¹` 连续动量冲击，严禁 `snapTo` 瞬移与迟滞触发）**：
-   - 凡点击文字/胶囊锚点展开 `VitroGlassPopoverMenu` 或 `VitroGlassMorphingPanel`（如设置页下拉选项、漫画页「分类 ⌄ / 第 X 页 ⌄」等），菜单关闭交接时必须与按钮回弹一致在 **`anchorVisibility >= 0.15f`** 瞬间立即接棒（严禁等到 `>= 0.90f` 文字已在原位停稳后再触发）；
-   - 位移与微缩放必须采用 **`C¹` 连续初速度冲击**（从静止原位 `scale = 1.0f / offset = 0dp` 出发，通过 `initialVelocity` 沿收口方向自然冲过头再回吸归零：缩放 `initialVelocity = -1.35f`、`spring(dampingRatio = 0.56f, stiffness = 460f)` 柔和下压 `~3.2%`；位移 `initialVelocity = ±72~92 dp/s`、`spring(dampingRatio = 0.62f, stiffness = 460f)` 沿收口方向自然过冲 `~1.8–2.1dp` 后回吸归零），**严禁**使用 `snapTo(0.95f) / snapTo(±2dp)` 制造零初速阶跃瞬移跳变。
+2. **文本/胶囊触发型下拉菜单收口零抖动规范（遵守 §4 Glasmio `Grow` 原位平滑落位）**：
+   - 凡点击文字/胶囊锚点展开 `VitroGlassPopoverMenu` 或 `VitroGlassMorphingPanel`（如设置页下拉选项、在线发现页「分类 / 第 X 页」、追更页「全部书源」等），展开与收起全程交由 Glasmio V2 `Grow` 连续双叶融合完成；
+   - 收起交接回原生触发控件时必须保持静态 1.0 倍几何与 1:1 光学材质平滑衔接，**严禁**再触发任何落位缩放/位移抖动回弹（`snapTo(0.84f..0.95f)`、`initialVelocity = -1.35f` 等均已废除）。
 3. **顶栏二级胶囊纯净玻璃与投影完整一致性**：
    - `SharedSecondaryMorphCapsule`（漫画翻页栏 / 书架状态筛选栏）与顶栏左右胶囊统一采用无额外灰底的纯净 `Ios27GlassVariant.Chrome` 液态玻璃，不在深/浅色下叠加浑浊灰底 `tintOverride`。
    - 切页与常态下必须保持 `CompositingStrategy.ModulateAlpha`，严禁因 `alpha < 1f` 触发 `Auto` 离屏裁剪把外圈投影切掉，且严禁在 3D 翻转途中置 `suspendVitroBlur = true`。

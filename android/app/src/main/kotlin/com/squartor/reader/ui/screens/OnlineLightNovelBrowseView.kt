@@ -60,6 +60,7 @@ internal class OnlineLightNovelBrowseController(
     val exploreSnapshotsByTabId = mutableStateMapOf<String, List<OnlineNovelSummary>>()
     val novelBySummaryKey = LinkedHashMap<String, OnlineNovelSummary>()
     var isPagedBrowseFlow: Boolean = true
+    var isListViewMode: Boolean = false
     var coverlessAvailStageHeightDp: Float = 590f
     private val pagedCarryoverByStreamPage = HashMap<String, List<OnlineNovelSummary>>()
     private var exploreJob: Job? = null
@@ -268,14 +269,15 @@ internal class OnlineLightNovelBrowseController(
         fun applyPagedAlignment(rawNovels: List<OnlineNovelSummary>, hasMore: Boolean): List<OnlineNovelSummary> {
             if (!isPagedBrowseFlow || rawNovels.isEmpty()) return rawNovels
             val isCoverless = rawNovels.count { it.coverUrl.isNotBlank() } * 4 < rawNovels.size
-            val pageUnit = if (isCoverless) {
-                computeCoverlessRowsPerPagedScreen(
+            val pageUnit = when {
+                isCoverless -> computeCoverlessRowsPerPagedScreen(
                     comics = rawNovels.map { it.toUnifiedFeedSummary() },
                     availStageHeightDp = coverlessAvailStageHeightDp,
                 )
-            } else {
-                9
+                isListViewMode -> 3
+                else -> 9
             }
+            val reserveNextSlot = !isCoverless && !isListViewMode
             val carryIn = if (safePage > 1) pagedCarryoverByStreamPage["$streamKey::$safePage"].orEmpty() else emptyList()
             val aligned = alignPagedFeedSlice(
                 rawItems = rawNovels,
@@ -284,6 +286,7 @@ internal class OnlineLightNovelBrowseController(
                 pageUnit = pageUnit,
                 keyOf = { it.bookUrl },
                 trimFullPagesWhenNoMore = true,
+                reserveNextSlot = reserveNextSlot,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
                 pagedCarryoverByStreamPage["$streamKey::${safePage + 1}"] = aligned.carryoverOut

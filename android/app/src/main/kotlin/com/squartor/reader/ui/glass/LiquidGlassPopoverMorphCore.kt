@@ -189,6 +189,7 @@ internal fun VitroGlassMorphingPanelCore(
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color,
+    anchorTintOverride: Color = Color.Unspecified,
     scrimAlpha: Float = 0f,
     animateOnEnter: Boolean,
     onPresentingChanged: ((Boolean) -> Unit)?,
@@ -460,7 +461,7 @@ internal fun VitroGlassMorphingPanelCore(
                                 (anchorRectRef[0]?.let { a -> targetRectRef[0]?.let { t -> t.center.y < a.center.y } } == true)
                         },
                         panelTintOverride = tintOverride,
-                        anchorTintOverride = tintOverride,
+                        anchorTintOverride = if (anchorTintOverride.isSpecified) anchorTintOverride else tintOverride,
                         pointerOverlayProvider = {
                             val t = targetRectRef[0]
                             if (localPointer != Offset.Unspecified && t != null) {

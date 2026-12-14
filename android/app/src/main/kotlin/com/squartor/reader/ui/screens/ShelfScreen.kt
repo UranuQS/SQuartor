@@ -1470,6 +1470,7 @@ fun ShelfScreen(
                 recentImportArrival = recentImportArrival,
                 onEditMeta = { book -> editingBook = book },
                 onVisualStateChanged = onVisualStateChanged,
+                sortResetKey = sortMode to searchQuery,
             )
 
             // 书架现已采用苹果风连续竖向滚动（直接滑至底部液态玻璃 Dock 后方），隐藏书架页翻页小箭头

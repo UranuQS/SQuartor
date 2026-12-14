@@ -246,6 +246,19 @@ internal fun StatsAnnotationsWallContent(
         onFilteredItemsChanged?.invoke(aggregation.items)
     }
 
+    // Keep staggered annotation wall anchored cleanly at index 0 whenever sort, filter, or period changes.
+    var annotScrollResetInitialized by remember { mutableStateOf(false) }
+    LaunchedEffect(sortOrder, selectedColorIndex, selectedBookId, searchQuery, granularity, periodOffset) {
+        if (!annotScrollResetInitialized) {
+            annotScrollResetInitialized = true
+            return@LaunchedEffect
+        }
+        allGridState.scrollToItem(0, 0)
+        bookmarkGridState.scrollToItem(0, 0)
+        highlightGridState.scrollToItem(0, 0)
+        noteGridState.scrollToItem(0, 0)
+    }
+
     // Warm thumbnails for books visible in the masonry wall
     LaunchedEffect(aggregation.availableBooks) {
         aggregation.availableBooks.take(24).forEach { b ->

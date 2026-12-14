@@ -1692,9 +1692,9 @@ internal fun SQuartorRootApp(
                                                                 fullResBlurPx = fullBlurPx,
                                                                 downsampleScale = sharedPreBlurDownsampleScale,
                                                                 bottomBandPx = if (chromeState.audiobookDockCompactState.isAudiobookMiniVisibleState.value) {
-                                                                    176.dp.toPx()
+                                                                    208.dp.toPx()
                                                                 } else {
-                                                                    156.dp.toPx()
+                                                                    188.dp.toPx()
                                                                 },
                                                                 bottomStripSignature = bottomSig,
                                                                 forceRefreshBottom = isHomeFlipInFlight ||
@@ -1791,9 +1791,9 @@ internal fun SQuartorRootApp(
                                                                     156.dp.toPx()
                                                                 },
                                                                 bottomBandPx = if (chromeState.audiobookDockCompactState.isAudiobookMiniVisibleState.value) {
-                                                                    176.dp.toPx()
+                                                                    208.dp.toPx()
                                                                 } else {
-                                                                    156.dp.toPx()
+                                                                    188.dp.toPx()
                                                                 },
                                                                 sourceCoords = rootCoords,
                                                                 skipBlurForFastSlide = false,

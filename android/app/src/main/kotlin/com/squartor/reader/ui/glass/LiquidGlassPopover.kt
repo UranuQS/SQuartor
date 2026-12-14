@@ -74,6 +74,7 @@ class VitroPopoverHostState internal constructor() {
         anchorContent: (@Composable () -> Unit)? = null,
         anchorPortal: PopoverAnchorPortal? = null,
         tintOverride: Color = Color.Unspecified,
+        anchorTintOverride: Color = Color.Unspecified,
         saturationOverride: Float = Float.NaN,
         textShadow: Shadow? = null,
         placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
@@ -107,6 +108,7 @@ class VitroPopoverHostState internal constructor() {
             existing.anchorContent = anchorContent
             existing.anchorPortal = anchorPortal
             existing.tintOverride = tintOverride
+            existing.anchorTintOverride = anchorTintOverride
             existing.saturationOverride = saturationOverride
             existing.textShadow = textShadow
             existing.placement = placement
@@ -145,6 +147,7 @@ class VitroPopoverHostState internal constructor() {
                     anchorContent = anchorContent,
                     anchorPortal = anchorPortal,
                     tintOverride = tintOverride,
+                    anchorTintOverride = anchorTintOverride,
                     saturationOverride = saturationOverride,
                     textShadow = textShadow,
                     placement = placement,
@@ -200,6 +203,7 @@ class VitroPopoverHostState internal constructor() {
         anchorContent: (@Composable () -> Unit)? = null,
         anchorPortal: PopoverAnchorPortal? = null,
         tintOverride: Color,
+        anchorTintOverride: Color = Color.Unspecified,
         scrimAlpha: Float = 0f,
         onPresentingChanged: ((Boolean) -> Unit)?,
         onOrbVisibilityChanged: ((Float) -> Unit)?,
@@ -230,6 +234,7 @@ class VitroPopoverHostState internal constructor() {
             existing.anchorContent = anchorContent
             existing.anchorPortal = anchorPortal
             existing.tintOverride = tintOverride
+            existing.anchorTintOverride = anchorTintOverride
             existing.scrimAlpha = scrimAlpha
             existing.onPresentingChanged = onPresentingChanged
             existing.onOrbVisibilityChanged = onOrbVisibilityChanged
@@ -265,6 +270,7 @@ class VitroPopoverHostState internal constructor() {
                     anchorContent = anchorContent,
                     anchorPortal = anchorPortal,
                     tintOverride = tintOverride,
+                    anchorTintOverride = anchorTintOverride,
                     scrimAlpha = scrimAlpha,
                     onPresentingChanged = onPresentingChanged,
                     onOrbVisibilityChanged = onOrbVisibilityChanged,
@@ -340,6 +346,7 @@ fun VitroPopoverOverlayHost(
                         anchorContent = entry.anchorContent,
                         anchorPortal = entry.anchorPortal,
                         tintOverride = entry.tintOverride,
+                        anchorTintOverride = entry.anchorTintOverride,
                         saturationOverride = entry.saturationOverride,
                         textShadow = entry.textShadow,
                         placement = entry.placement,
@@ -381,6 +388,7 @@ fun VitroPopoverOverlayHost(
                         anchorContent = panel.anchorContent,
                         anchorPortal = panel.anchorPortal,
                         tintOverride = panel.tintOverride,
+                        anchorTintOverride = panel.anchorTintOverride,
                         scrimAlpha = panel.scrimAlpha,
                         animateOnEnter = true,
                         onPresentingChanged = panel.onPresentingChanged,
@@ -418,6 +426,7 @@ fun VitroGlassPopoverMenu(
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
+    anchorTintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
@@ -454,6 +463,7 @@ fun VitroGlassPopoverMenu(
                 anchorContent = anchorContent,
                 anchorPortal = anchorPortal,
                 tintOverride = tintOverride,
+                anchorTintOverride = anchorTintOverride,
                 saturationOverride = saturationOverride,
                 textShadow = textShadow,
                 placement = placement,
@@ -491,6 +501,7 @@ fun VitroGlassPopoverMenu(
         anchorContent = anchorContent,
         anchorPortal = anchorPortal,
         tintOverride = tintOverride,
+        anchorTintOverride = anchorTintOverride,
         saturationOverride = saturationOverride,
         textShadow = textShadow,
         placement = placement,

@@ -133,7 +133,6 @@ internal fun ComicPaginationBarInnerContent(
     modifier: Modifier = Modifier,
 ) {
     val isDarkGlass = !palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     val accentTint = if (palette.isLight) palette.accentText else lerpColor(palette.primarySoft, Color.White, 0.22f)
     val activeText = if (palette.isLight) Color(0xFF1F232C) else Color(0xFFF2F4FA)
     val disabledText = palette.text.copy(alpha = if (palette.isLight) 0.28f else 0.30f)
@@ -142,94 +141,6 @@ internal fun ComicPaginationBarInnerContent(
     val canJumpPage = currentPage > 1 || hasNextPage || (maxPage != null && maxPage > 1)
     val pageLabel = if (maxPage != null && maxPage > 1) "第 $currentPage / $maxPage 页" else "第 $currentPage 页"
     val leftTint = if (categoryActive) accentTint else activeText
-
-    // C1-continuous kinetic momentum settle (zero snapTo teleport!):
-    // Trigger immediately on handoff (`>= 0.15f`) and fire velocity impulse smoothly from resting
-    // `(scale = 1f, offset = 0dp)` along the collapse vector (up-left into the top-left anchor).
-    val leftLandScale = remember { Animatable(1f) }
-    val leftLandOffsetX = remember { Animatable(0f) }
-    val leftLandOffsetY = remember { Animatable(0f) }
-    var leftWasHidden by remember { mutableStateOf(false) }
-    val leftLanded by remember(leftVisibilityProvider) {
-        derivedStateOf { leftVisibilityProvider() >= 0.15f }
-    }
-    LaunchedEffect(leftLanded, powerSave) {
-        if (leftLanded) {
-            if (leftWasHidden && !powerSave) {
-                kotlinx.coroutines.coroutineScope {
-                    launch {
-                        leftLandScale.snapTo(1f)
-                        leftLandScale.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
-                            initialVelocity = -1.35f,
-                        )
-                    }
-                    launch {
-                        leftLandOffsetX.snapTo(0f)
-                        leftLandOffsetX.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                            initialVelocity = -84f,
-                        )
-                    }
-                    launch {
-                        leftLandOffsetY.snapTo(0f)
-                        leftLandOffsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                            initialVelocity = -92f,
-                        )
-                    }
-                }
-            } else {
-                leftLandScale.snapTo(1f)
-                leftLandOffsetX.snapTo(0f)
-                leftLandOffsetY.snapTo(0f)
-            }
-            leftWasHidden = false
-        } else {
-            leftWasHidden = true
-        }
-    }
-
-    // C1-continuous upward momentum settle when page-jump popover collapses back into center anchor.
-    val centerLandScale = remember { Animatable(1f) }
-    val centerLandOffsetY = remember { Animatable(0f) }
-    var centerWasHidden by remember { mutableStateOf(false) }
-    val centerLanded by remember(centerVisibilityProvider) {
-        derivedStateOf { centerVisibilityProvider() >= 0.15f }
-    }
-    LaunchedEffect(centerLanded, powerSave) {
-        if (centerLanded) {
-            if (centerWasHidden && !powerSave) {
-                kotlinx.coroutines.coroutineScope {
-                    launch {
-                        centerLandScale.snapTo(1f)
-                        centerLandScale.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
-                            initialVelocity = -1.35f,
-                        )
-                    }
-                    launch {
-                        centerLandOffsetY.snapTo(0f)
-                        centerLandOffsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                            initialVelocity = -92f,
-                        )
-                    }
-                }
-            } else {
-                centerLandScale.snapTo(1f)
-                centerLandOffsetY.snapTo(0f)
-            }
-            centerWasHidden = false
-        } else {
-            centerWasHidden = true
-        }
-    }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -250,11 +161,6 @@ internal fun ComicPaginationBarInnerContent(
                 }
                 .graphicsLayer {
                     alpha = leftVisibilityProvider().coerceIn(0f, 1f)
-                    val s = leftLandScale.value
-                    scaleX = s
-                    scaleY = s
-                    translationX = leftLandOffsetX.value * density
-                    translationY = leftLandOffsetY.value * density
                 }
                 .glassPressable(
                     onClick = onCategoryClick,
@@ -310,10 +216,6 @@ internal fun ComicPaginationBarInnerContent(
                 }
                 .graphicsLayer {
                     alpha = centerVisibilityProvider().coerceIn(0f, 1f)
-                    val s = centerLandScale.value
-                    scaleX = s
-                    scaleY = s
-                    translationY = centerLandOffsetY.value * density
                 }
                 .glassPressable(
                     onClick = onCenterClick,

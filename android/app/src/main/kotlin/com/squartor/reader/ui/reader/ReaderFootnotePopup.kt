@@ -4,7 +4,6 @@ import android.graphics.RectF
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
@@ -162,9 +161,7 @@ internal fun ReaderFootnoteGlassPopup(
     val boundsT = ((rawWidthT.coerceIn(0f, 1f) + rawHeightT.coerceIn(0f, 1f)) * 0.5f).coerceIn(0f, 1f)
     val collapseMetric = maxOf(boundsT, centerT.coerceIn(0f, 1f))
 
-    // Close-landing elastic rebound directly on the returned superscript badge
-    val landScale = remember { Animatable(1f) }
-    var landReboundActive by remember { mutableStateOf(false) }
+    // Clean organic settle directly back onto the superscript badge (no post-landing rebound)
     var landArmed by remember { mutableStateOf(false) }
     val latestOnPresentingChanged by rememberUpdatedState(onPresentingChanged)
 
@@ -172,32 +169,20 @@ internal fun ReaderFootnoteGlassPopup(
         if (targetOpen) {
             latestOnPresentingChanged(true)
             landArmed = true
-            landReboundActive = false
-            landScale.snapTo(1f)
         }
     }
     val landPhaseReached = !targetOpen && collapseMetric <= 0.05f
     LaunchedEffect(landPhaseReached) {
         if (landPhaseReached && landArmed) {
             landArmed = false
-            landReboundActive = true
             if (Build.VERSION.SDK_INT >= 34) {
                 view.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
             } else {
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
-            landScale.animateTo(
-                targetValue = 0.93f,
-                animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
-            )
-            landScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.44f, stiffness = 540f),
-            )
             // Atomically restore page canvas badge and unmount popup in the exact same snapshot frame (zero flash)
             Snapshot.withMutableSnapshot {
                 latestOnPresentingChanged(false)
-                landReboundActive = false
             }
         }
     }
@@ -206,8 +191,7 @@ internal fun ReaderFootnoteGlassPopup(
         !transition.targetState &&
         !transition.currentState &&
         !transition.isRunning &&
-        collapseMetric <= 0.004f &&
-        !landReboundActive
+        collapseMetric <= 0.004f
 
     LaunchedEffect(isSettledClosed) {
         if (isSettledClosed) {
@@ -245,7 +229,7 @@ internal fun ReaderFootnoteGlassPopup(
     }
     val originBadgeAlpha = when {
         targetOpen -> (1f - ((boundsT - 0.03f).coerceAtLeast(0f) / 0.19f)).coerceIn(0f, 1f)
-        landPhaseReached || landReboundActive -> 1f
+        landPhaseReached -> 1f
         else -> {
             val raw = ((0.44f - boundsT) / 0.22f).coerceIn(0f, 1f)
             raw * raw * (3f - 2f * raw)
@@ -440,11 +424,7 @@ internal fun ReaderFootnoteGlassPopup(
                     val cy = bubbleGeom.curCenterY
                     val sw = bubbleGeom.startW
                     val sh = bubbleGeom.startH
-                    val s = when {
-                        landReboundActive -> landScale.value
-                        targetOpen -> 0.94f + 0.06f * badgeAlpha
-                        else -> 1f
-                    }
+                    val s = if (targetOpen) 0.94f + 0.06f * badgeAlpha else 1f
                     val baseTextSizePx = (sh / 0.50f).coerceAtLeast(16f)
                     badgeDrawRect.set(
                         cx - sw * 0.5f,

@@ -544,6 +544,7 @@ internal fun ShelfBooksContentStage(
     recentImportArrival: BookImportArrival,
     onEditMeta: (BookEntry) -> Unit,
     onVisualStateChanged: () -> Unit,
+    sortResetKey: Any = Unit,
 ) {
     val shelfTabOvershootState = LocalTabOvershootFractionState.current
     Box(modifier = Modifier.fillMaxSize()) {
@@ -691,6 +692,7 @@ internal fun ShelfBooksContentStage(
                                     onBlockPlaced = gridOnBlockPlaced,
                                     onBlockClick = gridOnBlockClick,
                                     onBlockLongClick = gridOnBlockLongClick,
+                                    sortResetKey = sortResetKey,
                                 )
                             } else {
                                 ShelfBookGridPager(
@@ -741,6 +743,7 @@ internal fun ShelfBooksContentStage(
                                     onBlockClick = gridOnBlockClick,
                                     onBlockLongClick = gridOnBlockLongClick,
                                     onEditMeta = onEditMetaItem,
+                                    sortResetKey = sortResetKey,
                                 )
                             } else {
                                 ShelfListVerticalPager(

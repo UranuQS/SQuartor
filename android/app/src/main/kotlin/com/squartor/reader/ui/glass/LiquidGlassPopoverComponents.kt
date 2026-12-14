@@ -85,6 +85,7 @@ internal fun VitroGlassPopoverMenuCore(
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
+    anchorTintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
@@ -617,7 +618,7 @@ internal fun VitroGlassPopoverMenuCore(
                                 (anchorRectRef[0]?.let { a -> targetRectRef[0]?.let { t -> t.center.y < a.center.y } } == true)
                         },
                         panelTintOverride = tintOverride,
-                        anchorTintOverride = tintOverride,
+                        anchorTintOverride = if (anchorTintOverride.isSpecified) anchorTintOverride else tintOverride,
                         pointerOverlayProvider = {
                             if (menuOverlayPointer != Offset.Unspecified && !submenuShowTarget) menuOverlayPointer else Offset.Unspecified
                         },
@@ -1068,6 +1069,7 @@ fun VitroGlassMorphingPanel(
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
+    anchorTintOverride: Color = Color.Unspecified,
     scrimAlpha: Float = 0f,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
@@ -1101,6 +1103,7 @@ fun VitroGlassMorphingPanel(
                 anchorContent = anchorContent,
                 anchorPortal = anchorPortal,
                 tintOverride = tintOverride,
+                anchorTintOverride = anchorTintOverride,
                 scrimAlpha = scrimAlpha,
                 onPresentingChanged = onPresentingChanged,
                 onOrbVisibilityChanged = onOrbVisibilityChanged,
@@ -1135,6 +1138,7 @@ fun VitroGlassMorphingPanel(
         anchorContent = anchorContent,
         anchorPortal = anchorPortal,
         tintOverride = tintOverride,
+        anchorTintOverride = anchorTintOverride,
         scrimAlpha = scrimAlpha,
         animateOnEnter = false,
         onPresentingChanged = onPresentingChanged,

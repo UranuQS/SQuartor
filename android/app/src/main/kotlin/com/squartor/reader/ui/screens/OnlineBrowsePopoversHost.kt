@@ -109,9 +109,15 @@ internal fun OnlineBrowsePopoversLayer(
 ) {
     val haptics = LocalHapticFeedback.current
     val isDark = !palette.isLight
+    val readingStyle = com.squartor.reader.ui.glass.LocalReadingStyle.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val fullMiniDockRect = sharedTopChromeHost?.tab0MiniDockFullRect?.takeIf { !it.isEmpty }
     val miniDockPortal = sharedTopChromeHost?.tab0MiniDockForegroundPortal
+    // Match resting UnifiedFloatingBottomMiniDock's Light-Mode clean porcelain veil (`0.28f` over base tint)
+    // bit-for-bit so expanding & collapsing Page Jump / Category popovers have zero brightness or contrast snap!
+    val discoveryMiniDockAnchorTint = remember(isDark, readingStyle.glassBlurLevel) {
+        resolveDiscoveryMiniDockAnchorTint(isDark = isDark, blurLevel = readingStyle.glassBlurLevel)
+    }
 
     // ── Popover 0: Center Page-Jump Popover — pure neutral Liquid Glass (includes quick `‹ 上一页` when page > 1!) ──
     val isNovelBrowseNow = browseMode == OnlineBrowseMode.LightNovel
@@ -214,6 +220,7 @@ internal fun OnlineBrowsePopoversLayer(
         anchorContent = null,
         anchorPortal = if (fullMiniDockRect != null) miniDockPortal else null,
         tintOverride = Color.Unspecified,
+        anchorTintOverride = discoveryMiniDockAnchorTint,
         placement = VitroPopoverPlacement.CoverAnchor,
         opening = LiquidGlassPopupOpening.Grow,
         onPresentingChanged = onPageJumpPresentingChanged,
@@ -236,6 +243,7 @@ internal fun OnlineBrowsePopoversLayer(
         anchorContent = null,
         anchorPortal = if (fullMiniDockRect != null) miniDockPortal else null,
         tintOverride = Color.Unspecified,
+        anchorTintOverride = discoveryMiniDockAnchorTint,
         scrimAlpha = 0f,
         onPresentingChanged = onCategoryPanelPresentingChanged,
         onOrbVisibilityChanged = onCategoryAnchorVisibilityChanged,

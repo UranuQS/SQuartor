@@ -1186,4 +1186,71 @@ class BugfixAndPerformanceRegressionPart3Test {
             ),
         )
     }
+
+    @Test
+    fun discoveryMiniDockAnchorTint_matchesLightPorcelainVeilAndLeavesDarkUnspecified() {
+        val darkTint = com.squartor.reader.ui.screens.resolveDiscoveryMiniDockAnchorTint(
+            isDark = true,
+            blurLevel = 0.5f,
+        )
+        assertEquals(androidx.compose.ui.graphics.Color.Unspecified, darkTint)
+
+        val lightTint = com.squartor.reader.ui.screens.resolveDiscoveryMiniDockAnchorTint(
+            isDark = false,
+            blurLevel = 0.5f,
+        )
+        // Expected composite alpha: 1 - (1 - ease * 0.24 * 0.85) * (1 - 0.28)
+        val ease = 0.25f * 0.5f + 0.75f * 0.25f
+        val baseA = (ease * 0.24f) * 0.85f
+        val expectedA = 1f - (1f - baseA) * (1f - com.squartor.reader.ui.screens.MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA)
+        assertEquals(expectedA, lightTint.alpha, 0.0005f)
+        assertTrue(lightTint.alpha > 0.30f)
+    }
+
+    @Test
+    fun pagedListAlignment_fillsFull3RowPagesWithoutSentinelEmptySlot() {
+        val raw = (1..20).map { "m$it" }
+        val listSlice = com.squartor.reader.ui.screens.alignPagedFeedSlice(
+            rawItems = raw,
+            carryoverIn = emptyList(),
+            hasMore = true,
+            pageUnit = 3,
+            keyOf = { it },
+            reserveNextSlot = false,
+        )
+        // Exact multiple of 3 (18 displayed, 2 carried over -> 6 full 3-row pages, 0 wasted slot!)
+        assertEquals(18, listSlice.displayed.size)
+        assertEquals(2, listSlice.carryoverOut.size)
+
+        val listPages = com.squartor.reader.ui.screens.buildOnlineVerticalPagedSlots(
+            itemCount = listSlice.displayed.size,
+            hasNextRemotePage = true,
+            slotsPerPage = 3,
+            appendNextSlotSentinel = false,
+        )
+        assertEquals(6, listPages.size)
+        assertTrue(listPages.all { it.size == 3 })
+        assertTrue(listPages.flatten().none { it == com.squartor.reader.ui.screens.ONLINE_PAGED_NEXT_SLOT_SENTINEL })
+    }
+
+    @Test
+    fun shelfPagerHandle_resetToFirstPageIncrementsNonceAndClearsTransitState() {
+        val handle = com.squartor.reader.ui.screens.ShelfBookGridPagerHandle()
+        handle.settledPage = 3
+        handle.transitioningFromPage = 2
+        handle.isDraggingOrRebounding = true
+        handle.dragOffsetState.floatValue = -42f
+        val nonceBefore = handle.resetNonce
+
+        handle.resetToFirstPage()
+        assertEquals(0, handle.settledPage)
+        assertEquals(null, handle.transitioningFromPage)
+        assertFalse(handle.isDraggingOrRebounding)
+        assertEquals(0f, handle.dragOffsetState.floatValue, 0.001f)
+        assertEquals(nonceBefore + 1, handle.resetNonce)
+
+        // Calling again from page 0 still bumps nonce so active controllers snap cleanly
+        handle.resetToFirstPage()
+        assertEquals(nonceBefore + 2, handle.resetNonce)
+    }
 }

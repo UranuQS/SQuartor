@@ -535,28 +535,28 @@ internal class GlasmioLiquidMenuMorphMotion {
     }
 
     private fun visuallyCollapsed(frame: GlasmioLiquidMenuMorphFrame): Boolean {
-        if (abs(sourceScale.value - 1f) > 0.008f || abs(sourceScale.velocity) > 0.08f) return false
-        if (abs(sourceX.velocity) > 14f || abs(sourceY.velocity) > 14f ||
-            abs(sourceWidth.velocity) > 14f || abs(sourceHeight.velocity) > 14f
+        if (abs(sourceScale.value - 1f) > 0.012f || abs(sourceScale.velocity) > 0.12f) return false
+        if (abs(sourceX.velocity) > 22f || abs(sourceY.velocity) > 22f ||
+            abs(sourceWidth.velocity) > 22f || abs(sourceHeight.velocity) > 22f
         ) return false
-        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 28f)) return false
+        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 36f)) return false
         val shell = frame.sourceLobe ?: return false
-        val shellEps = if (largeSheetMode) 0.70f else 0.35f
+        val shellEps = if (largeSheetMode) 0.95f else 0.75f
         val target = closingBounds
         if (abs(shell.left - target.left) > shellEps || abs(shell.top - target.top) > shellEps ||
             abs(shell.right - target.right) > shellEps || abs(shell.bottom - target.bottom) > shellEps
         ) return false
         val incoming = frame.bounds
-        val inEps = if (largeSheetMode) 1.5f else 1.0f
-        val sourceOpacitySettled = if (closingPoint != null) frame.sourceOpacity < 0.025f else frame.sourceOpacity > 0.975f
+        val inEps = if (largeSheetMode) 1.8f else 1.5f
+        val sourceOpacitySettled = if (closingPoint != null) frame.sourceOpacity < 0.035f else frame.sourceOpacity > 0.96f
         // Once incoming is tucked inside shell, opposing-gradient smoothing contributes 0px on the outer
-        // boundary; allowing smoothing < 5f avoids a ~350-400ms motionless tail hang after visual landing.
+        // boundary; allowing sub-pixel tolerances avoids a ~350-400ms motionless tail hang after visual landing.
         return incoming.left >= target.left - inEps && incoming.top >= target.top - inEps &&
             incoming.right <= target.right + inEps && incoming.bottom <= target.bottom + inEps &&
-            frame.contentProgress < 0.025f && sourceOpacitySettled &&
-            portalBlur.value < 0.025f &&
-            abs(kick.value) < 1.25f && abs(sourceKick.value) < 1.25f &&
-            frame.smoothing < 5.0f && frame.lensProgress < 0.05f
+            frame.contentProgress < 0.035f && sourceOpacitySettled &&
+            portalBlur.value < 0.04f &&
+            abs(kick.value) < 1.8f && abs(sourceKick.value) < 1.8f &&
+            frame.smoothing < 6.0f && frame.lensProgress < 0.08f
     }
 
     private fun largeSheetCollapsedPivot(): Offset {

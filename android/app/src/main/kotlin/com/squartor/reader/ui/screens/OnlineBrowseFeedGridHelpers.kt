@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -26,6 +29,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -103,11 +108,12 @@ internal fun OnlineBrowseVerticalSnapPager(
         isCoverlessNovelFeed -> coverlessRowsPerPage
         else -> 3
     }
-    val pages = remember(activeComics.size, activePageHasNext, slotsPerPage) {
+    val pages = remember(activeComics.size, activePageHasNext, slotsPerPage, columnsCount) {
         buildOnlineVerticalPagedSlots(
             itemCount = activeComics.size,
             hasNextRemotePage = activePageHasNext,
             slotsPerPage = slotsPerPage,
+            appendNextSlotSentinel = columnsCount == 3,
         )
     }
     val totalPages = pages.size
@@ -259,115 +265,138 @@ internal fun OnlineBrowseVerticalSnapPager(
                             }
                         }
                     } else {
-                        val rowHeightDp = if (isCoverlessNovelFeed) coverlessRowSlotHeightDp else metrics.listRowSlotHeightDp
+                        val baseRowHeightDp = if (isCoverlessNovelFeed) coverlessRowSlotHeightDp else metrics.listRowSlotHeightDp
+                        val showListNextFooter = activePageHasNext && pageIdx == maxPageIndex
+                        val isFullFinalPageWithFooter = showListNextFooter && pageSlots.size >= slotsPerPage
+                        val footerBarHeightDp = 52.dp
+                        val rowHeightDp = if (isFullFinalPageWithFooter) {
+                            ((pageContentHeightDp - footerBarHeightDp) / pageSlots.size.coerceAtLeast(1).toFloat())
+                                .coerceAtLeast(if (isCoverlessNovelFeed) 92.dp else 140.dp)
+                        } else {
+                            baseRowHeightDp
+                        }
+                        val rowVerticalPadDp = if (!isCoverlessNovelFeed && isFullFinalPageWithFooter) {
+                            ((rowHeightDp - 158.dp) * 0.5f).coerceIn(10.dp, metrics.listRowVerticalPadDp)
+                        } else {
+                            metrics.listRowVerticalPadDp
+                        }
                         Column(modifier = Modifier.fillMaxSize()) {
                             pageSlots.forEachIndexed { rowIdx, slotVal ->
                                 val showRowDivider = if (isCoverlessNovelFeed) {
-                                    slotVal != ONLINE_PAGED_NEXT_SLOT_SENTINEL &&
-                                        (rowIdx < pageSlots.lastIndex || pageIdx < maxPageIndex)
+                                    rowIdx < pageSlots.lastIndex || pageIdx < maxPageIndex
                                 } else {
-                                    rowIdx < pageSlots.lastIndex &&
-                                        pageSlots[rowIdx + 1] != ONLINE_PAGED_NEXT_SLOT_SENTINEL
+                                    rowIdx < pageSlots.lastIndex
                                 }
-                                if (slotVal == ONLINE_PAGED_NEXT_SLOT_SENTINEL) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(rowHeightDp),
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .height(38.dp)
-                                                .glassPressable(
-                                                    onClick = onLoadNextRemotePage,
-                                                    shape = CircleShape,
-                                                    tier = GlassPressTier.CapsuleItem,
-                                                    isDarkSurface = isDark,
-                                                )
-                                                .ios27GlassSurface(
-                                                    shape = CircleShape,
-                                                    palette = palette,
-                                                    style = readingStyle,
-                                                    variant = Ios27GlassVariant.SubtlePill,
-                                                    backdrop = null,
-                                                    showContrastBorder = false,
-                                                )
-                                                .padding(horizontal = 20.dp),
-                                        ) {
-                                            Text(
-                                                text = "下一页 · 第 $activeNextPageNumber 页",
-                                                color = palette.text.copy(alpha = 0.86f),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
-                                    }
+                                val comic = activeComics.getOrNull(slotVal) ?: return@forEachIndexed
+                                val comicKey = "${comic.sourceKey}::${comic.id}"
+                                val novelSum = if (isNovelTarget) {
+                                    activeNovelSummaries.getOrNull(slotVal)
+                                        ?: novelController.novelBySummaryKey[comicKey]
                                 } else {
-                                    val comic = activeComics.getOrNull(slotVal) ?: return@forEachIndexed
-                                    val comicKey = "${comic.sourceKey}::${comic.id}"
-                                    val novelSum = if (isNovelTarget) {
-                                        activeNovelSummaries.getOrNull(slotVal)
-                                            ?: novelController.novelBySummaryKey[comicKey]
+                                    null
+                                }
+                                key(comicKey) {
+                                    if (isCoverlessNovelFeed) {
+                                        OnlineNovelTextOnlyListRow(
+                                            comic = comic,
+                                            novelSummary = novelSum,
+                                            existingBook = savedWebNovelsByKey[comicKey],
+                                            showDivider = showRowDivider,
+                                            dividerColor = metrics.listRowDividerColor,
+                                            showSourceBadge = false,
+                                            palette = palette,
+                                            heroSlotAlphaProvider = heroSlotAlphaProvider,
+                                            liveRowRects = liveComicCoverRects,
+                                            slotHeightDp = rowHeightDp,
+                                            onSelect = { rowRect ->
+                                                val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
+                                                val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
+                                                onOpenItem(
+                                                    comic,
+                                                    slotVal,
+                                                    rowRect,
+                                                    null,
+                                                    rowRect.takeIf { it.width >= 32f && it.height >= 32f },
+                                                    rowIdx > 0,
+                                                    showRowDivider,
+                                                    true,
+                                                    false,
+                                                    rowHeightDp,
+                                                    slotAlpha,
+                                                )
+                                            },
+                                        )
                                     } else {
-                                        null
+                                        OnlineComicListRow(
+                                            comic = comic,
+                                            existingBook = if (isNovelTarget) savedWebNovelsByKey[comicKey] else savedWebComicsByKey[comicKey],
+                                            cardHeight = rowHeightDp,
+                                            rowVerticalPad = rowVerticalPadDp,
+                                            showDivider = showRowDivider,
+                                            dividerStartIndentDp = metrics.listDividerStartIndentDp,
+                                            dividerColor = metrics.listRowDividerColor,
+                                            showSourceBadge = false,
+                                            repo = repo,
+                                            novelRepo = novelRepo,
+                                            isLightNovel = isNovelTarget,
+                                            novelSummary = novelSum,
+                                            palette = palette,
+                                            heroSlotAlphaProvider = heroSlotAlphaProvider,
+                                            liveCoverRects = liveComicCoverRects,
+                                            onSelect = { originRect, coverBmp ->
+                                                val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
+                                                val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
+                                                onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null, slotAlpha)
+                                            },
+                                        )
                                     }
-                                    key(comicKey) {
-                                        if (isCoverlessNovelFeed) {
-                                            OnlineNovelTextOnlyListRow(
-                                                comic = comic,
-                                                novelSummary = novelSum,
-                                                existingBook = savedWebNovelsByKey[comicKey],
-                                                showDivider = showRowDivider,
-                                                dividerColor = metrics.listRowDividerColor,
-                                                showSourceBadge = false,
-                                                palette = palette,
-                                                heroSlotAlphaProvider = heroSlotAlphaProvider,
-                                                liveRowRects = liveComicCoverRects,
-                                                slotHeightDp = rowHeightDp,
-                                                onSelect = { rowRect ->
-                                                    val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
-                                                    val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
-                                                    onOpenItem(
-                                                        comic,
-                                                        slotVal,
-                                                        rowRect,
-                                                        null,
-                                                        rowRect.takeIf { it.width >= 32f && it.height >= 32f },
-                                                        rowIdx > 0,
-                                                        showRowDivider,
-                                                        true,
-                                                        false,
-                                                        rowHeightDp,
-                                                        slotAlpha,
-                                                    )
-                                                },
+                                }
+                            }
+                            if (showListNextFooter) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(if (isFullFinalPageWithFooter) footerBarHeightDp else 56.dp)
+                                        .padding(top = if (isFullFinalPageWithFooter) 2.dp else 10.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = Modifier
+                                            .height(36.dp)
+                                            .glassPressable(
+                                                onClick = onLoadNextRemotePage,
+                                                shape = CircleShape,
+                                                tier = GlassPressTier.CapsuleItem,
+                                                isDarkSurface = isDark,
                                             )
-                                        } else {
-                                            OnlineComicListRow(
-                                                comic = comic,
-                                                existingBook = if (isNovelTarget) savedWebNovelsByKey[comicKey] else savedWebComicsByKey[comicKey],
-                                                cardHeight = rowHeightDp,
-                                                rowVerticalPad = metrics.listRowVerticalPadDp,
-                                                showDivider = showRowDivider,
-                                                dividerStartIndentDp = metrics.listDividerStartIndentDp,
-                                                dividerColor = metrics.listRowDividerColor,
-                                                showSourceBadge = false,
-                                                repo = repo,
-                                                novelRepo = novelRepo,
-                                                isLightNovel = isNovelTarget,
-                                                novelSummary = novelSum,
+                                            .ios27GlassSurface(
+                                                shape = CircleShape,
                                                 palette = palette,
-                                                heroSlotAlphaProvider = heroSlotAlphaProvider,
-                                                liveCoverRects = liveComicCoverRects,
-                                                onSelect = { originRect, coverBmp ->
-                                                    val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
-                                                    val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
-                                                    onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null, slotAlpha)
-                                                },
+                                                style = readingStyle,
+                                                variant = Ios27GlassVariant.SubtlePill,
+                                                backdrop = null,
+                                                showContrastBorder = false,
                                             )
-                                        }
+                                            .padding(start = 18.dp, end = 12.dp),
+                                    ) {
+                                        Text(
+                                            text = "下一页 · 第 $activeNextPageNumber 页",
+                                            color = palette.text.copy(alpha = 0.86f),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = TextStyle(
+                                                fontFeatureSettings = "tnum",
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = palette.text.copy(alpha = 0.62f),
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     }
                                 }
                             }
