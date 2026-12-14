@@ -14,6 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -995,5 +997,49 @@ class BugfixAndPerformanceRegressionPart3Test {
         com.squartor.reader.comic.VeneraHttpClient.markHostPreferHttp1(host, nowMs = t0)
         assertTrue(com.squartor.reader.comic.VeneraHttpClient.isHostPreferringHttp1(host, nowMs = t0 + 12L * 60L * 60_000L))
         assertFalse(com.squartor.reader.comic.VeneraHttpClient.isHostPreferringHttp1(host, nowMs = t0 + 25L * 60L * 60_000L))
+    }
+
+    @Test
+    fun dualFaceSheetDeckTransform_keepsOpaqueVerticalGlideAndRecedeScale() {
+        val base = GraphicsLayerScope()
+        val scope = object : GraphicsLayerScope by base {
+            override val size: androidx.compose.ui.geometry.Size = androidx.compose.ui.geometry.Size(1080f, 2400f)
+        }
+        val densityVal = 3f
+
+        // Mid-flight Back sheet: 100% opaque, pure vertical glide `(1 - t) * height`, zero rotation/scale
+        scope.applyDualFace3DFlipTransform(
+            progress = 0.5f,
+            isFrontFace = false,
+            densityVal = densityVal,
+        )
+        assertEquals(1f, scope.alpha, 0.001f)
+        assertEquals(1200f, scope.translationY, 0.01f)
+        assertEquals(1f, scope.scaleX, 0.001f)
+        assertEquals(1f, scope.scaleY, 0.001f)
+        assertEquals(0f, scope.rotationY, 0.001f)
+
+        // Mid-flight Front card: 100% opaque, scales back smoothly `1.0 -> 0.95` and lifts `-12dp * t`
+        scope.applyDualFace3DFlipTransform(
+            progress = 0.5f,
+            isFrontFace = true,
+            densityVal = densityVal,
+        )
+        assertEquals(1f, scope.alpha, 0.001f)
+        assertEquals(0.975f, scope.scaleX, 0.001f)
+        assertEquals(0.975f, scope.scaleY, 0.001f)
+        assertEquals(-18f, scope.translationY, 0.01f)
+
+        // Settled rest states: zero ghost overlap at t = 0 and t = 1
+        scope.applyDualFace3DFlipTransform(0f, isFrontFace = false, densityVal = densityVal)
+        assertEquals(0f, scope.alpha, 0.001f)
+        assertEquals(2400f, scope.translationY, 0.01f)
+
+        scope.applyDualFace3DFlipTransform(1f, isFrontFace = false, densityVal = densityVal)
+        assertEquals(1f, scope.alpha, 0.001f)
+        assertEquals(0f, scope.translationY, 0.01f)
+
+        scope.applyDualFace3DFlipTransform(1f, isFrontFace = true, densityVal = densityVal)
+        assertEquals(0f, scope.alpha, 0.001f)
     }
 }

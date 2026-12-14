@@ -153,6 +153,13 @@ internal fun rememberReaderPaginationPipeline(
             }
         }
     }
+    val chapterBaseSigMap = remember(book.id) {
+        mutableStateMapOf<Int, String>().apply {
+            for (chKey in chapterPagesMap.keys) {
+                put(chKey, paginationSignature)
+            }
+        }
+    }
     val currentChapterImgVer = chapterImageVersions[currentChapterIndex] ?: 0
     val currentTargetSignature = "$paginationSignature#$currentChapterImgVer#$footnoteAccentArgb"
     val currentBlocksLoaded = chapterBlocksMap.containsKey(currentChapterIndex)
@@ -193,6 +200,7 @@ internal fun rememberReaderPaginationPipeline(
             lastPaginatedBlocksNonEmptyState.value = currentBlocks.isNotEmpty()
             chapterPagesMap.clear()
             chapterPaginatedSigMap.clear()
+            chapterBaseSigMap.clear()
             if (sourceChanged) {
                 contentState.pendingTargetPage = book.currentPage.coerceAtLeast(0)
                 contentState.externalJumpEpoch += 1
@@ -212,12 +220,14 @@ internal fun rememberReaderPaginationPipeline(
         distantPageKeys.forEach { key ->
             chapterPagesMap.remove(key)
             chapterPaginatedSigMap.remove(key)
+            chapterBaseSigMap.remove(key)
         }
 
         if (currentBlocksLoaded && chapterPaginatedSigMap[currentChapterIndex] != currentTargetSignature) {
             val prevPagesForChapter = chapterPagesMap[currentChapterIndex]
             val hadPagesBefore = prevPagesForChapter != null
             val prevPagesSize = prevPagesForChapter?.size ?: 0
+            val isImageOnlyRepagination = hadPagesBefore && chapterBaseSigMap[currentChapterIndex] == paginationSignature
             val liveAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == currentChapterIndex }
             val liveAnchorOffset = liveAnchor?.startCharOffset?.takeIf { it >= 0 }
             val effectiveAnchorOffset = liveAnchorOffset
@@ -259,10 +269,14 @@ internal fun rememberReaderPaginationPipeline(
                 contentState.pendingReflowTarget = currentChapterIndex to resolvedPage
                 contentState.pendingAnchorJump = null
             } else if (isReflow) {
-                // Guard against stale async reflow after rapid cross-chapter flips:
-                // if the user has already swiped into another chapter while Dispatchers.Default
-                // was re-paginating the old chapter (e.g. after an illustration decoded), silently
-                // cache the updated pages WITHOUT overwriting `pendingReflowTarget` or snapping back!
+                // Guard against stale async reflow after rapid flips or image-only re-pagination:
+                // 1. If the user has already swiped into another chapter while Dispatchers.Default
+                //    was re-paginating the old chapter, silently cache the updated pages WITHOUT
+                //    overwriting `pendingReflowTarget` or snapping back!
+                // 2. If only an illustration decoded (`isImageOnlyRepagination`) and the chapter's
+                //    total page count did not change (`prevPagesSize == pages.size`), skip
+                //    `pendingReflowTarget` completely so Branch 4 swaps the refreshed ComposedPage
+                //    instances in-place with ZERO scrollToPage / ZERO flashback!
                 val latestLive = liveActivePageAnchorRef[0]
                 val userLeftChapter = contentState.currentChapterIndex != currentChapterIndex ||
                     (latestLive != null && latestLive.chapterIndex != currentChapterIndex)
@@ -273,7 +287,8 @@ internal fun rememberReaderPaginationPipeline(
                         ?: effectiveAnchorOffset
                     val isPureImageChapter = pages.isNotEmpty() &&
                         pages.all { p -> p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice } }
-                    val skipImageReflow = (isPureImageChapter && prevPagesSize == pages.size) ||
+                    val skipImageReflow = (isImageOnlyRepagination && prevPagesSize == pages.size) ||
+                        (isPureImageChapter && prevPagesSize == pages.size) ||
                         (!style.readingFlow.isPaged && (isPureImageChapter || freshLiveAnchor?.isImageOnlyPage == true))
                     if (!skipImageReflow) {
                         val anchoredPage = resolveReflowTargetPageIndex(
@@ -290,6 +305,7 @@ internal fun rememberReaderPaginationPipeline(
             }
             chapterPagesMap[currentChapterIndex] = pages
             chapterPaginatedSigMap[currentChapterIndex] = currentTargetSignature
+            chapterBaseSigMap[currentChapterIndex] = paginationSignature
             if (contentState.pendingTtsAutoChapter == currentChapterIndex && pages.isNotEmpty()) {
                 contentState.pendingTtsAutoChapter = null
                 val fullText = buildLogicalChapterTextForTts(pages)
@@ -729,6 +745,10 @@ internal fun rememberReaderPaginationPipeline(
     } else {
         pagerState.currentPage
     }
+    val programmaticTurnCountState = remember(book.id) { mutableIntStateOf(0) }
+    var activeTurnTargetSlot by remember(book.id) { mutableIntStateOf(-1) }
+    var activeTurnJob by remember(book.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
     suspend fun snapPagedSlot(slot: Int) {
         val currentWin = windowStateRef.value
         val slotCount = currentWin.slots.size.coerceAtLeast(1)
@@ -739,7 +759,14 @@ internal fun rememberReaderPaginationPipeline(
         } else if (pagerState.currentPage != target || abs(pagerState.currentPageOffsetFraction) > 0.001f) {
             pagerState.requestScrollToPage(target, 0f)
             if (pagerState.currentPage != target || abs(pagerState.currentPageOffsetFraction) > 0.001f) {
-                pagerState.scrollToPage(target, 0f)
+                try {
+                    pagerState.scrollToPage(target, 0f)
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    // Distinguish real coroutine scope cancellation from Compose MutatorMutex
+                    // interruption when a rapid user touch starts mid-snap: never kill the
+                    // persistent pager synchronization LaunchedEffect!
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                }
             }
         }
     }
@@ -786,19 +813,27 @@ internal fun rememberReaderPaginationPipeline(
         bypassForCustomViewport,
     ) {
         if (!style.readingFlow.isPaged || bypassForCustomViewport) return@LaunchedEffect
-        var pendingSnapSlot: Int? = null
+        var pendingSnapFromTo: Pair<Int, Int>? = null
         suspend fun applyWindowAndSnap(
             nextWindow: PagerWindowState,
             targetSlot: Int = nextWindow.initialWindowIndex,
         ) {
+            val fromSlot = if (useCurlStage) curlController.currentSlot else pagerState.currentPage
             val safeTarget = targetSlot.coerceIn(0, (nextWindow.slots.size - 1).coerceAtLeast(0))
-            pendingSnapSlot = safeTarget
+            // Cancel any in-flight tap turn queued in the old window's slot coordinate space so
+            // rebasing across chapter boundaries can never animate to a stale slot index.
+            if (activeTurnJob != null || activeTurnTargetSlot >= 0) {
+                activeTurnJob?.cancel()
+                activeTurnJob = null
+                activeTurnTargetSlot = -1
+            }
+            pendingSnapFromTo = if (fromSlot != safeTarget) fromSlot to safeTarget else null
             pagerWindowState = nextWindow
             windowStateRef.value = nextWindow
             snapPagedSlot(safeTarget)
             val landed = if (useCurlStage) curlController.currentSlot else pagerState.currentPage
             if (landed == safeTarget) {
-                pendingSnapSlot = null
+                pendingSnapFromTo = null
             }
         }
 
@@ -835,7 +870,7 @@ internal fun rememberReaderPaginationPipeline(
             val busy = snapshot[0] as Boolean
             val slotIdx = snapshot[1] as Int
             if (busy) {
-                pendingSnapSlot = null
+                pendingSnapFromTo = null
                 return@collect
             }
             val directStream = snapshot[8] as Boolean
@@ -843,20 +878,25 @@ internal fun rememberReaderPaginationPipeline(
             val spreadSlots = snapshot[9] as List<MangaSpreadSlot>
             val liveComposedPages = chapterPagesMap[contentState.currentChapterIndex] ?: emptyList()
 
-            // Guard: if a window rebuild requested a snap and the pager/curl slot hasn't settled onto it yet,
-            // finish snapping BEFORE letting Branch 3 misread the pre-snap slotIdx as a cross-chapter swipe.
-            val expectedSnap = pendingSnapSlot
+            // Guard: if a window rebuild requested a snap and the pager/curl slot hasn't moved off
+            // `expectedFrom` yet, finish snapping BEFORE letting Branch 2 misread the pre-snap slotIdx.
+            // If the user already swiped onward to a different slot, clear the stale snap instead of
+            // pulling them backward!
+            val expectedSnap = pendingSnapFromTo
             if (expectedSnap != null) {
-                val safeExpected = expectedSnap.coerceIn(0, (windowStateRef.value.slots.size - 1).coerceAtLeast(0))
-                if (slotIdx != safeExpected) {
+                val (expectedFrom, expectedTargetRaw) = expectedSnap
+                val safeExpected = expectedTargetRaw.coerceIn(0, (windowStateRef.value.slots.size - 1).coerceAtLeast(0))
+                if (slotIdx == safeExpected) {
+                    pendingSnapFromTo = null
+                } else if (slotIdx == expectedFrom) {
                     snapPagedSlot(safeExpected)
                     val landed = if (useCurlStage) curlController.currentSlot else pagerState.currentPage
                     if (landed == safeExpected) {
-                        pendingSnapSlot = null
+                        pendingSnapFromTo = null
                     }
                     return@collect
                 } else {
-                    pendingSnapSlot = null
+                    pendingSnapFromTo = null
                 }
             }
 
@@ -895,11 +935,12 @@ internal fun rememberReaderPaginationPipeline(
                     } else {
                         contentState.currentChapterIndex.coerceIn(0, (chapterCount - 1).coerceAtLeast(0))
                     }
-                    pendingSnapSlot = targetSlot
+                    val fromSlot = if (useCurlStage) curlController.currentSlot else pagerState.currentPage
+                    pendingSnapFromTo = if (fromSlot != targetSlot) fromSlot to targetSlot else null
                     snapPagedSlot(targetSlot)
                     val landed = if (useCurlStage) curlController.currentSlot else pagerState.currentPage
                     if (landed == targetSlot) {
-                        pendingSnapSlot = null
+                        pendingSnapFromTo = null
                     }
                     contentState.handledJumpEpoch = contentState.externalJumpEpoch
                     contentState.pendingReflowTarget = null
@@ -969,22 +1010,39 @@ internal fun rememberReaderPaginationPipeline(
                 return@collect
             }
 
-            // 3. Style/image reflow completed for current chapter: re-resolve against the LATEST live
-            // anchor so turning to an illustration page mid-reflow NEVER snaps back to an earlier page!
+            // 3. Style/image reflow completed for current chapter: re-resolve against the LIVE visible
+            // pager slot first (never a stale anchor from earlier swipes!) so turning pages mid-reflow
+            // NEVER snaps back to an earlier page or previous chapter!
             val reflowTarget = contentState.pendingReflowTarget
             if (reflowTarget != null && reflowTarget.first == contentState.currentChapterIndex && liveComposedPages.isNotEmpty()) {
                 val latestLive = liveActivePageAnchorRef[0]
-                if (latestLive != null && latestLive.chapterIndex != reflowTarget.first) {
+                val slotLeftReflowChapter = currentSlot != null && !currentSlot.isPlaceholder &&
+                    currentSlot.chapterIndex != reflowTarget.first
+                if (slotLeftReflowChapter || (latestLive != null && latestLive.chapterIndex != reflowTarget.first)) {
                     contentState.pendingReflowTarget = null
                 } else {
-                    val latestLiveAnchor = latestLive?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
+                    val liveSlotAnchor = currentSlot?.takeIf {
+                        !it.isPlaceholder && it.chapterIndex == contentState.currentChapterIndex && it.page != null
+                    }?.let { s ->
+                        val p = s.page!!
+                        ReaderLivePageAnchor(
+                            chapterIndex = s.chapterIndex,
+                            pageIndexInChapter = s.pageIndexInChapter,
+                            startCharOffset = p.startCharOffset,
+                            leadImageSrc = p.elements.filterIsInstance<PageElement.ImageSlice>().firstOrNull()?.imageSrc,
+                            isImageOnlyPage = p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice },
+                            startsWithImage = p.elements.firstOrNull() is PageElement.ImageSlice,
+                        )
+                    }
+                    val latestLiveAnchor = liveSlotAnchor
+                        ?: latestLive?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
                     val targetPage = if (latestLiveAnchor != null) {
                         resolveReflowTargetPageIndex(
                             pages = liveComposedPages,
                             liveAnchor = latestLiveAnchor,
                             chapterIndex = contentState.currentChapterIndex,
                             fallbackAnchorOffset = latestLiveAnchor.startCharOffset.takeIf { it >= 0 } ?: -1,
-                            fallbackPageIndex = reflowTarget.second,
+                            fallbackPageIndex = latestLiveAnchor.pageIndexInChapter,
                         ).coerceIn(0, liveComposedPages.size - 1)
                     } else {
                         reflowTarget.second.coerceIn(0, liveComposedPages.size - 1)
@@ -1613,10 +1671,6 @@ internal fun rememberReaderPaginationPipeline(
         }
     }
 
-    val programmaticTurnCountState = remember(book.id) { mutableIntStateOf(0) }
-    var activeTurnTargetSlot by remember(book.id) { mutableIntStateOf(-1) }
-    var activeTurnJob by remember(book.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
     fun goToPreviousPageOrChapter(tapYRatio: Float = 0.78f) {
         if (useCurlStage) {
             curlController.animateTurn(forward = false, tapYRatio = tapYRatio)
@@ -1804,9 +1858,8 @@ internal fun rememberReaderPaginationPipeline(
         (visibleScrollItem as? ScrollStreamItem.PageBlock)?.page ?: composedPages.getOrNull(currentPageIndex)
     }
     if (currentActivePageObj != null &&
-        displayChapterIndex == currentChapterIndex &&
-        contentState.handledJumpEpoch == contentState.externalJumpEpoch &&
-        contentState.pendingReflowTarget == null
+        (!style.readingFlow.isPaged || activePagerSlot?.isPlaceholder != true) &&
+        contentState.handledJumpEpoch == contentState.externalJumpEpoch
     ) {
         val isImageOnly = currentActivePageObj.elements.isNotEmpty() &&
             currentActivePageObj.elements.all { it is PageElement.ImageSlice }

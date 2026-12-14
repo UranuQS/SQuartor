@@ -1551,6 +1551,46 @@ internal fun OnlineComicDetailFullScreenContent(
             0f
         }
         val landingBottomFadeColor = if (!isDark) Color.White else palette.unifiedCanvasBackground
+        val bottomDockBottomPx = remember(windowHeightPx, navBottom, density) {
+            (windowHeightPx - with(density) {
+                com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom).toPx()
+            }).coerceIn(0f, windowHeightPx)
+        }
+        val bottomDockTopPx = remember(bottomDockBottomPx, density) {
+            (bottomDockBottomPx - with(density) { 62.dp.toPx() }).coerceAtLeast(0f)
+        }
+        val bottomDockFeatherTopPx = (bottomDockTopPx - with(density) { 6.dp.toPx() }).coerceAtLeast(0f)
+        val bottomDockFeatherInnerTopPx = (bottomDockTopPx + with(density) { 14.dp.toPx() }).coerceAtMost(bottomDockBottomPx)
+        val bottomDockFeatherInnerBotPx = (bottomDockBottomPx - with(density) { 8.dp.toPx() }).coerceAtLeast(bottomDockFeatherInnerTopPx)
+        val bottomDockFeatherBotPx = (bottomDockBottomPx + with(density) { 4.dp.toPx() }).coerceAtMost(windowHeightPx)
+        val bottomDockDstOutBrush = remember(
+            bottomDockFeatherTopPx,
+            bottomDockFeatherInnerTopPx,
+            bottomDockFeatherInnerBotPx,
+            bottomDockFeatherBotPx,
+            windowHeightPx,
+        ) {
+            if (bottomDockFeatherInnerTopPx > bottomDockFeatherTopPx + 1f && windowHeightPx > 1f) {
+                val u0 = (bottomDockFeatherTopPx / windowHeightPx).coerceIn(0f, 1f)
+                val u1 = (bottomDockFeatherInnerTopPx / windowHeightPx).coerceIn(u0, 1f)
+                val u2 = (bottomDockFeatherInnerBotPx / windowHeightPx).coerceIn(u1, 1f)
+                val u3 = (bottomDockFeatherBotPx / windowHeightPx).coerceIn(u2, 1f)
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color.Transparent,
+                        u0 to Color.Transparent,
+                        u1 to Color.Black,
+                        u2 to Color.Black,
+                        u3 to Color.Transparent,
+                        1.00f to Color.Transparent,
+                    ),
+                    startY = 0f,
+                    endY = windowHeightPx,
+                )
+            } else {
+                null
+            }
+        }
         val landingBottomFadeBrush = remember(
             landingBottomFadeHeightPx,
             landingBottomFadePeakAlpha,
@@ -1628,6 +1668,19 @@ internal fun OnlineComicDetailFullScreenContent(
                     } else {
                         shape = androidx.compose.ui.graphics.RectangleShape
                         clip = false
+                    }
+                    val needsDockFeatherMask = launch.landingBottomFadeActive &&
+                        !launch.launchedOverReader &&
+                        !isOrbContainerMorph &&
+                        !isCoverlessRowContainerMorph &&
+                        originContainer != null &&
+                        !suppressCloseHeroFlight &&
+                        pNow < 0.34f &&
+                        resolveLiveStartRect().bottom > bottomDockFeatherTopPx
+                    compositingStrategy = if (needsDockFeatherMask) {
+                        androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                    } else {
+                        androidx.compose.ui.graphics.CompositingStrategy.Auto
                     }
                 }
                 .drawBehind {
@@ -1795,9 +1848,11 @@ internal fun OnlineComicDetailFullScreenContent(
                             }
                         }
                         // Smoothly blend Discovery bottom-band cards into Tab 0's UnifiedBottomDockFadeScrim
-                        // and peeking-page dim alpha before unmount so Row-4 / peeking covers never snap brightness!
+                        // and peeking-page dim alpha before unmount, and softly feather out the Dock-overlap
+                        // strip (`BlendMode.DstOut`) so the real LiquidNavigationDock glides cleanly onto
+                        // Row-4 covers with zero single-frame pop on open or close!
                         if (pNow < 0.36f && (landingBottomFadeBrush != null || launch.restingSlotAlpha < 0.99f)) {
-                            val veilBlend = heroFlightSmoothstep01((1f - pNow / 0.36f).coerceIn(0f, 1f))
+                            val veilBlend = heroFlightSmoothstep01((1f - ((pNow - 0.015f) / 0.345f).coerceIn(0f, 1f)))
                             if (veilBlend > 0.003f) {
                                 val peekDimAlpha = ((1f - launch.restingSlotAlpha.coerceIn(0f, 1f)) * veilBlend)
                                     .coerceIn(0f, 0.85f)
@@ -1811,6 +1866,23 @@ internal fun OnlineComicDetailFullScreenContent(
                                         topLeft = Offset(0f, scrimTop),
                                         size = Size(size.width, (size.height - scrimTop).coerceAtLeast(0f)),
                                         alpha = veilBlend,
+                                    )
+                                }
+                            }
+                            if (launch.landingBottomFadeActive &&
+                                !launch.launchedOverReader &&
+                                bottomDockDstOutBrush != null &&
+                                pNow < 0.34f &&
+                                resolveLiveStartRect().bottom > bottomDockFeatherTopPx
+                            ) {
+                                val dockMaskStrength = heroFlightSmoothstep01(
+                                    (1f - ((pNow - 0.012f) / 0.328f).coerceIn(0f, 1f)),
+                                )
+                                if (dockMaskStrength > 0.003f) {
+                                    drawRect(
+                                        brush = bottomDockDstOutBrush,
+                                        alpha = dockMaskStrength,
+                                        blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
                                     )
                                 }
                             }
@@ -1982,6 +2054,7 @@ internal fun OnlineComicDetailFullScreenContent(
             onBackToTopClick = { scope.launch { lazyListState.animateScrollToItem(0) } },
             isLightNovel = isLightNovel,
             lowerTabBridge = lowerTabBridge,
+            canvasBg = canvasBg,
         )
         }
         }

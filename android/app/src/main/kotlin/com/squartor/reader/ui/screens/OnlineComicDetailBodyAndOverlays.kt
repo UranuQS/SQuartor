@@ -272,16 +272,20 @@ internal fun OnlineComicDetailMainBody(
     var pagerSettleJob by remember(summaryKey) { mutableStateOf<Job?>(null) }
     var containerTopInRootPx by remember(summaryKey) { mutableFloatStateOf(0f) }
     var dividerBottomInRootPx by remember(summaryKey) { mutableFloatStateOf(0f) }
-    // Keeps `scrollToItem(1, 0)` un-clamped when switching tabs while scrolled past the header
-    // even if the target tab (e.g. a 26-chapter manga) is shorter than one screen height;
-    // automatically clears once the user scrolls back up to index 0 (offscreen -> 0px visual jump).
+    // Keeps `scrollToItem(1, -topBarClearance)` un-clamped when switching tabs while scrolled past
+    // the header even if the target tab (e.g. a 1-volume manga) is shorter than one screen height;
+    // clears ONLY once the user has scrolled all the way to the top (`index == 0 && offset <= 2`)
+    // where the bottom spacer is 100% offscreen (0.0px jump instead of mid-scroll clamping teleport!).
     var pinLowerTabAtTop by remember(summaryKey) { mutableStateOf(false) }
 
     LaunchedEffect(summaryKey, lazyListState) {
-        snapshotFlow { lazyListState.firstVisibleItemIndex == 0 }
+        snapshotFlow {
+            lazyListState.firstVisibleItemIndex == 0 &&
+                lazyListState.firstVisibleItemScrollOffset <= 2
+        }
             .distinctUntilChanged()
-            .collect { atHeader ->
-                if (atHeader && pinLowerTabAtTop) {
+            .collect { atVeryTop ->
+                if (atVeryTop && pinLowerTabAtTop) {
                     pinLowerTabAtTop = false
                 }
             }
@@ -448,7 +452,9 @@ internal fun OnlineComicDetailMainBody(
             ) {
                 latestOnFetchCommentsPage(1, false)
             }
-            if (targetTab != latestEffectiveLowerTab && lazyListState.firstVisibleItemIndex >= 1) {
+            val isPastTabHeaderNow = lazyListState.firstVisibleItemIndex >= 1 ||
+                (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= latestTopVisibleThresholdPx + 2f)
+            if (targetTab != latestEffectiveLowerTab && isPastTabHeaderNow) {
                 pinLowerTabAtTop = true
             }
             pagerSettleJob?.cancel()
@@ -467,13 +473,16 @@ internal fun OnlineComicDetailMainBody(
                         )
                     }
                     if (targetTab != latestEffectiveLowerTab) {
-                        if (lazyListState.firstVisibleItemIndex >= 1) {
+                        val pastHeaderAtSettle = lazyListState.firstVisibleItemIndex >= 1 ||
+                            (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= latestTopVisibleThresholdPx + 2f)
+                        if (pastHeaderAtSettle) {
                             pinLowerTabAtTop = true
-                            // Land item 1 flush at y=0 (matching `overlayTopPx = 0f` during the swipe)
-                            // so index 0's CTA/tab header never flashes down behind the status bar.
+                            // Land item 1 cleanly below the floating top bar (matching `overlayTopPx`
+                            // during the horizontal slide) so volume filters/chapters never collide
+                            // with the status bar or back button and transition with 0.0px vertical shift!
                             lazyListState.scrollToItem(
                                 index = 1,
-                                scrollOffset = 0,
+                                scrollOffset = -latestTopVisibleThresholdPx.roundToInt(),
                             )
                         }
                         latestOnSelectLowerTab(targetTab)
@@ -489,7 +498,7 @@ internal fun OnlineComicDetailMainBody(
         val bridge = lowerTabBridge ?: return@LaunchedEffect
         snapshotFlow {
             lazyListState.firstVisibleItemIndex >= 1 ||
-                (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= topVisibleThresholdPx)
+                (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= topVisibleThresholdPx + 2f)
         }.distinctUntilChanged().collect { offScreen ->
             bridge.tabHeaderOffScreenState.value = offScreen
         }
@@ -546,7 +555,9 @@ internal fun OnlineComicDetailMainBody(
                                 break
                             }
                             horizontalLocked = true
-                            if (lazyListState.firstVisibleItemIndex >= 1) {
+                            if (lazyListState.firstVisibleItemIndex >= 1 ||
+                                (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= latestTopVisibleThresholdPx + 2f)
+                            ) {
                                 pinLowerTabAtTop = true
                             }
                             pagerSettleJob?.cancel()
@@ -824,9 +835,9 @@ internal fun OnlineComicDetailMainBody(
 
         if (isShowingDualLowerPanes) {
             val overlayTopPx = if (lazyListState.firstVisibleItemIndex == 0 && dividerBottomInRootPx > 0f) {
-                (dividerBottomInRootPx - containerTopInRootPx).coerceAtLeast(0f)
+                (dividerBottomInRootPx - containerTopInRootPx).coerceAtLeast(topVisibleThresholdPx)
             } else {
-                0f
+                topVisibleThresholdPx
             }
             val overlayTopDp = with(density) { overlayTopPx.toDp() }
             Box(

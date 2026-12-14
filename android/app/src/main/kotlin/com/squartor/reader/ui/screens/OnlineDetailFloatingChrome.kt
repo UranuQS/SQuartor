@@ -102,9 +102,34 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     onBackToTopClick: () -> Unit,
     isLightNovel: Boolean = false,
     lowerTabBridge: OnlineDetailLowerTabBridge? = null,
+    canvasBg: Color = palette.background,
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
+    val topBarVeilAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (showCollapsedBarTitle) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "detailTopBarVeilAlpha",
+    )
+    if (topBarVeilAlpha > 0.005f) {
+        val veilBrush = remember(canvasBg) {
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                0.00f to canvasBg.copy(alpha = 0.96f),
+                0.76f to canvasBg.copy(alpha = 0.94f),
+                0.90f to canvasBg.copy(alpha = 0.45f),
+                1.00f to Color.Transparent,
+            )
+        }
+        Spacer(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(topInset + 72.dp)
+                .drawBehind {
+                    drawRect(brush = veilBrush, alpha = topBarVeilAlpha)
+                },
+        )
+    }
 
     val topOrbTint = if (palette.isLight) {
         Color.White.copy(alpha = 0.56f)
