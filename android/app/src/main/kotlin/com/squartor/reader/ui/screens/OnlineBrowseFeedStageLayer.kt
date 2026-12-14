@@ -845,8 +845,14 @@ internal fun OnlineBrowseDetailOverlayHostBridge(
         libraryBooks = libraryBooks,
         availableShelves = flipHost?.availableShelvesState?.value.orEmpty(),
         onHeroSlotStateChanged = { key, _ ->
-            if (heroAirborneKeyState.value != key) {
-                heroAirborneKeyState.value = key
+            // Coverless full-width vertical-stretch morphs paint a 100% opaque `canvasBg` curtain
+            // over `[curTop, curBottom] ⊇ [sr.top, sr.bottom]` on every frame `p ∈ [0, 1]`, so the
+            // underlying row never bleeds through. Keeping it visible (`heroSlotAlpha = 1f`) inside
+            // `rootBackdrop` / `rootPreBlur` guarantees Bottom Mini-Dock & Main Dock glass refract
+            // the real resting row text instead of snapping to a blank white hole on takeoff/landing!
+            val effectiveHideKey = if (activeComicLaunch?.isCoverlessRowLaunch == true) null else key
+            if (heroAirborneKeyState.value != effectiveHideKey) {
+                heroAirborneKeyState.value = effectiveHideKey
             }
             if (key == null) {
                 flipHost?.detailHeroBookIdState?.value = null

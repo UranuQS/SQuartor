@@ -238,7 +238,7 @@ internal fun ReadingNowOnlineComicSearchFace(
         // for fresh taps, OnlineComicDetailFullScreenContent's Frame-1 SideEffect hides the
         // underlying slot in the exact draw pass where the overlay preview first renders
         // (eliminating the 1-frame empty-hole blink caused by SideEffect mount latency!).
-        if (reclaimed != null) {
+        if (reclaimed != null && !effectiveLaunch.isCoverlessRowLaunch) {
             heroAirborneKeyState.value = nextKey
         }
         flipHost?.activeDetailLaunchIdState?.longValue = effectiveLaunch.launchId

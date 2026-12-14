@@ -1449,6 +1449,7 @@ internal fun OnlineComicDetailFlightOverlays(
     coverDrawScratch: FloatArray,
     resolveCoverBoxState: (FloatArray) -> Boolean,
     resolveLiveStartRect: () -> Rect,
+    resolveActiveRestingSlotAlpha: () -> Float = { 1f },
     summary: VeneraComicSummary,
     novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
     existingInShelf: BookEntry?,
@@ -1576,10 +1577,20 @@ internal fun OnlineComicDetailFlightOverlays(
                 .fillMaxWidth()
                 .graphicsLayer {
                     val pNow = heroProgress.value.coerceIn(0f, 1f)
-                    val previewAlpha = computeCoverlessRowPreviewAlpha(
+                    val basePreviewAlpha = computeCoverlessRowPreviewAlpha(
                         p = pNow,
                         closing = isClosing,
                     )
+                    val restSlotAlpha = resolveActiveRestingSlotAlpha()
+                    val previewAlpha = if (restSlotAlpha < 0.99f) {
+                        val veilBlend = computeBottomBandLandingVeilBlend(
+                            progress = pNow,
+                            closing = isClosing,
+                        )
+                        basePreviewAlpha * lerp(1f, restSlotAlpha, veilBlend)
+                    } else {
+                        basePreviewAlpha
+                    }
                     if (previewAlpha <= 0.003f) {
                         alpha = 0f
                         return@graphicsLayer

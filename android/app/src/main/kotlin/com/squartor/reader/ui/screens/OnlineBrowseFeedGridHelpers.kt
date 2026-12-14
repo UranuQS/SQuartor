@@ -287,7 +287,7 @@ internal fun OnlineBrowseVerticalSnapPager(
                                                     rowRect,
                                                     null,
                                                     rowRect.takeIf { it.width >= 32f && it.height >= 32f },
-                                                    rowIdx > 0,
+                                                    rowIdx > 0 || pageIdx > 0,
                                                     showRowDivider,
                                                     true,
                                                     false,

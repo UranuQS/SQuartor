@@ -484,7 +484,7 @@ internal fun OnlineComicDetailFullScreenContent(
                                 animationSpec = spring(
                                     dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                                     stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
-                                    visibilityThreshold = 0.0008f,
+                                    visibilityThreshold = if (isCoverlessRowContainerMorph) 0.0002f else 0.0008f,
                                 ),
                             )
                         }
@@ -504,13 +504,27 @@ internal fun OnlineComicDetailFullScreenContent(
                                     springJob.cancel()
                                     break
                                 }
-                                // Sub-pixel card-landing handoff (within ~1.2dp total height / <0.6dp per edge):
-                                // eliminates both the visible ~24px snap caused by cutting off at 0.012f AND any
-                                // multi-hundred-ms asymptotic tail where a Row-4 cover or coverless curtain lingers.
-                                if (!isOrbContainerMorph && pNow <= 0.0018f) {
-                                    handoffEarly = true
-                                    springJob.cancel()
-                                    break
+                                // Sub-pixel card-landing handoff:
+                                // For coverless rows (sr.top up to ~1900px), wait until edge error <= 0.65px
+                                // (eliminates visible 3px text/divider snap on unmount while keeping tail crisp!).
+                                if (!isOrbContainerMorph) {
+                                    val landThreshold = if (isCoverlessRowContainerMorph) {
+                                        val srNow = host?.liveComicCoverRectResolver?.invoke(summaryKey)
+                                            ?.takeIf { it.width >= 8f && it.height >= 8f }
+                                            ?: launch.originRect
+                                        val maxTravelPx = maxOf(
+                                            srNow.top.coerceAtLeast(0f),
+                                            (windowHeightPx - srNow.bottom).coerceAtLeast(0f),
+                                        ).coerceAtLeast(400f)
+                                        (0.65f / maxTravelPx).coerceIn(0.00028f, 0.0018f)
+                                    } else {
+                                        0.0018f
+                                    }
+                                    if (pNow <= landThreshold) {
+                                        handoffEarly = true
+                                        springJob.cancel()
+                                        break
+                                    }
                                 }
                                 if (host != null) {
                                     val tabSwitchedOrSliding =
@@ -964,6 +978,34 @@ internal fun OnlineComicDetailFullScreenContent(
             endY = coverlessLandingSkylightHeightPx.coerceAtLeast(1f),
         )
     }
+    // Exact 1:1 mirror of MainSharedTopWaterfallAmbientProducer's dark-mode DitheredDockBottomThemeGlow
+    // so coverless bottom-band rows match resting Discover RGB pixel-for-pixel on Frame 0 & Unmount!
+    val coverlessLandingBottomGlowHeightDp = remember(navBottom) {
+        com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) + 160.dp
+    }
+    val coverlessLandingBottomGlowHeightPx = with(density) { coverlessLandingBottomGlowHeightDp.toPx() }
+    val coverlessLandingBottomGlowBrush = remember(
+        palette.primary,
+        palette.primarySoft,
+        isDark,
+        coverlessLandingBottomGlowHeightPx,
+        windowHeightPx,
+    ) {
+        if (isDark && coverlessLandingBottomGlowHeightPx > 1f) {
+            val glowAccent = lerpColor(palette.primary, palette.primarySoft, 0.35f)
+            val peakAlpha = 0.085f
+            val glowTop = (windowHeightPx - coverlessLandingBottomGlowHeightPx).coerceAtLeast(0f)
+            Brush.verticalGradient(
+                0.00f to glowAccent.copy(alpha = 0f),
+                0.56f to glowAccent.copy(alpha = peakAlpha * 0.34f),
+                1.00f to glowAccent.copy(alpha = peakAlpha),
+                startY = glowTop,
+                endY = windowHeightPx,
+            )
+        } else {
+            null
+        }
+    }
     // Use the same vibrant-cover extraction as the app-wide book-cover theme pipeline, seeded
     // synchronously from CoverAssetCache when already in shelf so Frame 0 needs ZERO mid-flight
     // 4x animateColorAsState recomposition storms. Cache-miss extraction defers until spring settle.
@@ -1232,12 +1274,23 @@ internal fun OnlineComicDetailFullScreenContent(
             liveStartRectRef[0]
         }
     }
+    val coverlessDividerStrokePx = remember(density) {
+        with(density) { 0.65.dp.roundToPx().toFloat().coerceAtLeast(1f) }
+    }
     val resolveCoverBoxState: (FloatArray) -> Boolean = { out ->
         val pNow = heroProgress.value.coerceIn(0f, 1f)
         if (isCoverlessRowContainerMorph) {
             val sr = resolveLiveStartRect()
+            // Align the curtain's starting top edge pixel-exact to row[i-1]'s resting bottom divider
+            // (`[sr.top - strokePx, sr.top]`) so the curtain's moving top hairline covers and hands
+            // off 1:1 onto the real resting divider with 0 double-line and 0 fade-out blink!
+            val curtainStartTop = if (launch.hasCoverlessTopDivider) {
+                (sr.top - coverlessDividerStrokePx).coerceAtLeast(0f)
+            } else {
+                sr.top
+            }
             val curTop = computeCoverlessCurtainTopPx(
-                startTop = sr.top,
+                startTop = curtainStartTop,
                 startBottom = sr.bottom,
                 progress = pNow,
                 topChromeClearancePx = launch.topChromeClearancePx,
@@ -1712,8 +1765,8 @@ internal fun OnlineComicDetailFullScreenContent(
                                 // Keep the coverless curtain backing 100% opaque throughout flight
                                 // so underlying static list dividers never bleed through to create
                                 // double lines beside the moving top/bottom curtain hairlines;
-                                // `coverlessLandingSkylightBrush` (with exact endY = skylightHPx)
-                                // matches Browse Face RGB pixel-for-pixel at pNow = 0!
+                                // mirror BOTH top skylight AND dark-mode DitheredDockBottomThemeGlow
+                                // pixel-for-pixel at pNow = 0!
                                 drawRect(color = canvasBg)
                                 val skylightBlend = heroFlightSmoothstep01(((1f - pNow) / 0.72f).coerceIn(0f, 1f))
                                 if (skylightBlend > 0.004f && coverlessLandingSkylightHeightPx > 1f) {
@@ -1723,6 +1776,22 @@ internal fun OnlineComicDetailFullScreenContent(
                                         size = Size(size.width, coverlessLandingSkylightHeightPx),
                                         alpha = skylightBlend,
                                     )
+                                }
+                                val bottomGlowBrush = coverlessLandingBottomGlowBrush
+                                if (bottomGlowBrush != null && coverlessLandingBottomGlowHeightPx > 1f) {
+                                    val bottomGlowBlend = computeBottomBandLandingVeilBlend(
+                                        progress = pNow,
+                                        closing = isClosing,
+                                    )
+                                    if (bottomGlowBlend > 0.003f) {
+                                        val glowTop = (size.height - coverlessLandingBottomGlowHeightPx).coerceAtLeast(0f)
+                                        drawRect(
+                                            brush = bottomGlowBrush,
+                                            topLeft = Offset(0f, glowTop),
+                                            size = Size(size.width, (size.height - glowTop).coerceAtLeast(0f)),
+                                            alpha = bottomGlowBlend,
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -1758,40 +1827,65 @@ internal fun OnlineComicDetailFullScreenContent(
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
                         if (pNow < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
                             val sr = resolveLiveStartRect()
-                            val naturalTop = lerp(sr.top, 0f, pNow)
+                            val strokePx = coverlessDividerStrokePx
+                            val curtainStartTop = if (launch.hasCoverlessTopDivider) {
+                                (sr.top - strokePx).coerceAtLeast(0f)
+                            } else {
+                                sr.top
+                            }
+                            val naturalTop = lerp(curtainStartTop, 0f, pNow)
                             val clipTop = computeCoverlessCurtainTopPx(
-                                startTop = sr.top,
+                                startTop = curtainStartTop,
                                 startBottom = sr.bottom,
                                 progress = pNow,
                                 topChromeClearancePx = launch.topChromeClearancePx,
                             )
                             val curBottom = lerp(sr.bottom, windowHeightPx, pNow)
-                            val strokePx = 0.65.dp.toPx().coerceAtLeast(1f)
                             val insetT = heroFlightSmoothstep01((pNow / 0.35f).coerceIn(0f, 1f))
                             val hInsetPx = lerp(16.dp.toPx(), 0f, insetT)
                             val lineWidth = (size.width - hInsetPx * 2f).coerceAtLeast(0f)
                             if (lineWidth > 1f) {
-                                val midBoost = kotlin.math.sin(pNow * Math.PI).toFloat().coerceIn(0f, 1f)
-                                val boundaryColor = if (isDark) {
-                                    Color.White.copy(alpha = 0.11f + 0.07f * midBoost)
+                                val restSlotAlpha = resolveActiveRestingSlotAlpha()
+                                val dividerSlotAlpha = if (restSlotAlpha < 0.99f) {
+                                    val veilBlend = computeBottomBandLandingVeilBlend(
+                                        progress = pNow,
+                                        closing = isClosing,
+                                    )
+                                    lerp(1f, restSlotAlpha, veilBlend)
                                 } else {
-                                    Color(0xFF3C3C43).copy(alpha = 0.12f + 0.06f * midBoost)
+                                    1f
+                                }
+                                // Keep divider alpha 100% steady at resting listRowDividerColor (0 midBoost flash!)
+                                // and snap to integer pixels when within 0.75px of rest so 2px lines never shift
+                                // between 3-row anti-aliased and 2-row crisp on unmount.
+                                val restingBoundaryAlpha = if (isDark) 0.11f else 0.12f
+                                val baseBoundaryRgb = if (isDark) Color.White else Color(0xFF3C3C43)
+                                val topY = if (kotlin.math.abs(naturalTop - curtainStartTop) <= 0.75f) {
+                                    curtainStartTop.roundToInt().toFloat()
+                                } else {
+                                    naturalTop
                                 }
                                 if (launch.hasCoverlessTopDivider &&
                                     naturalTop >= clipTop - 0.5f &&
-                                    naturalTop >= -strokePx &&
-                                    naturalTop <= size.height
+                                    topY >= -strokePx &&
+                                    topY <= size.height
                                 ) {
                                     drawRect(
-                                        color = boundaryColor,
-                                        topLeft = Offset(hInsetPx, naturalTop),
+                                        color = baseBoundaryRgb.copy(alpha = restingBoundaryAlpha),
+                                        topLeft = Offset(hInsetPx, topY),
                                         size = Size(lineWidth, strokePx),
                                     )
                                 }
-                                val botY = curBottom - strokePx
+                                val rawBotY = curBottom - strokePx
+                                val restBotY = sr.bottom - strokePx
+                                val botY = if (kotlin.math.abs(rawBotY - restBotY) <= 0.75f) {
+                                    restBotY.roundToInt().toFloat()
+                                } else {
+                                    rawBotY
+                                }
                                 if (launch.hasCoverlessBottomDivider && botY >= -strokePx && botY <= size.height) {
                                     drawRect(
-                                        color = boundaryColor,
+                                        color = baseBoundaryRgb.copy(alpha = restingBoundaryAlpha * dividerSlotAlpha),
                                         topLeft = Offset(hInsetPx, botY),
                                         size = Size(lineWidth, strokePx),
                                     )
@@ -1854,9 +1948,19 @@ internal fun OnlineComicDetailFullScreenContent(
                                 )
                             }
                         }
-                        // Smoothly blend Discovery & Shelf Row-4 bottom-band cards into UnifiedBottomDockFadeScrim
-                        // and peeking-page dim (`alpha = 0.70f` over exact `canvasBg`) across ~115ms Open / ~150ms Close
-                        // so 4th-row cards brighten & re-dim organically with 0.00 RGB snap on Frame 0 & Unmount!
+                    }
+                    // Smoothly blend Discovery & Shelf Row-4 / peeking coverless rows into UnifiedBottomDockFadeScrim
+                    // and peeking-page dim (`alpha = 0.70f` over exact `canvasBg`) across ~115ms Open / ~150ms Close
+                    // so bottom-band cards & coverless rows brighten & re-dim organically with 0.00 RGB snap!
+                    if (
+                        !isOrbContainerMorph &&
+                        originContainer != null &&
+                        !suppressCloseHeroFlight &&
+                        (isCoverlessRowContainerMorph ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList)
+                    ) {
+                        val pNow = heroProgress.value.coerceIn(0f, 1f)
                         val restSlotAlpha = resolveActiveRestingSlotAlpha()
                         if (landingFadeVisuals.landingBottomFadeBrush != null || restSlotAlpha < 0.99f) {
                             val veilBlend = computeBottomBandLandingVeilBlend(
@@ -1864,9 +1968,13 @@ internal fun OnlineComicDetailFullScreenContent(
                                 closing = isClosing,
                             )
                             if (veilBlend > 0.003f) {
-                                val peekDimAlpha = ((1f - restSlotAlpha) * veilBlend).coerceIn(0f, 0.85f)
-                                if (peekDimAlpha > 0.003f) {
-                                    drawRect(color = canvasBg.copy(alpha = peekDimAlpha))
+                                // Coverless rows apply peeking-page dim directly to the row preview alpha
+                                // so dark-mode bottom theme glow underneath stays 100% undimmed.
+                                if (!isCoverlessRowContainerMorph) {
+                                    val peekDimAlpha = ((1f - restSlotAlpha) * veilBlend).coerceIn(0f, 0.85f)
+                                    if (peekDimAlpha > 0.003f) {
+                                        drawRect(color = canvasBg.copy(alpha = peekDimAlpha))
+                                    }
                                 }
                                 val fadeBrush = landingFadeVisuals.landingBottomFadeBrush
                                 if (fadeBrush != null && landingFadeVisuals.landingBottomFadeHeightPx > 1f) {
@@ -2088,6 +2196,7 @@ internal fun OnlineComicDetailFullScreenContent(
             coverDrawScratch = coverDrawScratch,
             resolveCoverBoxState = resolveCoverBoxState,
             resolveLiveStartRect = resolveLiveStartRect,
+            resolveActiveRestingSlotAlpha = resolveActiveRestingSlotAlpha,
             summary = summary,
             novelSummary = novelSummary,
             existingInShelf = existingInShelf,
