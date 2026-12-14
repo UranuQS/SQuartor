@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
@@ -44,8 +46,10 @@ internal const val DUAL_FACE_FLIP_REST_LOW = 0.0015f
 internal const val DUAL_FACE_FLIP_REST_HIGH = 0.9985f
 
 private const val DUAL_FACE_FLIP_OFFSCREEN_PARK_PX = -10000
-private const val DUAL_FACE_PARALLAX_SHIFT_DP = 24f
-private const val DUAL_FACE_PARALLAX_SCALE_DROP = 0.015f
+private const val DUAL_FACE_DECK_RECEDE_SCALE_DROP = 0.05f
+private const val DUAL_FACE_DECK_RECEDE_LIFT_DP = 12f
+private const val DUAL_FACE_DECK_SHEET_CORNER_DP = 32f
+private const val DUAL_FACE_DECK_RECEDE_CORNER_DP = 24f
 private const val DUAL_FACE_FLIP_BOTTOM_GLOW_ALPHA = 0.085f
 
 private fun dualFaceSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
@@ -54,14 +58,14 @@ private fun dualFaceSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
 }
 
 /**
- * Shared Apple Music / Photos style Parallax Dissolve animation spec for dual-face root tabs
- * (`ReadingNowScreen <-> Discovery` & `StatsPoster <-> AnnotationsWall`, ~255ms crisp settle).
+ * Shared T1 vertical iOS Sheet Deck spring spec for dual-face root tabs
+ * (`ReadingNowScreen <-> Discovery` & `StatsPoster <-> AnnotationsWall`, ~350ms critical-damped glide).
  */
 internal fun dualFace3DFlipAnimationSpec(powerSave: Boolean): AnimationSpec<Float> =
     if (powerSave) {
-        tween(durationMillis = 150, easing = FastOutSlowInEasing)
+        tween(durationMillis = 180, easing = FastOutSlowInEasing)
     } else {
-        spring(dampingRatio = 0.94f, stiffness = 460f, visibilityThreshold = DUAL_FACE_FLIP_REST_LOW)
+        spring(dampingRatio = 0.92f, stiffness = 340f, visibilityThreshold = DUAL_FACE_FLIP_REST_LOW)
     }
 
 @Stable
@@ -69,6 +73,7 @@ internal class DualFaceFlipVisuals(
     val stageShadowBrush: Brush,
     val bottomGlowBrush: Brush?,
     val topSkylightBrush: Brush,
+    val topChromeCanvasVeilBrush: Brush,
     val rimStroke: Stroke,
     val rimBrush: Brush,
     val rightThickEdgeBrush: Brush,
@@ -145,6 +150,17 @@ internal fun rememberDualFaceFlipVisuals(
             endY = safeTopPx,
         )
     }
+    val topChromeCanvasVeilBrush = remember(palette.unifiedCanvasBackground, safeTopPx) {
+        val bg = palette.unifiedCanvasBackground
+        Brush.verticalGradient(
+            0.00f to bg,
+            0.64f to bg.copy(alpha = 0.97f),
+            0.86f to bg.copy(alpha = 0.55f),
+            1.00f to Color.Transparent,
+            startY = 0f,
+            endY = safeTopPx,
+        )
+    }
     val rimStroke = remember(densityVal) { Stroke(width = 1.0f * densityVal) }
     val rimBrush = remember(isDark) {
         Brush.linearGradient(
@@ -174,6 +190,7 @@ internal fun rememberDualFaceFlipVisuals(
         stageShadowBrush,
         bottomGlowBrush,
         topSkylightBrush,
+        topChromeCanvasVeilBrush,
         rimStroke,
         rimBrush,
         rightThickEdgeBrush,
@@ -186,6 +203,7 @@ internal fun rememberDualFaceFlipVisuals(
             stageShadowBrush = stageShadowBrush,
             bottomGlowBrush = bottomGlowBrush,
             topSkylightBrush = topSkylightBrush,
+            topChromeCanvasVeilBrush = topChromeCanvasVeilBrush,
             rimStroke = rimStroke,
             rimBrush = rimBrush,
             rightThickEdgeBrush = rightThickEdgeBrush,
@@ -198,15 +216,30 @@ internal fun rememberDualFaceFlipVisuals(
 }
 
 /**
- * Dynamic lift-responsive rounded card shape (`0.dp` at rest, expanding smoothly up to `32.dp` at peak lift).
+ * Dynamic sheet-deck rounded top corner shape for T1 vertical transitions:
+ * `32.dp` top corners while gliding up/down, opening seamlessly to `0.dp` flush with screen corners on settle.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun rememberDualFaceFlipCardShape(
     progressState: State<Float>,
     densityVal: Float,
-): RoundedCornerShape = remember {
-    RoundedCornerShape(CornerSize(0.dp))
+): RoundedCornerShape = remember(progressState, densityVal) {
+    val topCorner = object : CornerSize {
+        override fun toPx(shapeSize: Size, density: Density): Float {
+            val t = progressState.value.coerceIn(0f, 1f)
+            if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) {
+                return 0f
+            }
+            val openT = 1f - dualFaceSmoothstep(0.84f, 0.995f, t)
+            return DUAL_FACE_DECK_SHEET_CORNER_DP * densityVal * openT
+        }
+    }
+    RoundedCornerShape(
+        topStart = topCorner,
+        topEnd = topCorner,
+        bottomEnd = CornerSize(0.dp),
+        bottomStart = CornerSize(0.dp),
+    )
 }
 
 internal class DualFaceFlipFaceCacheSlot(
@@ -291,8 +324,10 @@ internal fun Modifier.dualFaceFlipParkWhenHidden(
 }
 
 /**
- * Applies Apple Music / Photos style Parallax Dissolve (`24dp` restrained horizontal glide +
- * `0.985 <-> 1.0` whisper depth scale + smooth overlapping crossfade, zero 3D rotationY).
+ * Applies T1 Vertical Physical Sheet Deck transform (iOS Sheet Deck, 0% double exposure):
+ * - Back face (`Discovery` / `AnnotationsWall`): 100% opaque sheet gliding vertically from bottom (`height -> 0`).
+ * - Front face (`ReadingNow` / `PosterWall`): stays 100% opaque while receding smoothly (`1.0 -> 0.95` scale,
+ *   subtle `12dp` upward recess) behind the rising sheet.
  */
 internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
     progress: Float,
@@ -300,73 +335,89 @@ internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
     densityVal: Float,
 ) {
     val t = progress.coerceIn(0f, 1f)
-    val shiftPx = DUAL_FACE_PARALLAX_SHIFT_DP * densityVal
     rotationY = 0f
     rotationX = 0f
-    clip = false
-    shape = RectangleShape
+    translationX = 0f
+    compositingStrategy = ScopeCompositingStrategy.Auto
     if (isFrontFace) {
-        if (t >= 0.78f) {
+        if (t >= DUAL_FACE_FLIP_REST_HIGH) {
             alpha = 0f
-            translationX = -shiftPx
-            scaleX = 1f - DUAL_FACE_PARALLAX_SCALE_DROP
-            scaleY = 1f - DUAL_FACE_PARALLAX_SCALE_DROP
-            compositingStrategy = ScopeCompositingStrategy.Auto
+            translationY = -DUAL_FACE_DECK_RECEDE_LIFT_DP * densityVal
+            scaleX = 1f - DUAL_FACE_DECK_RECEDE_SCALE_DROP
+            scaleY = 1f - DUAL_FACE_DECK_RECEDE_SCALE_DROP
+            clip = false
+            shape = RectangleShape
         } else if (t <= DUAL_FACE_FLIP_REST_LOW) {
             alpha = 1f
-            translationX = 0f
+            translationY = 0f
             scaleX = 1f
             scaleY = 1f
-            compositingStrategy = ScopeCompositingStrategy.Auto
+            clip = false
+            shape = RectangleShape
         } else {
-            val ease = 1f - (1f - t) * (1f - t)
-            val s = 1f - DUAL_FACE_PARALLAX_SCALE_DROP * ease
-            alpha = (1f - dualFaceSmoothstep(0.04f, 0.76f, t)).coerceIn(0f, 1f)
-            translationX = -shiftPx * ease
+            val s = 1f - DUAL_FACE_DECK_RECEDE_SCALE_DROP * t
+            alpha = 1f
+            translationY = -DUAL_FACE_DECK_RECEDE_LIFT_DP * densityVal * t
             scaleX = s
             scaleY = s
-            compositingStrategy = ScopeCompositingStrategy.ModulateAlpha
+            clip = false
+            shape = RectangleShape
         }
     } else {
-        if (t <= 0.14f) {
+        if (t <= DUAL_FACE_FLIP_REST_LOW) {
             alpha = 0f
-            translationX = shiftPx
-            scaleX = 1f - DUAL_FACE_PARALLAX_SCALE_DROP
-            scaleY = 1f - DUAL_FACE_PARALLAX_SCALE_DROP
-            compositingStrategy = ScopeCompositingStrategy.Auto
-        } else if (t >= DUAL_FACE_FLIP_REST_HIGH) {
-            alpha = 1f
-            translationX = 0f
+            translationY = size.height
             scaleX = 1f
             scaleY = 1f
-            compositingStrategy = ScopeCompositingStrategy.Auto
+            clip = false
+            shape = RectangleShape
+        } else if (t >= DUAL_FACE_FLIP_REST_HIGH) {
+            alpha = 1f
+            translationY = 0f
+            scaleX = 1f
+            scaleY = 1f
+            clip = false
+            shape = RectangleShape
         } else {
-            val ease = 1f - (1f - t) * (1f - t)
-            val s = (1f - DUAL_FACE_PARALLAX_SCALE_DROP) + DUAL_FACE_PARALLAX_SCALE_DROP * ease
-            alpha = dualFaceSmoothstep(0.16f, 0.92f, t).coerceIn(0f, 1f)
-            translationX = shiftPx * (1f - ease)
-            scaleX = s
-            scaleY = s
-            compositingStrategy = ScopeCompositingStrategy.ModulateAlpha
+            alpha = 1f
+            translationY = (1f - t) * size.height
+            scaleX = 1f
+            scaleY = 1f
+            clip = false
+            shape = RectangleShape
         }
     }
 }
 
+private val DUAL_FACE_RECEDE_FRONT_SHAPE = RoundedCornerShape(DUAL_FACE_DECK_RECEDE_CORNER_DP.dp)
+
 /**
- * Identity flat clip for Parallax Dissolve (keeps full-bleed screen geometry with zero spinning rounded corners).
+ * Applies rounded hardware outline clipping during T1 vertical Sheet Deck motion:
+ * - Rising Back sheet uses dynamic [flipCardShape] (`32dp -> 0dp` top corners).
+ * - Receding Front face clips cleanly to `24dp` rounded corners while scaled down (`1.0 -> 0.95`).
  */
-@Suppress("UNUSED_PARAMETER")
 internal fun GraphicsLayerScope.applyDualFace3DFlipFlatClip(
     progress: Float,
     isFrontFace: Boolean,
     flipCardShape: Shape,
 ) {
-    clip = false
-    shape = RectangleShape
+    val t = progress.coerceIn(0f, 1f)
+    if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) {
+        clip = false
+        shape = RectangleShape
+    } else if (isFrontFace) {
+        clip = t > 0.01f
+        shape = if (clip) DUAL_FACE_RECEDE_FRONT_SHAPE else RectangleShape
+    } else {
+        clip = true
+        shape = flipCardShape
+    }
 }
 
 /**
- * Clean canvas backdrop behind overlapping Parallax Dissolve faces (zero dark stage dim or spinning drop shadow).
+ * Stage backdrop behind the receding Front face during T1 vertical Sheet Deck motion:
+ * subtly deepens as the Front face scales back (`1.0 -> 0.95`, `24dp` corners) so the physical
+ * depth separation reads crisply in both light and dark themes with zero pop at `t = 0` or `t = 1`.
  */
 @Suppress("UNUSED_PARAMETER")
 internal fun DrawScope.drawDualFaceFlipStageBackdrop(
@@ -377,6 +428,13 @@ internal fun DrawScope.drawDualFaceFlipStageBackdrop(
     stageShadowBrush: Brush,
 ) {
     drawRect(canvasBg)
+    val t = progress.coerceIn(0f, 1f)
+    if (t > DUAL_FACE_FLIP_REST_LOW && t < DUAL_FACE_FLIP_REST_HIGH) {
+        val depthAlpha = (if (isDark) 0.42f else 0.14f) * t
+        if (depthAlpha > 0.002f) {
+            drawRect(Color.Black.copy(alpha = depthAlpha))
+        }
+    }
 }
 
 internal fun DrawScope.drawDualFaceFlipTopSkylight(visuals: DualFaceFlipVisuals) {
@@ -512,9 +570,9 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
 ) {
     val t = progress.coerceIn(0f, 1f)
     if (isFrontFace) {
-        if (t >= 0.78f) return
+        if (t >= DUAL_FACE_FLIP_REST_HIGH) return
     } else {
-        if (t <= 0.14f) return
+        if (t <= DUAL_FACE_FLIP_REST_LOW) return
     }
     if (t in DUAL_FACE_FLIP_REST_LOW..DUAL_FACE_FLIP_REST_HIGH) {
         val wPx = size.width.roundToInt()
@@ -560,7 +618,8 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
 }
 
 /**
- * No-op under flat Parallax Dissolve (eliminates 3D bevel dimming & thick glass-edge stripe).
+ * T1 vertical Sheet Deck depth dim scrim on the receding Front face (`12%` light / `22%` dark)
+ * and crisp hairline top-edge highlight on the rising Back sheet (`ReadingNowScreen`).
  */
 @Suppress("UNUSED_PARAMETER")
 internal fun DrawScope.drawDualFaceFlipThickSpecularLighting(
@@ -570,14 +629,93 @@ internal fun DrawScope.drawDualFaceFlipThickSpecularLighting(
     densityVal: Float,
     visuals: DualFaceFlipVisuals,
 ) {
+    val t = progress.coerceIn(0f, 1f)
+    if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) return
+    if (isFrontFace) {
+        // Rapidly melt ReadingNow's top cover waterfall into canvasBg behind the floating
+        // shared top bar as it switches to Discovery, preventing blue cover bleed-through.
+        val veilAlpha = dualFaceSmoothstep(0.01f, 0.28f, t)
+        if (veilAlpha > 0.003f && visuals.topSkylightHeightPx > 1f) {
+            drawRect(
+                brush = visuals.topChromeCanvasVeilBrush,
+                topLeft = Offset.Zero,
+                size = Size(size.width, visuals.topSkylightHeightPx),
+                alpha = veilAlpha,
+            )
+        }
+        val peakDim = if (isDark) 0.22f else 0.12f
+        val dimAlpha = (peakDim * t).coerceIn(0f, 0.30f)
+        if (dimAlpha > 0.002f) {
+            drawRect(color = Color.Black.copy(alpha = dimAlpha))
+        }
+    } else {
+        val rimFade = (1f - dualFaceSmoothstep(0.84f, 0.995f, t)).coerceIn(0f, 1f)
+        if (rimFade > 0.005f) {
+            val radiusPx = DUAL_FACE_DECK_SHEET_CORNER_DP * densityVal * rimFade
+            val strokePx = (1.0f * densityVal).coerceAtLeast(1f)
+            val rimColor = if (isDark) {
+                Color.White.copy(alpha = 0.20f * rimFade)
+            } else {
+                Color.Black.copy(alpha = 0.08f * rimFade)
+            }
+            clipRect(
+                left = 0f,
+                top = 0f,
+                right = size.width,
+                bottom = (radiusPx + strokePx * 2f).coerceAtMost(size.height),
+            ) {
+                drawRoundRect(
+                    color = rimColor,
+                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                    size = Size(
+                        (size.width - strokePx).coerceAtLeast(1f),
+                        (size.height + radiusPx).coerceAtLeast(1f),
+                    ),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(width = strokePx),
+                )
+            }
+        }
+    }
 }
 
 /**
- * No-op under flat Parallax Dissolve (eliminates 3D bevel dimming on Stats dual-wall switch).
+ * T1 vertical Sheet Deck depth dim scrim on the receding Front PosterWall face (`StatsScreen`)
+ * and subtle top separation rim on the rising AnnotationsWall sheet.
  */
-@Suppress("UNUSED_PARAMETER")
 internal fun DrawScope.drawDualFaceFlipSubtleBevelLighting(
     progress: Float,
     isFrontFace: Boolean,
 ) {
+    val t = progress.coerceIn(0f, 1f)
+    if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) return
+    if (isFrontFace) {
+        val dimAlpha = (0.16f * t).coerceIn(0f, 0.24f)
+        if (dimAlpha > 0.002f) {
+            drawRect(color = Color.Black.copy(alpha = dimAlpha))
+        }
+    } else {
+        val rimFade = (1f - dualFaceSmoothstep(0.84f, 0.995f, t)).coerceIn(0f, 1f)
+        if (rimFade > 0.005f) {
+            val radiusPx = DUAL_FACE_DECK_SHEET_CORNER_DP * density * rimFade
+            val strokePx = (1.0f * density).coerceAtLeast(1f)
+            clipRect(
+                left = 0f,
+                top = 0f,
+                right = size.width,
+                bottom = (radiusPx + strokePx * 2f).coerceAtMost(size.height),
+            ) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.16f * rimFade),
+                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                    size = Size(
+                        (size.width - strokePx).coerceAtLeast(1f),
+                        (size.height + radiusPx).coerceAtLeast(1f),
+                    ),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(width = strokePx),
+                )
+            }
+        }
+    }
 }

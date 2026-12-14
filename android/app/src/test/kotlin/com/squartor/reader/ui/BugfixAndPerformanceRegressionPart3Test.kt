@@ -1000,35 +1000,92 @@ class BugfixAndPerformanceRegressionPart3Test {
     }
 
     @Test
-    fun dualFaceParallaxDissolveTransform_preservesRestrainedHorizontalGlideAndCleanRestStates() {
+    fun dualFaceSheetDeckTransform_keepsFullHeightOpaqueVerticalGlideAndRecedeScale() {
         val base = GraphicsLayerScope()
         val scope = object : GraphicsLayerScope by base {
             override val size: androidx.compose.ui.geometry.Size = androidx.compose.ui.geometry.Size(1080f, 2400f)
         }
         val densityVal = 3f
 
-        // Settled rest states: zero ghost overlap at t = 0 and t = 1, zero 3D rotationY
-        scope.applyDualFace3DFlipTransform(0f, isFrontFace = true, densityVal = densityVal)
+        // Mid-flight Back sheet: 100% opaque, full-height vertical glide `(1 - t) * height`
+        scope.applyDualFace3DFlipTransform(0.5f, isFrontFace = false, densityVal = densityVal)
         assertEquals(1f, scope.alpha, 0.001f)
-        assertEquals(0f, scope.translationX, 0.01f)
+        assertEquals(1200f, scope.translationY, 0.01f)
         assertEquals(1f, scope.scaleX, 0.001f)
+        assertEquals(1f, scope.scaleY, 0.001f)
         assertEquals(0f, scope.rotationY, 0.001f)
 
+        // Mid-flight Front card: 100% opaque, recedes `1.0 -> 0.95` and lifts `-12dp * t`
+        scope.applyDualFace3DFlipTransform(0.5f, isFrontFace = true, densityVal = densityVal)
+        assertEquals(1f, scope.alpha, 0.001f)
+        assertEquals(0.975f, scope.scaleX, 0.001f)
+        assertEquals(0.975f, scope.scaleY, 0.001f)
+        assertEquals(-18f, scope.translationY, 0.01f)
+
+        // Settled rest states: zero ghost overlap at t = 0 and t = 1
         scope.applyDualFace3DFlipTransform(0f, isFrontFace = false, densityVal = densityVal)
         assertEquals(0f, scope.alpha, 0.001f)
-        assertEquals(72f, scope.translationX, 0.01f)
-
-        // Mid-flight: smooth overlapping horizontal Parallax Dissolve without rotationY
-        scope.applyDualFace3DFlipTransform(0.5f, isFrontFace = false, densityVal = densityVal)
-        assertTrue(scope.alpha in 0.2f..0.95f)
-        assertTrue(scope.translationX in 1f..71f)
-        assertEquals(0f, scope.rotationY, 0.001f)
+        assertEquals(2400f, scope.translationY, 0.01f)
 
         scope.applyDualFace3DFlipTransform(1f, isFrontFace = false, densityVal = densityVal)
         assertEquals(1f, scope.alpha, 0.001f)
-        assertEquals(0f, scope.translationX, 0.01f)
+        assertEquals(0f, scope.translationY, 0.01f)
 
         scope.applyDualFace3DFlipTransform(1f, isFrontFace = true, densityVal = densityVal)
         assertEquals(0f, scope.alpha, 0.001f)
+    }
+
+    @Test
+    fun dockPocketBottomClipPx_stopsFlushAboveMainDockAtRestAndExpandsLinearly() {
+        // Row-4 card (2015..2385) partially tucked behind Main Dock (top = 2154) on 2400px screen
+        assertEquals(
+            2154f,
+            com.squartor.reader.ui.screens.computeDockPocketBottomClipPx(
+                naturalBottom = 2385f,
+                startTop = 2015f,
+                startBottom = 2385f,
+                mainDockTopPx = 2154f,
+                screenHeightPx = 2400f,
+                progress = 0f,
+            ),
+            0.01f,
+        )
+        assertEquals(
+            2277f,
+            com.squartor.reader.ui.screens.computeDockPocketBottomClipPx(
+                naturalBottom = 2392.5f,
+                startTop = 2015f,
+                startBottom = 2385f,
+                mainDockTopPx = 2154f,
+                screenHeightPx = 2400f,
+                progress = 0.5f,
+            ),
+            0.01f,
+        )
+        assertEquals(
+            2400f,
+            com.squartor.reader.ui.screens.computeDockPocketBottomClipPx(
+                naturalBottom = 2400f,
+                startTop = 2015f,
+                startBottom = 2385f,
+                mainDockTopPx = 2154f,
+                screenHeightPx = 2400f,
+                progress = 1f,
+            ),
+            0.01f,
+        )
+        // Normal Row-1..3 card above Main Dock stays untouched
+        assertEquals(
+            1800f,
+            com.squartor.reader.ui.screens.computeDockPocketBottomClipPx(
+                naturalBottom = 1800f,
+                startTop = 1400f,
+                startBottom = 1800f,
+                mainDockTopPx = 2154f,
+                screenHeightPx = 2400f,
+                progress = 0f,
+            ),
+            0.01f,
+        )
     }
 }

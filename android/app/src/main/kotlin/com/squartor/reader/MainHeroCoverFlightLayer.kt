@@ -198,13 +198,14 @@ internal class HeroDynamicReaderBoundsShape(
 internal class HeroDynamicCoverRectShape(
     private val rectFiller: (FloatArray) -> Boolean,
 ) : Shape {
-    private val scratch = FloatArray(5)
+    private val scratch = FloatArray(6)
 
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density,
     ): Outline {
+        scratch[5] = -1f
         if (!rectFiller(scratch)) {
             return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
         }
@@ -212,11 +213,15 @@ internal class HeroDynamicCoverRectShape(
         val top = scratch[1].coerceIn(0f, size.height)
         val right = scratch[2].coerceIn(left + 1f, size.width.coerceAtLeast(left + 1f))
         val bottom = scratch[3].coerceIn(top + 1f, size.height.coerceAtLeast(top + 1f))
-        val r = scratch[4].coerceAtLeast(0f)
+        val topR = scratch[4].coerceAtLeast(0f)
+        val botR = if (scratch[5] >= 0f) scratch[5] else topR
         return Outline.Rounded(
             RoundRect(
                 rect = Rect(left, top, right, bottom),
-                cornerRadius = CornerRadius(r, r),
+                topLeft = CornerRadius(topR, topR),
+                topRight = CornerRadius(topR, topR),
+                bottomRight = CornerRadius(botR, botR),
+                bottomLeft = CornerRadius(botR, botR),
             ),
         )
     }
