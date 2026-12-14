@@ -621,6 +621,7 @@ internal class VitroPopoverEntry(
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
     anchorTintOverride: Color = Color.Unspecified,
+    isDockAnchorOverride: Boolean? = null,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
@@ -649,6 +650,7 @@ internal class VitroPopoverEntry(
     var anchorPortal by mutableStateOf(anchorPortal)
     var tintOverride by mutableStateOf(tintOverride)
     var anchorTintOverride by mutableStateOf(anchorTintOverride)
+    var isDockAnchorOverride by mutableStateOf(isDockAnchorOverride)
     var saturationOverride by mutableFloatStateOf(saturationOverride)
     var textShadow by mutableStateOf(textShadow)
     var placement by mutableStateOf(placement)

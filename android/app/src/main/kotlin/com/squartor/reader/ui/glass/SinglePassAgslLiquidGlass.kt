@@ -1037,6 +1037,8 @@ internal class DockBatchedGlassGeometry {
     var zeroLayoutOrbRevealProvider: (() -> Float)? = null
     var zeroLayoutOrbGapPxProvider: (() -> Float)? = null
     var zeroLayoutOrbDragProvider: (() -> Offset)? = null
+    var zeroLayoutOrbFullRadiusDp: Float = 29f
+    var zeroLayoutOrbFollowPillRightEdge: Boolean = false
 
     private var rowX = Float.NaN
     private var rowY = Float.NaN
@@ -1178,23 +1180,40 @@ internal fun Modifier.trueRefractionFusedDockGlass(
             var orbCy = 0f
             var orbHalf = 0f
             val zeroLayoutOrbRevealProvider = geometry.zeroLayoutOrbRevealProvider
+            var followOrbRevealNow = 0f
             if (zeroLayoutPillWProvider != null && zeroLayoutOrbRevealProvider != null) {
                 if (orbVisibleNow) {
                     val orbReveal = zeroLayoutOrbRevealProvider().coerceIn(0f, 1f)
                     val oScale = (geometry.orbScaleProvider?.invoke() ?: 1f).coerceIn(0.6f, 1.35f)
-                    val fullOrbHalfPx = 29.dp.toPx()
-                    val minOrbHalfPx = 11.dp.toPx()
-                    orbHalf = fullOrbHalfPx * orbReveal * oScale
-                    if (orbHalf >= minOrbHalfPx) {
-                        val stretchPx = geometry.zeroLayoutStretchPxProvider?.invoke() ?: 0f
-                        val gapPx = (geometry.zeroLayoutOrbGapPxProvider?.invoke() ?: 10.dp.toPx()) * orbReveal
-                        val baseGapPx = 10.dp.toPx() * orbReveal
-                        val drag = geometry.zeroLayoutOrbDragProvider?.invoke() ?: Offset.Zero
-                        val dockLeftX = pillPos.x - stretchPx
-                        val gapDeltaPx = gapPx - baseGapPx
-                        orbCx = dockLeftX + pillSize.width.toFloat() - fullOrbHalfPx * orbReveal + gapDeltaPx + drag.x
-                        orbCy = pillCy + drag.y
-                        hasOrb = true
+                    val fullOrbHalfPx = geometry.zeroLayoutOrbFullRadiusDp.dp.toPx()
+                    if (geometry.zeroLayoutOrbFollowPillRightEdge) {
+                        if (orbReveal > 0.005f) {
+                            followOrbRevealNow = orbReveal
+                            val gapPx = geometry.zeroLayoutOrbGapPxProvider?.invoke() ?: 8.dp.toPx()
+                            val pitchPx = fullOrbHalfPx * 2f + gapPx
+                            val tRad = (orbReveal / 0.14f).coerceIn(0f, 1f)
+                            val budRadiusScale = 0.94f + 0.06f * (tRad * tRad * (3f - 2f * tRad))
+                            orbHalf = fullOrbHalfPx * budRadiusScale * oScale
+                            val drag = geometry.zeroLayoutOrbDragProvider?.invoke() ?: Offset.Zero
+                            // Start concentric inside pill's right semicircular cap and bud outward via smin!
+                            orbCx = pillCx + pillHalfW - fullOrbHalfPx + pitchPx * orbReveal + drag.x
+                            orbCy = pillCy + drag.y
+                            hasOrb = true
+                        }
+                    } else {
+                        val minOrbHalfPx = 11.dp.toPx()
+                        orbHalf = fullOrbHalfPx * orbReveal * oScale
+                        if (orbHalf >= minOrbHalfPx) {
+                            val drag = geometry.zeroLayoutOrbDragProvider?.invoke() ?: Offset.Zero
+                            val stretchPx = geometry.zeroLayoutStretchPxProvider?.invoke() ?: 0f
+                            val gapPx = (geometry.zeroLayoutOrbGapPxProvider?.invoke() ?: 10.dp.toPx()) * orbReveal
+                            val baseGapPx = 10.dp.toPx() * orbReveal
+                            val dockLeftX = pillPos.x - stretchPx
+                            val gapDeltaPx = gapPx - baseGapPx
+                            orbCx = dockLeftX + pillSize.width.toFloat() - fullOrbHalfPx * orbReveal + gapDeltaPx + drag.x
+                            orbCy = pillCy + drag.y
+                            hasOrb = true
+                        }
                     }
                 }
             } else {
@@ -1235,8 +1254,15 @@ internal fun Modifier.trueRefractionFusedDockGlass(
 
             if (rowRelInBackdrop != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val blur = latestBlurLevel
-                val orbFullHalfPx = 31.dp.toPx().coerceAtLeast(1f)
-                val orbSizeFrac = if (hasOrb) ((orbHalf / orbFullHalfPx) - 0.32f).coerceIn(0f, 0.68f) / 0.68f else 0f
+                val orbFullHalfPx = (geometry.zeroLayoutOrbFullRadiusDp + 2f).dp.toPx().coerceAtLeast(1f)
+                val orbSizeFrac = if (!hasOrb) {
+                    0f
+                } else if (geometry.zeroLayoutOrbFollowPillRightEdge) {
+                    val tb = ((followOrbRevealNow - 0.05f) / 0.25f).coerceIn(0f, 1f)
+                    tb * tb * (3f - 2f * tb)
+                } else {
+                    ((orbHalf / orbFullHalfPx) - 0.32f).coerceIn(0f, 0.68f) / 0.68f
+                }
                 val blendPx = fusionSpacing.toPx().coerceAtLeast(0f) * orbSizeFrac
                 // Match `rememberIos27Glass(Chrome)` + `withCleanDockFrostedLook` 1:1 across continuous darkFrac!
                 val lightBright = 0.06f + blur * 0.52f

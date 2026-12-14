@@ -149,6 +149,7 @@ internal fun BoxScope.MainStatsMiniDockSlot(
         discoveryPage = sharedTopChromeHost.tab0MiniDockPage,
         discoveryMaxPage = sharedTopChromeHost.tab0MiniDockMaxPage,
         discoveryHasNext = sharedTopChromeHost.tab0MiniDockHasNext,
+        discoveryShowNextOrb = sharedTopChromeHost.tab0MiniDockShowNextOrb,
         discoveryLoading = sharedTopChromeHost.tab0MiniDockLoading,
         discoveryCategoryLabel = sharedTopChromeHost.tab0MiniDockCategoryLabel,
         discoveryCategoryActive = sharedTopChromeHost.tab0MiniDockCategoryActive,

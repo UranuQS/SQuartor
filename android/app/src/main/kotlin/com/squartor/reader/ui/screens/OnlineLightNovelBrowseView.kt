@@ -277,7 +277,6 @@ internal class OnlineLightNovelBrowseController(
                 isListViewMode -> 3
                 else -> 9
             }
-            val reserveNextSlot = !isCoverless && !isListViewMode
             val carryIn = if (safePage > 1) pagedCarryoverByStreamPage["$streamKey::$safePage"].orEmpty() else emptyList()
             val aligned = alignPagedFeedSlice(
                 rawItems = rawNovels,
@@ -286,7 +285,7 @@ internal class OnlineLightNovelBrowseController(
                 pageUnit = pageUnit,
                 keyOf = { it.bookUrl },
                 trimFullPagesWhenNoMore = true,
-                reserveNextSlot = reserveNextSlot,
+                reserveNextSlot = false,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
                 pagedCarryoverByStreamPage["$streamKey::${safePage + 1}"] = aligned.carryoverOut

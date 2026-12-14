@@ -527,11 +527,6 @@ internal fun OnlineBrowseFeedGridView(
         !isSingleSearch -> exploreHasMore
         else -> false
     }
-    val activeNextPageNumber = when {
-        isNovelTarget -> novelController.explorePage + 1
-        isTagCategory -> tagCat.page + 1
-        else -> explorePage + 1
-    }
     val sourceIsLikelyCoverless = isNovelTarget &&
         activeNovelSource?.let { s ->
             s.ruleExplore?.coverUrl.isNullOrBlank() && s.ruleSearch?.coverUrl.isNullOrBlank()
@@ -788,6 +783,11 @@ internal fun OnlineBrowseFeedGridView(
             sharedTopChromeHost.mainDockScrollHidden = false
         }
     }
+    LaunchedEffect(useVerticalSnapPager, sharedTopChromeHost) {
+        if (!useVerticalSnapPager && sharedTopChromeHost?.tab0MiniDockShowNextOrb == true) {
+            sharedTopChromeHost.tab0MiniDockShowNextOrb = false
+        }
+    }
     LaunchedEffect(feedGridState, allowDockAutoHide) {
         if (!allowDockAutoHide || sharedTopChromeHost == null) return@LaunchedEffect
         snapshotFlow { !feedGridState.canScrollBackward }
@@ -886,22 +886,6 @@ internal fun OnlineBrowseFeedGridView(
             ),
         )
     }
-    fun triggerNextRemotePage() {
-        if (!activeLoading && activePageHasNext) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            if (isNovelTarget) {
-                novelController.loadExplore(
-                    activeNovelSource,
-                    novelController.activeKind,
-                    novelController.explorePage + 1,
-                )
-            } else if (isTagCategory) {
-                onLoadNextTagCategoryPage(tagCat)
-            } else {
-                onLoadNextExplorePage()
-            }
-        }
-    }
     CompositionLocalProvider(LocalOverscrollFactory provides null) {
         Box(
             modifier = Modifier
@@ -928,8 +912,6 @@ internal fun OnlineBrowseFeedGridView(
                     isNovelTarget = isNovelTarget,
                     isCoverlessNovelFeed = isCoverlessNovelFeed,
                     activePageHasNext = activePageHasNext,
-                    activeNextPageNumber = activeNextPageNumber,
-                    activeLoading = activeLoading,
                     metrics = metrics,
                     repo = repo,
                     novelRepo = novelRepoForFeed,
@@ -938,7 +920,6 @@ internal fun OnlineBrowseFeedGridView(
                     liveComicCoverRects = liveComicCoverRects,
                     activeFeedScrollCheckRef = activeFeedScrollCheckRef,
                     onOpenItem = ::openFeedItem,
-                    onLoadNextRemotePage = ::triggerNextRemotePage,
                 )
             } else {
             LazyVerticalGrid(
@@ -1360,89 +1341,6 @@ internal fun OnlineBrowseFeedGridView(
                                     openFeedItem(comic, absIdx, originRect, coverBmp)
                                 },
                             )
-                        }
-                    }
-
-                    // Scheme B Borderless Translucent Stacked-Deck Cover-Shaped "下一页" Card in Paged Explore / Tag-Category / LightNovel Grid
-                    if (!isContinuousScroll && !isSingleSearch && !isNovelSearchTarget && columnsCount == 3 && activePageHasNext && activeComics.isNotEmpty()) {
-                        item(key = "explore_next_page_deck_card") {
-                            OnlineComicNextPageDeckCard(
-                                nextPageNumber = activeNextPageNumber,
-                                isLoading = activeLoading,
-                                palette = palette,
-                                coverHeightDp = metrics.coverHeightDp,
-                                stackHeadroomDp = metrics.stackHeadroomDp,
-                                captionHeightDp = metrics.captionHeightDp,
-                                rowCellHeightDp = metrics.rowCellHeightDp,
-                                onClick = {
-                                    if (!activeLoading && activePageHasNext) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (isNovelTarget) {
-                                            novelController.loadExplore(
-                                                activeNovelSource,
-                                                novelController.activeKind,
-                                                novelController.explorePage + 1,
-                                            )
-                                        } else if (isTagCategory) {
-                                            onLoadNextTagCategoryPage(tagCat)
-                                        } else {
-                                            onLoadNextExplorePage()
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    } else if (!isContinuousScroll && columnsCount == 1 && !isSingleSearch && !isNovelSearchTarget && activePageHasNext && activeComics.isNotEmpty()) {
-                        item(key = "list_next_page_footer", span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 14.dp, bottom = 6.dp),
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .height(36.dp)
-                                        .glassPressable(
-                                            onClick = {
-                                                if (!activeLoading && activePageHasNext) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    if (isNovelTarget) {
-                                                        novelController.loadExplore(
-                                                            activeNovelSource,
-                                                            novelController.activeKind,
-                                                            novelController.explorePage + 1,
-                                                        )
-                                                    } else if (isTagCategory) {
-                                                        onLoadNextTagCategoryPage(tagCat)
-                                                    } else {
-                                                        onLoadNextExplorePage()
-                                                    }
-                                                }
-                                            },
-                                            shape = CircleShape,
-                                            tier = GlassPressTier.CapsuleItem,
-                                            isDarkSurface = isDark,
-                                        )
-                                        .ios27GlassSurface(
-                                            shape = CircleShape,
-                                            palette = palette,
-                                            style = readingStyle,
-                                            variant = Ios27GlassVariant.SubtlePill,
-                                            backdrop = null,
-                                            showContrastBorder = false,
-                                        )
-                                        .padding(horizontal = 18.dp),
-                                ) {
-                                    Text(
-                                        text = "下一页 · 第 $activeNextPageNumber 页",
-                                        color = palette.text.copy(alpha = 0.86f),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
                         }
                     }
 

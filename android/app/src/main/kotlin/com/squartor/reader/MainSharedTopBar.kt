@@ -91,6 +91,7 @@ internal class SharedTopChromeHost {
     var tab0MiniDockPage by mutableIntStateOf(1)
     var tab0MiniDockMaxPage by mutableStateOf<Int?>(null)
     var tab0MiniDockHasNext by mutableStateOf(false)
+    var tab0MiniDockShowNextOrb by mutableStateOf(false)
     var tab0MiniDockLoading by mutableStateOf(false)
     var tab0MiniDockCategoryLabel by mutableStateOf("分类")
     var tab0MiniDockCategoryActive by mutableStateOf(false)

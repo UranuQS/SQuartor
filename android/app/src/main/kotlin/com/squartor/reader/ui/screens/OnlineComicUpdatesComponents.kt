@@ -1160,6 +1160,8 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 }
             }
         }
+        val sourceMenuAnchorTint = ios27DockMilkyTintColor(palette = palette, style = readingStyle)
+            .let { c -> c.copy(alpha = (c.alpha * 0.85f).coerceIn(0f, 1f)) }
         CompositionLocalProvider(LocalVitroPopoverHost provides effectivePopoverHost) {
             VitroGlassPopoverMenu(
                 visible = showSourceMenu && sourceMenuItems.isNotEmpty(),
@@ -1172,6 +1174,8 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 anchorCornerDp = 22.dp,
                 anchorContent = null,
                 anchorPortal = sourceFgPortal,
+                anchorTintOverride = sourceMenuAnchorTint,
+                isDockAnchorOverride = false,
                 placement = VitroPopoverPlacement.CoverAnchor,
                 bottomClearanceDp = navBottom + 20.dp,
                 onPresentingChanged = publishSourcePresenting,

@@ -75,6 +75,7 @@ class VitroPopoverHostState internal constructor() {
         anchorPortal: PopoverAnchorPortal? = null,
         tintOverride: Color = Color.Unspecified,
         anchorTintOverride: Color = Color.Unspecified,
+        isDockAnchorOverride: Boolean? = null,
         saturationOverride: Float = Float.NaN,
         textShadow: Shadow? = null,
         placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
@@ -109,6 +110,7 @@ class VitroPopoverHostState internal constructor() {
             existing.anchorPortal = anchorPortal
             existing.tintOverride = tintOverride
             existing.anchorTintOverride = anchorTintOverride
+            existing.isDockAnchorOverride = isDockAnchorOverride
             existing.saturationOverride = saturationOverride
             existing.textShadow = textShadow
             existing.placement = placement
@@ -148,6 +150,7 @@ class VitroPopoverHostState internal constructor() {
                     anchorPortal = anchorPortal,
                     tintOverride = tintOverride,
                     anchorTintOverride = anchorTintOverride,
+                    isDockAnchorOverride = isDockAnchorOverride,
                     saturationOverride = saturationOverride,
                     textShadow = textShadow,
                     placement = placement,
@@ -347,6 +350,7 @@ fun VitroPopoverOverlayHost(
                         anchorPortal = entry.anchorPortal,
                         tintOverride = entry.tintOverride,
                         anchorTintOverride = entry.anchorTintOverride,
+                        isDockAnchorOverride = entry.isDockAnchorOverride,
                         saturationOverride = entry.saturationOverride,
                         textShadow = entry.textShadow,
                         placement = entry.placement,
@@ -427,6 +431,7 @@ fun VitroGlassPopoverMenu(
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
     anchorTintOverride: Color = Color.Unspecified,
+    isDockAnchorOverride: Boolean? = null,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
@@ -464,6 +469,7 @@ fun VitroGlassPopoverMenu(
                 anchorPortal = anchorPortal,
                 tintOverride = tintOverride,
                 anchorTintOverride = anchorTintOverride,
+                isDockAnchorOverride = isDockAnchorOverride,
                 saturationOverride = saturationOverride,
                 textShadow = textShadow,
                 placement = placement,
@@ -502,6 +508,7 @@ fun VitroGlassPopoverMenu(
         anchorPortal = anchorPortal,
         tintOverride = tintOverride,
         anchorTintOverride = anchorTintOverride,
+        isDockAnchorOverride = isDockAnchorOverride,
         saturationOverride = saturationOverride,
         textShadow = textShadow,
         placement = placement,

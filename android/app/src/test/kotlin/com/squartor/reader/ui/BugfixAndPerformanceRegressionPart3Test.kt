@@ -1253,4 +1253,30 @@ class BugfixAndPerformanceRegressionPart3Test {
         handle.resetToFirstPage()
         assertEquals(nonceBefore + 2, handle.resetNonce)
     }
+
+    @Test
+    fun miniDockNextOrbLayout_keepsPillAndOrbGroupPerfectlyCenteredAcrossFullReveal() {
+        val pillW = 220f
+        val orbSize = com.squartor.reader.ui.screens.MINI_DOCK_NEXT_ORB_SIZE.value
+        val orbGap = com.squartor.reader.ui.screens.MINI_DOCK_NEXT_ORB_GAP.value
+        for (r in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+            val layout = com.squartor.reader.ui.screens.computeMiniDockNextOrbLayout(
+                pillWidthDp = pillW,
+                orbReveal = r,
+                orbSizeDp = orbSize,
+                orbGapDp = orbGap,
+            )
+            val pillLeft = layout.pillShiftXDp - pillW * 0.5f
+            val orbRight = layout.orbCenterOffsetXDp + orbSize * 0.5f
+            assertEquals("Optical midpoint must stay 0 at reveal=$r", 0f, (pillLeft + orbRight) * 0.5f, 0.001f)
+            if (r == 0f) {
+                assertEquals("Orb must start concentric with pill right cap at r=0", pillW * 0.5f - orbSize * 0.5f, layout.orbCenterOffsetXDp, 0.001f)
+            }
+            if (r == 1f) {
+                val pillRight = layout.pillShiftXDp + pillW * 0.5f
+                val orbLeft = layout.orbCenterOffsetXDp - orbSize * 0.5f
+                assertEquals(orbGap, orbLeft - pillRight, 0.001f)
+            }
+        }
+    }
 }

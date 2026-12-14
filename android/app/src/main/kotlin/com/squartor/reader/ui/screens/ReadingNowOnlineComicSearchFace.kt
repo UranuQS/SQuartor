@@ -802,7 +802,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                 pageUnit = if (isGrid3Now) 9 else 3,
                 keyOf = { "${it.sourceKey}::${it.id}" },
                 trimFullPagesWhenNoMore = true,
-                reserveNextSlot = isGrid3Now,
+                reserveNextSlot = false,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
                 exploreCarryoverByKey["${src.key}::${safePage + 1}"] = aligned.carryoverOut
@@ -1016,7 +1016,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                 pageUnit = if (isGrid3Now) 9 else 3,
                 keyOf = { "${it.sourceKey}::${it.id}" },
                 trimFullPagesWhenNoMore = true,
-                reserveNextSlot = isGrid3Now,
+                reserveNextSlot = false,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
                 tagCarryoverByKey["$streamKey::${safePage + 1}"] = aligned.carryoverOut
@@ -1405,15 +1405,19 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
-    // Only attach full-screen Vitro offscreen FBOs when an actual consumer (popover or search bar)
-    // is active: eliminates TWO redundant 1080x2400 offscreen FBO passes during Explore browsing,
-    // 3D Flip (`在读 ↔ 漫画`), and Detail Hero open/close!
+    val rootPreBlurredHoldersForPopovers = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
+    // Only attach a local full-screen Vitro offscreen FBO + opaque canvas backdrop when standalone
+    // (no root SharedPreBlurredVitroBackdrop): inside MainAppShell, popovers already sample rootPreBlur,
+    // so painting an opaque `canvasBg` here would needlessly cover root `DitheredDockBottomThemeGlow`
+    // while a popover is open and snap the bottom ambient glow back on dismiss!
     val anyPopoverBackdropActive by remember(
         flipHost,
         useRealtimeBackdrop,
+        rootPreBlurredHoldersForPopovers,
     ) {
         derivedStateOf {
-            useRealtimeBackdrop && (
+            useRealtimeBackdrop &&
+                rootPreBlurredHoldersForPopovers.isEmpty() && (
                 showCategoryPanel ||
                     categoryPanelPresenting ||
                     showPageJumpMenu ||
@@ -1928,7 +1932,6 @@ internal fun ReadingNowOnlineComicSearchFace(
     // Prefer the root pre-blurred backdrop (same holder driving Top Capsules & Mini-Dock) so Discovery
     // Stretch popovers (`分类` / `页码`) run the true single-pass AGSL liquid-neck shader with zero
     // redundant full-screen Vitro FBO pass; fall back to local `popoverBackdrop` when standalone.
-    val rootPreBlurredHoldersForPopovers = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
     val resolvedPopoverBackdrop = if (useRealtimeBackdrop) {
         rootPreBlurredHoldersForPopovers.firstOrNull()?.backdrop ?: effectivePopoverBackdrop
     } else {

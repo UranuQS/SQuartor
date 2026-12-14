@@ -86,6 +86,7 @@ internal fun VitroGlassPopoverMenuCore(
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
     anchorTintOverride: Color = Color.Unspecified,
+    isDockAnchorOverride: Boolean? = null,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
@@ -614,8 +615,9 @@ internal fun VitroGlassPopoverMenuCore(
                         blurLevel = blurLevel,
                         isDockOrbAnchor = isFromLargeOrbCore,
                         isDockAnchorProvider = {
-                            isFromLargeOrbCore ||
-                                (anchorRectRef[0]?.let { a -> targetRectRef[0]?.let { t -> t.center.y < a.center.y } } == true)
+                            isDockAnchorOverride
+                                ?: (isFromLargeOrbCore ||
+                                    (anchorRectRef[0]?.let { a -> targetRectRef[0]?.let { t -> t.center.y < a.center.y } } == true))
                         },
                         panelTintOverride = tintOverride,
                         anchorTintOverride = if (anchorTintOverride.isSpecified) anchorTintOverride else tintOverride,

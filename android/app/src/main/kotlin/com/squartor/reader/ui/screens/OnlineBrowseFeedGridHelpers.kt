@@ -9,41 +9,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.squartor.reader.LocalSharedTopChromeHost
 import com.squartor.reader.comic.VeneraComicSummary
 import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
-import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -66,8 +52,6 @@ internal fun OnlineBrowseVerticalSnapPager(
     isNovelTarget: Boolean,
     isCoverlessNovelFeed: Boolean,
     activePageHasNext: Boolean,
-    activeNextPageNumber: Int,
-    activeLoading: Boolean,
     metrics: OnlineBrowseFeedGridMetrics,
     repo: VeneraSourceRepository,
     novelRepo: com.squartor.reader.novel.LegadoSourceRepository?,
@@ -88,11 +72,9 @@ internal fun OnlineBrowseVerticalSnapPager(
         coverlessSlotHeightDp: Dp?,
         restingSlotAlpha: Float,
     ) -> Unit,
-    onLoadNextRemotePage: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val readingStyle = LocalReadingStyle.current
-    val isDark = !palette.isLight
+    val sharedTopChromeHost = LocalSharedTopChromeHost.current
     val pagerHandle = remember(pagerKey) { ShelfBookGridPagerHandle() }
     SideEffect { activeFeedScrollCheckRef[0] = { pagerHandle.isDraggingOrRebounding } }
 
@@ -108,16 +90,35 @@ internal fun OnlineBrowseVerticalSnapPager(
         isCoverlessNovelFeed -> coverlessRowsPerPage
         else -> 3
     }
-    val pages = remember(activeComics.size, activePageHasNext, slotsPerPage, columnsCount) {
+    // Pure content pages across Grid3, ListView & Coverless List: next-page trigger lives in the
+    // unified floating right Liquid Glass orb (`( › )`) beside the Bottom Mini-Dock on the final screen!
+    val pages = remember(activeComics.size, slotsPerPage) {
         buildOnlineVerticalPagedSlots(
             itemCount = activeComics.size,
-            hasNextRemotePage = activePageHasNext,
+            hasNextRemotePage = false,
             slotsPerPage = slotsPerPage,
-            appendNextSlotSentinel = columnsCount == 3,
+            appendNextSlotSentinel = false,
         )
     }
     val totalPages = pages.size
     val maxPageIndex = (totalPages - 1).coerceAtLeast(0)
+    val isOnLastPagedScreen by remember(pagerHandle, maxPageIndex) {
+        derivedStateOf {
+            maxPageIndex == 0 || pagerHandle.settledPage >= maxPageIndex
+        }
+    }
+    LaunchedEffect(sharedTopChromeHost, isOnLastPagedScreen, activePageHasNext) {
+        if (sharedTopChromeHost != null) {
+            sharedTopChromeHost.tab0MiniDockShowNextOrb = activePageHasNext && isOnLastPagedScreen
+        }
+    }
+    DisposableEffect(sharedTopChromeHost) {
+        onDispose {
+            if (sharedTopChromeHost != null) {
+                sharedTopChromeHost.tab0MiniDockShowNextOrb = false
+            }
+        }
+    }
 
     val flipController = rememberShelfBookGridPageFlipController(
         handle = pagerHandle,
@@ -218,45 +219,28 @@ internal fun OnlineBrowseVerticalSnapPager(
                                                 .weight(1f)
                                                 .height(metrics.rowCellHeightDp),
                                         ) {
-                                            when {
-                                                slotVal == null -> Unit
-                                                slotVal == ONLINE_PAGED_NEXT_SLOT_SENTINEL -> {
-                                                    OnlineComicNextPageDeckCard(
-                                                        nextPageNumber = activeNextPageNumber,
-                                                        isLoading = activeLoading,
+                                            val comic = slotVal?.let { activeComics.getOrNull(it) }
+                                            if (comic != null) {
+                                                key("${comic.sourceKey}::${comic.id}") {
+                                                    OnlineComicGridCard(
+                                                        comic = comic,
+                                                        repo = repo,
+                                                        novelRepo = novelRepo,
+                                                        isLightNovel = isNovelTarget,
                                                         palette = palette,
                                                         coverHeightDp = metrics.coverHeightDp,
                                                         stackHeadroomDp = metrics.stackHeadroomDp,
                                                         captionHeightDp = metrics.captionHeightDp,
                                                         rowCellHeightDp = metrics.rowCellHeightDp,
-                                                        onClick = onLoadNextRemotePage,
+                                                        showSourceInSubtitle = false,
+                                                        heroSlotAlphaProvider = heroSlotAlphaProvider,
+                                                        liveCoverRects = liveComicCoverRects,
+                                                        onSelect = { originRect, coverBmp ->
+                                                            val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
+                                                            val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
+                                                            onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null, slotAlpha)
+                                                        },
                                                     )
-                                                }
-                                                else -> {
-                                                    val comic = activeComics.getOrNull(slotVal)
-                                                    if (comic != null) {
-                                                        key("${comic.sourceKey}::${comic.id}") {
-                                                            OnlineComicGridCard(
-                                                                comic = comic,
-                                                                repo = repo,
-                                                                novelRepo = novelRepo,
-                                                                isLightNovel = isNovelTarget,
-                                                                palette = palette,
-                                                                coverHeightDp = metrics.coverHeightDp,
-                                                                stackHeadroomDp = metrics.stackHeadroomDp,
-                                                                captionHeightDp = metrics.captionHeightDp,
-                                                                rowCellHeightDp = metrics.rowCellHeightDp,
-                                                                showSourceInSubtitle = false,
-                                                                heroSlotAlphaProvider = heroSlotAlphaProvider,
-                                                                liveCoverRects = liveComicCoverRects,
-                                                                onSelect = { originRect, coverBmp ->
-                                                                    val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
-                                                                    val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
-                                                                    onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null, slotAlpha)
-                                                                },
-                                                            )
-                                                        }
-                                                    }
                                                 }
                                             }
                                         }
@@ -265,21 +249,7 @@ internal fun OnlineBrowseVerticalSnapPager(
                             }
                         }
                     } else {
-                        val baseRowHeightDp = if (isCoverlessNovelFeed) coverlessRowSlotHeightDp else metrics.listRowSlotHeightDp
-                        val showListNextFooter = activePageHasNext && pageIdx == maxPageIndex
-                        val isFullFinalPageWithFooter = showListNextFooter && pageSlots.size >= slotsPerPage
-                        val footerBarHeightDp = 52.dp
-                        val rowHeightDp = if (isFullFinalPageWithFooter) {
-                            ((pageContentHeightDp - footerBarHeightDp) / pageSlots.size.coerceAtLeast(1).toFloat())
-                                .coerceAtLeast(if (isCoverlessNovelFeed) 92.dp else 140.dp)
-                        } else {
-                            baseRowHeightDp
-                        }
-                        val rowVerticalPadDp = if (!isCoverlessNovelFeed && isFullFinalPageWithFooter) {
-                            ((rowHeightDp - 158.dp) * 0.5f).coerceIn(10.dp, metrics.listRowVerticalPadDp)
-                        } else {
-                            metrics.listRowVerticalPadDp
-                        }
+                        val rowHeightDp = if (isCoverlessNovelFeed) coverlessRowSlotHeightDp else metrics.listRowSlotHeightDp
                         Column(modifier = Modifier.fillMaxSize()) {
                             pageSlots.forEachIndexed { rowIdx, slotVal ->
                                 val showRowDivider = if (isCoverlessNovelFeed) {
@@ -331,7 +301,7 @@ internal fun OnlineBrowseVerticalSnapPager(
                                             comic = comic,
                                             existingBook = if (isNovelTarget) savedWebNovelsByKey[comicKey] else savedWebComicsByKey[comicKey],
                                             cardHeight = rowHeightDp,
-                                            rowVerticalPad = rowVerticalPadDp,
+                                            rowVerticalPad = metrics.listRowVerticalPadDp,
                                             showDivider = showRowDivider,
                                             dividerStartIndentDp = metrics.listDividerStartIndentDp,
                                             dividerColor = metrics.listRowDividerColor,
@@ -348,54 +318,6 @@ internal fun OnlineBrowseVerticalSnapPager(
                                                 val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
                                                 onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null, slotAlpha)
                                             },
-                                        )
-                                    }
-                                }
-                            }
-                            if (showListNextFooter) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(if (isFullFinalPageWithFooter) footerBarHeightDp else 56.dp)
-                                        .padding(top = if (isFullFinalPageWithFooter) 2.dp else 10.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        modifier = Modifier
-                                            .height(36.dp)
-                                            .glassPressable(
-                                                onClick = onLoadNextRemotePage,
-                                                shape = CircleShape,
-                                                tier = GlassPressTier.CapsuleItem,
-                                                isDarkSurface = isDark,
-                                            )
-                                            .ios27GlassSurface(
-                                                shape = CircleShape,
-                                                palette = palette,
-                                                style = readingStyle,
-                                                variant = Ios27GlassVariant.SubtlePill,
-                                                backdrop = null,
-                                                showContrastBorder = false,
-                                            )
-                                            .padding(start = 18.dp, end = 12.dp),
-                                    ) {
-                                        Text(
-                                            text = "下一页 · 第 $activeNextPageNumber 页",
-                                            color = palette.text.copy(alpha = 0.86f),
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            style = TextStyle(
-                                                fontFeatureSettings = "tnum",
-                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                            ),
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = null,
-                                            tint = palette.text.copy(alpha = 0.62f),
-                                            modifier = Modifier.size(16.dp),
                                         )
                                     }
                                 }

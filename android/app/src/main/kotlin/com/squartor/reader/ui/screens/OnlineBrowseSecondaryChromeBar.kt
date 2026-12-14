@@ -575,6 +575,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                     sharedTopChromeHost.tab0ComicSecondaryBarOffsetYDpProvider = null
                     sharedTopChromeHost.tab0ComicSecondaryBarAlphaProvider = null
                     sharedTopChromeHost.tab0MiniDockVisible = false
+                    sharedTopChromeHost.tab0MiniDockShowNextOrb = false
                     sharedTopChromeHost.tab0MiniDockLeftVisProvider = null
                     sharedTopChromeHost.tab0MiniDockCenterVisProvider = null
                     sharedTopChromeHost.tab0MiniDockOnLeftPlaced = null
