@@ -276,6 +276,27 @@ internal fun OnlineComicDetailFullScreenContent(
         }
     }
 
+    val explicitOriginContainer = launch.originContainerRect?.takeIf { it.width >= 32f && it.height >= 32f }
+    val isOrbContainerMorph = launch.launchedOverReader && explicitOriginContainer != null
+    val isCoverlessRowContainerMorph = !launch.launchedOverReader &&
+        explicitOriginContainer != null &&
+        (launch.isCoverlessRowLaunch || (launch.initialCoverBitmap == null && summary.cover.isBlank()))
+
+    // For bottom-band Row-4 covers resting behind the translucent LiquidNavigationDock / Mini-Dock
+    // and UnifiedBottomDockFadeScrim, keep the underlying feed slot visible (`alpha = 1f`) so the
+    // real-time glass Dock NEVER loses the cover behind it (0.0 RGB glass refraction snap) and
+    // smoothly emerge/tuck the 100% whole, un-sliced Hero cover across `p = 0.002..0.048`!
+    val keepBottomBandRestingSlotVisible = launch.landingBottomFadeActive &&
+        !launch.launchedOverReader &&
+        !isOrbContainerMorph &&
+        !isCoverlessRowContainerMorph &&
+        (launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
+            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList) &&
+        launch.originRect != Rect.Zero &&
+        launch.originRect.bottom > (
+            windowHeightPx - with(density) { (navBottom + if (!isDark) 146.dp else 188.dp).toPx() } + 2f
+            )
+
     // Keep the resting slot hidden stably across Open -> Settled -> Close (1:1 LocalHeroBookSlotAlpha
     // for local books) and release ONCE when fully closed (`closing && prog <= 0.002f`) or disposed.
     // Avoiding mid-flight `heroSlotGlowAlpha` mutations and `null <-> summaryKey` flips keeps
@@ -293,13 +314,15 @@ internal fun OnlineComicDetailFullScreenContent(
         }
     }
     val localFlipHostForOrb = LocalHomeSearchFlipHost.current
-    LaunchedEffect(summaryKey, flipHost, localFlipHostForOrb) {
+    LaunchedEffect(summaryKey, flipHost, localFlipHostForOrb, keepBottomBandRestingSlotVisible) {
         var lastPublishedKey: String? = "__unset__"
         snapshotFlow { Triple(heroProgress.value, isClosing, suppressCloseHeroFlight) }.collect { (prog, closing, cleanFade) ->
             flipHost?.detailHeroBackdropDepthState?.floatValue = if (cleanFade) 0f else prog.coerceIn(0f, 1f)
             // Keep the resting slot hidden throughout closing until onDismissFinished() atomically
             // clears BOTH detailHeroBookIdState and detailPageOverlayContentState in the same frame!
-            val nextKey: String? = if (cleanFade || launch.originRect == Rect.Zero) {
+            // Bottom-band cards overlapping the translucent Dock/Mini-Dock keep their resting slot
+            // visible (`null`) so real-time Liquid Glass refraction NEVER snaps on Frame 0 or unmount.
+            val nextKey: String? = if (cleanFade || launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
                 null
             } else {
                 summaryKey
@@ -327,19 +350,21 @@ internal fun OnlineComicDetailFullScreenContent(
             mountDetailContent = true
             heroProgress.snapTo(1f)
             detailRevealAnim.snapTo(1f)
-            if (launch.originRect == Rect.Zero) {
+            if (launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
                 onHeroSlotStateChanged(null, 1f)
             }
             return@LaunchedEffect
         }
-        if (launch.originRect != Rect.Zero) {
+        if (launch.originRect != Rect.Zero && !keepBottomBandRestingSlotVisible) {
             onHeroSlotStateChanged(summaryKey, 0f)
+        } else if (keepBottomBandRestingSlotVisible) {
+            onHeroSlotStateChanged(null, 1f)
         }
         if (powerSave || launch.originRect == Rect.Zero) {
             mountDetailContent = true
             heroProgress.snapTo(1f)
             detailRevealAnim.snapTo(1f)
-            if (launch.originRect == Rect.Zero) {
+            if (launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
                 onHeroSlotStateChanged(null, 1f)
             }
         } else {
@@ -367,17 +392,11 @@ internal fun OnlineComicDetailFullScreenContent(
         }
     }
 
-    val explicitOriginContainer = launch.originContainerRect?.takeIf { it.width >= 32f && it.height >= 32f }
-    val isOrbContainerMorph = launch.launchedOverReader && explicitOriginContainer != null
-    val isCoverlessRowContainerMorph = !launch.launchedOverReader &&
-        explicitOriginContainer != null &&
-        (launch.isCoverlessRowLaunch || (launch.initialCoverBitmap == null && summary.cover.isBlank()))
-
     // Atomic Frame-1 handoff: hide the underlying Browse Face slot inside SideEffect (which runs
     // after Detail's Frame-1 composition commits and BEFORE Frame-1 draw) so the Browse Face row
     // stays visible on Frame 0 and swaps 1:1 with OnlineNovelTextOnlyRowPreview on Frame 1 draw!
     SideEffect {
-        if (!suppressCloseHeroFlight && launch.originRect != Rect.Zero) {
+        if (!suppressCloseHeroFlight && launch.originRect != Rect.Zero && !keepBottomBandRestingSlotVisible) {
             onHeroSlotStateChanged(summaryKey, 0f)
         }
     }
@@ -438,7 +457,9 @@ internal fun OnlineComicDetailFullScreenContent(
                     detailRevealAnim.snapTo(0f)
                 }
             } else {
-                onHeroSlotStateChanged(summaryKey, 0f)
+                if (!keepBottomBandRestingSlotVisible) {
+                    onHeroSlotStateChanged(summaryKey, 0f)
+                }
                 if (powerSave) {
                     heroProgress.snapTo(0f)
                     detailRevealAnim.snapTo(0f)
@@ -1276,7 +1297,6 @@ internal fun OnlineComicDetailFullScreenContent(
             )
         }
     }
-    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val landingFadeVisuals = rememberOnlineDetailLandingBottomFadeVisuals(
         landingBottomFadeActive = launch.landingBottomFadeActive && !launch.launchedOverReader,
         isDark = isDark,
@@ -1286,51 +1306,15 @@ internal fun OnlineComicDetailFullScreenContent(
         unifiedCanvasBackground = palette.unifiedCanvasBackground,
     )
     val latestResolveCoverBoxState = rememberUpdatedState(resolveCoverBoxState)
-    val latestResolveLiveStartRect = rememberUpdatedState(resolveLiveStartRect)
-    val latestWindowHeightPx = rememberUpdatedState(windowHeightPx)
-    val latestLandingDockPocketTopPx = rememberUpdatedState(
-        if (launch.landingMainDockVisible &&
-            !launch.launchedOverReader &&
-            !isOrbContainerMorph &&
-            !isCoverlessRowContainerMorph &&
-            (launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
-                launch.sourceSlotKind == HeroLandingSlotKind.ShelfList)
-        ) {
-            sharedTopChromeHost?.mainDockPillRect?.takeIf { !it.isEmpty && it.top < windowHeightPx - 1f }?.top
-                ?: landingFadeVisuals.fallbackMainDockPillRect.top
-        } else {
-            0f
-        },
-    )
     val cardShapeScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
     val heroCardBoundsShape = remember {
         HeroDynamicCoverRectShape { outRect ->
             latestResolveCoverBoxState.value(cardShapeScratch)
-            val left = cardShapeScratch[HeroGeo.CARD_LEFT]
-            val top = cardShapeScratch[HeroGeo.CARD_TOP]
-            val naturalBottom = top + cardShapeScratch[HeroGeo.CARD_H]
-            val cRad = cardShapeScratch[HeroGeo.CARD_CORNER]
-            val dockTopPx = latestLandingDockPocketTopPx.value
-            val pNow = heroProgress.value.coerceIn(0f, 1f)
-            val sr = latestResolveLiveStartRect.value()
-            val clippedBottom = computeDockPocketBottomClipPx(
-                naturalBottom = naturalBottom,
-                startTop = sr.top,
-                startBottom = sr.bottom,
-                mainDockTopPx = dockTopPx,
-                screenHeightPx = latestWindowHeightPx.value,
-                progress = pNow,
-            )
-            outRect[0] = left
-            outRect[1] = top
-            outRect[2] = left + cardShapeScratch[HeroGeo.CARD_W]
-            outRect[3] = clippedBottom
-            outRect[4] = cRad
-            if (clippedBottom < naturalBottom - 0.5f) {
-                // Keep bottom corners flush straight into the Main Dock pocket at p = 0 and round
-                // smoothly into `cRad` as the solid card emerges upward out of the pocket.
-                outRect[5] = cRad * heroFlightSmoothstep01((pNow / 0.18f).coerceIn(0f, 1f))
-            }
+            outRect[0] = cardShapeScratch[HeroGeo.CARD_LEFT]
+            outRect[1] = cardShapeScratch[HeroGeo.CARD_TOP]
+            outRect[2] = cardShapeScratch[HeroGeo.CARD_LEFT] + cardShapeScratch[HeroGeo.CARD_W]
+            outRect[3] = cardShapeScratch[HeroGeo.CARD_TOP] + cardShapeScratch[HeroGeo.CARD_H]
+            outRect[4] = cardShapeScratch[HeroGeo.CARD_CORNER]
             true
         }
     }
@@ -1564,6 +1548,8 @@ internal fun OnlineComicDetailFullScreenContent(
                         heroFlightSmoothstep01(((pNow - 0.06f) / 0.18f).coerceIn(0f, 1f))
                     } else if (isClosing && launch.sourceBookId != null && flipHost?.detailHeroBookIdState?.value != launch.sourceBookId) {
                         0f
+                    } else if (keepBottomBandRestingSlotVisible && pNow < 0.22f) {
+                        heroFlightSmoothstep01(((pNow - 0.015f) / 0.185f).coerceIn(0f, 1f))
                     } else if (
                         landingFadeVisuals.landingBottomFadeHeightPx > 1f &&
                         pNow < 0.22f &&
@@ -1605,6 +1591,7 @@ internal fun OnlineComicDetailFullScreenContent(
         }
         // [0.9] Exact OnlineBrowseCards resting slot ambient glow handoff for ShelfList / ShelfGrid3 launches
         if (!powerSave &&
+            !keepBottomBandRestingSlotVisible &&
             originContainer != null &&
             !suppressCloseHeroFlight &&
             !isCoverlessRowContainerMorph &&
@@ -1659,7 +1646,18 @@ internal fun OnlineComicDetailFullScreenContent(
                         shape = androidx.compose.ui.graphics.RectangleShape
                         clip = false
                     }
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    if (keepBottomBandRestingSlotVisible && !suppressCloseHeroFlight && pNow < 0.048f) {
+                        val cardA = computeBottomBandHeroCardAlpha(pNow)
+                        alpha = cardA
+                        compositingStrategy = if (cardA in 0.004f..0.996f) {
+                            androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        } else {
+                            androidx.compose.ui.graphics.CompositingStrategy.Auto
+                        }
+                    } else {
+                        alpha = 1f
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    }
                 }
                 .drawBehind {
                     // Only paint solid canvasBg when neither the frozen detail layer nor the
@@ -1826,9 +1824,9 @@ internal fun OnlineComicDetailFullScreenContent(
                             }
                         }
                         // Smoothly blend Discovery bottom-band cards into Tab 0's UnifiedBottomDockFadeScrim
-                        // and peeking-page dim alpha at rest/landing. Main Dock overlap is cleanly handled by
-                        // hardware pocket clipping in `heroCardBoundsShape` (`computeDockPocketBottomClipPx`)
-                        // with ZERO `DstOut` transparency and ZERO X-ray Dock shine-through!
+                        // and peeking-page dim alpha at rest/landing; Main Dock & Mini-Dock overlap is
+                        // handled by keeping the resting slot visible behind the glass Dock and smoothly
+                        // emerging/tucking the un-sliced Hero card via `computeBottomBandHeroCardAlpha`.
                         if (pNow < 0.24f && (landingFadeVisuals.landingBottomFadeBrush != null || launch.restingSlotAlpha < 0.99f)) {
                             val veilBlend = heroFlightSmoothstep01((1f - ((pNow - 0.004f) / 0.216f).coerceIn(0f, 1f)))
                             if (veilBlend > 0.003f) {
@@ -2178,23 +2176,17 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
 }
 
 /**
- * Hardware bottom-pocket clip Y (px) for Row-4 cards resting partially behind the Main Dock:
- * stops flush at [mainDockTopPx] at `p = 0` so the Hero card never draws over the Main Dock
- * on takeoff/landing (zero Dock pop, zero `DstOut` X-ray shine-through), and expands linearly
- * down to [screenHeightPx] along the exact same spring curve as the card emerges.
+ * Smooth emerge/tuck container alpha for bottom-band Row-4 Hero covers whose underlying feed slot
+ * stays visible (`alpha = 1f`) behind the translucent LiquidNavigationDock & Mini-Dock:
+ * - `0f` at `p <= 0.002f` so Frame 0 and final unmount have 0.0 RGB jump on both Dock refraction
+ *   and Mini-Dock overlap;
+ * - ramps cleanly to `1f` by `p = 0.048f` (~25ms on open, ~180ms across the final ~12 decelerating
+ *   frames on close once the card is nearly pixel-aligned with its resting slot) so the whole,
+ *   un-sliced cover stays 100% solid in mid-air with zero double-edge ghosting.
  */
-internal fun computeDockPocketBottomClipPx(
-    naturalBottom: Float,
-    startTop: Float,
-    startBottom: Float,
-    mainDockTopPx: Float,
-    screenHeightPx: Float,
-    progress: Float,
-): Float {
-    if (mainDockTopPx <= 1f || startTop >= mainDockTopPx - 24f || startBottom <= mainDockTopPx + 2f) {
-        return naturalBottom
-    }
+internal fun computeBottomBandHeroCardAlpha(progress: Float): Float {
     val p = progress.coerceIn(0f, 1f)
-    val pocketBottom = lerp(mainDockTopPx, screenHeightPx, p)
-    return minOf(naturalBottom, pocketBottom)
+    if (p <= 0.002f) return 0f
+    if (p >= 0.048f) return 1f
+    return heroFlightSmoothstep01(((p - 0.002f) / 0.046f).coerceIn(0f, 1f))
 }

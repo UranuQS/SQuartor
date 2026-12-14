@@ -42,8 +42,8 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import kotlin.math.roundToInt
 
-internal const val DUAL_FACE_FLIP_REST_LOW = 0.0015f
-internal const val DUAL_FACE_FLIP_REST_HIGH = 0.9985f
+internal const val DUAL_FACE_FLIP_REST_LOW = 0.0004f
+internal const val DUAL_FACE_FLIP_REST_HIGH = 0.9996f
 
 private const val DUAL_FACE_FLIP_OFFSCREEN_PARK_PX = -10000
 private const val DUAL_FACE_DECK_RECEDE_SCALE_DROP = 0.05f

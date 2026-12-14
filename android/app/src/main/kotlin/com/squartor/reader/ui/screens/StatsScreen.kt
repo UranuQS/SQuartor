@@ -1090,8 +1090,8 @@ fun StatsScreen(
             if (!vis) flipCache.releaseAll()
         }
     }
-    val frontFaceInLayoutState = remember(wallFlipProgressState) { derivedStateOf { wallFlipProgressState.floatValue < 0.9985f } }
-    val backFaceInLayoutState = remember(wallFlipProgressState) { derivedStateOf { wallFlipProgressState.floatValue > 0.0015f } }
+    val frontFaceInLayoutState = remember(wallFlipProgressState) { derivedStateOf { wallFlipProgressState.floatValue < DUAL_FACE_FLIP_REST_HIGH } }
+    val backFaceInLayoutState = remember(wallFlipProgressState) { derivedStateOf { wallFlipProgressState.floatValue > DUAL_FACE_FLIP_REST_LOW } }
     val frontFaceSemanticsClearedState = remember(wallFlipProgressState) {
         derivedStateOf {
             val t = wallFlipProgressState.floatValue

@@ -731,8 +731,8 @@ fun ReadingNowScreen(
         // Keep BOTH faces placed at (0, 0) throughout the 3D flip (`t in 0.0015f..0.9985f`),
         // parking the inactive face at (-10000, -10000) ONLY when settled. Eliminates the heavy
         // t=0.50f mid-flight full-tree re-layout & 12x onGloballyPositioned storm!
-        val frontFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value < 0.9985f } }
-        val backFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value > 0.0015f } }
+        val frontFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value < DUAL_FACE_FLIP_REST_HIGH } }
+        val backFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value > DUAL_FACE_FLIP_REST_LOW } }
 
         CompositionLocalProvider(
             LocalVitroBackdrop provides effectiveHomeBackdrop,

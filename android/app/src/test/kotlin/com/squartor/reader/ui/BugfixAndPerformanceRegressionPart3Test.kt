@@ -1036,56 +1036,12 @@ class BugfixAndPerformanceRegressionPart3Test {
     }
 
     @Test
-    fun dockPocketBottomClipPx_stopsFlushAboveMainDockAtRestAndExpandsLinearly() {
-        // Row-4 card (2015..2385) partially tucked behind Main Dock (top = 2154) on 2400px screen
-        assertEquals(
-            2154f,
-            com.squartor.reader.ui.screens.computeDockPocketBottomClipPx(
-                naturalBottom = 2385f,
-                startTop = 2015f,
-                startBottom = 2385f,
-                mainDockTopPx = 2154f,
-                screenHeightPx = 2400f,
-                progress = 0f,
-            ),
-            0.01f,
-        )
-        assertEquals(
-            2277f,
-            com.squartor.reader.ui.screens.computeDockPocketBottomClipPx(
-                naturalBottom = 2392.5f,
-                startTop = 2015f,
-                startBottom = 2385f,
-                mainDockTopPx = 2154f,
-                screenHeightPx = 2400f,
-                progress = 0.5f,
-            ),
-            0.01f,
-        )
-        assertEquals(
-            2400f,
-            com.squartor.reader.ui.screens.computeDockPocketBottomClipPx(
-                naturalBottom = 2400f,
-                startTop = 2015f,
-                startBottom = 2385f,
-                mainDockTopPx = 2154f,
-                screenHeightPx = 2400f,
-                progress = 1f,
-            ),
-            0.01f,
-        )
-        // Normal Row-1..3 card above Main Dock stays untouched
-        assertEquals(
-            1800f,
-            com.squartor.reader.ui.screens.computeDockPocketBottomClipPx(
-                naturalBottom = 1800f,
-                startTop = 1400f,
-                startBottom = 1800f,
-                mainDockTopPx = 2154f,
-                screenHeightPx = 2400f,
-                progress = 0f,
-            ),
-            0.01f,
-        )
+    fun bottomBandHeroCardAlpha_zeroAtRestAndSolidBeforeLeavingSlot() {
+        assertEquals(0f, com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0f), 0.001f)
+        assertEquals(0f, com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0.002f), 0.001f)
+        val mid = com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0.025f)
+        assertTrue(mid in 0.45f..0.55f)
+        assertEquals(1f, com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0.048f), 0.001f)
+        assertEquals(1f, com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0.5f), 0.001f)
     }
 }
