@@ -1000,44 +1000,33 @@ class BugfixAndPerformanceRegressionPart3Test {
     }
 
     @Test
-    fun dualFaceSheetDeckTransform_keepsOpaqueVerticalGlideAndRecedeScale() {
+    fun dualFaceParallaxDissolveTransform_preservesRestrainedHorizontalGlideAndCleanRestStates() {
         val base = GraphicsLayerScope()
         val scope = object : GraphicsLayerScope by base {
             override val size: androidx.compose.ui.geometry.Size = androidx.compose.ui.geometry.Size(1080f, 2400f)
         }
         val densityVal = 3f
 
-        // Mid-flight Back sheet (t = 0.5): 100% opaque (past 0.28 reveal), subtle 14% vertical rise
-        scope.applyDualFace3DFlipTransform(
-            progress = 0.5f,
-            isFrontFace = false,
-            densityVal = densityVal,
-        )
+        // Settled rest states: zero ghost overlap at t = 0 and t = 1, zero 3D rotationY
+        scope.applyDualFace3DFlipTransform(0f, isFrontFace = true, densityVal = densityVal)
         assertEquals(1f, scope.alpha, 0.001f)
-        assertEquals(2400f * 0.14f * 0.5f, scope.translationY, 0.05f)
+        assertEquals(0f, scope.translationX, 0.01f)
         assertEquals(1f, scope.scaleX, 0.001f)
-        assertEquals(1f, scope.scaleY, 0.001f)
         assertEquals(0f, scope.rotationY, 0.001f)
 
-        // Mid-flight Front card: 100% opaque, scales back smoothly `1.0 -> 0.955` and lifts `-10dp * t`
-        scope.applyDualFace3DFlipTransform(
-            progress = 0.5f,
-            isFrontFace = true,
-            densityVal = densityVal,
-        )
-        assertEquals(1f, scope.alpha, 0.001f)
-        assertEquals(0.9775f, scope.scaleX, 0.001f)
-        assertEquals(0.9775f, scope.scaleY, 0.001f)
-        assertEquals(-15f, scope.translationY, 0.01f)
-
-        // Settled rest states: zero ghost overlap at t = 0 and t = 1
         scope.applyDualFace3DFlipTransform(0f, isFrontFace = false, densityVal = densityVal)
         assertEquals(0f, scope.alpha, 0.001f)
-        assertEquals(2400f * 0.14f, scope.translationY, 0.05f)
+        assertEquals(72f, scope.translationX, 0.01f)
+
+        // Mid-flight: smooth overlapping horizontal Parallax Dissolve without rotationY
+        scope.applyDualFace3DFlipTransform(0.5f, isFrontFace = false, densityVal = densityVal)
+        assertTrue(scope.alpha in 0.2f..0.95f)
+        assertTrue(scope.translationX in 1f..71f)
+        assertEquals(0f, scope.rotationY, 0.001f)
 
         scope.applyDualFace3DFlipTransform(1f, isFrontFace = false, densityVal = densityVal)
         assertEquals(1f, scope.alpha, 0.001f)
-        assertEquals(0f, scope.translationY, 0.01f)
+        assertEquals(0f, scope.translationX, 0.01f)
 
         scope.applyDualFace3DFlipTransform(1f, isFrontFace = true, densityVal = densityVal)
         assertEquals(0f, scope.alpha, 0.001f)

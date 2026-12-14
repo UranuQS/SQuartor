@@ -69,7 +69,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -1290,7 +1292,36 @@ fun LiquidNavigationDock(
         }
         val activeAction = contextualAction ?: lastAction
 
-        Box(contentAlignment = Alignment.CenterStart) {
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier.onGloballyPositioned { coords ->
+                val host = sharedTopChromeHost ?: return@onGloballyPositioned
+                if (!coords.isAttached) return@onGloballyPositioned
+                val r = coords.boundsInRoot()
+                if (r.width > 1f && r.height > 1f) {
+                    val barH = with(density) { BAR_HEIGHT_DP.dp.toPx() }
+                    val orbSz = with(density) { ORB_SIZE_DP.dp.toPx() }
+                    val pillW = with(density) { animatedPillWidthState.value.toPx() }.coerceIn(barH, r.width)
+                    val cy = r.center.y
+                    host.mainDockPillRect = Rect(
+                        left = r.left,
+                        top = cy - barH * 0.5f,
+                        right = (r.left + pillW).coerceAtMost(r.right),
+                        bottom = cy + barH * 0.5f,
+                    )
+                    host.mainDockOrbRect = if (orbRevealState.value > 0.5f) {
+                        Rect(
+                            left = (r.right - orbSz).coerceAtLeast(r.left),
+                            top = cy - orbSz * 0.5f,
+                            right = r.right,
+                            bottom = cy + orbSz * 0.5f,
+                        )
+                    } else {
+                        null
+                    }
+                }
+            },
+        ) {
             Box(
                 modifier = if (useVitroDroplet && dockSceneBackdrop != null) {
                     Modifier

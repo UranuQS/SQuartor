@@ -1502,6 +1502,15 @@ internal fun OnlineComicDetailFullScreenContent(
             )
         }
         // [0.8] Exact local-book pre-baked 9-patch GPU outer drop shadow beneath the expanding card
+        val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+        val landingFadeVisuals = rememberOnlineDetailLandingBottomFadeVisuals(
+            landingBottomFadeActive = launch.landingBottomFadeActive && !launch.launchedOverReader,
+            isDark = isDark,
+            navBottom = navBottom,
+            windowWidthPx = windowWidthPx,
+            windowHeightPx = windowHeightPx,
+            unifiedCanvasBackground = palette.unifiedCanvasBackground,
+        )
         if (!powerSave && originContainer != null && !suppressCloseHeroFlight && !isCoverlessRowContainerMorph) {
             val readingNowHeroPadPx = with(density) { 13.dp.toPx() }
             val readingNowHeroCardCornerPx = with(density) { 22.dp.toPx() }
@@ -1513,11 +1522,30 @@ internal fun OnlineComicDetailFullScreenContent(
                 heroExpandX = heroProgress,
                 heroExpandY = heroProgress,
                 resolveCloseSeriesStackFade = {
+                    val pNow = heroProgress.value.coerceIn(0f, 1f)
                     if (isOrbContainerMorph) {
                         // Dissolve outer drop shadow cleanly before p = 0.045f orb handoff (0 shadow pop).
-                        heroFlightSmoothstep01(((heroProgress.value - 0.06f) / 0.18f).coerceIn(0f, 1f))
+                        heroFlightSmoothstep01(((pNow - 0.06f) / 0.18f).coerceIn(0f, 1f))
                     } else if (isClosing && launch.sourceBookId != null && flipHost?.detailHeroBookIdState?.value != launch.sourceBookId) {
                         0f
+                    } else if (
+                        landingFadeVisuals.landingBottomFadeHeightPx > 1f &&
+                        pNow < 0.22f &&
+                        (launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3)
+                    ) {
+                        val sr = resolveLiveStartRect()
+                        val bottomScrimA = computeUnifiedBottomDockFadeAlphaAtY(
+                            yPx = sr.center.y,
+                            screenHeightPx = windowHeightPx,
+                            scrimHeightPx = landingFadeVisuals.landingBottomFadeHeightPx,
+                            peakAlpha = landingFadeVisuals.landingBottomFadePeakAlpha,
+                            isLight = !isDark,
+                        )
+                        val dockOverlap = (launch.landingMainDockVisible && sr.bottom > landingFadeVisuals.fallbackMainDockPillRect.top)
+                        val baseAtRest = if (dockOverlap) 0f else (1f - bottomScrimA).coerceIn(0f, 1f)
+                        val liftT = heroFlightSmoothstep01((pNow / 0.22f).coerceIn(0f, 1f))
+                        lerp(baseAtRest, 1f, liftT) * lerp(launch.restingSlotAlpha.coerceIn(0f, 1f), 1f, liftT)
                     } else {
                         1f
                     }
@@ -1540,13 +1568,6 @@ internal fun OnlineComicDetailFullScreenContent(
             )
         }
         // [0.9] Exact OnlineBrowseCards resting slot ambient glow handoff for ShelfList / ShelfGrid3 launches
-        val landingFadeVisuals = rememberOnlineDetailLandingBottomFadeVisuals(
-            landingBottomFadeActive = launch.landingBottomFadeActive && !launch.launchedOverReader,
-            isDark = isDark,
-            navBottom = navBottom,
-            windowHeightPx = windowHeightPx,
-            unifiedCanvasBackground = palette.unifiedCanvasBackground,
-        )
         if (!powerSave &&
             originContainer != null &&
             !suppressCloseHeroFlight &&
@@ -1588,7 +1609,6 @@ internal fun OnlineComicDetailFullScreenContent(
                 Color(0xFF1D1D1F)
             }
         }
-        val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1603,28 +1623,40 @@ internal fun OnlineComicDetailFullScreenContent(
                         shape = androidx.compose.ui.graphics.RectangleShape
                         clip = false
                     }
-                    val needsDockFeatherMask = if (
+                    // Enable Offscreen compositing strictly inside p < 0.115f (the ~35ms slot tuck/lift
+                    // window) ONLY when the resting card actually overlaps an active bottom glass pill,
+                    // preventing mid-flight X-ray Dock cutouts once the card expands past Row 4.
+                    val needsDockPillMask = if (
                         launch.landingBottomFadeActive &&
                         !launch.launchedOverReader &&
                         !isOrbContainerMorph &&
                         !isCoverlessRowContainerMorph &&
                         originContainer != null &&
                         !suppressCloseHeroFlight &&
-                        pNow < 0.34f
+                        pNow < 0.115f
                     ) {
                         val liveStart = resolveLiveStartRect()
-                        if (launch.landingMainDockVisible) {
-                            liveStart.bottom > landingFadeVisuals.bottomDockFeatherTopPx
+                        val mainPill = if (launch.landingMainDockVisible) {
+                            sharedTopChromeHost?.mainDockPillRect?.takeIf { !it.isEmpty && it.top < windowHeightPx - 1f }
+                                ?: landingFadeVisuals.fallbackMainDockPillRect
                         } else {
-                            val miniRect = sharedTopChromeHost?.tab0MiniDockFullRect?.takeIf {
-                                !it.isEmpty && sharedTopChromeHost.tab0MiniDockVisible
-                            }
-                            miniRect != null && liveStart.overlaps(miniRect)
+                            null
                         }
+                        val mainOrb = if (launch.landingMainDockVisible) {
+                            sharedTopChromeHost?.mainDockOrbRect?.takeIf { !it.isEmpty && it.top < windowHeightPx - 1f }
+                        } else {
+                            null
+                        }
+                        val miniPill = sharedTopChromeHost?.tab0MiniDockFullRect?.takeIf {
+                            !it.isEmpty && sharedTopChromeHost.tab0MiniDockVisible && it.top < windowHeightPx - 1f
+                        }
+                        (mainPill != null && liveStart.overlaps(mainPill)) ||
+                            (mainOrb != null && liveStart.overlaps(mainOrb)) ||
+                            (miniPill != null && liveStart.overlaps(miniPill))
                     } else {
                         false
                     }
-                    compositingStrategy = if (needsDockFeatherMask) {
+                    compositingStrategy = if (needsDockPillMask) {
                         androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                     } else {
                         androidx.compose.ui.graphics.CompositingStrategy.Auto
@@ -1795,11 +1827,12 @@ internal fun OnlineComicDetailFullScreenContent(
                             }
                         }
                         // Smoothly blend Discovery bottom-band cards into Tab 0's UnifiedBottomDockFadeScrim
-                        // and peeking-page dim alpha before unmount, and softly feather out the Dock-overlap
-                        // strip (`BlendMode.DstOut`) so the real LiquidNavigationDock glides cleanly onto
-                        // Row-4 covers with zero single-frame pop on open or close!
-                        if (pNow < 0.36f && (landingFadeVisuals.landingBottomFadeBrush != null || launch.restingSlotAlpha < 0.99f)) {
-                            val veilBlend = heroFlightSmoothstep01((1f - ((pNow - 0.015f) / 0.345f).coerceIn(0f, 1f)))
+                        // and peeking-page dim alpha before unmount, and mask strictly the exact curved
+                        // glass pill silhouettes (Main Dock pill + right orb + Mini-Dock pill) during the
+                        // brief slot-tuck window (`p < 0.115f`) so glass stays crisp on top at rest with
+                        // zero single-frame pop AND zero mid-flight X-ray hole through the expanding card!
+                        if (pNow < 0.24f && (landingFadeVisuals.landingBottomFadeBrush != null || launch.restingSlotAlpha < 0.99f)) {
+                            val veilBlend = heroFlightSmoothstep01((1f - ((pNow - 0.004f) / 0.216f).coerceIn(0f, 1f)))
                             if (veilBlend > 0.003f) {
                                 val peekDimAlpha = ((1f - launch.restingSlotAlpha.coerceIn(0f, 1f)) * veilBlend)
                                     .coerceIn(0f, 0.85f)
@@ -1819,36 +1852,54 @@ internal fun OnlineComicDetailFullScreenContent(
                             }
                             if (launch.landingBottomFadeActive &&
                                 !launch.launchedOverReader &&
-                                pNow < 0.34f
+                                pNow < 0.115f
                             ) {
                                 val dockMaskStrength = heroFlightSmoothstep01(
-                                    (1f - ((pNow - 0.012f) / 0.328f).coerceIn(0f, 1f)),
+                                    (1f - ((pNow - 0.004f) / 0.111f).coerceIn(0f, 1f)),
                                 )
                                 if (dockMaskStrength > 0.003f) {
                                     val liveStart = resolveLiveStartRect()
+                                    val maskColor = Color.Black.copy(alpha = dockMaskStrength)
                                     if (launch.landingMainDockVisible) {
-                                        val dockBrush = landingFadeVisuals.bottomDockDstOutBrush
-                                        if (dockBrush != null && liveStart.bottom > landingFadeVisuals.bottomDockFeatherTopPx) {
-                                            drawRect(
-                                                brush = dockBrush,
-                                                alpha = dockMaskStrength,
-                                                blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
-                                            )
-                                        }
-                                    } else {
-                                        val miniRect = sharedTopChromeHost?.tab0MiniDockFullRect?.takeIf {
-                                            !it.isEmpty && sharedTopChromeHost.tab0MiniDockVisible
-                                        }
-                                        if (miniRect != null && liveStart.overlaps(miniRect)) {
-                                            val pillRad = miniRect.height * 0.5f
+                                        val mainPill = sharedTopChromeHost?.mainDockPillRect?.takeIf {
+                                            !it.isEmpty && it.top < windowHeightPx - 1f
+                                        } ?: landingFadeVisuals.fallbackMainDockPillRect
+                                        if (liveStart.overlaps(mainPill)) {
+                                            val r = mainPill.height * 0.5f
                                             drawRoundRect(
-                                                color = Color.Black.copy(alpha = dockMaskStrength),
-                                                topLeft = Offset(miniRect.left, miniRect.top),
-                                                size = Size(miniRect.width, miniRect.height),
-                                                cornerRadius = CornerRadius(pillRad, pillRad),
+                                                color = maskColor,
+                                                topLeft = Offset(mainPill.left, mainPill.top),
+                                                size = Size(mainPill.width, mainPill.height),
+                                                cornerRadius = CornerRadius(r, r),
                                                 blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
                                             )
                                         }
+                                        val mainOrb = sharedTopChromeHost?.mainDockOrbRect?.takeIf {
+                                            !it.isEmpty && it.top < windowHeightPx - 1f
+                                        }
+                                        if (mainOrb != null && liveStart.overlaps(mainOrb)) {
+                                            val r = mainOrb.height * 0.5f
+                                            drawRoundRect(
+                                                color = maskColor,
+                                                topLeft = Offset(mainOrb.left, mainOrb.top),
+                                                size = Size(mainOrb.width, mainOrb.height),
+                                                cornerRadius = CornerRadius(r, r),
+                                                blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
+                                            )
+                                        }
+                                    }
+                                    val miniPill = sharedTopChromeHost?.tab0MiniDockFullRect?.takeIf {
+                                        !it.isEmpty && sharedTopChromeHost.tab0MiniDockVisible && it.top < windowHeightPx - 1f
+                                    }
+                                    if (miniPill != null && liveStart.overlaps(miniPill)) {
+                                        val r = miniPill.height * 0.5f
+                                        drawRoundRect(
+                                            color = maskColor,
+                                            topLeft = Offset(miniPill.left, miniPill.top),
+                                            size = Size(miniPill.width, miniPill.height),
+                                            cornerRadius = CornerRadius(r, r),
+                                            blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
+                                        )
                                     }
                                 }
                             }
@@ -2102,8 +2153,7 @@ private class OnlineDetailLandingBottomFadeVisuals(
     val landingBottomFadeHeightPx: Float,
     val landingBottomFadePeakAlpha: Float,
     val landingBottomFadeColor: Color,
-    val bottomDockFeatherTopPx: Float,
-    val bottomDockDstOutBrush: Brush?,
+    val fallbackMainDockPillRect: Rect,
     val landingBottomFadeBrush: Brush?,
 )
 
@@ -2112,6 +2162,7 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
     landingBottomFadeActive: Boolean,
     isDark: Boolean,
     navBottom: androidx.compose.ui.unit.Dp,
+    windowWidthPx: Float,
     windowHeightPx: Float,
     unifiedCanvasBackground: Color,
 ): OnlineDetailLandingBottomFadeVisuals {
@@ -2127,45 +2178,19 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
         0f
     }
     val landingBottomFadeColor = if (!isDark) Color.White else unifiedCanvasBackground
-    val bottomDockBottomPx = remember(windowHeightPx, navBottom, density) {
-        (windowHeightPx - with(density) {
+    val fallbackMainDockPillRect = remember(windowWidthPx, windowHeightPx, navBottom, density) {
+        val marginPx = with(density) { 20.dp.toPx() }
+        val barHPx = with(density) { 62.dp.toPx() }
+        val orbFootprintPx = with(density) { (58.dp + 10.dp).toPx() }
+        val bottomPx = (windowHeightPx - with(density) {
             com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom).toPx()
         }).coerceIn(0f, windowHeightPx)
-    }
-    val bottomDockTopPx = remember(bottomDockBottomPx, density) {
-        (bottomDockBottomPx - with(density) { 62.dp.toPx() }).coerceAtLeast(0f)
-    }
-    val bottomDockFeatherTopPx = (bottomDockTopPx - with(density) { 6.dp.toPx() }).coerceAtLeast(0f)
-    val bottomDockFeatherInnerTopPx = (bottomDockTopPx + with(density) { 14.dp.toPx() }).coerceAtMost(bottomDockBottomPx)
-    val bottomDockFeatherInnerBotPx = (bottomDockBottomPx - with(density) { 8.dp.toPx() }).coerceAtLeast(bottomDockFeatherInnerTopPx)
-    val bottomDockFeatherBotPx = (bottomDockBottomPx + with(density) { 4.dp.toPx() }).coerceAtMost(windowHeightPx)
-    val bottomDockDstOutBrush = remember(
-        bottomDockFeatherTopPx,
-        bottomDockFeatherInnerTopPx,
-        bottomDockFeatherInnerBotPx,
-        bottomDockFeatherBotPx,
-        windowHeightPx,
-    ) {
-        if (bottomDockFeatherInnerTopPx > bottomDockFeatherTopPx + 1f && windowHeightPx > 1f) {
-            val u0 = (bottomDockFeatherTopPx / windowHeightPx).coerceIn(0f, 1f)
-            val u1 = (bottomDockFeatherInnerTopPx / windowHeightPx).coerceIn(u0, 1f)
-            val u2 = (bottomDockFeatherInnerBotPx / windowHeightPx).coerceIn(u1, 1f)
-            val u3 = (bottomDockFeatherBotPx / windowHeightPx).coerceIn(u2, 1f)
-            Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.00f to Color.Transparent,
-                    u0 to Color.Transparent,
-                    u1 to Color.Black,
-                    u2 to Color.Black,
-                    u3 to Color.Transparent,
-                    1.00f to Color.Transparent,
-                ),
-                startY = 0f,
-                endY = windowHeightPx,
-            )
-        } else {
-            null
-        }
+        Rect(
+            left = marginPx,
+            top = (bottomPx - barHPx).coerceAtLeast(0f),
+            right = (windowWidthPx - marginPx - orbFootprintPx).coerceAtLeast(marginPx + barHPx),
+            bottom = bottomPx,
+        )
     }
     val landingBottomFadeBrush = remember(
         landingBottomFadeHeightPx,
@@ -2194,16 +2219,14 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
         landingBottomFadeHeightPx,
         landingBottomFadePeakAlpha,
         landingBottomFadeColor,
-        bottomDockFeatherTopPx,
-        bottomDockDstOutBrush,
+        fallbackMainDockPillRect,
         landingBottomFadeBrush,
     ) {
         OnlineDetailLandingBottomFadeVisuals(
             landingBottomFadeHeightPx = landingBottomFadeHeightPx,
             landingBottomFadePeakAlpha = landingBottomFadePeakAlpha,
             landingBottomFadeColor = landingBottomFadeColor,
-            bottomDockFeatherTopPx = bottomDockFeatherTopPx,
-            bottomDockDstOutBrush = bottomDockDstOutBrush,
+            fallbackMainDockPillRect = fallbackMainDockPillRect,
             landingBottomFadeBrush = landingBottomFadeBrush,
         )
     }
