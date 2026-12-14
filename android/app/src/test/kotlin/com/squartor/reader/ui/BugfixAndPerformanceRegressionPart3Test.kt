@@ -3,6 +3,7 @@ package com.squartor.reader.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,6 +43,7 @@ import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.reader.ComposedPage
+import com.squartor.reader.ui.screens.OnlineBrowseSecondaryChromeOverlay
 import com.squartor.reader.ui.reader.PageElement
 import com.squartor.reader.ui.reader.ReaderGlassColors
 import com.squartor.reader.ui.reader.ReaderSettingsFloatingPanel
@@ -1288,5 +1290,436 @@ class BugfixAndPerformanceRegressionPart3Test {
         )
         assertEquals(-(orbSize + orbGap) * 0.5f, tucked.pillShiftXDp, 0.001f)
         assertEquals(tucked.pillShiftXDp + pillW * 0.5f - orbSize * 0.5f, tucked.orbCenterOffsetXDp, 0.001f)
+    }
+
+    @Test
+    fun miniDockNextOrb_remainsContinuousAcrossPopoverAndTriggersClickWhenSettled() {
+        val palette = sampleLightPalettes().first()
+        val style = ReadingStyle()
+        val flipHost = com.squartor.reader.ui.screens.HomeSearchFlipHost().apply {
+            isSearchFaceState.value = true
+            flipProgressState.floatValue = 1f
+        }
+        val selectedTab = androidx.compose.runtime.mutableIntStateOf(0)
+        val isTrans = mutableStateOf(false)
+        val fromTab = androidx.compose.runtime.mutableIntStateOf(0)
+        val toTab = androidx.compose.runtime.mutableIntStateOf(0)
+        val transProg = androidx.compose.runtime.mutableFloatStateOf(0f)
+        val hideDock = mutableStateOf(false)
+        val showStatsDetail = mutableStateOf(false)
+        val showImport = mutableStateOf(false)
+        val centerPopoverVis = androidx.compose.runtime.mutableFloatStateOf(1f)
+        var nextClicks = 0
+
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalPowerSaveMode provides true,
+                LocalReadingStyle provides style,
+                com.squartor.reader.ui.screens.LocalHomeSearchFlipHost provides flipHost,
+            ) {
+                Box(modifier = Modifier.fillMaxSize().testTag("stageRoot")) {
+                    com.squartor.reader.ui.screens.UnifiedFloatingBottomMiniDock(
+                        selectedTabState = selectedTab,
+                        isTabPagerTransitioningState = isTrans,
+                        transitionFromTabState = fromTab,
+                        transitionToTabState = toTab,
+                        transitionProgressState = transProg,
+                        isShelfBatchDockActive = false,
+                        hideDockState = hideDock,
+                        showStatsDetailState = showStatsDetail,
+                        showImportPageState = showImport,
+                        readerFullyOpaque = false,
+                        appPalette = palette,
+                        style = style,
+                        backdrop = null,
+                        dockBottom = 16.dp,
+                        discoveryVisible = true,
+                        discoveryPage = 1,
+                        discoveryMaxPage = null,
+                        discoveryHasNext = true,
+                        discoveryShowNextOrb = true,
+                        discoveryLoading = false,
+                        discoveryCategoryLabel = "全部",
+                        discoveryCategoryActive = true,
+                        discoveryCategoryIsRanking = false,
+                        discoveryLeftVisProvider = { 1f },
+                        discoveryCenterVisProvider = { centerPopoverVis.floatValue },
+                        onDiscoveryLeftPlaced = {},
+                        onDiscoveryCenterPlaced = {},
+                        onDiscoveryCategoryClick = {},
+                        onDiscoveryPrevPage = {},
+                        onDiscoveryNextPage = { nextClicks++ },
+                        onDiscoveryPageJumpClick = {},
+                        shelfVisible = false,
+                        shelfSelectedIndex = 0,
+                        onShelfSelectIndex = {},
+                        posterCameraFocused = false,
+                        posterGranularity = com.squartor.reader.ui.screens.StatsGranularity.Week,
+                        onPosterSelectGranularity = {},
+                        posterBotIsLightState = null,
+                        posterBotLuminanceState = null,
+                        annotVisible = false,
+                        annotSelectedIndex = 0,
+                        onAnnotSelectIndex = {},
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val orbBounds = composeRule.onNodeWithContentDescription("下一页").fetchSemanticsNode().boundsInRoot
+        val stageBounds = composeRule.onNodeWithTag("stageRoot").fetchSemanticsNode().boundsInRoot
+        val density = composeRule.density
+        val expectedOrbCenterX = stageBounds.width * 0.5f + with(density) {
+            com.squartor.reader.ui.screens.computeMiniDockNextOrbLayout(
+                pillWidthDp = 189f,
+                orbReveal = 1f,
+            ).orbCenterOffsetXDp.dp.toPx()
+        }
+        val expectedOrbCenterY = orbBounds.center.y
+
+        // While a Discovery popover is open (centerVis=0f), orb stays continuously mounted in place
+        // without vanishing, while clicks are cleanly disabled until the popover closes.
+        composeRule.runOnIdle { centerPopoverVis.floatValue = 0f }
+        composeRule.waitForIdle()
+        val orbDuringPopover = composeRule.onNodeWithContentDescription("下一页").fetchSemanticsNode().boundsInRoot
+        assertEquals(orbBounds.center.x, orbDuringPopover.center.x, 1.5f)
+        composeRule.onNodeWithTag("stageRoot").performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(expectedOrbCenterX, expectedOrbCenterY))
+        }
+        composeRule.waitForIdle()
+        assertEquals("Clicks while popover is open must be ignored", 0, nextClicks)
+
+        // Closing the popover keeps the orb stationary and immediately re-enables next-page clicks.
+        composeRule.runOnIdle { centerPopoverVis.floatValue = 1f }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("stageRoot").performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(expectedOrbCenterX, expectedOrbCenterY))
+        }
+        composeRule.waitForIdle()
+        assertEquals(
+            "Tap at visual orb center ($expectedOrbCenterX,$expectedOrbCenterY) should fire onDiscoveryNextPage",
+            1,
+            nextClicks,
+        )
+    }
+
+    @Test
+    fun miniDockNextOrb_endToEndSwitchComicToLightNovelAndBundledPageAdvancesCleanly() {
+        val app = RuntimeEnvironment.getApplication()
+        val palette = sampleLightPalettes().first()
+        val style = ReadingStyle()
+        val sharedChrome = com.squartor.reader.SharedTopChromeHost()
+        val flipHost = com.squartor.reader.ui.screens.HomeSearchFlipHost().apply {
+            syncExtensionEnabled(comicEnabled = true, novelEnabled = true)
+            isSearchFaceState.value = true
+            flipProgressState.floatValue = 1f
+            setBrowseMode(com.squartor.reader.ui.screens.OnlineBrowseMode.Comic)
+            setFeedBrowseFlow(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged)
+        }
+        val novelRepo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(app)
+        val novelSource = com.squartor.reader.novel.LegadoBookSource(
+            bookSourceUrl = "https://coverless.example.invalid",
+            bookSourceName = "示例轻小说源",
+            exploreUrl = "全部::https://coverless.example.invalid/list?page={{page-1}}",
+        )
+        val selectedTab = androidx.compose.runtime.mutableIntStateOf(0)
+        val isTrans = mutableStateOf(false)
+        val fromTab = androidx.compose.runtime.mutableIntStateOf(0)
+        val toTab = androidx.compose.runtime.mutableIntStateOf(0)
+        val transProg = androidx.compose.runtime.mutableFloatStateOf(0f)
+        val hideDock = mutableStateOf(false)
+        val showStatsDetail = mutableStateOf(false)
+        val showImport = mutableStateOf(false)
+        val pageJumpVis = androidx.compose.runtime.mutableFloatStateOf(1f)
+        val requestedPages = mutableListOf<Int>()
+        lateinit var novelCtrlRef: com.squartor.reader.ui.screens.OnlineLightNovelBrowseController
+
+        composeRule.setContent {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            val novelCtrl = androidx.compose.runtime.remember {
+                com.squartor.reader.ui.screens.OnlineLightNovelBrowseController(novelRepo, scope, app).apply {
+                    activeKinds = listOf(com.squartor.reader.novel.LegadoExploreKind("全部", "https://coverless.example.invalid/list?page={{page-1}}"))
+                    selectedKindIdx = 0
+                    explorePage = 1
+                    exploreBundledEndPage = 1
+                    exploreHasMore = true
+                    exploreLoading = false
+                }
+            }
+            novelCtrlRef = novelCtrl
+            val searchExpandAnim = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+            val recentAnim = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+            val paginationAnim = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
+            val focusReq = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+            val browseMode = flipHost.browseModeState.value
+
+            fun goToPage(targetP: Int) {
+                requestedPages.add(targetP)
+            }
+
+            CompositionLocalProvider(
+                LocalPowerSaveMode provides false,
+                LocalReadingStyle provides style,
+                com.squartor.reader.LocalSharedTopChromeHost provides sharedChrome,
+                com.squartor.reader.ui.screens.LocalHomeSearchFlipHost provides flipHost,
+            ) {
+                Box(modifier = Modifier.fillMaxSize().testTag("e2eStage")) {
+                    OnlineBrowseSecondaryChromeOverlay(
+                        topInset = 0.dp,
+                        headerBaseTop = 54.dp,
+                        canvasBg = palette.background,
+                        accentOnGlass = palette.primary,
+                        palette = palette,
+                        browseMode = browseMode,
+                        searchExpanded = false,
+                        searchQuery = "",
+                        searchHistory = emptyList(),
+                        showRecentStrip = false,
+                        showPaginationBar = true,
+                        searchExpandAnim = searchExpandAnim,
+                        recentStripExpandAnim = recentAnim,
+                        paginationBarExpandAnim = paginationAnim,
+                        searchSlotFullHeightDp = 56.dp,
+                        recentStripFullHeightDp = 42.dp,
+                        focusRequester = focusReq,
+                        effectiveWallBackdrop = null,
+                        suspendLocalGlass = false,
+                        t2sEnabled = false,
+                        activeExploreSource = null,
+                        activeTagCategory = null,
+                        explorePage = 1,
+                        exploreLoadedMaxPage = 1,
+                        exploreBundledEndPage = 1,
+                        exploreMaxPage = null,
+                        exploreHasMore = true,
+                        exploreLoading = false,
+                        activeNovelSource = novelSource,
+                        novelController = novelCtrl,
+                        isContinuousScrollFlow = false,
+                        continuousTagPage = 1,
+                        categoryAnchorVisibilityProvider = { 1f },
+                        pageJumpAnchorVisibilityProvider = { pageJumpVis.floatValue },
+                        onCategoryAnchorRectPlaced = {},
+                        onPageJumpAnchorRectPlaced = {},
+                        onSearchQueryChanged = {},
+                        onSubmitSearch = {},
+                        onRunHistorySearch = {},
+                        onClearHistory = {},
+                        onCategoryClick = {},
+                        onPageJumpClick = {},
+                        onGoToPage = ::goToPage,
+                    )
+                    com.squartor.reader.ui.screens.UnifiedFloatingBottomMiniDock(
+                        selectedTabState = selectedTab,
+                        isTabPagerTransitioningState = isTrans,
+                        transitionFromTabState = fromTab,
+                        transitionToTabState = toTab,
+                        transitionProgressState = transProg,
+                        isShelfBatchDockActive = false,
+                        hideDockState = hideDock,
+                        showStatsDetailState = showStatsDetail,
+                        showImportPageState = showImport,
+                        readerFullyOpaque = false,
+                        appPalette = palette,
+                        style = style,
+                        backdrop = null,
+                        dockBottom = 16.dp,
+                        discoveryVisible = sharedChrome.tab0MiniDockVisible,
+                        discoveryPage = sharedChrome.tab0MiniDockPage,
+                        discoveryMaxPage = sharedChrome.tab0MiniDockMaxPage,
+                        discoveryHasNext = sharedChrome.tab0MiniDockHasNext,
+                        discoveryShowNextOrb = sharedChrome.tab0MiniDockShowNextOrb,
+                        discoveryLoading = sharedChrome.tab0MiniDockLoading,
+                        discoveryCategoryLabel = sharedChrome.tab0MiniDockCategoryLabel,
+                        discoveryCategoryActive = sharedChrome.tab0MiniDockCategoryActive,
+                        discoveryCategoryIsRanking = sharedChrome.tab0MiniDockCategoryIsRanking,
+                        discoveryLeftVisProvider = { sharedChrome.tab0MiniDockLeftVisProvider?.invoke() ?: 1f },
+                        discoveryCenterVisProvider = { sharedChrome.tab0MiniDockCenterVisProvider?.invoke() ?: 1f },
+                        onDiscoveryLeftPlaced = {},
+                        onDiscoveryCenterPlaced = {},
+                        onDiscoveryCategoryClick = {},
+                        onDiscoveryPrevPage = { sharedChrome.tab0MiniDockOnPrevPage?.invoke() },
+                        onDiscoveryNextPage = { sharedChrome.tab0MiniDockOnNextPage?.invoke() },
+                        onDiscoveryPageJumpClick = {},
+                        shelfVisible = false,
+                        shelfSelectedIndex = 0,
+                        onShelfSelectIndex = {},
+                        posterCameraFocused = false,
+                        posterGranularity = com.squartor.reader.ui.screens.StatsGranularity.Week,
+                        onPosterSelectGranularity = {},
+                        posterBotIsLightState = null,
+                        posterBotLuminanceState = null,
+                        annotVisible = false,
+                        annotSelectedIndex = 0,
+                        onAnnotSelectIndex = {},
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Switch Comic -> LightNovel, reach last vertical screen, open/close Page Jump popover, then tap `( › )`
+        composeRule.runOnIdle {
+            flipHost.setBrowseMode(com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel)
+            sharedChrome.tab0MiniDockShowNextOrb = true
+        }
+        composeRule.mainClock.advanceTimeBy(800L)
+        composeRule.waitForIdle()
+        assertTrue("Mini-dock should be visible in LightNovel mode", sharedChrome.tab0MiniDockVisible)
+        assertEquals("全部", sharedChrome.tab0MiniDockCategoryLabel)
+
+        composeRule.runOnIdle { pageJumpVis.floatValue = 0f }
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.runOnIdle { pageJumpVis.floatValue = 1f }
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+
+        val orbBounds = composeRule.onNodeWithContentDescription("下一页").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("e2eStage").performTouchInput {
+            click(orbBounds.center)
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(2), requestedPages)
+
+        // When Grid3 bundled pages 1..2 together, tapping `( › )` cleanly advances straight to remote page 3
+        composeRule.runOnIdle { novelCtrlRef.exploreBundledEndPage = 2 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("e2eStage").performTouchInput {
+            click(orbBounds.center)
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(2, 3), requestedPages)
+    }
+
+    @Test
+    fun pinnedDetailTopHeaderAlpha_hidesBehindTopBarOnTabSettleAndSmoothlyRevealsOnScrollUp() {
+        val threshold = 280f
+        val fadeDist = 84f
+        assertEquals(
+            1f,
+            com.squartor.reader.ui.screens.computePinnedDetailTopHeaderAlpha(
+                hideBehindTopBar = false,
+                dividerBottomInRootPx = 100f,
+                topVisibleThresholdPx = threshold,
+                fadeDistancePx = fadeDist,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.screens.computePinnedDetailTopHeaderAlpha(
+                hideBehindTopBar = true,
+                dividerBottomInRootPx = threshold,
+                topVisibleThresholdPx = threshold,
+                fadeDistancePx = fadeDist,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.screens.computePinnedDetailTopHeaderAlpha(
+                hideBehindTopBar = true,
+                dividerBottomInRootPx = threshold + 2f,
+                topVisibleThresholdPx = threshold,
+                fadeDistancePx = fadeDist,
+            ),
+            0.0001f,
+        )
+        val midAlpha = com.squartor.reader.ui.screens.computePinnedDetailTopHeaderAlpha(
+            hideBehindTopBar = true,
+            dividerBottomInRootPx = threshold + 2f + fadeDist * 0.5f,
+            topVisibleThresholdPx = threshold,
+            fadeDistancePx = fadeDist,
+        )
+        assertEquals(0.5f, midAlpha, 0.001f)
+        assertEquals(
+            1f,
+            com.squartor.reader.ui.screens.computePinnedDetailTopHeaderAlpha(
+                hideBehindTopBar = true,
+                dividerBottomInRootPx = threshold + 2f + fadeDist,
+                topVisibleThresholdPx = threshold,
+                fadeDistancePx = fadeDist,
+            ),
+            0.0001f,
+        )
+    }
+
+    @Test
+    fun grid3PagedBundle_extendsOnlySmallCoverGridSourcesAndJumpsPastBundledPages() {
+        // 18-item Grid3 Paged page (2 screens) should silently bundle up to 2 extra pages until >= 36 items (4 screens)
+        assertTrue(
+            com.squartor.reader.ui.screens.shouldExtendGrid3PagedBundle(
+                isPagedMode = true,
+                isGrid3 = true,
+                currentItemCount = 18,
+                hasMore = true,
+                extraPagesFetched = 0,
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.ui.screens.shouldExtendGrid3PagedBundle(
+                isPagedMode = true,
+                isGrid3 = true,
+                currentItemCount = 27,
+                hasMore = true,
+                extraPagesFetched = 1,
+            ),
+        )
+        // Hard cap of 2 extra fetches prevents over-fetching tiny 10-item sources
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldExtendGrid3PagedBundle(
+                isPagedMode = true,
+                isGrid3 = true,
+                currentItemCount = 27,
+                hasMore = true,
+                extraPagesFetched = 2,
+            ),
+        )
+        // Sources already returning >= 36 items incur 0 extra fetches
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldExtendGrid3PagedBundle(
+                isPagedMode = true,
+                isGrid3 = true,
+                currentItemCount = 36,
+                hasMore = true,
+                extraPagesFetched = 0,
+            ),
+        )
+        // ListView, Continuous Scroll, and terminal pages (`hasMore = false`) stay untouched
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldExtendGrid3PagedBundle(
+                isPagedMode = true,
+                isGrid3 = false,
+                currentItemCount = 18,
+                hasMore = true,
+                extraPagesFetched = 0,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldExtendGrid3PagedBundle(
+                isPagedMode = false,
+                isGrid3 = true,
+                currentItemCount = 18,
+                hasMore = true,
+                extraPagesFetched = 0,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldExtendGrid3PagedBundle(
+                isPagedMode = true,
+                isGrid3 = true,
+                currentItemCount = 18,
+                hasMore = false,
+                extraPagesFetched = 0,
+            ),
+        )
+        // Next remote page jumps past bundled remote pages in Paged Mode, stays +1 in Continuous Scroll
+        assertEquals(3, com.squartor.reader.ui.screens.resolveNextExploreRemotePage(1, 2, isContinuousScroll = false))
+        assertEquals(4, com.squartor.reader.ui.screens.resolveNextExploreRemotePage(1, 3, isContinuousScroll = false))
+        assertEquals(2, com.squartor.reader.ui.screens.resolveNextExploreRemotePage(1, 1, isContinuousScroll = false))
+        assertEquals(2, com.squartor.reader.ui.screens.resolveNextExploreRemotePage(1, 3, isContinuousScroll = true))
     }
 }

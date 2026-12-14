@@ -725,6 +725,7 @@ internal data class ActiveTagCategoryState(
     val loading: Boolean = true,
     val loadingMore: Boolean = false,
     val page: Int = 1,
+    val bundledEndPage: Int = page,
     val maxPage: Int? = null,
     val hasMore: Boolean = false,
     val error: String? = null,

@@ -105,6 +105,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
     activeTagCategory: ActiveTagCategoryState?,
     explorePage: Int,
     exploreLoadedMaxPage: Int = explorePage,
+    exploreBundledEndPage: Int = explorePage,
     exploreMaxPage: Int?,
     exploreHasMore: Boolean,
     exploreLoading: Boolean,
@@ -402,6 +403,18 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
         } else {
             explorePage
         }
+        val barBundledEndPage = if (isNovelMode) {
+            novelController.exploreBundledEndPage.coerceAtLeast(barPage)
+        } else if (activePagedCat != null) {
+            activePagedCat.bundledEndPage.coerceAtLeast(barPage)
+        } else {
+            exploreBundledEndPage.coerceAtLeast(barPage)
+        }
+        val barNextRemotePage = resolveNextExploreRemotePage(
+            currentPage = barPage,
+            bundledEndPage = barBundledEndPage,
+            isContinuousScroll = isContinuousScrollFlow,
+        )
         val barMaxPage = if (isNovelMode) null else (activePagedCat?.maxPage ?: exploreMaxPage)
         val barHasMore = if (isNovelMode) {
             novelController.exploreHasMore || (isContinuousScrollFlow && barPage < novelController.explorePage)
@@ -429,6 +442,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
         }
         if (sharedTopChromeHost != null) {
             val latestBarPage = rememberUpdatedState(barPage)
+            val latestBarNextRemotePage = rememberUpdatedState(barNextRemotePage)
             val latestBarMaxPage = rememberUpdatedState(barMaxPage)
             val latestBarHasMore = rememberUpdatedState(barHasMore)
             val latestBarLoading = rememberUpdatedState(barLoading)
@@ -467,7 +481,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                         onNextPage = {
                             if (curHasMore && !curLoading) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestGoToBarPage.value(curPage + 1)
+                                latestGoToBarPage.value(latestBarNextRemotePage.value)
                             }
                         },
                         onCenterPillPlaced = { rect -> latestOnPageJumpAnchorRectPlaced.value(rect) },
@@ -511,10 +525,9 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             }
             val stableMiniOnNextPage = remember {
                 {
-                    val curP = latestBarPage.value
                     if (latestBarHasMore.value && !latestBarLoading.value) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestGoToBarPage.value(curP + 1)
+                        latestGoToBarPage.value(latestBarNextRemotePage.value)
                     }
                 }
             }
@@ -644,7 +657,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                         onNextPage = {
                             if (barHasMore && !barLoading) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onGoToPage(barPage + 1)
+                                onGoToPage(barNextRemotePage)
                             }
                         },
                         onCenterPillPlaced = onPageJumpAnchorRectPlaced,

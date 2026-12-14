@@ -50,6 +50,7 @@ internal class OnlineLightNovelBrowseController(
 
     var exploreNovels by mutableStateOf<List<OnlineNovelSummary>>(emptyList())
     var explorePage by mutableIntStateOf(1)
+    var exploreBundledEndPage by mutableIntStateOf(1)
     var continuousAnchorPage by mutableIntStateOf(1)
     var explorePageBoundaries by mutableStateOf<List<ContinuousPageBoundary>>(emptyList())
     var continuousVisiblePage by mutableIntStateOf(1)
@@ -113,6 +114,7 @@ internal class OnlineLightNovelBrowseController(
             loadExplore(src, kind, page = 1, forceRefresh = false)
         } else {
             explorePage = 1
+            exploreBundledEndPage = 1
             continuousAnchorPage = 1
             continuousVisiblePage = 1
         }
@@ -132,6 +134,7 @@ internal class OnlineLightNovelBrowseController(
             kindsRequiresLogin = false
             selectedKindIdx = 0
             explorePage = 1
+            exploreBundledEndPage = 1
             continuousAnchorPage = 1
             explorePageBoundaries = emptyList()
             continuousVisiblePage = 1
@@ -252,6 +255,7 @@ internal class OnlineLightNovelBrowseController(
     ) {
         if (src == null || kind == null) {
             exploreNovels = emptyList()
+            exploreBundledEndPage = 1
             explorePageBoundaries = emptyList()
             continuousVisiblePage = 1
             exploreHasMore = false
@@ -266,7 +270,17 @@ internal class OnlineLightNovelBrowseController(
         if (safePage == 1 || forceRefresh) {
             pagedCarryoverByStreamPage.keys.removeIf { it.startsWith("$streamKey::") }
         }
-        fun applyPagedAlignment(rawNovels: List<OnlineNovelSummary>, hasMore: Boolean): List<OnlineNovelSummary> {
+        val carryIn = if (safePage > 1) pagedCarryoverByStreamPage["$streamKey::$safePage"].orEmpty() else emptyList()
+        fun isCoverRichGrid3(rawNovels: List<OnlineNovelSummary>): Boolean =
+            isPagedBrowseFlow &&
+                !isListViewMode &&
+                rawNovels.isNotEmpty() &&
+                rawNovels.count { it.coverUrl.isNotBlank() } * 4 >= rawNovels.size
+        fun applyPagedAlignment(
+            rawNovels: List<OnlineNovelSummary>,
+            hasMore: Boolean,
+            endPage: Int = safePage,
+        ): List<OnlineNovelSummary> {
             if (!isPagedBrowseFlow || rawNovels.isEmpty()) return rawNovels
             val isCoverless = rawNovels.count { it.coverUrl.isNotBlank() } * 4 < rawNovels.size
             val pageUnit = when {
@@ -277,7 +291,6 @@ internal class OnlineLightNovelBrowseController(
                 isListViewMode -> 3
                 else -> 9
             }
-            val carryIn = if (safePage > 1) pagedCarryoverByStreamPage["$streamKey::$safePage"].orEmpty() else emptyList()
             val aligned = alignPagedFeedSlice(
                 rawItems = rawNovels,
                 carryoverIn = carryIn,
@@ -288,9 +301,9 @@ internal class OnlineLightNovelBrowseController(
                 reserveNextSlot = false,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
-                pagedCarryoverByStreamPage["$streamKey::${safePage + 1}"] = aligned.carryoverOut
+                pagedCarryoverByStreamPage["$streamKey::${endPage + 1}"] = aligned.carryoverOut
             } else {
-                pagedCarryoverByStreamPage.remove("$streamKey::${safePage + 1}")
+                pagedCarryoverByStreamPage.remove("$streamKey::${endPage + 1}")
             }
             return aligned.displayed
         }
@@ -306,9 +319,71 @@ internal class OnlineLightNovelBrowseController(
             }
             exploreSnapshotsByTabId[prevContTabId] = exploreNovels
         }
+        suspend fun extendGrid3BundleIfNeeded(
+            initialRaw: List<OnlineNovelSummary>,
+            initialShown: List<OnlineNovelSummary>,
+            initialHasMore: Boolean,
+        ) {
+            if (!shouldExtendGrid3PagedBundle(
+                    isPagedMode = isPagedBrowseFlow,
+                    isGrid3 = isCoverRichGrid3(initialRaw),
+                    currentItemCount = initialShown.size,
+                    hasMore = initialHasMore,
+                    extraPagesFetched = 0,
+                )
+            ) {
+                return
+            }
+            val accumRaw = ArrayList<OnlineNovelSummary>(initialRaw.size + 32).apply { addAll(initialRaw) }
+            val seenUrls = initialRaw.mapTo(HashSet(initialRaw.size + 32)) { it.bookUrl }
+            var curShown = initialShown
+            var endPage = safePage
+            var hasMoreNow = initialHasMore
+            var extraFetched = 0
+            while (shouldExtendGrid3PagedBundle(
+                    isPagedMode = isPagedBrowseFlow,
+                    isGrid3 = isCoverRichGrid3(accumRaw),
+                    currentItemCount = curShown.size,
+                    hasMore = hasMoreNow,
+                    extraPagesFetched = extraFetched,
+                )
+            ) {
+                val nextP = endPage + 1
+                val extraRes = repo.peekCachedExplore(src.bookSourceUrl, kind.url, nextP)
+                    ?: repo.loadExplore(src.bookSourceUrl, kind, nextP, forceRefresh = forceRefresh)
+                if ((selectedSourceUrl != null && selectedSourceUrl != src.bookSourceUrl) ||
+                    activeKindsTargetUrl != src.bookSourceUrl ||
+                    activeKind?.url != kind.url ||
+                    explorePage != safePage
+                ) {
+                    return
+                }
+                extraFetched += 1
+                val newlyAdded = extraRes.novels.filter { seenUrls.add(it.bookUrl) }
+                if (newlyAdded.isEmpty()) {
+                    if (extraRes.error == null) {
+                        hasMoreNow = false
+                        exploreHasMore = false
+                    }
+                    break
+                }
+                pagedCarryoverByStreamPage.remove("$streamKey::$nextP")
+                accumRaw.addAll(newlyAdded)
+                endPage = nextP
+                hasMoreNow = extraRes.hasMore
+                curShown = applyPagedAlignment(accumRaw, hasMoreNow, endPage)
+                indexNovels(newlyAdded)
+                indexNovels(curShown)
+                exploreSnapshotsByTabId[tabId] = curShown
+                exploreSnapshotsByTabId[contTabId] = curShown
+                exploreNovels = curShown
+                exploreBundledEndPage = endPage
+                exploreHasMore = hasMoreNow
+            }
+        }
         val cached = if (!forceRefresh) repo.peekCachedExplore(src.bookSourceUrl, kind.url, safePage) else null
         if (cached != null && cached.novels.isNotEmpty()) {
-            val shown = applyPagedAlignment(cached.novels, cached.hasMore)
+            val shown = applyPagedAlignment(cached.novels, cached.hasMore, safePage)
             indexNovels(cached.novels)
             indexNovels(shown)
             exploreSnapshotsByTabId[tabId] = shown
@@ -320,10 +395,24 @@ internal class OnlineLightNovelBrowseController(
             exploreHasMore = cached.hasMore
             exploreError = cached.error
             explorePage = safePage
+            exploreBundledEndPage = safePage
             exploreLoading = false
+            if (shouldExtendGrid3PagedBundle(
+                    isPagedMode = isPagedBrowseFlow,
+                    isGrid3 = isCoverRichGrid3(cached.novels),
+                    currentItemCount = shown.size,
+                    hasMore = cached.hasMore,
+                    extraPagesFetched = 0,
+                )
+            ) {
+                exploreJob = scope.launch {
+                    extendGrid3BundleIfNeeded(cached.novels, shown, cached.hasMore)
+                }
+            }
             return
         }
         explorePage = safePage
+        exploreBundledEndPage = safePage
         continuousAnchorPage = safePage
         continuousVisiblePage = safePage
         exploreNovels = emptyList()
@@ -332,7 +421,7 @@ internal class OnlineLightNovelBrowseController(
         exploreError = null
         exploreJob = scope.launch {
             val res = repo.loadExplore(src.bookSourceUrl, kind, safePage, forceRefresh = forceRefresh)
-            val shown = applyPagedAlignment(res.novels, res.hasMore)
+            val shown = applyPagedAlignment(res.novels, res.hasMore, safePage)
             indexNovels(res.novels)
             indexNovels(shown)
             if (shown.isNotEmpty()) {
@@ -349,9 +438,11 @@ internal class OnlineLightNovelBrowseController(
                 emptyList()
             }
             continuousVisiblePage = safePage
+            exploreBundledEndPage = safePage
             exploreHasMore = res.hasMore
             exploreError = res.error
             exploreLoading = false
+            extendGrid3BundleIfNeeded(res.novels, shown, res.hasMore)
         }
     }
 
@@ -382,6 +473,7 @@ internal class OnlineLightNovelBrowseController(
                 indexNovels(appended)
                 exploreNovels = exploreNovels + appended
                 explorePage = nextPage
+                exploreBundledEndPage = nextPage
                 val baseBoundaries = explorePageBoundaries.ifEmpty {
                     listOf(ContinuousPageBoundary(page = (nextPage - 1).coerceAtLeast(1), startIndex = 0))
                 }

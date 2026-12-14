@@ -76,6 +76,7 @@ internal fun OnlineBrowsePopoversLayer(
     activeTagCategory: ActiveTagCategoryState?,
     explorePage: Int,
     exploreLoadedMaxPage: Int = explorePage,
+    exploreBundledEndPage: Int = explorePage,
     exploreMaxPage: Int?,
     isContinuousScrollFlow: Boolean = false,
     continuousTagPage: Int = 1,
@@ -136,11 +137,24 @@ internal fun OnlineBrowsePopoversLayer(
     } else {
         activeTagCategory?.takeIf { !searchExpanded }?.page ?: exploreLoadedMaxPage
     }
+    val activeBundledEndPage = if (isNovelBrowseNow) {
+        novelController.exploreBundledEndPage.coerceAtLeast(activeJumpPage)
+    } else {
+        activeTagCategory?.takeIf { !searchExpanded }?.bundledEndPage?.coerceAtLeast(activeJumpPage)
+            ?: exploreBundledEndPage.coerceAtLeast(activeJumpPage)
+    }
+    val activeNextRemotePage = resolveNextExploreRemotePage(
+        currentPage = activeJumpPage,
+        bundledEndPage = activeBundledEndPage,
+        isContinuousScroll = isContinuousScrollFlow,
+    )
     val activeJumpMaxPage = if (isNovelBrowseNow) null else (activeTagCategory?.takeIf { !searchExpanded }?.maxPage ?: exploreMaxPage)
     val pageJumpItems = remember(
         browseMode,
         activeJumpPage,
         activeLoadedMaxPage,
+        activeBundledEndPage,
+        activeNextRemotePage,
         activeJumpMaxPage,
         isContinuousScrollFlow,
         activeExploreSource?.key,
@@ -172,7 +186,7 @@ internal fun OnlineBrowsePopoversLayer(
                 onGoToPage(targetP)
             }
         }
-        val hasNextPage = knownMax == null || activeJumpPage < knownMax
+        val hasNextPage = knownMax == null || activeBundledEndPage < knownMax
         buildList {
             candidates.sorted().take(10).forEach { targetP ->
                 add(
@@ -202,7 +216,7 @@ internal fun OnlineBrowsePopoversLayer(
                         icon = Icons.Rounded.ChevronRight,
                         selected = false,
                         tint = accentOnGlass,
-                        onClick = { jumpToPage(activeJumpPage + 1) },
+                        onClick = { jumpToPage(activeNextRemotePage) },
                     ),
                 )
             }

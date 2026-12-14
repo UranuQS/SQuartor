@@ -249,6 +249,26 @@ private fun rememberOnlineDetailMainBodyDerived(
     )
 }
 
+/**
+ * Suppresses the pinned bottom strip of `detail_top_header` (`加入书架` / `▶ 开始阅读` / `章节目录 | 吐槽`)
+ * when switching lower tabs while scrolled past the header so `scrollToItem(1, -topVisibleThresholdPx)`
+ * never flashes bright header controls behind the translucent Liquid Glass top bar, then smoothly
+ * reveals the header over [fadeDistancePx] as the user scrolls back up into the cover section.
+ */
+internal fun computePinnedDetailTopHeaderAlpha(
+    hideBehindTopBar: Boolean,
+    dividerBottomInRootPx: Float,
+    topVisibleThresholdPx: Float,
+    fadeDistancePx: Float,
+): Float {
+    if (!hideBehindTopBar) return 1f
+    val triggerY = topVisibleThresholdPx + 2f
+    if (dividerBottomInRootPx <= triggerY) return 0f
+    val dist = fadeDistancePx.coerceAtLeast(1f)
+    val t = ((dividerBottomInRootPx - triggerY) / dist).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
 @Stable
 private class OnlineDetailLowerTabController(
     val lowerBodyAlpha: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
@@ -257,6 +277,7 @@ private class OnlineDetailLowerTabController(
     val containerTopInRootPxState: androidx.compose.runtime.MutableFloatState,
     val dividerBottomInRootPxState: androidx.compose.runtime.MutableFloatState,
     val pinLowerTabAtTopState: androidx.compose.runtime.MutableState<Boolean>,
+    val hidePinnedTopHeaderBehindBarState: androidx.compose.runtime.MutableState<Boolean>,
     val isShowingDualLowerPanesState: androidx.compose.runtime.State<Boolean>,
     val animateToLowerTab: (Int, Float) -> Unit,
     val lowerContinuousSwipeModifier: Modifier,
@@ -297,6 +318,8 @@ private fun rememberOnlineDetailLowerTabController(
     // clears ONLY once the user has scrolled all the way to the top (`index == 0 && offset <= 2`)
     // where the bottom spacer is 100% offscreen (0.0px jump instead of mid-scroll clamping teleport!).
     val pinLowerTabAtTopState = remember(summaryKey) { mutableStateOf(false) }
+    val hidePinnedTopHeaderBehindBarState = remember(summaryKey) { mutableStateOf(false) }
+    val pinnedHeaderRevealDistPx = with(density) { 28.dp.toPx() }
 
     LaunchedEffect(summaryKey, lazyListState) {
         snapshotFlow {
@@ -307,6 +330,24 @@ private fun rememberOnlineDetailLowerTabController(
             .collect { atVeryTop ->
                 if (atVeryTop && pinLowerTabAtTopState.value) {
                     pinLowerTabAtTopState.value = false
+                }
+            }
+    }
+    LaunchedEffect(summaryKey, lazyListState, topVisibleThresholdPx, pinnedHeaderRevealDistPx) {
+        snapshotFlow {
+            if (!hidePinnedTopHeaderBehindBarState.value || isHorizontalTabAnimating || isHorizontalTabDragging) {
+                false
+            } else {
+                val revealedByScrollUp = dividerBottomInRootPxState.floatValue >= topVisibleThresholdPx + 2f + pinnedHeaderRevealDistPx
+                val scrolledCompletelyPastHeader = lazyListState.firstVisibleItemIndex >= 1 &&
+                    lazyListState.layoutInfo.visibleItemsInfo.none { it.index == 0 }
+                revealedByScrollUp || scrolledCompletelyPastHeader
+            }
+        }
+            .distinctUntilChanged()
+            .collect { shouldClear ->
+                if (shouldClear && hidePinnedTopHeaderBehindBarState.value) {
+                    hidePinnedTopHeaderBehindBarState.value = false
                 }
             }
     }
@@ -448,6 +489,7 @@ private fun rememberOnlineDetailLowerTabController(
                             (divBottomAtSettle > 0f && divBottomAtSettle <= latestTopVisibleThresholdPx + 2f)
                         if (pastHeaderAtSettle) {
                             pinLowerTabAtTopState.value = true
+                            hidePinnedTopHeaderBehindBarState.value = true
                             // Land item 1 cleanly below the floating top bar (matching `overlayTopPx`
                             // during the horizontal slide) so volume filters/chapters never collide
                             // with the status bar or back button and transition with 0.0px vertical shift!
@@ -584,6 +626,7 @@ private fun rememberOnlineDetailLowerTabController(
         containerTopInRootPxState,
         dividerBottomInRootPxState,
         pinLowerTabAtTopState,
+        hidePinnedTopHeaderBehindBarState,
         isShowingDualLowerPanesState,
         animateToLowerTab,
         lowerContinuousSwipeModifier,
@@ -595,6 +638,7 @@ private fun rememberOnlineDetailLowerTabController(
             containerTopInRootPxState = containerTopInRootPxState,
             dividerBottomInRootPxState = dividerBottomInRootPxState,
             pinLowerTabAtTopState = pinLowerTabAtTopState,
+            hidePinnedTopHeaderBehindBarState = hidePinnedTopHeaderBehindBarState,
             isShowingDualLowerPanesState = isShowingDualLowerPanesState,
             animateToLowerTab = animateToLowerTab,
             lowerContinuousSwipeModifier = lowerContinuousSwipeModifier,
@@ -947,6 +991,19 @@ internal fun OnlineComicDetailMainBody(
             modifier = Modifier.fillMaxSize(),
         ) {
             item(key = "detail_top_header") {
+                val pinnedHeaderFadeDistPx = with(density) { 28.dp.toPx() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = computePinnedDetailTopHeaderAlpha(
+                                hideBehindTopBar = pagerCtrl.hidePinnedTopHeaderBehindBarState.value,
+                                dividerBottomInRootPx = pagerCtrl.dividerBottomInRootPxState.floatValue,
+                                topVisibleThresholdPx = topVisibleThresholdPx,
+                                fadeDistancePx = pinnedHeaderFadeDistPx,
+                            )
+                        },
+                ) {
                 OnlineComicDetailTopHeaderColumn(
                     summaryKey = summaryKey,
                     summary = summary,
@@ -1021,6 +1078,7 @@ internal fun OnlineComicDetailMainBody(
                         }
                     },
                 )
+                }
             }
 
             onlineDetailLowerBodyItems(

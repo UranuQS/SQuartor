@@ -294,6 +294,7 @@ internal fun ReadingNowOnlineComicSearchFace(
     var exploreLoadingMore by remember { mutableStateOf(false) }
     var exploreError by remember { mutableStateOf<String?>(null) }
     var explorePage by remember { mutableIntStateOf(1) }
+    var exploreBundledEndPage by remember { mutableIntStateOf(1) }
     var explorePageBoundaries by remember { mutableStateOf<List<ContinuousPageBoundary>>(emptyList()) }
     var exploreVisiblePage by remember { mutableIntStateOf(1) }
     var tagPageBoundaries by remember { mutableStateOf<List<ContinuousPageBoundary>>(emptyList()) }
@@ -437,6 +438,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             tagCategoryJob?.cancel()
             activeTagCategory = null
             explorePage = 1
+            exploreBundledEndPage = 1
             exploreContinuousAnchorPage = 1
             tagContinuousAnchorPage = 1
             exploreVisiblePage = 1
@@ -777,6 +779,7 @@ internal fun ReadingNowOnlineComicSearchFace(
     fun loadExplorePage(src: VeneraSourceRecord?, targetPage: Int, forceRefresh: Boolean = false) {
         if (src == null || src.explorePages.isEmpty()) {
             exploreComics = emptyList()
+            exploreBundledEndPage = 1
             explorePageBoundaries = emptyList()
             exploreVisiblePage = 1
             exploreError = null
@@ -788,13 +791,17 @@ internal fun ReadingNowOnlineComicSearchFace(
         val safePage = targetPage.coerceAtLeast(1)
         val tabId = "${src.key}_p$safePage"
         val isPagedNow = flipHost?.feedBrowseFlowState?.value != OnlineFeedBrowseFlow.ContinuousScroll
+        val isGrid3Now = flipHost?.viewModeState?.value != OnlineComicViewMode.List
         if (safePage == 1 || forceRefresh) {
             exploreCarryoverByKey.keys.removeIf { it.startsWith("${src.key}::") }
         }
-        fun alignComicExplore(raw: List<VeneraComicSummary>, hasMore: Boolean): List<VeneraComicSummary> {
+        val carryIn = if (safePage > 1) exploreCarryoverByKey["${src.key}::$safePage"].orEmpty() else emptyList()
+        fun alignComicExplore(
+            raw: List<VeneraComicSummary>,
+            hasMore: Boolean,
+            endPage: Int = safePage,
+        ): List<VeneraComicSummary> {
             if (!isPagedNow || raw.isEmpty()) return raw
-            val isGrid3Now = flipHost?.viewModeState?.value != OnlineComicViewMode.List
-            val carryIn = if (safePage > 1) exploreCarryoverByKey["${src.key}::$safePage"].orEmpty() else emptyList()
             val aligned = alignPagedFeedSlice(
                 rawItems = raw,
                 carryoverIn = carryIn,
@@ -805,9 +812,9 @@ internal fun ReadingNowOnlineComicSearchFace(
                 reserveNextSlot = false,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
-                exploreCarryoverByKey["${src.key}::${safePage + 1}"] = aligned.carryoverOut
+                exploreCarryoverByKey["${src.key}::${endPage + 1}"] = aligned.carryoverOut
             } else {
-                exploreCarryoverByKey.remove("${src.key}::${safePage + 1}")
+                exploreCarryoverByKey.remove("${src.key}::${endPage + 1}")
             }
             return aligned.displayed
         }
@@ -824,6 +831,73 @@ internal fun ReadingNowOnlineComicSearchFace(
             }
             exploreSnapshotsByTabId[prevContExploreTabId] = exploreComics
         }
+        suspend fun extendExploreGrid3BundleIfNeeded(
+            initialRaw: List<VeneraComicSummary>,
+            initialShown: List<VeneraComicSummary>,
+            initialHasMore: Boolean,
+            initialReportedMax: Int?,
+        ) {
+            if (!shouldExtendGrid3PagedBundle(
+                    isPagedMode = isPagedNow,
+                    isGrid3 = isGrid3Now,
+                    currentItemCount = initialShown.size,
+                    hasMore = initialHasMore,
+                    extraPagesFetched = 0,
+                )
+            ) {
+                scheduleExploreNextPagePrefetch(src, safePage, initialHasMore)
+                return
+            }
+            val accumRaw = ArrayList<VeneraComicSummary>(initialRaw.size + 32).apply { addAll(initialRaw) }
+            val seenKeys = initialRaw.mapTo(HashSet(initialRaw.size + 32)) { "${it.sourceKey}::${it.id}" }
+            var curShown = initialShown
+            var endPage = safePage
+            var reportedMaxNow = initialReportedMax
+            var hasMoreNow = initialHasMore
+            var extraFetched = 0
+            while (shouldExtendGrid3PagedBundle(
+                    isPagedMode = isPagedNow,
+                    isGrid3 = isGrid3Now,
+                    currentItemCount = curShown.size,
+                    hasMore = hasMoreNow,
+                    extraPagesFetched = extraFetched,
+                )
+            ) {
+                val nextP = endPage + 1
+                val extraRes = repo.peekCachedExplore(src.key, 0, nextP)
+                    ?: repo.loadExplore(src.key, 0, page = nextP, forceRefresh = forceRefresh)
+                if (activeExploreSource?.key != src.key || explorePage != safePage) return
+                extraFetched += 1
+                val newlyAdded = extraRes.comics.filter { seenKeys.add("${it.sourceKey}::${it.id}") }
+                val nextMax = extraRes.maxPage?.takeIf { it > 0 } ?: reportedMaxNow
+                if (newlyAdded.isEmpty()) {
+                    if (extraRes.error == null) {
+                        reportedMaxNow = nextMax
+                        hasMoreNow = false
+                        exploreMaxPage = reportedMaxNow
+                        exploreHasMore = false
+                    }
+                    break
+                }
+                exploreCarryoverByKey.remove("${src.key}::$nextP")
+                accumRaw.addAll(newlyAdded)
+                endPage = nextP
+                reportedMaxNow = nextMax
+                hasMoreNow = if (reportedMaxNow != null) {
+                    endPage < reportedMaxNow
+                } else {
+                    true
+                }
+                curShown = alignComicExplore(accumRaw, hasMoreNow, endPage)
+                exploreSnapshotsByTabId[tabId] = curShown
+                exploreSnapshotsByTabId[contExploreTabId] = curShown
+                exploreComics = curShown
+                exploreBundledEndPage = endPage
+                exploreMaxPage = reportedMaxNow
+                exploreHasMore = hasMoreNow
+            }
+            scheduleExploreNextPagePrefetch(src, endPage, hasMoreNow)
+        }
         val cached = if (!forceRefresh) repo.peekCachedExplore(src.key, 0, safePage) else null
         if (cached != null && cached.comics.isNotEmpty()) {
             val reportedMax = cached.maxPage?.takeIf { it > 0 }
@@ -832,7 +906,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             } else {
                 cached.comics.isNotEmpty()
             }
-            val shown = alignComicExplore(cached.comics, nextHasMore)
+            val shown = alignComicExplore(cached.comics, nextHasMore, safePage)
             if (exploreSnapshotsByTabId.size > 16) {
                 val oldestKey = exploreSnapshotsByTabId.keys.firstOrNull { it != tabId && it != contExploreTabId }
                 if (oldestKey != null) exploreSnapshotsByTabId.remove(oldestKey)
@@ -848,7 +922,14 @@ internal fun ReadingNowOnlineComicSearchFace(
             exploreHasMore = nextHasMore
             exploreLoading = false
             explorePage = safePage
-            scheduleExploreNextPagePrefetch(src, safePage, nextHasMore)
+            exploreBundledEndPage = safePage
+            if (shouldExtendGrid3PagedBundle(isPagedNow, isGrid3Now, shown.size, nextHasMore, 0)) {
+                exploreJob = scope.launch {
+                    extendExploreGrid3BundleIfNeeded(cached.comics, shown, nextHasMore, reportedMax)
+                }
+            } else {
+                scheduleExploreNextPagePrefetch(src, safePage, nextHasMore)
+            }
             return
         }
         if (forceRefresh) {
@@ -856,6 +937,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             exploreSnapshotsByTabId.remove(contExploreTabId)
         }
         explorePage = safePage
+        exploreBundledEndPage = safePage
         exploreContinuousAnchorPage = safePage
         exploreVisiblePage = safePage
         exploreComics = emptyList()
@@ -864,14 +946,14 @@ internal fun ReadingNowOnlineComicSearchFace(
         exploreError = null
         exploreJob = scope.launch {
             val res = repo.loadExplore(src.key, 0, page = safePage, forceRefresh = forceRefresh)
-            if (selectedSourceKey != src.key) return@launch
+            if (activeExploreSource?.key != src.key) return@launch
             val reportedMax = res.maxPage?.takeIf { it > 0 }
             val nextHasMore = if (reportedMax != null) {
                 safePage < reportedMax && res.comics.isNotEmpty()
             } else {
                 res.comics.isNotEmpty()
             }
-            val shown = alignComicExplore(res.comics, nextHasMore)
+            val shown = alignComicExplore(res.comics, nextHasMore, safePage)
             if (shown.isNotEmpty()) {
                 // Start warming top covers immediately on IO; if the 240ms horizontal page-turn
                 // slide is still mid-flight, wait for it to land before swapping skeletons -> real
@@ -912,11 +994,12 @@ internal fun ReadingNowOnlineComicSearchFace(
                 emptyList()
             }
             exploreVisiblePage = safePage
+            exploreBundledEndPage = safePage
             exploreError = res.error
             exploreMaxPage = reportedMax
             exploreHasMore = nextHasMore
             exploreLoading = false
-            scheduleExploreNextPagePrefetch(src, safePage, nextHasMore)
+            extendExploreGrid3BundleIfNeeded(res.comics, shown, nextHasMore, reportedMax)
         }
     }
 
@@ -942,6 +1025,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                 val prevSize = exploreComics.size
                 exploreComics = exploreComics + appended
                 explorePage = nextPage
+                exploreBundledEndPage = nextPage
                 val baseBoundaries = explorePageBoundaries.ifEmpty {
                     listOf(ContinuousPageBoundary(page = (nextPage - 1).coerceAtLeast(1), startIndex = 0))
                 }
@@ -1002,28 +1086,121 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
         val tagStreamKey = "${sourceKey}::${category}::${immediateSelected.joinToString(",")}"
         val isPagedTagNow = flipHost?.feedBrowseFlowState?.value != OnlineFeedBrowseFlow.ContinuousScroll
+        val isGrid3TagNow = flipHost?.viewModeState?.value != OnlineComicViewMode.List
         if (safePage == 1) {
             tagCarryoverByKey.keys.removeIf { it.startsWith("$tagStreamKey::") }
         }
-        fun alignTagComics(raw: List<VeneraComicSummary>, hasMore: Boolean, streamKey: String): List<VeneraComicSummary> {
+        fun alignTagComics(
+            raw: List<VeneraComicSummary>,
+            hasMore: Boolean,
+            streamKey: String,
+            carryIn: List<VeneraComicSummary>,
+            endPage: Int = safePage,
+        ): List<VeneraComicSummary> {
             if (!isPagedTagNow || raw.isEmpty()) return raw
-            val isGrid3Now = flipHost?.viewModeState?.value != OnlineComicViewMode.List
-            val carryIn = if (safePage > 1) tagCarryoverByKey["$streamKey::$safePage"].orEmpty() else emptyList()
             val aligned = alignPagedFeedSlice(
                 rawItems = raw,
                 carryoverIn = carryIn,
                 hasMore = hasMore,
-                pageUnit = if (isGrid3Now) 9 else 3,
+                pageUnit = if (isGrid3TagNow) 9 else 3,
                 keyOf = { "${it.sourceKey}::${it.id}" },
                 trimFullPagesWhenNoMore = true,
                 reserveNextSlot = false,
             )
             if (aligned.carryoverOut.isNotEmpty()) {
-                tagCarryoverByKey["$streamKey::${safePage + 1}"] = aligned.carryoverOut
+                tagCarryoverByKey["$streamKey::${endPage + 1}"] = aligned.carryoverOut
             } else {
-                tagCarryoverByKey.remove("$streamKey::${safePage + 1}")
+                tagCarryoverByKey.remove("$streamKey::${endPage + 1}")
             }
             return aligned.displayed
+        }
+        suspend fun extendTagGrid3BundleIfNeeded(
+            initialRaw: List<VeneraComicSummary>,
+            initialShown: List<VeneraComicSummary>,
+            initialHasMore: Boolean,
+            initialReportedMax: Int?,
+            finalSelected: List<String>,
+            finalStreamKey: String,
+            carryIn: List<VeneraComicSummary>,
+            tagTabId: String,
+            contTagId: String?,
+        ) {
+            if (!shouldExtendGrid3PagedBundle(
+                    isPagedMode = isPagedTagNow,
+                    isGrid3 = isGrid3TagNow,
+                    currentItemCount = initialShown.size,
+                    hasMore = initialHasMore,
+                    extraPagesFetched = 0,
+                )
+            ) {
+                scheduleTagNextPagePrefetch(sourceKey, category, param, finalSelected, safePage, initialHasMore, isDedicatedRanking)
+                return
+            }
+            val accumRaw = ArrayList<VeneraComicSummary>(initialRaw.size + 32).apply { addAll(initialRaw) }
+            val seenKeys = initialRaw.mapTo(HashSet(initialRaw.size + 32)) { "${it.sourceKey}::${it.id}" }
+            var curShown = initialShown
+            var endPage = safePage
+            var reportedMaxNow = initialReportedMax
+            var hasMoreNow = initialHasMore
+            var extraFetched = 0
+            while (shouldExtendGrid3PagedBundle(
+                    isPagedMode = isPagedTagNow,
+                    isGrid3 = isGrid3TagNow,
+                    currentItemCount = curShown.size,
+                    hasMore = hasMoreNow,
+                    extraPagesFetched = extraFetched,
+                )
+            ) {
+                val nextP = endPage + 1
+                val extraRes = withContext(Dispatchers.IO) {
+                    if (isDedicatedRanking) {
+                        repo.loadRankingComics(
+                            sourceKey = sourceKey,
+                            optionValue = finalSelected.firstOrNull().orEmpty(),
+                            page = nextP,
+                        )
+                    } else {
+                        repo.peekCachedCategoryComics(sourceKey, category, param, finalSelected, nextP)
+                            ?: repo.loadCategoryComics(
+                                sourceKey = sourceKey,
+                                category = category,
+                                param = param,
+                                options = finalSelected,
+                                page = nextP,
+                            )
+                    }
+                }
+                val curCat = activeTagCategory ?: return
+                if (curCat.sourceKey != sourceKey || curCat.category != category || curCat.page != safePage) return
+                extraFetched += 1
+                val newlyAdded = extraRes.comics.filter { seenKeys.add("${it.sourceKey}::${it.id}") }
+                val nextMax = extraRes.maxPage?.takeIf { it > 0 } ?: reportedMaxNow
+                if (newlyAdded.isEmpty()) {
+                    if (extraRes.error == null) {
+                        reportedMaxNow = nextMax
+                        hasMoreNow = false
+                        activeTagCategory = curCat.copy(maxPage = reportedMaxNow, hasMore = false)
+                    }
+                    break
+                }
+                tagCarryoverByKey.remove("$finalStreamKey::$nextP")
+                accumRaw.addAll(newlyAdded)
+                endPage = nextP
+                reportedMaxNow = nextMax
+                hasMoreNow = if (reportedMaxNow != null) endPage < reportedMaxNow else true
+                curShown = alignTagComics(accumRaw, hasMoreNow, finalStreamKey, carryIn, endPage)
+                tagSnapshotsByTabId[tagTabId] = curShown
+                if (contTagId != null) {
+                    tagSnapshotsByTabId[contTagId] = curShown
+                }
+                activeTagCategory = curCat.copy(
+                    comics = curShown,
+                    bundledEndPage = endPage,
+                    maxPage = reportedMaxNow,
+                    hasMore = hasMoreNow,
+                )
+            }
+            scheduleTagNextPagePrefetch(sourceKey, category, param, finalSelected, endPage, hasMoreNow, isDedicatedRanking)
         }
         if (cachedTagRes != null && cachedTagRes.comics.isNotEmpty()) {
             val tagTabId = "tag_${sourceKey}_${category}_p$safePage"
@@ -1033,7 +1210,8 @@ internal fun ReadingNowOnlineComicSearchFace(
             } else {
                 cachedTagRes.comics.isNotEmpty()
             }
-            val shown = alignTagComics(cachedTagRes.comics, hasMore, tagStreamKey)
+            val cachedCarryIn = if (safePage > 1) tagCarryoverByKey["$tagStreamKey::$safePage"].orEmpty() else emptyList()
+            val shown = alignTagComics(cachedTagRes.comics, hasMore, tagStreamKey, cachedCarryIn, safePage)
             if (tagSnapshotsByTabId.size > 16) {
                 val oldestKey = tagSnapshotsByTabId.keys.firstOrNull { it != tagTabId }
                 if (oldestKey != null) tagSnapshotsByTabId.remove(oldestKey)
@@ -1054,11 +1232,28 @@ internal fun ReadingNowOnlineComicSearchFace(
                 comics = shown,
                 loading = false,
                 page = safePage,
+                bundledEndPage = safePage,
                 maxPage = reportedMax,
                 hasMore = hasMore,
                 error = cachedTagRes.error,
             )
-            scheduleTagNextPagePrefetch(sourceKey, category, param, immediateSelected, safePage, hasMore, isDedicatedRanking)
+            if (shouldExtendGrid3PagedBundle(isPagedTagNow, isGrid3TagNow, shown.size, hasMore, 0)) {
+                tagCategoryJob = scope.launch {
+                    extendTagGrid3BundleIfNeeded(
+                        initialRaw = cachedTagRes.comics,
+                        initialShown = shown,
+                        initialHasMore = hasMore,
+                        initialReportedMax = reportedMax,
+                        finalSelected = immediateSelected,
+                        finalStreamKey = tagStreamKey,
+                        carryIn = cachedCarryIn,
+                        tagTabId = tagTabId,
+                        contTagId = null,
+                    )
+                }
+            } else {
+                scheduleTagNextPagePrefetch(sourceKey, category, param, immediateSelected, safePage, hasMore, isDedicatedRanking)
+            }
             return
         }
         val prevTagSame = activeTagCategory?.takeIf { it.sourceKey == sourceKey && it.category == category }
@@ -1141,7 +1336,8 @@ internal fun ReadingNowOnlineComicSearchFace(
                 res.comics.isNotEmpty()
             }
             val finalTagStreamKey = "${sourceKey}::${category}::${finalSelected.joinToString(",")}"
-            val shown = alignTagComics(res.comics, hasMore, finalTagStreamKey)
+            val finalTagCarryIn = if (safePage > 1) tagCarryoverByKey["$finalTagStreamKey::$safePage"].orEmpty() else emptyList()
+            val shown = alignTagComics(res.comics, hasMore, finalTagStreamKey, finalTagCarryIn, safePage)
             val tagTabId = "tag_${sourceKey}_${category}_p$safePage"
             if (shown.isNotEmpty()) {
                 val earlyWarm = shown.take(6)
@@ -1186,6 +1382,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                 comics = shown,
                 loading = false,
                 page = safePage,
+                bundledEndPage = safePage,
                 maxPage = reportedMax,
                 hasMore = hasMore,
                 error = res.error,
@@ -1196,7 +1393,17 @@ internal fun ReadingNowOnlineComicSearchFace(
                 emptyList()
             }
             tagVisiblePage = safePage
-            scheduleTagNextPagePrefetch(sourceKey, category, param, finalSelected, safePage, hasMore, isDedicatedRanking)
+            extendTagGrid3BundleIfNeeded(
+                initialRaw = res.comics,
+                initialShown = shown,
+                initialHasMore = hasMore,
+                initialReportedMax = reportedMax,
+                finalSelected = finalSelected,
+                finalStreamKey = finalTagStreamKey,
+                carryIn = finalTagCarryIn,
+                tagTabId = tagTabId,
+                contTagId = nextTagContId,
+            )
         }
     }
 
@@ -1242,6 +1449,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                 comics = if (appended.isNotEmpty()) cur.comics + appended else cur.comics,
                 loadingMore = false,
                 page = if (appended.isNotEmpty()) nextPage else cur.page,
+                bundledEndPage = if (appended.isNotEmpty()) nextPage else cur.bundledEndPage,
                 maxPage = reportedMax,
                 hasMore = nextHasMore,
             )
@@ -1776,7 +1984,12 @@ internal fun ReadingNowOnlineComicSearchFace(
                     fromCategoryPanel = cat.fromCategoryPanel,
                 )
             },
-            onLoadNextExplorePage = { loadExplorePage(activeExploreSource, explorePage + 1) },
+            onLoadNextExplorePage = {
+                loadExplorePage(
+                    activeExploreSource,
+                    resolveNextExploreRemotePage(explorePage, exploreBundledEndPage, isContinuousScrollFlow),
+                )
+            },
             onLoadMoreExplorePage = { loadMoreExplorePage(activeExploreSource) },
             onLoadNextTagCategoryPage = { cat ->
                 loadTagCategoryPage(
@@ -1785,7 +1998,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                     displayLabel = cat.displayLabel,
                     category = cat.category,
                     param = cat.param,
-                    targetPage = cat.page + 1,
+                    targetPage = resolveNextExploreRemotePage(cat.page, cat.bundledEndPage, isContinuousScrollFlow),
                     isDedicatedRanking = cat.isDedicatedRanking,
                     optionsOverride = cat.selectedOptions,
                     fromCategoryPanel = cat.fromCategoryPanel,
@@ -1956,6 +2169,7 @@ internal fun ReadingNowOnlineComicSearchFace(
         activeTagCategory = activeTagCategory,
         explorePage = if (isContinuousScrollFlow) exploreVisiblePage else explorePage,
         exploreLoadedMaxPage = explorePage,
+        exploreBundledEndPage = exploreBundledEndPage,
         exploreMaxPage = exploreMaxPage,
         isContinuousScrollFlow = isContinuousScrollFlow,
         continuousTagPage = tagVisiblePage,
@@ -1997,6 +2211,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             activeTagCategory = null
             tagCategoryJob?.cancel()
             explorePage = 1
+            exploreBundledEndPage = 1
             exploreContinuousAnchorPage = 1
             tagContinuousAnchorPage = 1
             exploreVisiblePage = 1

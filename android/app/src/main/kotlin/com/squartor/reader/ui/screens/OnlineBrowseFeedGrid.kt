@@ -68,6 +68,43 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 
 internal const val ONLINE_PAGED_NEXT_SLOT_SENTINEL = -1
+internal const val GRID3_PAGED_MIN_ITEMS_PER_BUNDLE = 36
+internal const val GRID3_PAGED_MAX_EXTRA_FETCHES = 2
+
+/**
+ * Determines whether 3-column Grid Paged Mode (`9 items/screen`) should silently bundle another
+ * remote page so sources returning only 18–20 items/page (2 screens = 1 swipe) reach at least
+ * 4 vertical screens (`36 items = 3 swipes`, capped at 2 silent extra fetches). Sources already
+ * returning `>= 36` items/page incur 0 extra requests; ListView and Continuous Scroll stay untouched.
+ */
+internal fun shouldExtendGrid3PagedBundle(
+    isPagedMode: Boolean,
+    isGrid3: Boolean,
+    currentItemCount: Int,
+    hasMore: Boolean,
+    extraPagesFetched: Int,
+): Boolean = isPagedMode &&
+    isGrid3 &&
+    hasMore &&
+    currentItemCount in 1 until GRID3_PAGED_MIN_ITEMS_PER_BUNDLE &&
+    extraPagesFetched < GRID3_PAGED_MAX_EXTRA_FETCHES
+
+/**
+ * Resolves the next remote page to load when advancing via the floating `( › )` Next-Page Orb
+ * or Page-Jump popover `下一页`, cleanly jumping past silently bundled remote pages in Paged Mode.
+ */
+internal fun resolveNextExploreRemotePage(
+    currentPage: Int,
+    bundledEndPage: Int,
+    isContinuousScroll: Boolean,
+): Int {
+    val safeCur = currentPage.coerceAtLeast(1)
+    return if (isContinuousScroll) {
+        safeCur + 1
+    } else {
+        maxOf(safeCur, bundledEndPage.coerceAtLeast(safeCur)) + 1
+    }
+}
 
 internal data class AlignedPagedSlice<T>(
     val displayed: List<T>,

@@ -1119,12 +1119,14 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     fallbackBorderColor: Color,
     suspended: Boolean = false,
     shadowScaleProvider: () -> Float = { 0f },
+    pillVisibleProvider: () -> Boolean = { true },
 ): Modifier {
     val latestHolder by rememberUpdatedState(holder)
     val latestBlurLevel by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
     val latestDarkFrac by rememberUpdatedState(darkSurfaceFracProvider)
     val latestBuoyancy by rememberUpdatedState(buoyancyProvider)
     val latestShadowScaleProvider by rememberUpdatedState(shadowScaleProvider)
+    val latestPillVisible by rememberUpdatedState(pillVisibleProvider)
     val latestAdaptiveVeil by rememberUpdatedState(adaptiveVeilProvider)
     val latestFallback by rememberUpdatedState(fallbackColorProvider)
     val latestFallbackBorder by rememberUpdatedState(fallbackBorderColor)
@@ -1234,6 +1236,9 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 }
             }
 
+            val pillVisibleNow = latestPillVisible()
+            if (!pillVisibleNow && !hasOrb) return@drawBehind
+
             val darkFrac = latestDarkFrac().coerceIn(0f, 1f)
             val lightFrac = 1f - darkFrac
             val h = latestHolder
@@ -1294,11 +1299,11 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     shadowReservePx,
                 ).toInt()
 
-                var minX = pillCx - pillHalfW
-                var minY = pillCy - pillHalfH
-                var maxX = pillCx + pillHalfW
-                var maxY = pillCy + pillHalfH
-                if (hasOrb) {
+                var minX = if (pillVisibleNow) pillCx - pillHalfW else orbCx - orbHalf
+                var minY = if (pillVisibleNow) pillCy - pillHalfH else orbCy - orbHalf
+                var maxX = if (pillVisibleNow) pillCx + pillHalfW else orbCx + orbHalf
+                var maxY = if (pillVisibleNow) pillCy + pillHalfH else orbCy + orbHalf
+                if (pillVisibleNow && hasOrb) {
                     minX = minOf(minX, orbCx - orbHalf)
                     minY = minOf(minY, orbCy - orbHalf)
                     maxX = maxOf(maxX, orbCx + orbHalf)
@@ -1316,11 +1321,17 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val boxW = (boxRight - boxLeft).coerceAtLeast(2)
                 val boxH = (boxBottom - boxTop).coerceAtLeast(2)
 
-                val f0x = pillCx - boxLeft
-                val f0y = pillCy - boxTop
-                val f1x = orbCx - boxLeft
-                val f1y = orbCy - boxTop
-                val hasSecondF = if (hasOrb) 1f else 0f
+                val f0x = if (pillVisibleNow) pillCx - boxLeft else orbCx - boxLeft
+                val f0y = if (pillVisibleNow) pillCy - boxTop else orbCy - boxTop
+                val f0w = if (pillVisibleNow) pillHalfW else orbHalf
+                val f0h = if (pillVisibleNow) pillHalfH else orbHalf
+                val r0 = if (pillVisibleNow) pillR else orbHalf
+                val hasSecondShape = pillVisibleNow && hasOrb
+                val f1x = if (hasSecondShape) orbCx - boxLeft else 0f
+                val f1y = if (hasSecondShape) orbCy - boxTop else 0f
+                val f1Half = if (hasSecondShape) orbHalf else 0f
+                val hasSecondF = if (hasSecondShape) 1f else 0f
+                val effBlendPx = if (hasSecondShape) blendPx else 0f
                 val bevelPx = 12.dp.toPx()
                 val depthPx = 26.dp.toPx()
                 val tintA = baseTint.alpha * 0.85f
@@ -1351,18 +1362,18 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     boxH != drawCache.lastBoxH ||
                     !nearEq(drawCache.uF0x, f0x, 0.2f) ||
                     !nearEq(drawCache.uF0y, f0y, 0.2f) ||
-                    !nearEq(drawCache.uF0w, pillHalfW, 0.2f) ||
-                    !nearEq(drawCache.uF0h, pillHalfH, 0.2f) ||
-                    !nearEq(drawCache.uR0, pillR, 0.2f) ||
+                    !nearEq(drawCache.uF0w, f0w, 0.2f) ||
+                    !nearEq(drawCache.uF0h, f0h, 0.2f) ||
+                    !nearEq(drawCache.uR0, r0, 0.2f) ||
                     !nearEq(drawCache.uHasSecond, hasSecondF) ||
-                    (hasOrb && (
+                    (hasSecondShape && (
                         !nearEq(drawCache.uF1x, f1x, 0.2f) ||
                             !nearEq(drawCache.uF1y, f1y, 0.2f) ||
-                            !nearEq(drawCache.uF1w, orbHalf, 0.2f) ||
-                            !nearEq(drawCache.uF1h, orbHalf, 0.2f) ||
-                            !nearEq(drawCache.uR1, orbHalf, 0.2f)
+                            !nearEq(drawCache.uF1w, f1Half, 0.2f) ||
+                            !nearEq(drawCache.uF1h, f1Half, 0.2f) ||
+                            !nearEq(drawCache.uR1, f1Half, 0.2f)
                         )) ||
-                    !nearEq(drawCache.uBlend, blendPx, 0.1f) ||
+                    !nearEq(drawCache.uBlend, effBlendPx, 0.1f) ||
                     !nearEq(drawCache.uDensity, density) ||
                     !nearEq(drawCache.uBevel, bevelPx, 0.1f) ||
                     !nearEq(drawCache.uDepth, depthPx, 0.1f) ||
@@ -1422,12 +1433,12 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 if (uniformsChanged) {
                     val (lx, ly) = computeLightDirection(-45f)
                     shader.setFloatUniform("uViewSize", boxW.toFloat(), boxH.toFloat())
-                    shader.setFloatUniform("uFrame0", f0x, f0y, pillHalfW, pillHalfH)
-                    shader.setFloatUniform("uRadius0", pillR)
-                    shader.setFloatUniform("uFrame1", f1x, f1y, orbHalf, orbHalf)
-                    shader.setFloatUniform("uRadius1", orbHalf)
+                    shader.setFloatUniform("uFrame0", f0x, f0y, f0w, f0h)
+                    shader.setFloatUniform("uRadius0", r0)
+                    shader.setFloatUniform("uFrame1", f1x, f1y, f1Half, f1Half)
+                    shader.setFloatUniform("uRadius1", f1Half)
                     shader.setFloatUniform("uHasSecond", hasSecondF)
-                    shader.setFloatUniform("uBlend", blendPx)
+                    shader.setFloatUniform("uBlend", effBlendPx)
                     shader.setFloatUniform("uDensity", density)
                     shader.setFloatUniform("uBevel", bevelPx)
                     shader.setFloatUniform("uDepth", depthPx)
@@ -1446,16 +1457,16 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     drawCache.cachedEffect = eff
                     drawCache.uF0x = f0x
                     drawCache.uF0y = f0y
-                    drawCache.uF0w = pillHalfW
-                    drawCache.uF0h = pillHalfH
-                    drawCache.uR0 = pillR
+                    drawCache.uF0w = f0w
+                    drawCache.uF0h = f0h
+                    drawCache.uR0 = r0
                     drawCache.uF1x = f1x
                     drawCache.uF1y = f1y
-                    drawCache.uF1w = orbHalf
-                    drawCache.uF1h = orbHalf
-                    drawCache.uR1 = orbHalf
+                    drawCache.uF1w = f1Half
+                    drawCache.uF1h = f1Half
+                    drawCache.uR1 = f1Half
                     drawCache.uHasSecond = hasSecondF
-                    drawCache.uBlend = blendPx
+                    drawCache.uBlend = effBlendPx
                     drawCache.uDensity = density
                     drawCache.uBevel = bevelPx
                     drawCache.uDepth = depthPx
@@ -1485,19 +1496,21 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 // Suspended / fallback crisp vector pill + orb
                 val fb = latestFallback()
                 val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.5.dp.toPx())
-                drawRoundRect(
-                    color = fb,
-                    topLeft = Offset(pillCx - pillHalfW, pillCy - pillHalfH),
-                    size = Size(pillHalfW * 2f, pillHalfH * 2f),
-                    cornerRadius = CornerRadius(pillR, pillR),
-                )
-                drawRoundRect(
-                    color = latestFallbackBorder,
-                    topLeft = Offset(pillCx - pillHalfW, pillCy - pillHalfH),
-                    size = Size(pillHalfW * 2f, pillHalfH * 2f),
-                    cornerRadius = CornerRadius(pillR, pillR),
-                    style = stroke,
-                )
+                if (pillVisibleNow) {
+                    drawRoundRect(
+                        color = fb,
+                        topLeft = Offset(pillCx - pillHalfW, pillCy - pillHalfH),
+                        size = Size(pillHalfW * 2f, pillHalfH * 2f),
+                        cornerRadius = CornerRadius(pillR, pillR),
+                    )
+                    drawRoundRect(
+                        color = latestFallbackBorder,
+                        topLeft = Offset(pillCx - pillHalfW, pillCy - pillHalfH),
+                        size = Size(pillHalfW * 2f, pillHalfH * 2f),
+                        cornerRadius = CornerRadius(pillR, pillR),
+                        style = stroke,
+                    )
+                }
                 if (hasOrb) {
                     drawCircle(color = fb, radius = orbHalf, center = Offset(orbCx, orbCy))
                     drawCircle(color = latestFallbackBorder, radius = orbHalf, center = Offset(orbCx, orbCy), style = stroke)

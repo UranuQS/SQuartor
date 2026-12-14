@@ -145,7 +145,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 
 internal const val MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA: Float = 0.28f
 
@@ -1091,7 +1090,6 @@ internal fun UnifiedFloatingBottomMiniDock(
     val isolatedFallbackBackdrop = rememberIsolatedVitroBackdrop(if (agslHolder != null) null else backdrop)
 
     val nextOrbRevealAnim = remember { Animatable(0f) }
-    val nextOrbPopoverBudAnim = remember { Animatable(1f) }
     val discoveryPopoverHiddenState = remember(settledModeState, isTabPagerTransitioningState) {
         derivedStateOf {
             settledModeState.value == UnifiedMiniDockMode.Discovery &&
@@ -1105,8 +1103,9 @@ internal fun UnifiedFloatingBottomMiniDock(
         discoveryShowNextOrb &&
         discoveryHasNext
     LaunchedEffect(showNextOrbTarget, discoveryPopoverHiddenState.value, powerSave, isTabPagerTransitioningState.value) {
-        // Freeze pill shift while a Discovery popover is open/collapsing so the popover always
-        // lands back onto the exact resting `fullMiniDockRect` without horizontal drift.
+        // Freeze pill shift & orb position while a Discovery popover is open/collapsing so the popover
+        // always lands cleanly on `fullMiniDockRect` while `( › )` stays continuously alive in place
+        // (0 vanish flash on open, 0 delayed re-bud on close).
         if (discoveryPopoverHiddenState.value && !isTabPagerTransitioningState.value) {
             return@LaunchedEffect
         }
@@ -1124,32 +1123,6 @@ internal fun UnifiedFloatingBottomMiniDock(
             )
         }
     }
-    LaunchedEffect(discoveryPopoverHiddenState.value, showNextOrbTarget, powerSave) {
-        if (discoveryPopoverHiddenState.value) {
-            // Keep orb tucked inside pill while popover owns the anchor so close handoff has 0 orb flash!
-            nextOrbPopoverBudAnim.snapTo(0f)
-        } else if (showNextOrbTarget) {
-            if (powerSave || nextOrbRevealAnim.value <= 0.5f) {
-                nextOrbPopoverBudAnim.snapTo(1f)
-            } else if (nextOrbPopoverBudAnim.value < 0.998f) {
-                // Smoothly liquid-bud the `( › )` orb right back out of the pill's right cap after popover settle!
-                nextOrbPopoverBudAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.80f,
-                        stiffness = 400f,
-                        visibilityThreshold = 0.002f,
-                    ),
-                )
-            }
-        } else {
-            // User switched page inside popover: keep orb hidden while pill glides back to center, then re-arm.
-            if (nextOrbRevealAnim.value > 0.01f) {
-                snapshotFlow { nextOrbRevealAnim.value <= 0.01f }.first { it }
-            }
-            nextOrbPopoverBudAnim.snapTo(1f)
-        }
-    }
     fun evalNextOrbReveal(): Float =
         if (settledModeState.value == UnifiedMiniDockMode.Discovery &&
             !isTabPagerTransitioningState.value &&
@@ -1159,8 +1132,6 @@ internal fun UnifiedFloatingBottomMiniDock(
         } else {
             0f
         }
-    fun evalNextOrbVisualReveal(): Float =
-        (evalNextOrbReveal() * nextOrbPopoverBudAnim.value.coerceIn(0f, 1f)).coerceIn(0f, 1f)
     fun evalDiscoveryPillShiftXPx(): Float {
         val r = evalNextOrbReveal()
         if (r <= 0.0005f) return 0f
@@ -1188,7 +1159,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             settledModeState.value == UnifiedMiniDockMode.Discovery &&
                 !isTabPagerTransitioningState.value &&
                 !globallySuppressedState.value &&
-                (nextOrbRevealAnim.value * nextOrbPopoverBudAnim.value) > 0.005f
+                nextOrbRevealAnim.value > 0.005f
         }
     }
 
@@ -1197,8 +1168,8 @@ internal fun UnifiedFloatingBottomMiniDock(
         miniDockGlassGeo.centerZeroLayoutPill = true
         miniDockGlassGeo.zeroLayoutOrbFullRadiusDp = MINI_DOCK_NEXT_ORB_SIZE.value * 0.5f
         miniDockGlassGeo.zeroLayoutOrbFollowPillRightEdge = true
-        miniDockGlassGeo.orbVisibleProvider = { evalNextOrbVisualReveal() > 0.01f }
-        miniDockGlassGeo.zeroLayoutOrbRevealProvider = { evalNextOrbVisualReveal() }
+        miniDockGlassGeo.orbVisibleProvider = { evalNextOrbReveal() > 0.01f }
+        miniDockGlassGeo.zeroLayoutOrbRevealProvider = { evalNextOrbReveal() }
         miniDockGlassGeo.zeroLayoutOrbGapPxProvider = { with(density) { MINI_DOCK_NEXT_ORB_GAP.toPx() } }
         miniDockGlassGeo.orbScaleProvider = { nextOrbPressScale }
         miniDockGlassGeo.zeroLayoutPillWidthPxProvider = { with(density) { evalLiveWidthDp().dp.toPx() } }
@@ -1490,9 +1461,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .graphicsLayer {
-                                    alpha = evalDiscoveryPopoverVis()
-                                }
                                 .trueRefractionFusedDockGlass(
                                     geometry = miniDockGlassGeo,
                                     holder = agslHolder,
@@ -1542,6 +1510,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     fallbackBorderColor = fallbackBorderColor,
                                     suspended = false,
                                     shadowScaleProvider = { 1f },
+                                    pillVisibleProvider = { evalDiscoveryPopoverVis() > 0.5f },
                                 ),
                         )
                     }
@@ -1579,18 +1548,16 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 modifier = Modifier
                                     .size(MINI_DOCK_NEXT_ORB_SIZE)
                                     .graphicsLayer {
-                                        val rPill = evalNextOrbReveal()
-                                        val rOrb = evalNextOrbVisualReveal()
+                                        val r = evalNextOrbReveal()
                                         val orbLayout = computeMiniDockNextOrbLayout(
                                             pillWidthDp = evalLiveWidthDp(),
-                                            orbReveal = rPill,
-                                            orbVisualReveal = rOrb,
+                                            orbReveal = r,
                                         )
                                         translationX = orbLayout.orbCenterOffsetXDp.dp.toPx()
-                                        val sc = (0.72f + 0.28f * rOrb) * nextOrbPressScale
+                                        val sc = (0.72f + 0.28f * r) * nextOrbPressScale
                                         scaleX = sc
                                         scaleY = sc
-                                        alpha = smoothStep(((rOrb - 0.18f) / 0.55f).coerceIn(0f, 1f)) * evalDiscoveryPopoverVis()
+                                        alpha = smoothStep(((r - 0.18f) / 0.55f).coerceIn(0f, 1f))
                                     }
                                     .ios27GlassSurface(
                                         shape = CircleShape,
@@ -1806,58 +1773,24 @@ internal fun UnifiedFloatingBottomMiniDock(
 
                     // Unified Right Floating Next-Page Glass Orb (`( › )`) emerging on the last vertical snap page
                     // while shifting `[ Mini-Dock ] + 8dp + [ › ]` cleanly left so the entire row stays dead-centered!
+                    // Stays continuously alive in place across Discovery popover open/close (zero open vanish / close lag).
                     if (mountNextOrbState.value) {
-                        val orbIconTint = if (appPalette.isLight) Color(0xFF1F232C) else Color(0xFFF2F4FA)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                // `.offset` MUST precede `.size` so the 44dp hit-test bounds shift with the orb!
-                                .offset {
-                                    val rPill = evalNextOrbReveal()
-                                    val rOrb = evalNextOrbVisualReveal()
-                                    val orbLayout = computeMiniDockNextOrbLayout(
-                                        pillWidthDp = evalLiveWidthDp(),
-                                        orbReveal = rPill,
-                                        orbVisualReveal = rOrb,
-                                    )
-                                    IntOffset(orbLayout.orbCenterOffsetXDp.dp.toPx().roundToInt(), 0)
-                                }
-                                .size(MINI_DOCK_NEXT_ORB_SIZE)
-                                .graphicsLayer {
-                                    val r = evalNextOrbVisualReveal()
-                                    val sc = (0.60f + 0.40f * smoothStep(((r - 0.18f) / 0.82f).coerceIn(0f, 1f))) * nextOrbPressScale
-                                    scaleX = sc
-                                    scaleY = sc
-                                    alpha = smoothStep(((r - 0.28f) / 0.52f).coerceIn(0f, 1f)) * evalDiscoveryPopoverVis()
-                                }
-                                .clickable(
-                                    interactionSource = nextOrbInteraction,
-                                    indication = null,
-                                    enabled = showNextOrbTarget && discoveryHasNext && !discoveryLoading,
-                                    role = Role.Button,
-                                    onClickLabel = "下一页",
-                                    onClick = {
-                                        if (evalNextOrbVisualReveal() > 0.45f && evalDiscoveryPopoverVis() > 0.5f && discoveryHasNext && !discoveryLoading) {
-                                            onDiscoveryNextPage()
-                                        }
-                                    },
-                                ),
-                        ) {
-                            if (discoveryLoading) {
-                                CircularProgressIndicator(
-                                    color = orbIconTint.copy(alpha = 0.82f),
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = "下一页",
-                                    tint = orbIconTint,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
+                        MiniDockNextPageOrbButton(
+                            isLightApp = appPalette.isLight,
+                            enabled = showNextOrbTarget && discoveryHasNext && !discoveryLoading && !discoveryPopoverHiddenState.value,
+                            isLoading = discoveryLoading,
+                            interactionSource = nextOrbInteraction,
+                            revealProvider = ::evalNextOrbReveal,
+                            pillWidthDpProvider = ::evalLiveWidthDp,
+                            pressScaleProvider = { nextOrbPressScale },
+                            canInvokeProvider = {
+                                evalNextOrbReveal() > 0.45f &&
+                                    evalDiscoveryPopoverVis() > 0.5f &&
+                                    discoveryHasNext &&
+                                    !discoveryLoading
+                            },
+                            onNextPage = onDiscoveryNextPage,
+                        )
                     }
                 }
             }
@@ -2254,6 +2187,70 @@ internal fun UnifiedFloatingBottomMiniDock(
                         },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniDockNextPageOrbButton(
+    isLightApp: Boolean,
+    enabled: Boolean,
+    isLoading: Boolean,
+    interactionSource: MutableInteractionSource,
+    revealProvider: () -> Float,
+    pillWidthDpProvider: () -> Float,
+    pressScaleProvider: () -> Float,
+    canInvokeProvider: () -> Boolean,
+    onNextPage: () -> Unit,
+) {
+    val latestCanInvoke by rememberUpdatedState(canInvokeProvider)
+    val latestOnNextPage by rememberUpdatedState(onNextPage)
+    val orbIconTint = if (isLightApp) Color(0xFF1F232C) else Color(0xFFF2F4FA)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .offset {
+                val r = revealProvider()
+                val orbLayout = computeMiniDockNextOrbLayout(
+                    pillWidthDp = pillWidthDpProvider(),
+                    orbReveal = r,
+                )
+                IntOffset(orbLayout.orbCenterOffsetXDp.dp.toPx().roundToInt(), 0)
+            }
+            .size(MINI_DOCK_NEXT_ORB_SIZE)
+            .graphicsLayer {
+                val r = revealProvider()
+                val sc = (0.60f + 0.40f * smoothStep(((r - 0.18f) / 0.82f).coerceIn(0f, 1f))) * pressScaleProvider()
+                scaleX = sc
+                scaleY = sc
+                alpha = smoothStep(((r - 0.28f) / 0.52f).coerceIn(0f, 1f))
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = "下一页",
+                onClick = {
+                    if (latestCanInvoke()) {
+                        latestOnNextPage()
+                    }
+                },
+            ),
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                color = orbIconTint.copy(alpha = 0.82f),
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "下一页",
+                tint = orbIconTint,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
