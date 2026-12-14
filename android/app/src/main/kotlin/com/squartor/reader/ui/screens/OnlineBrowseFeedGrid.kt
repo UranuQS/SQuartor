@@ -812,8 +812,10 @@ internal fun OnlineBrowseFeedGridView(
         }
         val landingBottomFadeActive = !searchExpanded &&
             !isSingleSearch &&
-            sharedTopChromeHost?.mainDockScrollHidden != true &&
             com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
+        val landingMainDockVisible = !searchExpanded &&
+            !isSingleSearch &&
+            sharedTopChromeHost?.mainDockScrollHidden != true
         onLaunchComicDetail(
             ActiveOnlineComicLaunch(
                 summary = comic,
@@ -829,6 +831,7 @@ internal fun OnlineBrowseFeedGridView(
                 coverlessSlotHeightDp = coverlessSlotHeightDp,
                 topChromeClearancePx = topChromeTapGuardYPx,
                 landingBottomFadeActive = landingBottomFadeActive,
+                landingMainDockVisible = landingMainDockVisible,
                 restingSlotAlpha = restingSlotAlpha,
             ),
         )

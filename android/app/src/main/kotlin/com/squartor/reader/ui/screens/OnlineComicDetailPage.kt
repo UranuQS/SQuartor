@@ -361,7 +361,7 @@ internal fun OnlineComicDetailFullScreenContent(
                 animationSpec = spring(
                     dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                     stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
-                    visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                    visibilityThreshold = 0.0004f,
                 ),
             )
         }
@@ -1588,13 +1588,14 @@ internal fun OnlineComicDetailFullScreenContent(
                 Color(0xFF1D1D1F)
             }
         }
+        val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(1f)
                 .graphicsLayer {
                     val pNow = heroProgress.value.coerceIn(0f, 1f)
-                    val fullyExpanded = pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
+                    val fullyExpanded = pNow >= 0.9995f
                     if (originContainer != null && !suppressCloseHeroFlight && !fullyExpanded) {
                         shape = heroCardBoundsShape
                         clip = true
@@ -1602,14 +1603,27 @@ internal fun OnlineComicDetailFullScreenContent(
                         shape = androidx.compose.ui.graphics.RectangleShape
                         clip = false
                     }
-                    val needsDockFeatherMask = launch.landingBottomFadeActive &&
+                    val needsDockFeatherMask = if (
+                        launch.landingBottomFadeActive &&
                         !launch.launchedOverReader &&
                         !isOrbContainerMorph &&
                         !isCoverlessRowContainerMorph &&
                         originContainer != null &&
                         !suppressCloseHeroFlight &&
-                        pNow < 0.34f &&
-                        resolveLiveStartRect().bottom > landingFadeVisuals.bottomDockFeatherTopPx
+                        pNow < 0.34f
+                    ) {
+                        val liveStart = resolveLiveStartRect()
+                        if (launch.landingMainDockVisible) {
+                            liveStart.bottom > landingFadeVisuals.bottomDockFeatherTopPx
+                        } else {
+                            val miniRect = sharedTopChromeHost?.tab0MiniDockFullRect?.takeIf {
+                                !it.isEmpty && sharedTopChromeHost.tab0MiniDockVisible
+                            }
+                            miniRect != null && liveStart.overlaps(miniRect)
+                        }
+                    } else {
+                        false
+                    }
                     compositingStrategy = if (needsDockFeatherMask) {
                         androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                     } else {
@@ -1803,22 +1817,39 @@ internal fun OnlineComicDetailFullScreenContent(
                                     )
                                 }
                             }
-                            val dockBrush = landingFadeVisuals.bottomDockDstOutBrush
                             if (launch.landingBottomFadeActive &&
                                 !launch.launchedOverReader &&
-                                dockBrush != null &&
-                                pNow < 0.34f &&
-                                resolveLiveStartRect().bottom > landingFadeVisuals.bottomDockFeatherTopPx
+                                pNow < 0.34f
                             ) {
                                 val dockMaskStrength = heroFlightSmoothstep01(
                                     (1f - ((pNow - 0.012f) / 0.328f).coerceIn(0f, 1f)),
                                 )
                                 if (dockMaskStrength > 0.003f) {
-                                    drawRect(
-                                        brush = dockBrush,
-                                        alpha = dockMaskStrength,
-                                        blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
-                                    )
+                                    val liveStart = resolveLiveStartRect()
+                                    if (launch.landingMainDockVisible) {
+                                        val dockBrush = landingFadeVisuals.bottomDockDstOutBrush
+                                        if (dockBrush != null && liveStart.bottom > landingFadeVisuals.bottomDockFeatherTopPx) {
+                                            drawRect(
+                                                brush = dockBrush,
+                                                alpha = dockMaskStrength,
+                                                blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
+                                            )
+                                        }
+                                    } else {
+                                        val miniRect = sharedTopChromeHost?.tab0MiniDockFullRect?.takeIf {
+                                            !it.isEmpty && sharedTopChromeHost.tab0MiniDockVisible
+                                        }
+                                        if (miniRect != null && liveStart.overlaps(miniRect)) {
+                                            val pillRad = miniRect.height * 0.5f
+                                            drawRoundRect(
+                                                color = Color.Black.copy(alpha = dockMaskStrength),
+                                                topLeft = Offset(miniRect.left, miniRect.top),
+                                                size = Size(miniRect.width, miniRect.height),
+                                                cornerRadius = CornerRadius(pillRad, pillRad),
+                                                blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

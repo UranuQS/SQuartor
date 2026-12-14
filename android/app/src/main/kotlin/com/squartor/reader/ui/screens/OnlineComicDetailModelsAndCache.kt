@@ -83,6 +83,8 @@ internal data class ActiveOnlineComicLaunch(
     val topChromeClearancePx: Float = 0f,
     /** True when the underlying feed has Tab 0's UnifiedBottomDockFadeScrim active over bottom-band cards. */
     val landingBottomFadeActive: Boolean = false,
+    /** True when the full-width 62.dp Main Navigation Dock is visible at the bottom (false when scrolled hidden). */
+    val landingMainDockVisible: Boolean = false,
     /** Resting slot alpha in the underlying feed (e.g. 0.70f for peeking next-page cards in vertical snap pager). */
     val restingSlotAlpha: Float = 1f,
 ) {
