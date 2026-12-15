@@ -400,7 +400,7 @@ internal fun ShelfListRowItem(
             when {
                 leadBook.isFinished || progressPct >= 100 -> "已读完"
                 progressPct > 0 -> relativeTimeAgoLabel(leadBook.lastReadAtMillis)
-                leadBook.lastReadAtMillis != null -> "${relativeTimeAgoLabel(leadBook.lastReadAtMillis)} · 未开始"
+                leadBook.lastReadAtMillis != null -> relativeTimeAgoLabel(leadBook.lastReadAtMillis)
                 else -> "尚未翻阅"
             }
         }
@@ -539,7 +539,12 @@ internal fun ShelfListRowItem(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (volumeCount > 1) {
-                            val seriesEyebrow = authorClean ?: "${leadBook.formatLabel} · 系列合集"
+                            val seriesEyebrow = when {
+                                authorClean != null && !authorClean.equals("本地 ${leadBook.formatLabel}", ignoreCase = true) ->
+                                    "$authorClean · ${leadBook.formatLabel}"
+                                authorClean != null -> authorClean
+                                else -> "${leadBook.formatLabel} · 系列合集"
+                            }
                             Text(
                                 text = seriesEyebrow,
                                 color = secondaryText,
@@ -552,11 +557,11 @@ internal fun ShelfListRowItem(
                         } else {
                             val eyebrow = when {
                                 authorClean != null && !authorClean.equals("本地 ${leadBook.formatLabel}", ignoreCase = true) ->
-                                    if (hasReadingProgress) "$authorClean · ${leadBook.formatLabel}" else authorClean
+                                    "$authorClean · ${leadBook.formatLabel}"
                                 authorClean != null ->
-                                    "$authorClean · ${leadBook.chapters.size} 章"
+                                    authorClean
                                 else ->
-                                    "${leadBook.formatLabel} · ${leadBook.chapters.size} 章"
+                                    "本地 ${leadBook.formatLabel}"
                             }
                             Text(
                                 text = eyebrow,
@@ -711,49 +716,19 @@ internal fun ShelfListRowItem(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "$displayProgressPct%",
-                            color = rowAccent,
-                            fontSize = 12.sp,
+                            color = mutedText,
+                            fontSize = 11.5.sp,
                             lineHeight = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            fontWeight = FontWeight.Medium,
+                            style = TextStyle(
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    val animatedListProgressFraction by animateFloatAsState(
-                        targetValue = progressFraction.coerceIn(0f, 1f),
-                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f),
-                        label = "shelfListRowProgressFraction",
-                    )
-                    val trackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.13f)
-                    val progressStartColor = remember(rowAccent, isLight) {
-                        if (isLight) lerpColor(rowAccent, Color.White, 0.14f) else lerpColor(rowAccent, Color.White, 0.22f)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.5.dp)
-                            .drawBehind {
-                                val r = size.height * 0.5f
-                                val radius = CornerRadius(r, r)
-                                drawRoundRect(color = trackColor, cornerRadius = radius)
-                                val fillW = (size.width * animatedListProgressFraction.coerceIn(0f, 1f)).coerceAtLeast(size.height)
-                                drawRoundRect(
-                                    brush = Brush.horizontalGradient(
-                                        0.0f to progressStartColor,
-                                        1.0f to rowAccent,
-                                        startX = 0f,
-                                        endX = fillW,
-                                    ),
-                                    size = Size(fillW.coerceAtMost(size.width), size.height),
-                                    cornerRadius = radius,
-                                )
-                            },
-                    )
                 }
             } else {
-                // 未开始（0%）书籍：隐去空灰下载条，仅保留轻盈阅读状态 + 极简格式微标，让书单呼吸通透
+                // 未开始（0%）书籍：格式标签已统一收进作者行，右下角固定保留极淡「未开始」进度语义
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -770,27 +745,18 @@ internal fun ShelfListRowItem(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    val pillTint = chromaticCoverAccent
-                    val pillBg = pillTint?.copy(alpha = if (isLight) 0.10f else 0.14f)
-                        ?: palette.text.copy(alpha = if (isLight) 0.06f else 0.08f)
-                    val pillFg = pillTint ?: mutedText
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(pillBg)
-                            .padding(horizontal = 8.dp, vertical = 2.5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (volumeCount > 1) "共 $volumeCount 卷" else leadBook.formatLabel,
-                            color = pillFg,
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                            maxLines = 1,
-                        )
-                    }
+                    Text(
+                        text = "未开始",
+                        color = palette.text.copy(alpha = if (isLight) 0.34f else 0.38f),
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = 1,
+                    )
                 }
             }
         }

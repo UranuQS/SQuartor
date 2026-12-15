@@ -87,9 +87,12 @@ import com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop
 import com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale
 import com.squartor.reader.ui.reader.LocalAudiobookDockCompactState
 import com.squartor.reader.ui.reader.LocalAudiobookHost
+import com.squartor.reader.ui.screens.LocalScreenPointerGazeState
 import com.squartor.reader.ui.screens.LocalSettingsHostBridge
 import com.squartor.reader.ui.screens.LocalSharedPagerChevronHost
 import com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost
+import com.squartor.reader.ui.screens.ScreenPointerGazeState
+import com.squartor.reader.ui.screens.observeScreenPointerGaze
 import com.squartor.reader.ui.screens.SettingsAtmosphereGlowBitmapCache
 import com.squartor.reader.ui.screens.SettingsHeroTheme
 import com.squartor.reader.ui.screens.iosSettingsCanvasBackground
@@ -550,6 +553,7 @@ internal fun SQuartorRootApp(
         isLight = isLight,
         statsAdaptiveChromeHost = chromeState.statsAdaptiveChromeHost,
         homeSearchFlipHost = chromeState.homeSearchFlipHost,
+        sharedTopChromeHost = chromeState.sharedTopChromeHost,
         tabTransitionCoordinator = tabCoord,
         selectedTabState = selectedTabState,
         activeReaderBookIdState = heroState.activeReaderBookIdState,
@@ -937,11 +941,20 @@ internal fun SQuartorRootApp(
         LocalAnnotationHeroSpecRegistrar provides heroState.registerPendingAnnotationHeroSpec,
         LocalPowerSaveMode provides isPowerSave,
         LocalSurfaceMaterialMode provides effectiveSurfaceMaterial,
+        LocalScreenPointerGazeState provides remember { ScreenPointerGazeState() },
     ) {
+        val screenPointerGazeState = LocalScreenPointerGazeState.current
         MaterialTheme(colorScheme = themeBundle.colorScheme) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(
+                        if (screenPointerGazeState != null) {
+                            Modifier.observeScreenPointerGaze(screenPointerGazeState)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .drawBehind {
                         if (heroState.audiobookExpandProgressState.floatValue > 0.001f) {
                             drawRect(Color.Black)
@@ -1998,6 +2011,7 @@ internal fun SQuartorRootApp(
                                         showStatsDetailState = chromeState.showStatsDetailState,
                                         showImportPageState = chromeState.showImportPageState,
                                         settingsSubPageOpenState = chromeState.settingsSubPageOpenState,
+                                        sharedTopChromeHost = chromeState.sharedTopChromeHost,
                                         modifier = Modifier.align(Alignment.TopCenter),
                                     )
                                     MainChromeAndSubpagesHost(

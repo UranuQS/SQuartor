@@ -551,6 +551,7 @@ internal fun OnlineBrowsePopoversLayer(
                     label = "三列网格",
                     icon = Icons.Rounded.GridView,
                     selected = viewMode == OnlineComicViewMode.Grid3,
+                    closeParentOnClick = true,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         flipHost.setViewMode(OnlineComicViewMode.Grid3)
@@ -560,6 +561,7 @@ internal fun OnlineBrowsePopoversLayer(
                     label = "列表视图",
                     icon = Icons.AutoMirrored.Rounded.ViewList,
                     selected = viewMode == OnlineComicViewMode.List,
+                    closeParentOnClick = true,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         flipHost.setViewMode(OnlineComicViewMode.List)
@@ -592,6 +594,7 @@ internal fun OnlineBrowsePopoversLayer(
                             VitroGlassPopoverItem(
                                 label = flow.label,
                                 selected = feedBrowseFlow == flow,
+                                closeParentOnClick = true,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     flipHost.setFeedBrowseFlow(flow)

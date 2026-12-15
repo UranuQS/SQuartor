@@ -5,6 +5,9 @@ import android.graphics.LinearGradient as AndroidLinearGradient
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Shader as AndroidShader
 import android.view.View
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -68,11 +71,17 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
     showStatsDetailState: State<Boolean>,
     showImportPageState: State<Boolean>,
     settingsSubPageOpenState: State<Boolean>,
+    sharedTopChromeHost: SharedTopChromeHost? = null,
     modifier: Modifier = Modifier,
 ) {
     val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val shelfBg = palette.unifiedCanvasBackground
     val settingsBg = iosSettingsCanvasBackground(palette)
+    val tab1WaterfallFracState = animateFloatAsState(
+        targetValue = if (isLight && sharedTopChromeHost?.tab1WaterfallTopActive == true) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "tab1StatusScrimWaterfallFrac",
+    )
 
     fun specForTab(tab: Int): TabStatusScrimSpec = when (tab) {
         0 -> TabStatusScrimSpec(
@@ -80,11 +89,19 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
             peakAlpha = 0f,
             extraFadeDp = 14f,
         )
-        1 -> TabStatusScrimSpec(
-            color = shelfBg,
-            peakAlpha = if (isLight) 0.42f else 0.38f,
-            extraFadeDp = 36f,
-        )
+        1 -> {
+            val wf = if (isLight) {
+                (sharedTopChromeHost?.tab1WaterfallTopFracProvider?.invoke() ?: tab1WaterfallFracState.value).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val basePeak = if (isLight) 0.42f else 0.38f
+            TabStatusScrimSpec(
+                color = shelfBg,
+                peakAlpha = basePeak * (1f - wf),
+                extraFadeDp = lerp(36f, 14f, wf),
+            )
+        }
         2 -> {
             val flipP = statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
             val annAlpha = if (isLight) 0.78f else 0.72f
@@ -295,6 +312,7 @@ internal fun resolveEffectiveStatusBarPolarity(
     isMainOverlayClear: Boolean,
     settingsSubPageOpen: Boolean = false,
     homeSearchFaceActive: Boolean = false,
+    tab1WaterfallTopActive: Boolean = false,
 ): Pair<Boolean, Boolean> {
     if (!isMainOverlayClear) {
         return isLight to isLight
@@ -314,9 +332,10 @@ internal fun resolveEffectiveStatusBarPolarity(
         statsAnnotationsActive -> isLight
         statsActive -> statsStatusBarOverride ?: isLight
         // Tab 0 Online Search face sits on pure unified canvas (dark icons in light mode);
-        // Tab 0 Color-Wash waterfall keeps crisp white status icons.
+        // Tab 0 & Tab 1 Color-Wash waterfalls keep crisp white status icons.
         homeActive && homeSearchFaceActive -> isLight
         homeActive -> false
+        effectiveTab == 1 && tab1WaterfallTopActive -> false
         else -> isLight
     }
     val botLight = when {
@@ -338,6 +357,7 @@ internal fun MainSystemBarsSyncEffects(
     isLight: Boolean,
     statsAdaptiveChromeHost: StatsAdaptiveChromeHost,
     homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost? = null,
+    sharedTopChromeHost: SharedTopChromeHost? = null,
     tabTransitionCoordinator: TabTransitionCoordinator,
     selectedTabState: MutableIntState,
     activeReaderBookIdState: State<String?>,
@@ -354,7 +374,7 @@ internal fun MainSystemBarsSyncEffects(
     val isTabPagerTransitioningState = tabTransitionCoordinator.isTransitioningState
     // Switch WindowInsetsController light/dark bar polarity cleanly ONCE at the 0.48f slide midpoint
     // (and 0.50f Stats / Home 3D flip crossing), avoiding both Frame-0 IPC spikes and post-slide flashes.
-    LaunchedEffect(view, isLight, statsAdaptiveChromeHost, homeSearchFlipHost, tabTransitionCoordinator) {
+    LaunchedEffect(view, isLight, statsAdaptiveChromeHost, homeSearchFlipHost, sharedTopChromeHost, tabTransitionCoordinator) {
         var appliedTop: Boolean? = null
         var appliedBot: Boolean? = null
         snapshotFlow {
@@ -388,6 +408,7 @@ internal fun MainSystemBarsSyncEffects(
                 isMainOverlayClear = isMainOverlayClear,
                 settingsSubPageOpen = settingsSubPageOpenState.value,
                 homeSearchFaceActive = homeSearchActive,
+                tab1WaterfallTopActive = sharedTopChromeHost?.tab1WaterfallTopActive == true,
             )
         }.distinctUntilChanged().collectLatest { (topLight, botLight) ->
             if (appliedTop == topLight && appliedBot == botLight) return@collectLatest

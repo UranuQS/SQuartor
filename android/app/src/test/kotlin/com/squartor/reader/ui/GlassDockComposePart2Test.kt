@@ -435,11 +435,12 @@ class GlassDockComposePart2Test {
         composeRule.waitForIdle()
         assertEquals(1, filterClicks)
 
-        // Switching to Tab 1 Shelf morphs badge cleanly to active shelf name
+        // Switching to Tab 1 Shelf morphs cleanly to compact `• 书架 ⌄` (shelf name moved to straddling capsule)
         composeRule.runOnIdle { selectedTab.intValue = 1 }
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("默认书架").assertIsDisplayed()
+        composeRule.onNodeWithText("书架").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("切换书架").assertIsDisplayed()
 
         // Returning to Tab 0 Reading Now restores "背景滤镜"
         composeRule.runOnIdle { selectedTab.intValue = 0 }

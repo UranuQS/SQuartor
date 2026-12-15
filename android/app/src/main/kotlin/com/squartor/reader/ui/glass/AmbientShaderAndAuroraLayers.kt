@@ -114,7 +114,7 @@ internal object AmbientWaterfallRenderer {
     private var cachedSwWashBgIsLight: Boolean = true
     private var cachedSwWashBgShader: AndroidLinearGradient? = null
 
-    private class WaterfallGradientLutEntry(
+    internal class WaterfallGradientLutEntry(
         val paletteKey: String,
         val neutralBgArgb: Int,
         val lutRgb: IntArray,
@@ -195,7 +195,7 @@ internal object AmbientWaterfallRenderer {
         return out
     }
 
-    private fun resolveWaterfallGradientLutEntry(
+    internal fun resolveWaterfallGradientLutEntry(
         seedColor: Color,
         filterMode: com.squartor.reader.model.LightWaterfallFilter,
         isLight: Boolean,
@@ -255,7 +255,7 @@ internal object AmbientWaterfallRenderer {
         src: Bitmap,
     ): String = "${entry.paletteKey}|$bookId|${System.identityHashCode(src)}"
 
-    private fun getOrBakeWaterfallGradientTile(
+    internal fun getOrBakeWaterfallGradientTile(
         bookId: String,
         src: Bitmap,
         entry: WaterfallGradientLutEntry,
@@ -325,7 +325,7 @@ internal object AmbientWaterfallRenderer {
         }
     }
 
-    private fun resolveWaterfallColorFilter(
+    internal fun resolveWaterfallColorFilter(
         seedColor: Color,
         filterMode: com.squartor.reader.model.LightWaterfallFilter,
         isLight: Boolean,

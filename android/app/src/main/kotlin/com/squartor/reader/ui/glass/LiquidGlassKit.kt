@@ -290,8 +290,20 @@ private fun optimizeIos27GlassForRuntime(
     // surfaces so shadow, refraction, specular rim, and stretch deform in ONE single unified layer
     // (scrolling Card/FusibleCard/SubtlePill/AccentPill already have shadowRadius=0.dp/shadowOpacity=0f).
     val fastDispersion = 0f
+    val effectiveBlurDp = if (
+        variant == Ios27GlassVariant.ReaderSheet &&
+        !powerSave &&
+        material.usesRealtimeBackdrop &&
+        fastBlurDp.value > 0.001f
+    ) {
+        // iOS 26 size-adaptive thick-sheet scattering: large sheets simulate thicker glass so underlying
+        // covers & text dissolve cleanly. Scales monotonically with the blur slider (0% stays crystal clear).
+        (fastBlurDp.value + 14f * blurLevel.coerceIn(0f, 1f)).dp
+    } else {
+        fastBlurDp
+    }
     return glass.copy(
-        blurRadius = fastBlurDp,
+        blurRadius = effectiveBlurDp,
         dispersion = fastDispersion,
         refractionHeight = if (useRefraction) glass.refractionHeight else 0.dp,
         refractionAmount = if (useRefraction) glass.refractionAmount else 0.dp,
@@ -645,22 +657,47 @@ data class LightColorWashPalette(
     val auroraOrb3: Color,
 ) {
     /**
-     * 浅色在读舞台上的纯透液态玻璃染层：随 iOS 27 `Clear ↔ Tinted` 滑块从极清透水滴 (`13%`)
-     * 平滑过渡到饱满水晶磨砂 (`48%`)，绝不发白泛灰，全程保持柔白文字高对比度与白色镜面高光边。
+     * 浅色在读/书架瀑布流上的纯透主题琉璃玻璃染层（方案 B）：随 iOS 27 `Clear ↔ Tinted` 滑块
+     * 从清透水滴 (`14%`) 平滑过渡到明亮纯净的琉璃磨砂 (`27%`)，彻底剔除发灰发脏的暗炭泥底，
+     * 保留通透高饱和折射与白色镜面高光边，同时稳稳托起柔和白字可读性。
      */
     fun glassTintForBlur(
         blurLevel: Float,
         filter: com.squartor.reader.model.LightWaterfallFilter = com.squartor.reader.model.LightWaterfallFilter.duotone,
     ): Color {
         val b = blurLevel.coerceIn(0f, 1f)
-        val ease = 0.24f * b + 0.76f * b * b
+        val ease = 0.35f * b + 0.65f * b * b
         val baseFloor = when (filter) {
             com.squartor.reader.model.LightWaterfallFilter.cinema -> 0.16f
-            else -> 0.13f
+            else -> 0.14f
         }
-        val alpha = (baseFloor + ease * 0.34f).coerceIn(0.12f, 0.49f)
+        val alpha = (baseFloor + ease * 0.13f).coerceIn(0.14f, 0.28f)
         return glassTintBase.copy(alpha = alpha)
     }
+}
+
+/**
+ * Computes the exact single-tint composite equivalent to `SinglePassAgslLiquidGlass` (white Chrome
+ * frost) followed by `MainTopLeftCapsule` / `MainTopRightCapsule` `washTint`, so popover close
+ * handoff matches the resting top-bar capsule's body & outer rim pixel-for-pixel at all blur levels.
+ */
+internal fun composeLightWashAnchorTint(
+    blurLevel: Float,
+    washTint: Color,
+): Color {
+    val b = blurLevel.coerceIn(0f, 1f)
+    val ease = 0.25f * b + 0.75f * b * b
+    val aW = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f
+    val aWash = washTint.alpha.coerceIn(0f, 0.72f)
+    val aEq = (aW + aWash - aW * aWash).coerceIn(0f, 0.96f)
+    if (aEq <= 0.001f) return Color.White.copy(alpha = 0f)
+    val whiteContrib = aW * (1f - aWash)
+    return Color(
+        red = ((whiteContrib + aWash * washTint.red) / aEq).coerceIn(0f, 1f),
+        green = ((whiteContrib + aWash * washTint.green) / aEq).coerceIn(0f, 1f),
+        blue = ((whiteContrib + aWash * washTint.blue) / aEq).coerceIn(0f, 1f),
+        alpha = aEq,
+    )
 }
 
 fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
@@ -674,7 +711,7 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
             backdropMid = Color(0xFF8EA3BA),
             backdropBottom = Color(0xFFA7BACE),
             dissolveBridge = Color(0xFFEAF2FA),
-            glassTintBase = Color(0xFF2F3643),
+            glassTintBase = Color(0xFF475A72),
             inkPrimary = ink,
             inkSecondary = ink.copy(alpha = 0.85f),
             accentHighlight = Color(0xFFE2E8F0),
@@ -740,9 +777,14 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
         (c0 * 0.52).coerceIn(0.046, 0.064) * clearCScale,
         refinedHue,
     )
-    // Crisp low-chroma smoky crystal tint (L=0.32, C=0.030): grounds luminous white text cleanly over bright
-    // sunlit pastels without injecting heavy neon pigment inside glass cards.
-    val glassTintBase = OklabSpace.oklchToColor(0.32, 0.030, refinedHue)
+    // Luminous translucent theme-tinted jewel glass (L=0.46, C=0.088..0.115):
+    // keeps crystal clarity & clean theme hue from 0% to 100% blur with zero dirty grey smog,
+    // while grounding crisp white ink over sunlit pastel waterfalls.
+    val glassTintBase = OklabSpace.oklchToColor(
+        (0.46 + clearLLift * 0.5).coerceAtMost(0.49),
+        (c0 * 0.92).coerceIn(0.088, 0.115) * clearCScale,
+        refinedHue,
+    )
     val inkPrimary = OklabSpace.oklchToColor(0.990, 0.008, refinedHue)
     val accentHighlight = OklabSpace.oklchToColor(0.94, 0.038, refinedHue)
     val ctaInk = OklabSpace.oklchToColor(0.38, (c0 * 1.08).coerceIn(0.095, 0.135), refinedHue)

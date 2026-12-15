@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.os.Build
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -479,6 +481,11 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     dotIndices: Set<Int> = emptySet(),
     slotWidth: Dp = 68.dp,
     style: ReadingStyle = com.squartor.reader.ui.glass.LocalReadingStyle.current,
+    isHidden: Boolean = false,
+    suspendVitroBlur: Boolean = false,
+    touchEnabled: Boolean = true,
+    trailingLabel: String? = null,
+    trailingSlotWidth: Dp = 58.dp,
 ) {
     if (labels.isEmpty()) return
     val density = LocalDensity.current
@@ -491,6 +498,7 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     val latestSelectedIdx by rememberUpdatedState(safeSelectedIdx)
     val latestOnSelect by rememberUpdatedState(onSelectIndex)
     val latestIsLight by rememberUpdatedState(isLight)
+    val latestTouchEnabled by rememberUpdatedState(touchEnabled)
 
     val lensSpring = remember { DockSpring(safeSelectedIdx.toFloat()) }
     val liftSpringVal = remember { DockSpring(0f) }
@@ -618,9 +626,24 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     val unselectedLabelStyle = remember {
         TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, platformStyle = PlatformTextStyle(includeFontPadding = false))
     }
+    val trailingLabelStyle = remember {
+        TextStyle(
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum",
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    }
+    val dividerColor = inactiveInk.copy(alpha = if (isLight) 0.18f else 0.22f)
+    val trailingInk = inactiveInk.copy(alpha = if (isLight) 0.80f else 0.82f)
 
-    val pillWidthDp = slotWidth * labels.size + MINI_DOCK_PAD * 2
-    val pillWidthPx = with(density) { pillWidthDp.toPx() }
+    val hasTrailing = !trailingLabel.isNullOrEmpty()
+    val trailingGapDp = if (hasTrailing) 5.dp else 0.dp
+    val trailingDividerDp = if (hasTrailing) 1.dp else 0.dp
+    val trailingTotalDp = if (hasTrailing) trailingGapDp + trailingDividerDp + trailingSlotWidth else 0.dp
+    val segTrackWidthDp = slotWidth * labels.size + MINI_DOCK_PAD * 2
+    val pillWidthDp = segTrackWidthDp + trailingTotalDp
+    val segTrackWidthPx = with(density) { segTrackWidthDp.toPx() }
     val slotWidthPx = with(density) { slotWidth.toPx() }
     val padPx = with(density) { MINI_DOCK_PAD.toPx() }
     val barHeightPx = with(density) { MINI_DOCK_HEIGHT.toPx() }
@@ -643,6 +666,8 @@ internal fun StandaloneFloatingSegmentedMiniDock(
             var size = IntSize.Zero
             var dots: Set<Int> = emptySet()
             var isLightApp = false
+            var inkArgb: Int = 0
+            var dotArgb: Int = 0
         }
     }
     val bridgeLayerPaint = remember { Paint() }
@@ -707,6 +732,8 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                         backdrop = backdrop,
                         tintOverride = glassTint,
                         showContrastBorder = false,
+                        isHidden = isHidden,
+                        suspendVitroBlur = suspendVitroBlur,
                         shadowScale = if (!powerSave && surfaceMaterial.usesOpticalRefraction) 1f else 0f,
                         showFingerHighlight = false,
                     )
@@ -731,59 +758,89 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithContent {
-                            val t = if (useKyantDroplet) liftSpringVal.value.coerceIn(0f, 1f) else 0f
-                            if (t > 0.008f) {
-                                val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                                val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
-                                val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                                val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                                val cx = (lensSpring.value + 0.5f) * slotWidthPx
-                                val cy = size.height * 0.5f
-                                basePunchPath.rewind()
-                                basePunchPath.addRoundRect(
-                                    RoundRect(
-                                        left = cx - curW * 0.5f,
-                                        top = cy - curH * 0.5f,
-                                        right = cx + curW * 0.5f,
-                                        bottom = cy + curH * 0.5f,
-                                        cornerRadius = CornerRadius(curH * 0.5f, curH * 0.5f),
-                                    ),
-                                )
-                                clipPath(basePunchPath, clipOp = ClipOp.Difference) {
-                                    this@drawWithContent.drawContent()
-                                }
-                            } else {
-                                drawContent()
-                            }
-                        },
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    labels.forEachIndexed { idx, label ->
-                        val isSel = idx == safeSelectedIdx
-                        val hasDot = idx in dotIndices
-                        Row(
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .width(slotWidth * labels.size)
+                            .fillMaxHeight()
+                            .drawWithContent {
+                                val t = if (useKyantDroplet) liftSpringVal.value.coerceIn(0f, 1f) else 0f
+                                if (t > 0.008f) {
+                                    val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
+                                    val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
+                                    val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
+                                    val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
+                                    val cx = (lensSpring.value + 0.5f) * slotWidthPx
+                                    val cy = size.height * 0.5f
+                                    basePunchPath.rewind()
+                                    basePunchPath.addRoundRect(
+                                        RoundRect(
+                                            left = cx - curW * 0.5f,
+                                            top = cy - curH * 0.5f,
+                                            right = cx + curW * 0.5f,
+                                            bottom = cy + curH * 0.5f,
+                                            cornerRadius = CornerRadius(curH * 0.5f, curH * 0.5f),
+                                        ),
+                                    )
+                                    clipPath(basePunchPath, clipOp = ClipOp.Difference) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else {
+                                    drawContent()
+                                }
+                            },
+                    ) {
+                        labels.forEachIndexed { idx, label ->
+                            val isSel = idx == safeSelectedIdx
+                            val hasDot = idx in dotIndices
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .width(slotWidth)
+                                    .fillMaxHeight(),
+                            ) {
+                                BasicText(
+                                    text = label,
+                                    style = if (isSel) selectedLabelStyle else unselectedLabelStyle,
+                                    color = ColorProducer { if (isSel) selectedInk else inactiveInk },
+                                    maxLines = 1,
+                                )
+                                if (hasDot) {
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.5.dp)
+                                            .background(dotColor, CircleShape),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (hasTrailing) {
+                        Spacer(modifier = Modifier.width(trailingGapDp))
+                        Box(
                             modifier = Modifier
-                                .width(slotWidth)
+                                .width(trailingDividerDp)
+                                .height(14.dp)
+                                .background(dividerColor),
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(trailingSlotWidth)
                                 .fillMaxHeight(),
                         ) {
                             BasicText(
-                                text = label,
-                                style = if (isSel) selectedLabelStyle else unselectedLabelStyle,
-                                color = ColorProducer { if (isSel) selectedInk else inactiveInk },
+                                text = trailingLabel.orEmpty(),
+                                style = trailingLabelStyle,
+                                color = ColorProducer { trailingInk },
                                 maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
                             )
-                            if (hasDot) {
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(4.5.dp)
-                                        .background(dotColor, CircleShape),
-                                )
-                            }
                         }
                     }
                 }
@@ -795,6 +852,7 @@ internal fun StandaloneFloatingSegmentedMiniDock(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
+                    .clearAndSetSemantics {}
                     .width(pillWidthDp)
                     .height(MINI_DOCK_HEIGHT)
                     .onGloballyPositioned { coords -> activeLabelsCoordsState.value = coords }
@@ -808,26 +866,38 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                     }
                     .drawWithContent {
                         val t = liftSpringVal.value.coerceIn(0f, 1f)
-                        if (t > 0.008f) {
-                            val wPx = size.width.roundToInt()
-                            val hPx = size.height.roundToInt()
-                            if (wPx > 0 && hPx > 0) {
-                                val sz = IntSize(wPx, hPx)
-                                val needRecord = !activeLabelsCache.recorded ||
-                                    activeLabelsCache.size != sz ||
-                                    activeLabelsCache.dots != dotIndices ||
-                                    activeLabelsCache.isLightApp != isLight
-                                if (needRecord) {
-                                    activeLabelsLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-                                    activeLabelsLayer.record(size = sz) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    activeLabelsCache.recorded = true
-                                    activeLabelsCache.size = sz
-                                    activeLabelsCache.dots = dotIndices
-                                    activeLabelsCache.isLightApp = isLight
+                        if (t <= 0.008f) {
+                            activeLabelsCache.recorded = false
+                            return@drawWithContent
+                        }
+                        val wPx = size.width.roundToInt()
+                        val hPx = size.height.roundToInt()
+                        if (wPx > 0 && hPx > 0) {
+                            val sz = IntSize(wPx, hPx)
+                            val selectedInkArgb = selectedInk.toArgb()
+                            val dotColorArgb = dotColor.toArgb()
+                            val needRecord = !activeLabelsCache.recorded ||
+                                activeLabelsCache.size != sz ||
+                                activeLabelsCache.dots != dotIndices ||
+                                activeLabelsCache.isLightApp != isLight ||
+                                activeLabelsCache.inkArgb != selectedInkArgb ||
+                                activeLabelsCache.dotArgb != dotColorArgb
+                            if (needRecord) {
+                                activeLabelsLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+                                activeLabelsLayer.record(size = sz) {
+                                    this@drawWithContent.drawContent()
                                 }
-                                val bridgeAlpha = (1f - (t - 0.16f) / 0.24f).coerceIn(0f, 1f)
+                                activeLabelsCache.recorded = true
+                                activeLabelsCache.size = sz
+                                activeLabelsCache.dots = dotIndices
+                                activeLabelsCache.isLightApp = isLight
+                                activeLabelsCache.inkArgb = selectedInkArgb
+                                activeLabelsCache.dotArgb = dotColorArgb
+                            }
+                            // 1:1 with MainStatsMiniDock: keep unrefracted bridge at 100% while droplet
+                            // ramps 0->0.72, then hand off smoothly 0.72->1.0 so text NEVER blinks or dips!
+                            if (t < 0.985f) {
+                                val bridgeAlpha = ((1f - t) / 0.28f).coerceIn(0f, 1f)
                                 if (bridgeAlpha > 0.005f) {
                                     val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
                                     val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
@@ -1011,19 +1081,23 @@ internal fun StandaloneFloatingSegmentedMiniDock(
             )
         }
 
-        // Layer C: Horizontal scrub & tap gesture with 1:1 Main Dock VelocityTracker + DockSpring inertia
+        // Layer C: Horizontal scrub & tap gesture scoped strictly to the segmented track (never intercepts trailing readout)
+        if (touchEnabled) {
         val lastIdx = labels.lastIndex
         Box(
             modifier = Modifier
-                .width(pillWidthDp)
+                .align(Alignment.CenterStart)
+                .padding(start = MINI_DOCK_OVERFLOW_PAD)
+                .width(segTrackWidthDp)
                 .height(MINI_DOCK_HEIGHT)
-                .pointerInput(slotWidthPx, pillWidthPx, lastIdx) {
+                .pointerInput(slotWidthPx, segTrackWidthPx, lastIdx) {
                     val touchSlop = viewConfiguration.touchSlop * 0.5f
                     val maxPullPx = barHeightPx * PULL_LIMIT
                     fun posToIdx(px: Float): Float =
                         ((px - padPx) / slotWidthPx - 0.5f).coerceIn(0f, lastIdx.toFloat())
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        if (!latestTouchEnabled) return@awaitEachGesture
                         val startX = down.position.x
                         val startY = down.position.y
                         val initialIdx = latestSelectedIdx
@@ -1073,7 +1147,7 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                                 }
                                 val over = when {
                                     lastX < 0f -> lastX
-                                    lastX > pillWidthPx -> lastX - pillWidthPx
+                                    lastX > segTrackWidthPx -> lastX - segTrackWidthPx
                                     else -> 0f
                                 }
                                 val pullTarget = if (over == 0f) 0f else rubberBand(over, maxPullPx)
@@ -1130,5 +1204,6 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                     }
                 },
         )
+        }
     }
 }

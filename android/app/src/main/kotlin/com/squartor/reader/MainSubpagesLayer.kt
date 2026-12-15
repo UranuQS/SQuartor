@@ -128,7 +128,7 @@ internal fun BoxScope.MainStatsMiniDockSlot(
     val lowerMiniDockOnScroll = sharedTopChromeHost.mainDockScrollHidden &&
         !isTabPagerTransitioningState.value &&
         !isShelfBatchDockActive &&
-        (selectedTabState.value == 0 || selectedTabState.value == 1)
+        selectedTabState.value == 0
     com.squartor.reader.ui.screens.UnifiedFloatingBottomMiniDock(
         selectedTabState = selectedTabState,
         isTabPagerTransitioningState = isTabPagerTransitioningState,
@@ -254,7 +254,7 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
     val feedScrollDockHiddenState = remember(sharedTopChromeHostForDock, selectedTabState, isShelfBatchDockActive) {
         derivedStateOf {
             !isShelfBatchDockActive &&
-                (selectedTabState.intValue == 0 || selectedTabState.intValue == 1) &&
+                selectedTabState.intValue == 0 &&
                 sharedTopChromeHostForDock?.mainDockScrollHidden == true
         }
     }

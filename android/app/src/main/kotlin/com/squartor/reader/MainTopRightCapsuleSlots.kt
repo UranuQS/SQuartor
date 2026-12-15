@@ -430,15 +430,22 @@ internal fun SharedTopRightWebDavPopover(
                 palette
             } else {
                 palette.copy(
-                    primary = lerpColor(Color.White, palette.primary, 0.34f),
-                    text = tab0Wash.inkPrimary,
-                    muted = tab0Wash.inkSecondary,
+                    primary = Color.White,
+                    text = tab0Wash.inkPrimary.copy(alpha = 0.84f),
+                    muted = tab0Wash.inkSecondary.copy(alpha = 0.78f),
                 )
             }
         }
         val webDavMenuTint = remember(useTab0WashInk, tab0Wash, readingStyle.glassBlurLevel, isLight, readingStyle) {
             if (useTab0WashInk) {
                 tab0Wash.glassTintForBlur(readingStyle.glassBlurLevel, readingStyle.activeWaterfallFilter(isLight))
+            } else {
+                Color.Unspecified
+            }
+        }
+        val webDavAnchorTint = remember(webDavMenuTint, readingStyle.glassBlurLevel) {
+            if (webDavMenuTint != Color.Unspecified) {
+                com.squartor.reader.ui.glass.composeLightWashAnchorTint(readingStyle.glassBlurLevel, webDavMenuTint)
             } else {
                 Color.Unspecified
             }
@@ -457,7 +464,8 @@ internal fun SharedTopRightWebDavPopover(
             anchorCornerDp = 22.dp,
             anchorPortal = host.rightForegroundPortal,
             tintOverride = webDavMenuTint,
-            saturationOverride = if (useTab0WashInk) 1.03f else Float.NaN,
+            anchorTintOverride = webDavAnchorTint,
+            saturationOverride = if (useTab0WashInk) 1.22f else Float.NaN,
             textShadow = webDavMenuTextShadow,
             anchorContent = {
                 Row(

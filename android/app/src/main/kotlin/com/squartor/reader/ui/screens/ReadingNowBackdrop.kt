@@ -278,7 +278,7 @@ internal class WaterfallAmbientBrushCache(
     }
 }
 
-private const val WATERFALL_OBSIDIAN_SKYLIGHT_AGSL = """
+internal const val WATERFALL_OBSIDIAN_SKYLIGHT_AGSL = """
 uniform shader img;
 uniform float2 iRes;
 uniform float3 uSkyLight;

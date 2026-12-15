@@ -386,7 +386,7 @@ fun LiquidNavigationDock(
     val scrollHiddenByFeed by remember(sharedTopChromeHost, safeSelectedState) {
         derivedStateOf {
             !currentBatchModeState.value &&
-                (safeSelectedState.value == 0 || safeSelectedState.value == 1) &&
+                safeSelectedState.value == 0 &&
                 sharedTopChromeHost?.mainDockScrollHidden == true
         }
     }

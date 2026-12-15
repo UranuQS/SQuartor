@@ -1317,14 +1317,26 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     maxY = maxOf(maxY, orbCy + orbHalf)
                 }
                 // Anchor dockLayer to the Row's constant outer bounds (expanding only on extreme overdrag)
-                // so orb collapse/expand (0/1/2 <-> 3), buoyancy, and swell NEVER change boxW/boxH or
-                // reallocate HWUI offscreen FBOs on intermediate animation frames!
+                // and trim shadow padding cleanly to the physical backdrop viewport edge (matching
+                // SinglePassAgslPopoverGlass 1:1) so bottom shadow reserve NEVER pushes `rawSampleY + boxH`
+                // past `backdropH` and shifts the refracted background by ~26px on Dock `+` orb handoff!
                 val rowW = ceil(size.width).toInt().coerceAtLeast(2)
                 val rowH = ceil(size.height).toInt().coerceAtLeast(2)
-                val boxLeft = minOf(0, kotlin.math.floor(minX - padPx).toInt())
-                val boxTop = minOf(0, kotlin.math.floor(minY - padPx).toInt())
-                val boxRight = maxOf(rowW, ceil(maxX + padPx).toInt())
-                val boxBottom = maxOf(rowH, ceil(maxY + padPx).toInt())
+                val directSz = h.directImageSize
+                val rawBackdropW = if (directSz.width > 0) directSz.width.toFloat() else (bCoords?.size?.width ?: 0).toFloat()
+                val rawBackdropH = if (directSz.height > 0) directSz.height.toFloat() else (bCoords?.size?.height ?: 0).toFloat()
+                val rawBoxLeft = minOf(0, kotlin.math.floor(minX - padPx).toInt())
+                val rawBoxTop = minOf(0, kotlin.math.floor(minY - padPx).toInt())
+                val rawBoxRight = maxOf(rowW, ceil(maxX + padPx).toInt())
+                val rawBoxBottom = maxOf(rowH, ceil(maxY + padPx).toInt())
+                val minLocalLeft = if (rawBackdropW > 1f) ceil(-rowRelInBackdrop.x).toInt() else rawBoxLeft
+                val minLocalTop = if (rawBackdropH > 1f) ceil(-rowRelInBackdrop.y).toInt() else rawBoxTop
+                val maxLocalRight = if (rawBackdropW > 1f) kotlin.math.floor(rawBackdropW - rowRelInBackdrop.x).toInt() else rawBoxRight
+                val maxLocalBottom = if (rawBackdropH > 1f) kotlin.math.floor(rawBackdropH - rowRelInBackdrop.y).toInt() else rawBoxBottom
+                val boxLeft = if (rawBoxLeft < minLocalLeft && minLocalLeft < rawBoxRight - 2) minLocalLeft else rawBoxLeft
+                val boxTop = if (rawBoxTop < minLocalTop && minLocalTop < rawBoxBottom - 2) minLocalTop else rawBoxTop
+                val boxRight = if (rawBoxRight > maxLocalRight && maxLocalRight > boxLeft + 2) maxLocalRight else rawBoxRight
+                val boxBottom = if (rawBoxBottom > maxLocalBottom && maxLocalBottom > boxTop + 2) maxLocalBottom else rawBoxBottom
                 val boxW = (boxRight - boxLeft).coerceAtLeast(2)
                 val boxH = (boxBottom - boxTop).coerceAtLeast(2)
 
@@ -1344,8 +1356,8 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val tintA = baseTint.alpha * 0.85f
                 val veilA = adaptiveVeil.alpha.coerceIn(0f, 0.92f)
 
-                val backdropW = (bCoords?.size?.width ?: 0).toFloat().coerceAtLeast(boxW.toFloat())
-                val backdropH = (bCoords?.size?.height ?: 0).toFloat().coerceAtLeast(boxH.toFloat())
+                val backdropW = rawBackdropW.coerceAtLeast(boxW.toFloat())
+                val backdropH = rawBackdropH.coerceAtLeast(boxH.toFloat())
                 val clampedSample = computeClampedBackdropSampleOrigin(
                     rawSampleX = rowRelInBackdrop.x + boxLeft.toFloat(),
                     rawSampleY = rowRelInBackdrop.y + boxTop.toFloat(),

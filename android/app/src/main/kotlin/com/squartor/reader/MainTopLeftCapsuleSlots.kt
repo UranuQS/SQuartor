@@ -51,13 +51,17 @@ internal fun SharedTopLeftTab01BadgeSlot(
     slideSpanPx: Float,
     maxSearchBadgeDp: androidx.compose.ui.unit.Dp,
     tab0DividerColor: Color,
+    tab1DividerColor: Color,
     tab01DividerColor: Color,
     tab0SubInk: Color,
+    tab1SubInk: Color,
     tab01SubInk: Color,
     tab0ChevronInk: Color,
+    tab1ChevronInk: Color,
     tab01ChevronInk: Color,
     sharedBadgeMorphStyle: TextStyle,
     tab0BadgeStyle: TextStyle,
+    tab1BadgeStyle: TextStyle,
     badgeStyle: TextStyle,
     resolveLeftTabWeight: (Int) -> Float,
 ) {
@@ -98,7 +102,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                     .drawBehind {
                         val w0 = resolveLeftTabWeight(0)
                         val divColor = if (isLight) {
-                            lerpColor(tab01DividerColor, tab0DividerColor, w0)
+                            lerpColor(tab1DividerColor, tab0DividerColor, w0)
                         } else {
                             tab01DividerColor
                         }
@@ -111,7 +115,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                 style = if (isLight) sharedBadgeMorphStyle else badgeStyle,
                 color = {
                     val w0 = resolveLeftTabWeight(0)
-                    if (isLight) lerpColor(tab01SubInk, tab0SubInk, w0) else tab01SubInk
+                    if (isLight) lerpColor(tab1SubInk, tab0SubInk, w0) else tab01SubInk
                 },
                 maxLines = 1,
                 softWrap = false,
@@ -140,7 +144,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "切换书架",
-                    tint = tab01ChevronInk,
+                    tint = tab1ChevronInk,
                     modifier = Modifier
                         .size(16.dp)
                         .graphicsLayer {
@@ -183,22 +187,26 @@ internal fun SharedTopLeftTab01BadgeSlot(
                     }
                 },
         ) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(11.dp)
-                    .drawBehind {
-                        val w0 = resolveLeftTabWeight(0)
-                        val divColor = if (isLight) {
-                            lerpColor(tab01DividerColor, tab0DividerColor, w0)
-                        } else {
-                            tab01DividerColor
-                        }
-                        drawRect(color = divColor)
-                    },
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            val tab1HasBadge = tab1Badge.isNotBlank()
+            if (tab1HasBadge) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(11.dp)
+                        .drawBehind {
+                            val w0 = resolveLeftTabWeight(0)
+                            val tab0Div = if (isHomeSearchFace) tab01DividerColor else tab0DividerColor
+                            val divColor = if (isLight) {
+                                lerpColor(tab1DividerColor, tab0Div, w0)
+                            } else {
+                                tab01DividerColor
+                            }
+                            drawRect(color = divColor)
+                        },
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
             Box(contentAlignment = Alignment.CenterStart) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -228,6 +236,16 @@ internal fun SharedTopLeftTab01BadgeSlot(
                             }
                         },
                 ) {
+                    if (!tab1HasBadge) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(11.dp)
+                                .background(if (isHomeSearchFace) tab01DividerColor else tab0DividerColor),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     // 1:1 StatsScreen dual-slot midpoint crossfade (`背景滤镜 ⌄` <-> `全部书源 ⌄`)
                     Box(contentAlignment = Alignment.CenterStart) {
                         Row(
@@ -320,20 +338,22 @@ internal fun SharedTopLeftTab01BadgeSlot(
                             }
                         },
                 ) {
-                    Text(
-                        text = tab1Badge,
-                        color = tab01SubInk,
-                        style = badgeStyle,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 112.dp),
-                    )
+                    if (tab1Badge.isNotBlank()) {
+                        Text(
+                            text = tab1Badge,
+                            color = tab1SubInk,
+                            style = tab1BadgeStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 112.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(3.dp))
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "切换书架",
-                        tint = tab01ChevronInk,
+                        tint = tab1ChevronInk,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -392,28 +412,30 @@ internal fun SharedTopLeftTab01BadgeSlot(
                     }
                 },
         ) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(11.dp)
-                    .background(tab01DividerColor),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = tab1Badge,
-                color = tab01SubInk,
-                style = badgeStyle,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 112.dp),
-            )
+            if (tab1Badge.isNotBlank()) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(11.dp)
+                        .background(tab1DividerColor),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = tab1Badge,
+                    color = tab1SubInk,
+                    style = tab1BadgeStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 112.dp),
+                )
+            }
             Spacer(modifier = Modifier.width(3.dp))
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = "切换书架",
-                tint = tab01ChevronInk,
+                tint = tab1ChevronInk,
                 modifier = Modifier.size(16.dp),
             )
         }
@@ -642,6 +664,8 @@ internal fun SharedTopLeftSecondaryLayers(
     tab01PrimaryInk: Color,
     tab01SubInk: Color,
     tab01DividerColor: Color,
+    selectionPrimaryInk: Color = tab01PrimaryInk,
+    selectionTitleStyle: TextStyle? = null,
     tab2PrimaryInk: Color,
     tab2SubInk: Color,
     tab2DividerColor: Color,
@@ -669,8 +693,8 @@ internal fun SharedTopLeftSecondaryLayers(
         ) {
             Text(
                 text = selectionTitle,
-                color = tab01PrimaryInk,
-                style = titleStyle,
+                color = selectionPrimaryInk,
+                style = selectionTitleStyle ?: titleStyle,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,

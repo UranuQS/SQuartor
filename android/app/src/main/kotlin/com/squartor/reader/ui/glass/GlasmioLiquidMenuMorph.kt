@@ -202,7 +202,7 @@ internal class GlasmioLiquidMenuMorphMotion {
         this.density = density
         opensAbove = target.center.y < source.center.y
         val travelDp = hypot(target.center.x - source.center.x, target.center.y - source.center.y) / density
-        this.largeSheetMode = largeSheetMode || (target.height / density > 360f && travelDp > 180f)
+        this.largeSheetMode = largeSheetMode || (target.width / density > 260f && target.height / density > 360f && travelDp > 180f)
         val diameter = initialIncomingDiameter()
         val incomingCenter = initialIncomingCenter()
         x.reset(incomingCenter.x)

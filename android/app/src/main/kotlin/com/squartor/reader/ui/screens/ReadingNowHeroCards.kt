@@ -487,7 +487,7 @@ internal fun TopReadingFootprintCard(
                         style = readingStyle,
                         backdrop = backdrop,
                         tintOverride = if (useWashGlassInk) wash.glassTintForBlur(readingStyle.glassBlurLevel, readingStyle.activeWaterfallFilter(isLight)) else Color.Unspecified,
-                        saturationOverride = if (useWashGlassInk) 1.03f else Float.NaN,
+                        saturationOverride = if (useWashGlassInk) 1.22f else Float.NaN,
                         verticalOnly = false,
                         maxPullDp = 20.dp,
                         pressScaleTarget = 1.028f,

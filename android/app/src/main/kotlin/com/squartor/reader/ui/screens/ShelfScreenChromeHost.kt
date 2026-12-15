@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -106,6 +107,9 @@ internal fun ShelfSharedTopChromeBridgeSection(
     searchSlotHeightDp: Dp,
     hasActiveShelfDialog: Boolean,
     isSelectionMode: Boolean,
+    isWaterfallTopActive: Boolean = false,
+    waterfallTopFracProvider: (() -> Float)? = null,
+    washSeedColor: Color = Color.Unspecified,
     searchExpanded: Boolean,
     browseMode: ShelfBrowseMode,
     filteredBooksCount: Int,
@@ -136,59 +140,6 @@ internal fun ShelfSharedTopChromeBridgeSection(
     val latestRenderSeriesModal = rememberUpdatedState(renderSeriesModal)
     val latestRenderShelfDialogs = rememberUpdatedState(renderShelfDialogs)
     val latestChromeVitro = rememberUpdatedState(chromeVitro)
-    val latestFilterMorphProps = rememberUpdatedState(
-        Triple(tabs, selectedTab, shelfScopedBooks),
-    )
-    val stableFilterTrackMorphSlot = remember(sharedTopChromeHost) {
-        @Composable { livePalette: AppPalette ->
-            val triple = latestFilterMorphProps.value
-            ShelfFilterMorphPreview(
-                tabs = triple.first,
-                selectedTab = triple.second,
-                books = triple.third,
-                palette = livePalette,
-            )
-        }
-    }
-    val latestShelfSecondaryProps = rememberUpdatedState(
-        Triple(tabs, selectedTab, shelfScopedBooks),
-    )
-    val latestShelfAccentOnGlass = rememberUpdatedState(accentOnGlass)
-    val latestShelfPreBlurredHolders = rememberUpdatedState(shelfPreBlurredHolders)
-    val latestShelfPreBlurredLayers = rememberUpdatedState(shelfPreBlurredLayers)
-    val latestShelfKyantForSecondary = rememberUpdatedState(
-        if (useKyantShelfChrome) (rootKyantBackdropForChrome ?: effectiveShelfKyantBackdrop) else null,
-    )
-    val latestOnSelectTab = rememberUpdatedState(onSelectTab)
-    val latestOnRequestDeleteShelf = rememberUpdatedState(onRequestDeleteShelf)
-    val stableShelfSecondaryBarSlot = remember(sharedTopChromeHost) {
-        @Composable { livePalette: AppPalette, liveVitroBg: GlassBackdrop?, liveSuspended: Boolean ->
-            val (curTabs, curSelectedTab, curBooks) = latestShelfSecondaryProps.value
-            val suspendState = rememberUpdatedState(liveSuspended || shelfEffectiveSuspendBlurState.value)
-            CompositionLocalProvider(
-                LocalKyantBackdrop provides latestShelfKyantForSecondary.value,
-                LocalPreBlurredVitroBackdrops provides latestShelfPreBlurredHolders.value,
-                LocalPreBlurredVitroLayers provides latestShelfPreBlurredLayers.value,
-            ) {
-                ShelfFilterCapsuleTrack(
-                    tabs = curTabs,
-                    selectedTab = curSelectedTab,
-                    customShelves = emptyList(),
-                    books = curBooks,
-                    palette = livePalette,
-                    accentOnGlass = latestShelfAccentOnGlass.value,
-                    tabPillBackdrop = liveVitroBg,
-                    suspendBlurState = suspendState,
-                    onSelectTab = { tab -> latestOnSelectTab.value(tab) },
-                    onRequestDeleteShelf = { tab -> latestOnRequestDeleteShelf.value(tab) },
-                    suppressOuterGlass = true,
-                )
-            }
-        }
-    }
-    val stableShelfSecondaryOffsetProvider = remember(searchExpandAnim, searchSlotHeightDp) {
-        { searchSlotHeightDp.value * searchExpandAnim.value.coerceIn(0f, 1f) }
-    }
     val stableSeriesModalSlot = remember(sharedTopChromeHost) {
         @Composable {
             latestRenderSeriesModal.value(latestChromeVitro.value)
@@ -200,16 +151,6 @@ internal fun ShelfSharedTopChromeBridgeSection(
         }
     }
     val shelfMiniDockSelectedIdx = tabs.indexOf(selectedTab).coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
-    val latestShelfTabsForMini = rememberUpdatedState(tabs)
-    val stableShelfMiniDockSelectIndex = remember {
-        { idx: Int ->
-            val targetTab = latestShelfTabsForMini.value.getOrNull(idx)
-            if (targetTab != null) {
-                latestOnSelectTab.value(targetTab)
-            }
-        }
-    }
-    val shelfMiniDockVisibleNow = !isSelectionMode && !searchExpanded
     LaunchedEffect(selectedTab, searchExpanded, isSelectionMode, browseMode) {
         if (sharedTopChromeHost.mainDockScrollHidden) {
             sharedTopChromeHost.mainDockScrollHidden = false
@@ -225,6 +166,9 @@ internal fun ShelfSharedTopChromeBridgeSection(
         sharedTopChromeHost.tab1LeftPillHidden = leftShelfPillHidden
         sharedTopChromeHost.tab1LeftPillVisibilityProvider = leftShelfPillVisibilityProvider
         sharedTopChromeHost.tab1IsSelectionMode = isSelectionMode
+        sharedTopChromeHost.tab1WaterfallTopActive = isWaterfallTopActive
+        sharedTopChromeHost.tab1WaterfallTopFracProvider = waterfallTopFracProvider
+        sharedTopChromeHost.tab1WashSeedColor = washSeedColor
         sharedTopChromeHost.tab1SelectedCount = selectedBookIdsCount
         sharedTopChromeHost.tab1OnExitSelection = onExitSelectionClick
         sharedTopChromeHost.tab1ActionItems = actionPillItems
@@ -233,22 +177,17 @@ internal fun ShelfSharedTopChromeBridgeSection(
         sharedTopChromeHost.tab1OnActionPillPlaced = onWholeActionPillPlaced
         sharedTopChromeHost.tab1OnActionAnchorBounds = onWholeActionAnchorBounds
         sharedTopChromeHost.tab1MenuOpen = tab1MenuOpen
-        if (sharedTopChromeHost.tab1FilterTrackMorphContent !== stableFilterTrackMorphSlot) {
-            sharedTopChromeHost.tab1FilterTrackMorphContent = stableFilterTrackMorphSlot
-        }
-        if (sharedTopChromeHost.tab1ShelfSecondaryBarContent !== stableShelfSecondaryBarSlot) {
-            sharedTopChromeHost.tab1ShelfSecondaryBarContent = stableShelfSecondaryBarSlot
-        }
-        sharedTopChromeHost.tab1ShelfSecondaryBarVisible = true
-        sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = stableShelfSecondaryOffsetProvider
-        sharedTopChromeHost.tab1MiniDockVisible = shelfMiniDockVisibleNow
+        sharedTopChromeHost.tab1FilterTrackMorphContent = null
+        sharedTopChromeHost.tab1ShelfSecondaryBarContent = null
+        sharedTopChromeHost.tab1ShelfSecondaryBarVisible = false
+        sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = null
+        // Old bottom floating filter pill removed: replaced by straddling-to-sticky top Liquid Glass filter pill
+        sharedTopChromeHost.tab1MiniDockVisible = false
         sharedTopChromeHost.tab1MiniDockSelectedIndex = shelfMiniDockSelectedIdx
-        if (sharedTopChromeHost.tab1MiniDockOnSelectIndex !== stableShelfMiniDockSelectIndex) {
-            sharedTopChromeHost.tab1MiniDockOnSelectIndex = stableShelfMiniDockSelectIndex
-        }
+        sharedTopChromeHost.tab1MiniDockOnSelectIndex = null
         sharedTopChromeHost.tab1FilterContentSignature =
             (((((selectedShelf.hashCode() * 31 + selectedTab.hashCode()) * 31 + shelfScopedBooks.size) * 31 + tabs.size) * 31) +
-                if (palette.isLight) 1 else 0) * 31 + palette.primary.toArgb()
+                if (palette.isLight) 1 else 0) * 31 + accentOnGlass.toArgb()
         if (sharedTopChromeHost.tab1SeriesModalContent !== stableSeriesModalSlot) {
             sharedTopChromeHost.tab1SeriesModalContent = stableSeriesModalSlot
         }
@@ -268,6 +207,9 @@ internal fun ShelfSharedTopChromeBridgeSection(
             sharedTopChromeHost.tab1SeriesModalContent = null
             sharedTopChromeHost.tab1DialogsContent = null
             sharedTopChromeHost.tab1HasActiveDialog = false
+            sharedTopChromeHost.tab1WaterfallTopActive = false
+            sharedTopChromeHost.tab1WaterfallTopFracProvider = null
+            sharedTopChromeHost.tab1WashSeedColor = Color.Unspecified
         }
     }
     Spacer(modifier = Modifier.height(topPillHeight))
@@ -309,8 +251,26 @@ internal fun ShelfStandaloneTopBarSection(
     onWholeActionPillPlaced: (LayoutCoordinates) -> Unit,
     useKyantShelfChrome: Boolean,
     effectiveShelfKyantBackdrop: Backdrop?,
+    useWashInk: Boolean = false,
+    washPalette: com.squartor.reader.ui.glass.LightColorWashPalette? = null,
     renderSecondaryChrome: @Composable (GlassBackdrop?, Backdrop?) -> Unit,
 ) {
+    val standalonePrimaryInk = if (useWashInk && washPalette != null) washPalette.inkPrimary else palette.text
+    val standaloneSubInk = if (useWashInk && washPalette != null) {
+        washPalette.inkSecondary
+    } else {
+        palette.text.copy(alpha = if (palette.isLight) 0.72f else 0.78f)
+    }
+    val standaloneDividerColor = if (useWashInk && washPalette != null) {
+        Color.White.copy(alpha = 0.34f)
+    } else {
+        palette.text.copy(alpha = if (palette.isLight) 0.18f else 0.22f)
+    }
+    val standaloneChevronInk = if (useWashInk && washPalette != null && !isSelectionMode) {
+        washPalette.inkSecondary.copy(alpha = 0.90f)
+    } else {
+        palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.66f)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -370,7 +330,7 @@ internal fun ShelfStandaloneTopBarSection(
                     }
                     Text(
                         text = if (isSelectionMode) "已选 $selectedBookIdsCount 本" else "书架",
-                        color = palette.text,
+                        color = standalonePrimaryInk,
                         fontSize = titleFontSp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.4).sp,
@@ -382,27 +342,23 @@ internal fun ShelfStandaloneTopBarSection(
                             modifier = Modifier
                                 .width(1.dp)
                                 .height(11.dp)
-                                .background(palette.text.copy(alpha = if (palette.isLight) 0.16f else 0.22f)),
+                                .background(standaloneDividerColor),
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = selectedShelfLabel,
-                                color = palette.text.copy(alpha = if (palette.isLight) 0.70f else 0.78f),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "切换书架",
-                                tint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.66f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
+                        Text(
+                            text = selectedShelfLabel,
+                            color = standaloneSubInk,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 112.dp),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "切换书架",
+                            tint = standaloneChevronInk,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
@@ -545,6 +501,13 @@ internal fun ShelfBooksContentStage(
     onEditMeta: (BookEntry) -> Unit,
     onVisualStateChanged: () -> Unit,
     sortResetKey: Any = Unit,
+    headerScrollState: ShelfHeaderScrollState,
+    headerSpacerHeightDp: Dp,
+    collapseDistancePx: Float,
+    stickyTopEdgeClearance: Dp,
+    hasWaterfallHeader: Boolean = true,
+    collapsedBookTopSpacerDp: Dp = stickyTopEdgeClearance,
+    allowStickyAutoTuck: Boolean = true,
 ) {
     val shelfTabOvershootState = LocalTabOvershootFractionState.current
     Box(modifier = Modifier.fillMaxSize()) {
@@ -637,6 +600,19 @@ internal fun ShelfBooksContentStage(
                     ShelfBookGridPagerHandle()
                 }
                 val isCurrentRenderTarget = renderTarget == latestShelfSwitchKeyState.value
+                val frozenHasWaterfallHeader = remember(renderTarget) { booleanArrayOf(hasWaterfallHeader) }
+                if (isCurrentRenderTarget) {
+                    frozenHasWaterfallHeader[0] = hasWaterfallHeader
+                }
+                val targetHasWaterfallHeader = if (isCurrentRenderTarget) {
+                    hasWaterfallHeader
+                } else {
+                    frozenHasWaterfallHeader[0]
+                }
+                val targetHeaderSpacerDp = if (targetHasWaterfallHeader) headerSpacerHeightDp else 0.dp
+                val targetContinuousTopClearance = if (targetHasWaterfallHeader) stickyTopEdgeClearance else collapsedBookTopSpacerDp
+                val targetPagerTopClearance = if (targetHasWaterfallHeader) topEdgeClearance else collapsedBookTopSpacerDp
+                val targetEmptyTopPad = if (targetHasWaterfallHeader) headerSpacerHeightDp else collapsedBookTopSpacerDp
                 val renderBlocks = if (isCurrentRenderTarget) {
                     latestSortedBlocksState.value
                 } else {
@@ -644,6 +620,13 @@ internal fun ShelfBooksContentStage(
                 }
                 val renderIsEmpty = renderBlocks.isEmpty()
                 if (renderIsEmpty) {
+                    if (isCurrentRenderTarget) {
+                        val zeroProvider = remember { { 0f } }
+                        SideEffect {
+                            headerScrollState.activeScrollPxProvider = zeroProvider
+                            headerScrollState.stickyTuckRequestedState.value = false
+                        }
+                    }
                     if (isBooksLoading && books.isEmpty()) {
                         Spacer(modifier = Modifier.fillMaxSize())
                     } else {
@@ -662,7 +645,7 @@ internal fun ShelfBooksContentStage(
                             onSwitchToAllTab = onSwitchToAllTab,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = topEdgeClearance, bottom = bottomClearanceDp)
+                                .padding(top = targetEmptyTopPad, bottom = bottomClearanceDp)
                                 .offset {
                                     val shiftPx = with(emptyPlaceholderDensity) { searchSlotHeightDp.toPx() } *
                                         searchExpandAnim.value.coerceIn(0f, 1f)
@@ -679,7 +662,7 @@ internal fun ShelfBooksContentStage(
                                     containerWidthDp = shelfRootWidthDp,
                                     containerHeightDp = shelfRootHeightDp,
                                     topInset = topInset,
-                                    topEdgeClearance = topEdgeClearance,
+                                    topEdgeClearance = targetContinuousTopClearance,
                                     searchSlotHeightDp = searchSlotHeightDp,
                                     searchExpandFractionProvider = { searchExpandAnim.value },
                                     dockPillTopFromBottom = dockPillTopFromBottom,
@@ -693,6 +676,10 @@ internal fun ShelfBooksContentStage(
                                     onBlockClick = gridOnBlockClick,
                                     onBlockLongClick = gridOnBlockLongClick,
                                     sortResetKey = sortResetKey,
+                                    headerScrollState = headerScrollState,
+                                    headerSpacerHeightDp = targetHeaderSpacerDp,
+                                    collapseDistancePx = collapseDistancePx,
+                                    allowStickyAutoTuck = allowStickyAutoTuck,
                                 )
                             } else {
                                 ShelfBookGridPager(
@@ -702,7 +689,7 @@ internal fun ShelfBooksContentStage(
                                     containerWidthDp = shelfRootWidthDp,
                                     containerHeightDp = shelfRootHeightDp,
                                     shelfBoxTopInRootPx = shelfRootTopInRootPx,
-                                    topEdgeClearance = topEdgeClearance,
+                                    topEdgeClearance = targetPagerTopClearance,
                                     searchSlotHeightDp = searchSlotHeightDp,
                                     searchExpandFractionProvider = { searchExpandAnim.value },
                                     dockPillTopFromBottom = dockPillTopFromBottom,
@@ -718,6 +705,9 @@ internal fun ShelfBooksContentStage(
                                     onBlockClick = gridOnBlockClick,
                                     onBlockLongClick = gridOnBlockLongClick,
                                     onVisualStateChanged = onVisualStateChanged,
+                                    headerScrollState = headerScrollState,
+                                    headerSpacerHeightDp = targetHeaderSpacerDp,
+                                    collapseDistancePx = collapseDistancePx,
                                 )
                             }
                         }
@@ -729,7 +719,7 @@ internal fun ShelfBooksContentStage(
                                     blocks = renderBlocks,
                                     containerHeightDp = shelfRootHeightDp,
                                     topInset = topInset,
-                                    topEdgeClearance = topEdgeClearance,
+                                    topEdgeClearance = targetContinuousTopClearance,
                                     searchSlotHeightDp = searchSlotHeightDp,
                                     searchExpandFractionProvider = { searchExpandAnim.value },
                                     dockPillTopFromBottom = dockPillTopFromBottom,
@@ -744,6 +734,10 @@ internal fun ShelfBooksContentStage(
                                     onBlockLongClick = gridOnBlockLongClick,
                                     onEditMeta = onEditMetaItem,
                                     sortResetKey = sortResetKey,
+                                    headerScrollState = headerScrollState,
+                                    headerSpacerHeightDp = targetHeaderSpacerDp,
+                                    collapseDistancePx = collapseDistancePx,
+                                    allowStickyAutoTuck = allowStickyAutoTuck,
                                 )
                             } else {
                                 ShelfListVerticalPager(
@@ -751,7 +745,7 @@ internal fun ShelfBooksContentStage(
                                     recentImportArrival = recentImportArrival,
                                     handle = targetListPagerHandle,
                                     containerHeightDp = shelfRootHeightDp,
-                                    topEdgeClearance = topEdgeClearance,
+                                    topEdgeClearance = targetPagerTopClearance,
                                     searchSlotHeightDp = searchSlotHeightDp,
                                     searchExpandFractionProvider = { searchExpandAnim.value },
                                     dockPillTopFromBottom = dockPillTopFromBottom,
@@ -767,6 +761,9 @@ internal fun ShelfBooksContentStage(
                                     onEditMeta = onEditMetaItem,
                                     onVisualStateChanged = onVisualStateChanged,
                                     topInset = topInset,
+                                    headerScrollState = headerScrollState,
+                                    headerSpacerHeightDp = targetHeaderSpacerDp,
+                                    collapseDistancePx = collapseDistancePx,
                                 )
                             }
                         }

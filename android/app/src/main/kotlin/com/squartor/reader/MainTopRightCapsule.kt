@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -163,6 +164,12 @@ internal fun SharedTopRightActionCapsule(
     val useTab0WashInk = isLight && usesGlassSurface &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
+    val useTab1WashInk = useTab0WashInk && host.tab1WaterfallTopActive
+    val tab1FallbackWashFrac by animateFloatAsState(
+        targetValue = if (useTab1WashInk) 1f else 0f,
+        animationSpec = if (powerSave) tween(1) else tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "tab1TopRightWashFrac",
+    )
     val hasPosterWallContent = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
     val isStatsCleanCanvas = isStatsBackVisualActive || !hasPosterWallContent
     // Discrete target polarity in composition eliminates 144Hz full-capsule recomposition during Stats wall flip;
@@ -174,6 +181,14 @@ internal fun SharedTopRightActionCapsule(
     }
     val tab2AnnotFrac = if (isStatsCleanCanvas) 1f else 0f
     val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
+    val tab1Wash = remember(host.tab1WashSeedColor, palette.primary, tab0Wash) {
+        val seed = host.tab1WashSeedColor
+        if (seed != Color.Unspecified && seed != palette.primary) {
+            computeLightColorWashPalette(seed)
+        } else {
+            tab0Wash
+        }
+    }
     val tab2PosterPrimaryInk = lerpColor(Color.White, Color(0xFF151720), tab2LightFrac)
     val tab2PosterDividerColor = lerpColor(Color.White.copy(alpha = 0.24f), Color.Black.copy(alpha = 0.14f), tab2LightFrac)
     val tab2PrimaryInk = lerpColor(tab2PosterPrimaryInk, palette.text, tab2AnnotFrac)
@@ -851,14 +866,27 @@ internal fun SharedTopRightActionCapsule(
                     val isClipped = maxW - clampedVisibleW > 0.75f && size.height > 2f
                     val clipLeft = (size.width - clampedVisibleW).coerceAtLeast(0f)
                     val w0 = resolveRightTabWeight(0)
+                    val w1 = resolveRightTabWeight(1)
                     val w2 = resolveRightTabWeight(2)
                     val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                         ?: if (isHomeSearchFace) 1f else 0f
                     val homeFrontWashFactor = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
-                    if (useTab0WashInk && w0 > 0.01f && homeFrontWashFactor > 0.005f && size.height > 2f) {
+                    val w0Wash = w0 * homeFrontWashFactor
+                    val liveTab1WashFrac = if (!useTab0WashInk) {
+                        0f
+                    } else {
+                        (host.tab1WaterfallTopFracProvider?.invoke() ?: tab1FallbackWashFrac).coerceIn(0f, 1f)
+                    }
+                    val w1Wash = w1 * liveTab1WashFrac
+                    val washWeight = (w0Wash + w1Wash).coerceIn(0f, 1f)
+                    if (useTab0WashInk && washWeight > 0.008f && size.height > 2f) {
                         val r = size.height * 0.5f
-                        val washTint = tab0Wash.glassTintForBlur(statsBlurLevel, readingStyle.activeWaterfallFilter(isLight))
-                        val veilA = (washTint.alpha * w0 * homeFrontWashFactor).coerceIn(0f, 0.72f)
+                        val activeFilter = readingStyle.activeWaterfallFilter(isLight)
+                        val washTint0 = tab0Wash.glassTintForBlur(statsBlurLevel, activeFilter)
+                        val washTint1 = tab1Wash.glassTintForBlur(statsBlurLevel, activeFilter)
+                        val tab1Blend = (w1Wash / washWeight).coerceIn(0f, 1f)
+                        val washTint = lerpColor(washTint0, washTint1, tab1Blend)
+                        val veilA = (washTint.alpha * washWeight).coerceIn(0f, 0.36f)
                         if (veilA > 0.004f) {
                             drawRoundRect(
                                 color = washTint.copy(alpha = veilA),
@@ -1493,7 +1521,7 @@ internal fun SharedTopRightActionCapsule(
                                     icon = item.icon,
                                     contentDescription = item.contentDescription,
                                     tint = item.tint,
-                                    isLight = isLight,
+                                    isLight = isLight && !useTab1WashInk,
                                     hidden = item.hidden,
                                     orbVisibility = item.orbVisibility,
                                     animateIconChange = item.animateIconChange,

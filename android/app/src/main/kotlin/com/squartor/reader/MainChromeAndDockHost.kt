@@ -642,7 +642,7 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
             snapshotFlow {
                 (chromeState.selectedTabState.intValue == 2 &&
                     chromeState.statsAdaptiveChromeHost.pureAllShowcaseModeState.value) ||
-                    ((chromeState.selectedTabState.intValue == 0 || chromeState.selectedTabState.intValue == 1) &&
+                    (chromeState.selectedTabState.intValue == 0 &&
                         chromeState.sharedTopChromeHost.mainDockScrollHidden)
             }.distinctUntilChanged().collect { shouldDismissAddMenu ->
                 if (shouldDismissAddMenu) {

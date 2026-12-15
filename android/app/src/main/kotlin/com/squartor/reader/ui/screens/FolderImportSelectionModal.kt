@@ -883,7 +883,7 @@ internal fun FolderImportSelectionModal(
                                 }
                                 if (!activePreview.isScanning && activePreview.candidates.isNotEmpty()) {
                                     Text(
-                                        text = if (allSelected) "全不选" else "全选",
+                                        text = if (allSelected) "取消全选" else "全选",
                                         color = accentColor,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,

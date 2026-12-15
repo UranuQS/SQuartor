@@ -302,9 +302,9 @@ private fun InWindowVitroModalCore(
         } else {
             val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
             if (!palette.isLight) {
-                Color(0xFF1A1D26).copy(alpha = (0.44f + blur * 0.20f).coerceIn(0.42f, 0.68f))
+                Color(0xFF1A1D26).copy(alpha = (0.62f + blur * 0.14f).coerceIn(0.60f, 0.78f))
             } else {
-                Color(0xFFF7F8FC).copy(alpha = (0.48f + blur * 0.20f).coerceIn(0.46f, 0.72f))
+                Color(0xFFF7F8FC).copy(alpha = (0.64f + blur * 0.14f).coerceIn(0.62f, 0.80f))
             }
         }
     }
@@ -317,7 +317,7 @@ private fun InWindowVitroModalCore(
             .fillMaxSize()
             .zIndex(zIndex)
             .background(
-                Color.Black.copy(alpha = (if (palette.isLight) 0.20f else 0.36f) * alphaProgress.coerceIn(0f, 1f)),
+                Color.Black.copy(alpha = (if (palette.isLight) 0.28f else 0.44f) * alphaProgress.coerceIn(0f, 1f)),
             )
             .clickable(
                 interactionSource = scrimInteraction,
@@ -539,17 +539,20 @@ private fun InWindowVitroBottomSheetCore(
     val isCleanMinimal = surfaceMaterial == SurfaceMaterialMode.cleanMinimal
     val useOpaqueIosSurface = isCleanMinimal || preferOpaqueIosSheet
     val isolatedBackdrop = if (useOpaqueIosSurface) null else rememberIsolatedVitroBackdrop(backdrop)
-    val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel, useOpaqueIosSurface, tintOverride) {
+    val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel, useOpaqueIosSurface, fillHeightSymmetric, tintOverride) {
         if (tintOverride != Color.Unspecified) {
             tintOverride
         } else if (useOpaqueIosSurface) {
             if (palette.isLight) Color(0xFFF2F2F7) else Color(0xFF1C1C1E)
+        } else if (fillHeightSymmetric) {
+            // iOS 26 WWDC25 full-height sheet transitions to high-coverage surface for dense forms/WebViews
+            if (palette.isLight) Color(0xFFF7F8FC).copy(alpha = 0.92f) else Color(0xFF1A1D26).copy(alpha = 0.92f)
         } else {
             val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
             if (!palette.isLight) {
-                Color(0xFF1A1D26).copy(alpha = (0.42f + blur * 0.20f).coerceIn(0.40f, 0.66f))
+                Color(0xFF1A1D26).copy(alpha = (0.62f + blur * 0.14f).coerceIn(0.60f, 0.78f))
             } else {
-                Color(0xFFF7F8FC).copy(alpha = (0.46f + blur * 0.20f).coerceIn(0.44f, 0.70f))
+                Color(0xFFF7F8FC).copy(alpha = (0.64f + blur * 0.14f).coerceIn(0.62f, 0.80f))
             }
         }
     }
@@ -590,7 +593,7 @@ private fun InWindowVitroBottomSheetCore(
             .zIndex(zIndex)
             .background(
                 Color.Black.copy(
-                    alpha = (if (palette.isLight) 0.20f else 0.36f) *
+                    alpha = (if (palette.isLight) 0.28f else 0.44f) *
                         alphaProgress.coerceIn(0f, 1f) *
                         (1f - (dragOffsetAnim.value / (dismissThresholdPx * 2.6f)).coerceIn(0f, 0.65f)),
                 ),

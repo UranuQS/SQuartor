@@ -388,6 +388,9 @@ internal fun VitroGlassPopoverMenuCore(
             for (item in items) {
                 val parentHasTrailing = item.subItems.isNotEmpty() || item.selected || parentAnySelected
                 widestPx = maxOf(widestPx, measureRowPx(item, reserveTrailing = parentHasTrailing))
+                item.reserveLabel?.takeIf { it.isNotBlank() }?.let { reserve ->
+                    widestPx = maxOf(widestPx, measureRowPx(item.copy(label = reserve), reserveTrailing = parentHasTrailing))
+                }
                 if (item.subItems.isNotEmpty()) {
                     widestPx = maxOf(widestPx, measureRowPx(item, reserveTrailing = true))
                     val subAnySelected = item.subItems.any { it.selected }
@@ -444,7 +447,8 @@ internal fun VitroGlassPopoverMenuCore(
             exitedDirectlyFromChild = false
             directExitStartRectRef[0] = null
         }
-        val submenuDisplayItem = activeExpandedItem ?: lastExpandedParentItem
+        val liveLastExpandedParentItem = items.getOrNull(lastExpandedParentIndex)?.takeIf { it.subItems.isNotEmpty() }
+        val submenuDisplayItem = activeExpandedItem ?: liveLastExpandedParentItem ?: lastExpandedParentItem
         val isDirectExitingFromChild = !visible && exitedDirectlyFromChild && submenuDisplayItem != null
         val mountChildGlassPane = submenuDisplayItem != null && (
             submenuShowTarget ||
@@ -890,10 +894,17 @@ internal fun VitroGlassPopoverMenuCore(
                 bottomClearancePx = with(density) { bottomClearanceDp.toPx() },
                 neckAnchorCenterX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x },
             )
+            val targetRectChanged = targetRectRef[0] != targetGeo.targetRect
             anchorRectRef[0] = targetGeo.anchorRect
             targetRectRef[0] = targetGeo.targetRect
 
-            val liveSnap = if (!useSinglePassAgsl || mountChildContent) evaluateSnapshot() else null
+            // Always sync Glasmio settled bounds inside Layout whenever targetRect resizes (e.g. armed-delete label
+            // expansion) BEFORE either glass or content graphicsLayer draws, preventing stale curW/fullW horizontal squish!
+            val liveSnap = if (!useSinglePassAgsl || mountChildContent || (targetRectChanged && visible)) {
+                evaluateSnapshot()
+            } else {
+                null
+            }
             val activePanelRect = if (liveSnap != null && liveSnap.hasAnchorBody && liveSnap.openProgress < 0.08f) {
                 liveSnap.anchorBodyRect
             } else {

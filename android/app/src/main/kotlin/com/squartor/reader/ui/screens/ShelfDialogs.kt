@@ -371,7 +371,7 @@ internal fun ShelfManagementDialogsAndSheets(
                 }
 
                 Text(
-                    text = "合并为系列",
+                    text = "合并系列",
                     color = palette.text,
                     style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
                     maxLines = 1,

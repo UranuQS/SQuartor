@@ -253,7 +253,7 @@ internal fun ShelfSeriesModalHeader(
                             .padding(horizontal = 10.dp),
                     ) {
                         Text(
-                            text = if (allSelected) "全不选" else "全选",
+                            text = if (allSelected) "取消全选" else "全选",
                             color = palette.text.copy(alpha = 0.88f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,

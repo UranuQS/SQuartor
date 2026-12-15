@@ -92,8 +92,8 @@ class ShelfScreenComposeTest {
         }
 
         composeRule.onNodeWithText("添加书籍").assertIsDisplayed()
-        composeRule.onNodeWithText("选择多本书籍").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("扫描并导入文件夹").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("导入文件").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("扫描文件夹").performScrollTo().assertIsDisplayed().performClick()
         composeRule.onNodeWithText("前往书架浏览藏书").performScrollTo().assertIsDisplayed().performClick()
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.waitForIdle()
@@ -205,7 +205,7 @@ class ShelfScreenComposeTest {
         composeRule.onNodeWithText("浏览方式").assertIsDisplayed()
         composeRule.onNodeWithText("视图样式").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("九宫格").assertIsDisplayed()
+        composeRule.onNodeWithText("三列网格").assertIsDisplayed()
         composeRule.onNodeWithText("列表视图").assertIsDisplayed()
     }
 
@@ -275,17 +275,17 @@ class ShelfScreenComposeTest {
             }
         }
         composeRule.waitForIdle()
-        // Switch to custom shelf "test"
+        // Switch to custom shelf "test" via direct top-left shelf switcher menu
         composeRule.onNodeWithContentDescription("切换书架").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("test").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
-        // Open Shelf switcher menu (delete option now lives directly below 修改书架名)
+        // Reopen shelf switcher (delete option lives directly below 重命名书架)
         composeRule.onNodeWithContentDescription("切换书架").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("修改书架名").assertIsDisplayed()
+        composeRule.onNodeWithText("重命名书架").assertIsDisplayed()
         // First tap: arms inline confirmation without closing popover or opening modal
         composeRule.onNodeWithText("删除「test」").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(400L)
@@ -845,16 +845,11 @@ class ShelfScreenComposeTest {
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("无职转生").onFirst().assertIsDisplayed()
 
-        composeRule.onAllNodesWithText("在读", substring = true).onFirst().performClick()
+        // Switch reading filter directly on the straddling filter capsule (`未读` / `全部`)
+        composeRule.onNodeWithText("未读").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(320L)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("无职转生").onFirst().assertIsDisplayed()
-
-        composeRule.onAllNodesWithText("未读", substring = true).onFirst().performClick()
-        composeRule.mainClock.advanceTimeBy(320L)
-        composeRule.waitForIdle()
-
-        composeRule.onAllNodesWithText("全部", substring = true).onFirst().performClick()
+        composeRule.onNodeWithText("全部").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(320L)
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("魔女之旅").onFirst().assertIsDisplayed()

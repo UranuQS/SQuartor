@@ -1,0 +1,323 @@
+package com.squartor.reader.ui.screens
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.squartor.reader.model.AppPalette
+import com.squartor.reader.model.DEFAULT_SHELF_LABEL
+import com.squartor.reader.model.DEFAULT_SHELF_NAME
+import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
+import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
+import io.github.itshedimisawi.vitro.GlassBackdrop
+import kotlin.math.roundToInt
+
+internal val SHELF_FILTER_EXPANDED_HEIGHT_DP = MINI_DOCK_HEIGHT
+internal val SHELF_FILTER_STICKY_HEIGHT_DP = 38.dp
+internal val SHELF_FILTER_STICKY_GAP_DP = 10.dp
+internal val SHELF_FILTER_HORIZONTAL_MARGIN_DP = 16.dp
+private val SHELF_FILTER_FADE_SPAN_DP = 68.dp
+
+/**
+ * Pure geometry helper for the Bookshelf straddling compact Mini-Dock filter pill:
+ * - Centered `200.dp × 44.dp` liquid-droplet segmented capsule (`在读 | 未读 | 全部`) straddling
+ *   the bottom feathered boundary of the flowing waterfall header.
+ * - On upward scroll, gently mist-dissolves in place (`scrollAlpha: 1 -> 0` with subtle `0.22x`
+ *   upward drift) rather than racing up to collide with or pass off the top bar.
+ */
+internal data class ShelfFilterPillGeometry(
+    val leftXPx: Float,
+    val topYPx: Float,
+    val widthPx: Float,
+    val heightPx: Float,
+    val scrollAlpha: Float,
+    val isVisibleOnScreen: Boolean,
+)
+
+internal fun computeShelfFilterPillGeometry(
+    scrollYPx: Float,
+    fullWidthPx: Float,
+    expandedTopPx: Float,
+    stickyTopPx: Float,
+    expandedHeightPx: Float,
+    searchShiftPx: Float,
+    fadeSpanPx: Float,
+    collapsibleHeaderEnabled: Boolean,
+): ShelfFilterPillGeometry {
+    val safeFullW = fullWidthPx.coerceAtLeast(1f)
+    if (!collapsibleHeaderEnabled) {
+        return ShelfFilterPillGeometry(
+            leftXPx = 0f,
+            topYPx = stickyTopPx + searchShiftPx,
+            widthPx = safeFullW,
+            heightPx = expandedHeightPx,
+            scrollAlpha = 1f,
+            isVisibleOnScreen = true,
+        )
+    }
+    val clampedScroll = scrollYPx.coerceAtLeast(0f)
+    val safeFadeSpan = fadeSpanPx.coerceAtLeast(1f)
+    val rawT = (clampedScroll / safeFadeSpan).coerceIn(0f, 1f)
+    val easedOut = rawT * rawT * (3f - 2f * rawT)
+    val scrollAlpha = (1f - easedOut).coerceIn(0f, 1f)
+    val gentleDriftPx = clampedScroll.coerceAtMost(safeFadeSpan) * 0.22f
+    val topYPx = expandedTopPx + searchShiftPx - gentleDriftPx
+    return ShelfFilterPillGeometry(
+        leftXPx = 0f,
+        topYPx = topYPx,
+        widthPx = safeFullW,
+        heightPx = expandedHeightPx,
+        scrollAlpha = scrollAlpha,
+        isVisibleOnScreen = scrollAlpha > 0.004f,
+    )
+}
+
+/**
+ * Bookshelf straddling Liquid Glass segmented Mini-Dock (`[ 在读 | 未读 | 全部 ]`):
+ * - Uses the exact same compact draggable crystal-droplet Mini-Dock styling (`StandaloneFloatingSegmentedMiniDock`,
+ *   `200.dp × 44.dp`, Kyant prism dispersion droplet + spring inertia) as Stats (`周 | 月 | 年 | 全部`).
+ * - Keeps the straddling header position and gentle in-place scroll fade untouched.
+ */
+@Composable
+internal fun ShelfStraddlingStickyFilterPill(
+    tabs: List<String>,
+    selectedTab: String,
+    onSelectTab: (String) -> Unit,
+    displayedBookCount: Int,
+    maxShelfBookCount: Int = displayedBookCount,
+    palette: AppPalette,
+    washSeedColor: Color,
+    headerBackdrop: GlassBackdrop?,
+    suspendBlurState: State<Boolean>,
+    headerScrollState: ShelfHeaderScrollState,
+    expandedTopDp: Dp,
+    expandedTopDpProvider: (() -> Dp)? = null,
+    stickyTopDp: Dp,
+    topBarBottomDp: Dp,
+    searchSlotHeightDp: Dp,
+    searchExpandAnim: Animatable<Float, AnimationVector1D>,
+    isHidden: Boolean = false,
+    isPetHanging: Boolean = false,
+    petReactionKey: Any = selectedTab,
+    modifier: Modifier = Modifier,
+) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedTopBarBottom = topBarBottomDp
+    @Suppress("UNUSED_VARIABLE")
+    val unusedWashSeedColor = washSeedColor
+
+    val density = LocalDensity.current
+    val readingStyle = LocalReadingStyle.current
+    val powerSave = LocalPowerSaveMode.current
+
+    val expandedTopPx = with(density) { expandedTopDp.toPx() }
+    val stickyTopPx = with(density) { stickyTopDp.toPx() }
+    val expandedHeightPx = with(density) { SHELF_FILTER_EXPANDED_HEIGHT_DP.toPx() }
+    val overflowPadPx = with(density) { MINI_DOCK_OVERFLOW_PAD.toPx() }
+    val petHeadroomPx = with(density) { INK_PET_TOP_HEADROOM_DP.toPx() }
+    val searchSlotHeightPx = with(density) { searchSlotHeightDp.toPx() }
+    val fadeSpanPx = with(density) { SHELF_FILTER_FADE_SPAN_DP.toPx() }
+    val collapseSpanPx = maxOf(expandedTopPx - stickyTopPx, fadeSpanPx)
+
+    val pillVisibleAlpha by animateFloatAsState(
+        targetValue = if (isHidden) 0f else 1f,
+        animationSpec = if (powerSave) {
+            tween(durationMillis = 1)
+        } else {
+            tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        },
+        label = "shelfFilterPillVisibility",
+    )
+    val scrollAlphaState = remember(headerScrollState, collapseSpanPx, fadeSpanPx) {
+        derivedStateOf {
+            if (!headerScrollState.collapsibleHeaderEnabledState.value) {
+                1f
+            } else {
+                val scrollPx = headerScrollState.readScrollYPx(collapseSpanPx).coerceAtLeast(0f)
+                val rawT = (scrollPx / fadeSpanPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                val easedOut = rawT * rawT * (3f - 2f * rawT)
+                (1f - easedOut).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val isOnScreenState = remember(scrollAlphaState) {
+        derivedStateOf { scrollAlphaState.value > 0.004f }
+    }
+    val isTouchableState = remember(scrollAlphaState, isHidden) {
+        derivedStateOf { !isHidden && scrollAlphaState.value >= 0.25f }
+    }
+
+    val isolatedBackdrop = rememberIsolatedVitroBackdrop(headerBackdrop)
+    val labels = remember(tabs) {
+        tabs.map { if (it == DEFAULT_SHELF_NAME) DEFAULT_SHELF_LABEL else it }
+    }
+    val selectedIdx = tabs.indexOf(selectedTab).coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawWithContent {
+                if (pillVisibleAlpha * scrollAlphaState.value > 0.004f) {
+                    this@drawWithContent.drawContent()
+                }
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .layout { measurable, constraints ->
+                    val fullW = constraints.maxWidth.coerceAtLeast(1).toFloat()
+                    val scrollPx = headerScrollState.readScrollYPx(collapseSpanPx)
+                    val searchShiftPx = searchSlotHeightPx * searchExpandAnim.value.coerceIn(0f, 1f)
+                    val liveExpandedTopPx = expandedTopDpProvider?.invoke()?.toPx() ?: expandedTopPx
+                    val geom = computeShelfFilterPillGeometry(
+                        scrollYPx = scrollPx,
+                        fullWidthPx = fullW,
+                        expandedTopPx = liveExpandedTopPx,
+                        stickyTopPx = stickyTopPx,
+                        expandedHeightPx = expandedHeightPx,
+                        searchShiftPx = searchShiftPx,
+                        fadeSpanPx = fadeSpanPx,
+                        collapsibleHeaderEnabled = headerScrollState.collapsibleHeaderEnabledState.value,
+                    )
+                    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                    val placeX = ((constraints.maxWidth - placeable.width) * 0.5f).roundToInt().coerceAtLeast(0)
+                    val placeY = (geom.topYPx - overflowPadPx - petHeadroomPx).roundToInt()
+                    layout(constraints.maxWidth, (placeY + placeable.height).coerceAtLeast(0)) {
+                        if (geom.isVisibleOnScreen) {
+                            placeable.placeRelative(placeX, placeY)
+                        }
+                    }
+                }
+                .graphicsLayer {
+                    val combinedAlpha = (pillVisibleAlpha * scrollAlphaState.value).coerceIn(0f, 1f)
+                    alpha = combinedAlpha
+                    compositingStrategy = if (combinedAlpha in 0.004f..0.996f) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
+                }
+                .drawBehind {
+                    syncVitroBackdropCoordinates(
+                        from = headerBackdrop,
+                        to = isolatedBackdrop,
+                    )
+                },
+        ) {
+            val hideGlassNow = isHidden || !isOnScreenState.value
+            val countText = "$displayedBookCount 本"
+            // Keep slot width rock-steady across `在读` / `未读` / `全部` tab switches so the
+            // centered capsule & Kyant active-label layer NEVER shift horizontally mid-flight!
+            val countSlotWidth = if (maxOf(maxShelfBookCount, displayedBookCount) >= 1000) 66.dp else 60.dp
+            val slotWidthDp = 58.dp
+            val totalPillWidthDp = slotWidthDp * labels.size + MINI_DOCK_PAD * 2 + 6.dp + countSlotWidth
+            val petOffsetXDp = (totalPillWidthDp * 0.5f - 44.dp).coerceAtLeast(48.dp)
+            Box(
+                contentAlignment = Alignment.TopCenter,
+                modifier = Modifier.height(
+                    MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2 + INK_PET_TOP_HEADROOM_DP + INK_PET_HANG_EXTRA_BOTTOM_DP,
+                ),
+            ) {
+                StandaloneFloatingSegmentedMiniDock(
+                    labels = labels,
+                    selectedIndex = selectedIdx,
+                    onSelectIndex = { idx ->
+                        tabs.getOrNull(idx)?.let { target ->
+                            if (selectedTab != target) {
+                                onSelectTab(target)
+                            }
+                        }
+                    },
+                    palette = palette,
+                    backdrop = isolatedBackdrop,
+                    slotWidth = slotWidthDp,
+                    style = readingStyle,
+                    isHidden = hideGlassNow,
+                    suspendVitroBlur = suspendBlurState.value,
+                    touchEnabled = isTouchableState.value,
+                    trailingLabel = countText,
+                    trailingSlotWidth = countSlotWidth,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = INK_PET_TOP_HEADROOM_DP),
+                )
+                ShelfMiniDockInkPet(
+                    isLight = palette.isLight,
+                    isVisible = !hideGlassNow,
+                    touchEnabled = isTouchableState.value,
+                    reactionKey = petReactionKey,
+                    selectedTabIndex = selectedIdx,
+                    tabCount = labels.size,
+                    scrollYPxProvider = { headerScrollState.readScrollYPx(collapseSpanPx) },
+                    hanging = isPetHanging,
+                    dockTopDpProvider = { (expandedTopDpProvider?.invoke() ?: expandedTopDp).value },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(
+                            x = petOffsetXDp,
+                            // Capsule top sits at `INK_PET_TOP_HEADROOM_DP + MINI_DOCK_OVERFLOW_PAD = 40dp`,
+                            // belly tucks 1.4dp into top bezel (`41.4dp`), minus internal `SEAT_Y` (`38.28dp`) = `3.12dp`
+                            y = 3.12.dp,
+                        ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Passive scroll observer kept as a clean no-op when sticky auto-tuck is disabled (natural fade mode).
+ */
+@Composable
+internal fun rememberShelfStickyFilterAutoTuckConnection(
+    enabled: Boolean,
+    collapseDistancePx: Float,
+    readScrollYPx: () -> Float,
+    onTuckChanged: (Boolean) -> Unit,
+): NestedScrollConnection {
+    val latestEnabled = rememberUpdatedState(enabled)
+    val latestOnTuckChanged = rememberUpdatedState(onTuckChanged)
+    @Suppress("UNUSED_VARIABLE")
+    val unusedCollapse = collapseDistancePx
+    @Suppress("UNUSED_VARIABLE")
+    val unusedRead = readScrollYPx
+    return remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!latestEnabled.value) {
+                    latestOnTuckChanged.value(false)
+                }
+                return Offset.Zero
+            }
+        }
+    }
+}

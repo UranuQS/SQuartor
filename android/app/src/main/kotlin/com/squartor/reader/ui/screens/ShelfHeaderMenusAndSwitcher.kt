@@ -101,6 +101,9 @@ internal fun ShelfHeaderMenus(
     onSelectBrowseMode: (ShelfBrowseMode) -> Unit,
     selectedShelf: String,
     onSelectShelf: (String) -> Unit,
+    tabs: List<String> = listOf("在读", "未读", DEFAULT_SHELF_NAME),
+    selectedTab: String = "在读",
+    onSelectTab: (String) -> Unit = {},
     onAddShelf: (String) -> Unit,
     onRenameShelf: (String, String) -> Unit = { _, _ -> },
     showCreateShelfDialog: Boolean,
@@ -121,6 +124,8 @@ internal fun ShelfHeaderMenus(
     accentOnGlass: Color,
     palette: AppPalette,
     activeScreenBackdrop: GlassBackdrop?,
+    useWashInk: Boolean = false,
+    washSeedColor: Color = palette.primary,
 ) {
     val haptics = LocalHapticFeedback.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
@@ -174,6 +179,47 @@ internal fun ShelfHeaderMenus(
                 }
             }
             val readingStyle = LocalReadingStyle.current
+            val activeFilter = readingStyle.activeWaterfallFilter(isLight)
+            val shelfWash = remember(washSeedColor) {
+                com.squartor.reader.ui.glass.computeLightColorWashPalette(washSeedColor)
+            }
+            val popoverMenuPalette = remember(palette, useWashInk, shelfWash) {
+                if (!useWashInk) {
+                    palette
+                } else {
+                    // 1:1 unified with Tab 0 ReadingNowStylePopoverMenu: luminous pure-white selected accent + soft-white items
+                    palette.copy(
+                        primary = Color.White,
+                        text = shelfWash.inkPrimary.copy(alpha = 0.84f),
+                        muted = shelfWash.inkSecondary.copy(alpha = 0.78f),
+                    )
+                }
+            }
+            val popoverBaseWashTint = remember(useWashInk, shelfWash, readingStyle.glassBlurLevel, activeFilter) {
+                if (useWashInk) {
+                    shelfWash.glassTintForBlur(readingStyle.glassBlurLevel, activeFilter)
+                } else {
+                    Color.Unspecified
+                }
+            }
+            val popoverMenuTint = remember(popoverBaseWashTint) {
+                if (popoverBaseWashTint != Color.Unspecified) {
+                    popoverBaseWashTint.copy(alpha = (popoverBaseWashTint.alpha + 0.18f).coerceIn(0.36f, 0.48f))
+                } else {
+                    Color.Unspecified
+                }
+            }
+            val popoverAnchorTint = remember(popoverBaseWashTint, readingStyle.glassBlurLevel) {
+                if (popoverBaseWashTint != Color.Unspecified) {
+                    com.squartor.reader.ui.glass.composeLightWashAnchorTint(readingStyle.glassBlurLevel, popoverBaseWashTint)
+                } else {
+                    Color.Unspecified
+                }
+            }
+            val popoverMenuTextShadow = remember(useWashInk, shelfWash) {
+                if (useWashInk) com.squartor.reader.ui.glass.washLegibleTextShadow(shelfWash, subtle = true) else null
+            }
+            val popoverMenuSaturation = if (useWashInk) 1.22f else Float.NaN
             val createTintOverride = remember(isLight, readingStyle.glassBlurLevel) {
                 val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
                 if (isLight) {
@@ -217,6 +263,8 @@ internal fun ShelfHeaderMenus(
                 customShelves,
                 deleteShelfArmedInMenu,
                 accentOnGlass,
+                useWashInk,
+                popoverMenuPalette,
                 haptics,
             ) {
                 buildList {
@@ -247,7 +295,7 @@ internal fun ShelfHeaderMenus(
                     if (selectedShelf != DEFAULT_SHELF_NAME && selectedShelf in customShelves) {
                         add(
                             VitroGlassPopoverItem(
-                                label = "修改书架名",
+                                label = "重命名书架",
                                 icon = Icons.Rounded.Edit,
                                 onClick = {
                                     deleteShelfArmedInMenu = false
@@ -260,6 +308,7 @@ internal fun ShelfHeaderMenus(
                         add(
                             VitroGlassPopoverItem(
                                 label = if (armedForDelete) "确认删除「$selectedShelf」" else "删除「$selectedShelf」",
+                                reserveLabel = "确认删除「$selectedShelf」",
                                 icon = Icons.Rounded.DeleteOutline,
                                 tint = Color(0xFFEF4444),
                                 dismissOnClick = armedForDelete,
@@ -281,7 +330,7 @@ internal fun ShelfHeaderMenus(
                         VitroGlassPopoverItem(
                             label = "新建书架",
                             icon = Icons.Rounded.Add,
-                            tint = accentOnGlass,
+                            tint = if (useWashInk) popoverMenuPalette.primary else accentOnGlass,
                             onClick = {
                                 deleteShelfArmedInMenu = false
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -292,7 +341,27 @@ internal fun ShelfHeaderMenus(
                     )
                 }
             }
-            val restingTopIconTint = if (isLight) palette.text else palette.text.copy(alpha = 0.72f)
+            // Freeze popover items during close animation so switching from a custom shelf -> 默认书架
+            // never drops `修改书架名`/`删除` mid-flight and jolts the closing morph geometry.
+            var retainedShelfMenuItems by remember { mutableStateOf(shelfMenuItems) }
+            if (showShelfMenu && !editorActive) {
+                retainedShelfMenuItems = shelfMenuItems
+            }
+            val displayedShelfMenuItems = if (showShelfMenu && !editorActive) {
+                shelfMenuItems
+            } else {
+                retainedShelfMenuItems
+            }
+            val selectedShelfAnchorLabel = if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf
+            val restingTopIconTint = when {
+                useWashInk -> shelfWash.inkPrimary
+                isLight -> palette.text
+                else -> palette.text.copy(alpha = 0.72f)
+            }
+            val anchorTitleInk = if (useWashInk) shelfWash.inkPrimary else palette.text
+            val anchorSubInk = if (useWashInk) shelfWash.inkSecondary else palette.text.copy(alpha = if (isLight) 0.74f else 0.82f)
+            val anchorDividerInk = if (useWashInk) Color.White.copy(alpha = 0.34f) else palette.text.copy(alpha = if (isLight) 0.18f else 0.22f)
+            val anchorChevronInk = if (useWashInk) shelfWash.inkSecondary.copy(alpha = 0.90f) else palette.text.copy(alpha = if (isLight) 0.62f else 0.60f)
             val shelfLeftPillAnchorContent: @Composable () -> Unit = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -307,23 +376,23 @@ internal fun ShelfHeaderMenus(
                     Spacer(modifier = Modifier.width(7.5.dp))
                     Text(
                         text = "书架",
-                        color = palette.text,
-                        fontSize = 17.5.sp,
+                        color = anchorTitleInk,
+                        fontSize = 19.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(14.dp)
-                            .background(palette.text.copy(alpha = if (isLight) 0.16f else 0.18f)),
+                            .height(11.dp)
+                            .background(anchorDividerInk),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf,
-                        color = palette.text.copy(alpha = if (isLight) 0.78f else 0.76f),
+                        text = selectedShelfAnchorLabel,
+                        color = anchorSubInk,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -335,7 +404,7 @@ internal fun ShelfHeaderMenus(
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
-                        tint = palette.text.copy(alpha = if (isLight) 0.62f else 0.60f),
+                        tint = anchorChevronInk,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -368,8 +437,8 @@ internal fun ShelfHeaderMenus(
             VitroGlassPopoverMenu(
                 visible = showShelfMenu && !editorActive,
                 anchorBoundsInRoot = shelfAnchorRect,
-                items = shelfMenuItems,
-                palette = palette,
+                items = displayedShelfMenuItems,
+                palette = popoverMenuPalette,
                 onDismiss = {
                     deleteShelfArmedInMenu = false
                     onDismissShelfMenu()
@@ -379,6 +448,10 @@ internal fun ShelfHeaderMenus(
                 anchorCornerDp = headerCornerDp,
                 anchorContent = shelfLeftPillAnchorContent,
                 anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
+                tintOverride = popoverMenuTint,
+                anchorTintOverride = popoverAnchorTint,
+                saturationOverride = popoverMenuSaturation,
+                textShadow = popoverMenuTextShadow,
                 onPresentingChanged = { presenting ->
                     shelfMenuPresenting = presenting
                     publishShelfAnchorState()
@@ -466,7 +539,7 @@ internal fun ShelfHeaderMenus(
                         }
 
                         Text(
-                            text = if (isRenameMode) "修改书架名" else "新建书架",
+                            text = if (isRenameMode) "重命名书架" else "新建书架",
                             color = palette.text,
                             style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(16.sp, FontWeight.Bold),
                             maxLines = 1,
@@ -607,13 +680,17 @@ internal fun ShelfHeaderMenus(
                 visible = showSortMenu,
                 anchorBoundsInRoot = sortAnchorRect,
                 items = sortMenuItems,
-                palette = palette,
+                palette = popoverMenuPalette,
                 onDismiss = { onDismissSortMenu() },
                 backdrop = activeScreenBackdrop,
                 width = 188.dp,
                 anchorCornerDp = headerCornerDp,
                 anchorContent = shelfRightPillAnchorContent,
                 anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
+                tintOverride = popoverMenuTint,
+                anchorTintOverride = popoverAnchorTint,
+                saturationOverride = popoverMenuSaturation,
+                textShadow = popoverMenuTextShadow,
                 onPresentingChanged = { onSortPresentingChanged(it) },
                 onOrbVisibilityChanged = { onSortOrbVisibilityChanged(it) },
             )
@@ -649,6 +726,7 @@ internal fun ShelfHeaderMenus(
                                     label = mode.label,
                                     selected = viewMode == mode,
                                     icon = modeIcon,
+                                    closeParentOnClick = true,
                                     onClick = {
                                         deleteShelfArmed = false
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -666,6 +744,7 @@ internal fun ShelfHeaderMenus(
                                 VitroGlassPopoverItem(
                                     label = mode.label,
                                     selected = browseMode == mode,
+                                    closeParentOnClick = true,
                                     onClick = {
                                         deleteShelfArmed = false
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -681,13 +760,17 @@ internal fun ShelfHeaderMenus(
                 visible = showMoreMenu,
                 anchorBoundsInRoot = moreAnchorRect,
                 items = moreMenuItems,
-                palette = palette,
+                palette = popoverMenuPalette,
                 onDismiss = { onDismissMoreMenu() },
                 backdrop = activeScreenBackdrop,
                 width = 204.dp,
                 anchorCornerDp = headerCornerDp,
                 anchorContent = shelfRightPillAnchorContent,
                 anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
+                tintOverride = popoverMenuTint,
+                anchorTintOverride = popoverAnchorTint,
+                saturationOverride = popoverMenuSaturation,
+                textShadow = popoverMenuTextShadow,
                 onPresentingChanged = { onMorePresentingChanged(it) },
                 onOrbVisibilityChanged = { onMoreOrbVisibilityChanged(it) },
             )

@@ -816,9 +816,12 @@ class GlassDockComposeTest {
                             )
                         }
                         else -> {
+                            // Large ReaderSheet panes simulate thicker iOS 26 glass (+14dp at 100% slider);
+                            // all small controls keep the controlled 0..6.4dp optical micro-blur.
+                            val capDp = if (variant == Ios27GlassVariant.ReaderSheet) 20.401f else 6.401f
                             assertTrue(
-                                "Expected iOS 26 controlled optical blur (0..6.4dp) for $variant/$level, was ${g.blurRadius} (blurPx=$blurPx)",
-                                g.blurRadius.value > 0f && g.blurRadius.value <= 6.401f,
+                                "Expected iOS 26 controlled optical blur (0..${capDp}dp) for $variant/$level, was ${g.blurRadius} (blurPx=$blurPx)",
+                                g.blurRadius.value > 0f && g.blurRadius.value <= capDp,
                             )
                         }
                     }

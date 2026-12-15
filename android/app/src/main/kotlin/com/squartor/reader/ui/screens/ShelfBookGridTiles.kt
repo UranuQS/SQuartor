@@ -126,17 +126,6 @@ internal fun ShelfUnifiedTrayBookCell(
     val rowAccent = chromaticCoverAccent ?: accentOnGlass
     val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.46f)
 
-    val authorClean = remember(block.author, leadBook.author, volumeCount) {
-        val raw = if (volumeCount > 1) block.author else leadBook.author
-        raw.trim().takeIf { it.isNotEmpty() && it != "未知" && it != "未知作者" }
-    }
-    val unreadSubLabel = remember(authorClean, leadBook.formatLabel) {
-        when {
-            authorClean != null && !authorClean.equals("本地 ${leadBook.formatLabel}", ignoreCase = true) -> authorClean
-            else -> leadBook.formatLabel
-        }
-    }
-
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val cardLayer: GraphicsLayer = rememberGraphicsLayer()
     val coverCoordsHolder = remember(leadBook.id) { arrayOfNulls<LayoutCoordinates>(1) }
@@ -382,15 +371,6 @@ internal fun ShelfUnifiedTrayBookCell(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            val animatedProgressFraction by animateFloatAsState(
-                targetValue = if (hasReadingProgress) progressFraction else 0f,
-                animationSpec = if (powerSave) {
-                    tween(durationMillis = 120)
-                } else {
-                    spring(dampingRatio = 0.86f, stiffness = 320f)
-                },
-                label = "shelfGridTileProgressFraction",
-            )
             AnimatedContent(
                 targetState = hasReadingProgress,
                 transitionSpec = {
@@ -399,53 +379,19 @@ internal fun ShelfUnifiedTrayBookCell(
                 },
                 label = "shelfGridTileProgressMode",
             ) { showProgress ->
-                if (showProgress) {
-                    val trackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.14f)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(2.6.dp)
-                                .drawBehind {
-                                    val r = size.height * 0.5f
-                                    val radius = CornerRadius(r, r)
-                                    drawRoundRect(color = trackColor, cornerRadius = radius)
-                                    val frac = animatedProgressFraction.coerceIn(0f, 1f)
-                                    if (frac > 0.001f) {
-                                        val fillW = (size.width * frac).coerceAtLeast(size.height)
-                                        drawRoundRect(
-                                            color = rowAccent,
-                                            size = Size(fillW.coerceAtMost(size.width), size.height),
-                                            cornerRadius = radius,
-                                        )
-                                    }
-                                },
-                        )
-                        Text(
-                            text = "$progressPct%",
-                            color = rowAccent,
-                            fontSize = 9.5.sp,
-                            lineHeight = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                            maxLines = 1,
-                        )
-                    }
-                } else {
-                    Text(
-                        text = unreadSubLabel,
-                        color = mutedText,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = if (showProgress) "$progressPct%" else "未开始",
+                    color = mutedText,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(
+                        fontFeatureSettings = if (showProgress) "tnum" else null,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

@@ -105,6 +105,7 @@ internal fun ReadingNowStylePopoverMenu(
                     VitroGlassPopoverItem(
                         label = mode.label,
                         selected = activeFilter == mode,
+                        closeParentOnClick = true,
                         onClick = {
                             styleHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectWaterfallFilter(isLightTheme, mode)
@@ -119,6 +120,7 @@ internal fun ReadingNowStylePopoverMenu(
                     VitroGlassPopoverItem(
                         label = mode.label,
                         selected = activeTransition == mode,
+                        closeParentOnClick = true,
                         onClick = {
                             styleHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectWaterfallTransitionStyle(isLightTheme, mode)
@@ -133,17 +135,31 @@ internal fun ReadingNowStylePopoverMenu(
         if (!useWashPopoverInk) {
             palette
         } else {
-            // 1:1 unified with Tab 0 capsule & cards: luminous white ink + soft pastel theme accent
+            // 1:1 unified with Tab 0 capsule & cards: luminous pure-white selected accent + crisp soft-white items
             palette.copy(
-                primary = lerpColor(Color.White, palette.primary, 0.34f),
-                text = tab0Wash.inkPrimary,
-                muted = tab0Wash.inkSecondary,
+                primary = Color.White,
+                text = tab0Wash.inkPrimary.copy(alpha = 0.84f),
+                muted = tab0Wash.inkSecondary.copy(alpha = 0.78f),
             )
         }
     }
-    val styleMenuTint = remember(useWashPopoverInk, tab0Wash, readingStyle.glassBlurLevel, activeFilter) {
+    val styleBaseWashTint = remember(useWashPopoverInk, tab0Wash, readingStyle.glassBlurLevel, activeFilter) {
         if (useWashPopoverInk) {
             tab0Wash.glassTintForBlur(readingStyle.glassBlurLevel, activeFilter)
+        } else {
+            Color.Unspecified
+        }
+    }
+    val styleMenuTint = remember(styleBaseWashTint) {
+        if (styleBaseWashTint != Color.Unspecified) {
+            styleBaseWashTint.copy(alpha = (styleBaseWashTint.alpha + 0.18f).coerceIn(0.36f, 0.48f))
+        } else {
+            Color.Unspecified
+        }
+    }
+    val styleAnchorTint = remember(styleBaseWashTint, readingStyle.glassBlurLevel) {
+        if (styleBaseWashTint != Color.Unspecified) {
+            com.squartor.reader.ui.glass.composeLightWashAnchorTint(readingStyle.glassBlurLevel, styleBaseWashTint)
         } else {
             Color.Unspecified
         }
@@ -164,7 +180,8 @@ internal fun ReadingNowStylePopoverMenu(
         anchorIcon = null,
         anchorPortal = styleChromeHost?.leftForegroundPortal,
         tintOverride = styleMenuTint,
-        saturationOverride = if (useWashPopoverInk) 1.03f else Float.NaN,
+        anchorTintOverride = styleAnchorTint,
+        saturationOverride = if (useWashPopoverInk) 1.22f else Float.NaN,
         textShadow = styleMenuTextShadow,
         onPresentingChanged = { presenting ->
             leftSheetRawPresentingState.value = presenting

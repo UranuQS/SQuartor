@@ -672,17 +672,17 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     val addMenuPopoverItems = remember {
         listOf(
             VitroGlassPopoverItem(
-                label = "选择书籍导入",
+                label = "导入书籍",
                 icon = Icons.Rounded.LibraryAdd,
                 subItems = listOf(
                     VitroGlassPopoverItem(
-                        label = "多选电子书文件",
+                        label = "导入文件",
                         icon = Icons.Rounded.UploadFile,
                         closeParentOnClick = true,
                         onClick = { latestDockPickBookFiles() },
                     ),
                     VitroGlassPopoverItem(
-                        label = "扫描导入文件夹",
+                        label = "扫描文件夹",
                         icon = Icons.Rounded.CreateNewFolder,
                         closeParentOnClick = true,
                         onClick = { latestDockPickBookFolder() },

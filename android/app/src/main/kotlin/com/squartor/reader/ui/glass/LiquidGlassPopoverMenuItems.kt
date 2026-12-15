@@ -11,6 +11,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -107,6 +109,7 @@ data class VitroGlassPopoverItem(
     val closeParentOnClick: Boolean = false,
     val dismissOnClick: Boolean = true,
     val armedHighlight: Boolean = false,
+    val reserveLabel: String? = null,
     val onClick: () -> Unit = {},
 )
 
@@ -302,13 +305,13 @@ internal fun Modifier.popoverMenuPointerInteraction(
                                 onExpandedSubmenuIndexChanged(tapped.parentIndex)
                             }
                             tapped.isSubItem -> {
-                                tapped.item.onClick()
                                 if (tapped.item.closeParentOnClick) {
                                     onDismiss()
-                                } else {
+                                } else if (tapped.item.dismissOnClick) {
                                     // Clicking a sub-item collapses ONLY the L2 stacked card back to L1!
                                     onExpandedSubmenuIndexChanged(null)
                                 }
+                                tapped.item.onClick()
                             }
                             else -> {
                                 if (tapped.item.dismissOnClick) {
@@ -636,8 +639,30 @@ internal fun VitroPopoverParentMenuContent(
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (item.icon != null) {
+                            AnimatedContent(
+                                targetState = item.icon,
+                                transitionSpec = {
+                                    (fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.84f, animationSpec = tween(170, easing = FastOutSlowInEasing)))
+                                        .togetherWith(
+                                            fadeOut(tween(110, easing = FastOutSlowInEasing)) +
+                                                scaleOut(targetScale = 0.84f, animationSpec = tween(110, easing = FastOutSlowInEasing)),
+                                        )
+                                },
+                                label = "popoverRowIconTransition",
+                            ) { animatedIcon ->
+                                Icon(
+                                    imageVector = animatedIcon,
+                                    contentDescription = null,
+                                    tint = itemColor,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                        }
                         AnimatedContent(
-                            targetState = Triple(item.label, item.icon, item.armedHighlight),
+                            targetState = Pair(item.label, item.armedHighlight),
                             transitionSpec = {
                                 (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
                                     slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 3 })
@@ -648,35 +673,21 @@ internal fun VitroPopoverParentMenuContent(
                             },
                             label = "popoverRowLabelTransition",
                             modifier = Modifier.weight(1f),
-                        ) { (animatedLabel, animatedIcon, isArmed) ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                        ) { (animatedLabel, isArmed) ->
+                            Text(
+                                text = animatedLabel,
+                                color = itemColor,
+                                fontSize = 14.5.sp,
+                                lineHeight = 19.sp,
+                                fontWeight = if (item.selected || isArmed) FontWeight.SemiBold else FontWeight.Medium,
+                                style = TextStyle(
+                                    shadow = textShadow,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                if (animatedIcon != null) {
-                                    Icon(
-                                        imageVector = animatedIcon,
-                                        contentDescription = null,
-                                        tint = itemColor,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                }
-                                Text(
-                                    text = animatedLabel,
-                                    color = itemColor,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 19.sp,
-                                    fontWeight = if (item.selected || isArmed) FontWeight.SemiBold else FontWeight.Medium,
-                                    style = TextStyle(
-                                        shadow = textShadow,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
+                            )
                         }
                         if (hasSub) {
                             Spacer(modifier = Modifier.width(8.dp))
@@ -956,12 +967,25 @@ internal fun VitroPopoverChildSubmenuContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (submenuDisplayItem.icon != null) {
-                        Icon(
-                            imageVector = submenuDisplayItem.icon,
-                            contentDescription = null,
-                            tint = headerTint,
-                            modifier = Modifier.size(19.dp),
-                        )
+                        AnimatedContent(
+                            targetState = submenuDisplayItem.icon,
+                            transitionSpec = {
+                                (fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                                    scaleIn(initialScale = 0.84f, animationSpec = tween(170, easing = FastOutSlowInEasing)))
+                                    .togetherWith(
+                                        fadeOut(tween(110, easing = FastOutSlowInEasing)) +
+                                            scaleOut(targetScale = 0.84f, animationSpec = tween(110, easing = FastOutSlowInEasing)),
+                                    )
+                            },
+                            label = "popoverChildHeaderIconTransition",
+                        ) { animatedHeaderIcon ->
+                            Icon(
+                                imageVector = animatedHeaderIcon,
+                                contentDescription = null,
+                                tint = headerTint,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(10.dp))
                     }
                     Text(

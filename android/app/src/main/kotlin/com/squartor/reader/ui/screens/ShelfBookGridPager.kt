@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListPrefetchScope
 import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyGridPrefetchScope
 import androidx.compose.foundation.lazy.grid.LazyGridPrefetchStrategy
@@ -88,8 +89,8 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 internal enum class ShelfViewMode(val label: String) {
+    Grid3("三列网格"),
     ListView("列表视图"),
-    Grid3("九宫格"),
 }
 
 internal enum class ShelfBrowseMode(val label: String) {
@@ -178,11 +179,11 @@ internal class ShelfBookGridPagerHandle {
  */
 internal fun shelfTopScrollEdgeSpec(topInset: Dp): ScrollEdgeSpec = ScrollEdgeSpec(
     kind = EdgeVeilKind.SheetTop,
-    topFadeStart = (topInset * 0.22f).coerceAtLeast(6.dp),
-    topFadeEnd = topInset + 38.dp,
+    topFadeStart = 0.dp,
+    topFadeEnd = topInset + 18.dp,
     bottomFadeSpan = 0.dp,
     bottomFadeInset = 0.dp,
-    maxBlur = 9.dp,
+    maxBlur = 7.dp,
 )
 
 @Composable
@@ -209,9 +210,26 @@ internal fun ShelfBookGridPager(
     onBlockClick: (ShelfBookBlock, Rect?) -> Unit,
     onBlockLongClick: (ShelfBookBlock) -> Unit,
     onVisualStateChanged: () -> Unit,
+    headerScrollState: ShelfHeaderScrollState? = null,
+    headerSpacerHeightDp: Dp = 0.dp,
+    collapseDistancePx: Float = 0f,
 ) {
     val density = LocalDensity.current
-    val pages = remember(blocks) { blocks.chunked(9) }
+    val hasHeaderSpacer = headerSpacerHeightDp > 0.dp
+    val pages = remember(blocks, hasHeaderSpacer) {
+        if (!hasHeaderSpacer) {
+            blocks.chunked(9)
+        } else if (blocks.isEmpty()) {
+            emptyList()
+        } else {
+            buildList {
+                add(blocks.take(6))
+                if (blocks.size > 6) {
+                    addAll(blocks.drop(6).chunked(9))
+                }
+            }
+        }
+    }
     val allBlockKeys = remember(blocks) { blocks.mapTo(HashSet()) { it.key } }
     val allBlockIndexMap = remember(blocks) {
         HashMap<String, Int>(blocks.size * 2).apply {
@@ -230,10 +248,22 @@ internal fun ShelfBookGridPager(
     )
     val pagePosAnim = flipController.pagePosAnim
 
-    // 三列纯画廊（3×3 = 9 本/页）垂直几何：
-    // - 直接铺满与上下胶囊严格对齐的左右 16.dp 全宽画廊舞台，列距 10.5.dp、行距 10.dp；
-    // - 每行预留顶部多卷物理叠册空间（5.dp）与底部极简两行信息区（31.5.dp），封面保持 1:1.40 精装比例；
-    // - 下一页露在 Dock 后方时同步单列 70% 透明收口。
+    if (headerScrollState != null && isActiveRenderTarget) {
+        val safeCollapse = collapseDistancePx.coerceAtLeast(1f)
+        val livePagerScrollProvider = remember(pagePosAnim, safeCollapse) {
+            { pagePosAnim.value.coerceAtLeast(0f) * safeCollapse }
+        }
+        androidx.compose.runtime.SideEffect {
+            if (headerScrollState.activeScrollPxProvider !== livePagerScrollProvider) {
+                headerScrollState.activeScrollPxProvider = livePagerScrollProvider
+            }
+            headerScrollState.stickyTuckRequestedState.value = false
+        }
+    }
+
+    // 三列纯画廊垂直几何（Page 0 位于瀑布流与骑跨筛选条下方呈 2×3 = 6 本，Page 1+ 满屏呈 3×3 = 9 本）：
+    // - 严格对齐连续滚动首屏位置（切换「分页切换 ↔ 连续滚动」首屏 0px 跳变）；
+    // - 向上拖拽 Page 0 -> Page 1 时 1:1 驱动顶部瀑布流 0.5x 视差淡出与中间筛选条淡淡消失。
     val topStartDp = topEdgeClearance
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
     val availStageHeightDp = (dockTopDp - topStartDp - 6.dp).coerceAtLeast(380.dp)
@@ -249,7 +279,24 @@ internal fun ShelfBookGridPager(
     val pageContentHeightDp = (rowCellHeightDp * 3f + rowGapDp * 2f).coerceAtMost(availStageHeightDp)
     val extraStageSlackDp = (availStageHeightDp - pageContentHeightDp).coerceAtLeast(0.dp)
     val basePageTopDp = topStartDp + extraStageSlackDp * 0.30f
+    val row3Layout = remember(containerWidthDp, dockTopDp, headerSpacerHeightDp, topStartDp, hasHeaderSpacer) {
+        val minFirstTop = if (hasHeaderSpacer) headerSpacerHeightDp else topStartDp
+        computeShelfGridRow3DockLayout(
+            containerWidthDp = containerWidthDp,
+            dockTopDp = dockTopDp,
+            minFirstRowTopDp = minFirstTop,
+            colGapDp = colGapDp,
+            stackHeadroomDp = stackHeadroomDp,
+            captionHeightDp = captionHeightDp,
+        )
+    }
+    val page0ContentHeightDp = if (hasHeaderSpacer) {
+        row3Layout.rowCellHeightDp * 2f + row3Layout.rowGapDp
+    } else {
+        pageContentHeightDp
+    }
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
+    val page0TopDp = (if (hasHeaderSpacer) row3Layout.firstRowTopDp else basePageTopDp) + searchShiftDp
     val pageTopDp = basePageTopDp + searchShiftDp
     val pagePitchDp = (dockTopDp - basePageTopDp + 4.dp).coerceAtLeast(pageContentHeightDp + 14.dp)
     val pagePitchPx = with(density) { pagePitchDp.toPx().coerceAtLeast(1f) }
@@ -289,12 +336,23 @@ internal fun ShelfBookGridPager(
         }
         for (pageIdx in visiblePageRange) {
             val pageBlocks = pages.getOrNull(pageIdx) ?: continue
+            val isHeroFirstPage = hasHeaderSpacer && pageIdx == 0
+            val curPageTopDp = if (isHeroFirstPage) page0TopDp else pageTopDp
+            val curPageHeightDp = if (isHeroFirstPage) page0ContentHeightDp else pageContentHeightDp
+            val curRowsPerPage = if (isHeroFirstPage) 2 else 3
+            val curPageEndIdx = if (!hasHeaderSpacer) {
+                (pageIdx + 1) * 9
+            } else if (pageIdx == 0) {
+                6
+            } else {
+                6 + pageIdx * 9
+            }
             key(pageIdx) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = pageTopDp, start = 16.dp, end = 16.dp)
-                        .height(pageContentHeightDp)
+                        .padding(top = curPageTopDp, start = 16.dp, end = 16.dp)
+                        .height(curPageHeightDp)
                         .graphicsLayer {
                             val belowProgress = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
                             translationY = (pageIdx.toFloat() - pagePosAnim.value) * pagePitchPx
@@ -325,6 +383,8 @@ internal fun ShelfBookGridPager(
                         onBlockPlaced = onBlockPlaced,
                         onBlockClick = onBlockClick,
                         onBlockLongClick = onBlockLongClick,
+                        rowsPerPage = curRowsPerPage,
+                        pageEndGlobalIndex = curPageEndIdx,
                     )
                 }
             }
@@ -359,9 +419,26 @@ internal fun ShelfListVerticalPager(
     onEditMeta: (BookEntry) -> Unit,
     onVisualStateChanged: () -> Unit,
     topInset: Dp = 0.dp,
+    headerScrollState: ShelfHeaderScrollState? = null,
+    headerSpacerHeightDp: Dp = 0.dp,
+    collapseDistancePx: Float = 0f,
 ) {
     val density = LocalDensity.current
-    val pages = remember(blocks) { blocks.chunked(3) }
+    val hasHeaderSpacer = headerSpacerHeightDp > 0.dp
+    val pages = remember(blocks, hasHeaderSpacer) {
+        if (!hasHeaderSpacer) {
+            blocks.chunked(3)
+        } else if (blocks.isEmpty()) {
+            emptyList()
+        } else {
+            buildList {
+                add(blocks.take(2))
+                if (blocks.size > 2) {
+                    addAll(blocks.drop(2).chunked(3))
+                }
+            }
+        }
+    }
     val allBlockKeys = remember(blocks) { blocks.mapTo(HashSet()) { it.key } }
     val allBlockIndexMap = remember(blocks) {
         HashMap<String, Int>(blocks.size * 2).apply {
@@ -380,13 +457,33 @@ internal fun ShelfListVerticalPager(
     )
     val pagePosAnim = flipController.pagePosAnim
 
+    if (headerScrollState != null && isActiveRenderTarget) {
+        val safeCollapse = collapseDistancePx.coerceAtLeast(1f)
+        val livePagerScrollProvider = remember(pagePosAnim, safeCollapse) {
+            { pagePosAnim.value.coerceAtLeast(0f) * safeCollapse }
+        }
+        androidx.compose.runtime.SideEffect {
+            if (headerScrollState.activeScrollPxProvider !== livePagerScrollProvider) {
+                headerScrollState.activeScrollPxProvider = livePagerScrollProvider
+            }
+            headerScrollState.stickyTuckRequestedState.value = false
+        }
+    }
+
     val topDividerDp = topEdgeClearance + 2.dp
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
     val availStageHeightDp = (dockTopDp - topDividerDp).coerceAtLeast(420.dp)
-    val rowSlotHeightDp = (availStageHeightDp / 3f).coerceAtLeast(140.dp)
+    val page0AvailHeightDp = (dockTopDp - headerSpacerHeightDp).coerceAtLeast(280.dp)
+    val rowSlotHeightDp = if (hasHeaderSpacer) {
+        minOf(availStageHeightDp / 3f, page0AvailHeightDp / 2f).coerceAtLeast(140.dp)
+    } else {
+        (availStageHeightDp / 3f).coerceAtLeast(140.dp)
+    }
     val rowVerticalPadDp = ((rowSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 26.dp)
+    val page0ContentHeightDp = if (hasHeaderSpacer) rowSlotHeightDp * 2f else rowSlotHeightDp * 3f
     val pageContentHeightDp = rowSlotHeightDp * 3f
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
+    val page0TopDp = (if (hasHeaderSpacer) headerSpacerHeightDp else topDividerDp) + searchShiftDp
     val pageTopDp = topDividerDp + searchShiftDp
     val pagePitchDp = availStageHeightDp
     val pagePitchPx = with(density) { pagePitchDp.toPx().coerceAtLeast(1f) }
@@ -432,6 +529,16 @@ internal fun ShelfListVerticalPager(
 
         for (pageIdx in visiblePageRange) {
             val pageBlocks = pages.getOrNull(pageIdx) ?: continue
+            val isHeroFirstPage = hasHeaderSpacer && pageIdx == 0
+            val curPageTopDp = if (isHeroFirstPage) page0TopDp else pageTopDp
+            val curPageHeightDp = if (isHeroFirstPage) page0ContentHeightDp else pageContentHeightDp
+            val curPageEndIdx = if (!hasHeaderSpacer) {
+                (pageIdx + 1) * 3
+            } else if (pageIdx == 0) {
+                2
+            } else {
+                2 + pageIdx * 3
+            }
             key(pageIdx) {
                 ShelfBookGridListPageContent(
                     pageIdx = pageIdx,
@@ -440,8 +547,8 @@ internal fun ShelfListVerticalPager(
                     allBlockIndexMap = allBlockIndexMap,
                     recentImportArrival = recentImportArrival,
                     pagePosAnim = pagePosAnim,
-                    pageTopDp = pageTopDp,
-                    pageContentHeightDp = pageContentHeightDp,
+                    pageTopDp = curPageTopDp,
+                    pageContentHeightDp = curPageHeightDp,
                     pagePitchPx = pagePitchPx,
                     rowSlotHeightDp = rowSlotHeightDp,
                     rowVerticalPadDp = rowVerticalPadDp,
@@ -458,6 +565,7 @@ internal fun ShelfListVerticalPager(
                     onBlockClick = onBlockClick,
                     onBlockLongClick = onBlockLongClick,
                     onEditMeta = onEditMeta,
+                    pageEndGlobalIndex = curPageEndIdx,
                 )
             }
         }
@@ -489,6 +597,10 @@ internal fun ShelfListContinuousScroll(
     onEditMeta: (BookEntry) -> Unit,
     topInset: Dp = 0.dp,
     sortResetKey: Any = Unit,
+    headerScrollState: ShelfHeaderScrollState? = null,
+    headerSpacerHeightDp: Dp = 0.dp,
+    collapseDistancePx: Float = 0f,
+    allowStickyAutoTuck: Boolean = true,
 ) {
     val listState = rememberLazyListState()
     val prevSortResetKeyRef = remember { arrayOf<Any?>(sortResetKey) }
@@ -544,7 +656,33 @@ internal fun ShelfListContinuousScroll(
     }
     val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
-    val allowDockAutoHide = isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f
+    val density = LocalDensity.current
+    val spacerHeightPx = with(density) { headerSpacerHeightDp.toPx().coerceAtLeast(1f) }
+    val hasHeaderSpacer = headerSpacerHeightDp > 0.dp
+    val liveScrollPxProvider = remember(listState, hasHeaderSpacer, spacerHeightPx, collapseDistancePx) {
+        {
+            if (listState.firstVisibleItemIndex == 0) {
+                listState.firstVisibleItemScrollOffset.toFloat()
+            } else {
+                maxOf(spacerHeightPx, collapseDistancePx + 120f)
+            }
+        }
+    }
+    if (isActiveRenderTarget && headerScrollState != null) {
+        androidx.compose.runtime.SideEffect {
+            if (headerScrollState.activeScrollPxProvider !== liveScrollPxProvider) {
+                headerScrollState.activeScrollPxProvider = liveScrollPxProvider
+            }
+        }
+    }
+    LaunchedEffect(listState, isActiveRenderTarget, headerScrollState) {
+        if (!isActiveRenderTarget || headerScrollState == null) return@LaunchedEffect
+        snapshotFlow {
+            listState.firstVisibleItemIndex * 100_000 + listState.firstVisibleItemScrollOffset
+        }.distinctUntilChanged().collect { tick ->
+            headerScrollState.scrollBakeTickPx.floatValue = tick.toFloat()
+        }
+    }
     var listSortResetInitialized by remember { mutableStateOf(false) }
     LaunchedEffect(sortResetKey) {
         if (!listSortResetInitialized) {
@@ -552,29 +690,19 @@ internal fun ShelfListContinuousScroll(
             return@LaunchedEffect
         }
         sharedTopChromeHost?.mainDockScrollHidden = false
+        headerScrollState?.stickyTuckRequestedState?.value = false
         listState.scrollToItem(0, 0)
         androidx.compose.runtime.withFrameNanos { }
         if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
             listState.scrollToItem(0, 0)
         }
     }
-    LaunchedEffect(listState, allowDockAutoHide) {
-        if (!allowDockAutoHide || sharedTopChromeHost == null) return@LaunchedEffect
-        snapshotFlow { !listState.canScrollBackward }
-            .distinctUntilChanged()
-            .collect { atTop ->
-                if (atTop && sharedTopChromeHost.mainDockScrollHidden) {
-                    sharedTopChromeHost.mainDockScrollHidden = false
-                }
-            }
-    }
-    val dockAutoHideConn = com.squartor.reader.ui.glass.rememberDockAutoHideNestedScrollConnection(
-        enabled = allowDockAutoHide && sharedTopChromeHost != null,
-        isAtTopProvider = { !listState.canScrollBackward },
-        onScrollHiddenChanged = { hide ->
-            if (sharedTopChromeHost != null && sharedTopChromeHost.mainDockScrollHidden != hide) {
-                sharedTopChromeHost.mainDockScrollHidden = hide
-            }
+    val stickyAutoTuckConn = rememberShelfStickyFilterAutoTuckConnection(
+        enabled = allowStickyAutoTuck && isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f && headerScrollState != null,
+        collapseDistancePx = collapseDistancePx,
+        readScrollYPx = liveScrollPxProvider,
+        onTuckChanged = { tucked ->
+            headerScrollState?.stickyTuckRequestedState?.value = tucked
         },
     )
     val listOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
@@ -584,14 +712,14 @@ internal fun ShelfListContinuousScroll(
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(
-            top = topDividerDp + searchShiftDp,
-            bottom = dockPillTopFromBottom + 16.dp,
+            top = if (hasHeaderSpacer) searchShiftDp else topDividerDp + searchShiftDp,
+            bottom = dockPillTopFromBottom + 18.dp,
             start = 16.dp,
             end = 16.dp,
         ),
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(dockAutoHideConn)
+            .nestedScroll(stickyAutoTuckConn)
             .scrollEdgeVeil(
                 spec = topVeilSpec,
                 enableTop = listState.canScrollBackward,
@@ -600,6 +728,15 @@ internal fun ShelfListContinuousScroll(
             )
             .then(listOverscrollMod),
     ) {
+        if (hasHeaderSpacer) {
+            item(key = "__shelf_header_spacer__") {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(headerSpacerHeightDp),
+                )
+            }
+        }
         itemsIndexed(
             items = blocks,
             key = { _, block -> block.key },
@@ -693,6 +830,47 @@ internal fun ShelfListContinuousScroll(
     }
 }
 
+internal data class ShelfGridRow3DockLayout(
+    val rowCellHeightDp: Dp,
+    val rowGapDp: Dp,
+    val firstRowTopDp: Dp,
+)
+
+/**
+ * Computes 3-column continuous-scroll grid row metrics so that with the tall adaptive waterfall header:
+ * - Row 1 starts cleanly below the straddling filter capsule (`>= minFirstRowTopDp`),
+ * - Rows 1 & 2 sit fully visible in the open canvas, and
+ * - Row 3's cover optical top aligns pixel-for-pixel flush (`+0dp`) with the bottom Dock's upper edge.
+ */
+internal fun computeShelfGridRow3DockLayout(
+    containerWidthDp: Dp,
+    dockTopDp: Dp,
+    minFirstRowTopDp: Dp,
+    colGapDp: Dp = 10.5.dp,
+    stackHeadroomDp: Dp = 5.dp,
+    captionHeightDp: Dp = 31.5.dp,
+): ShelfGridRow3DockLayout {
+    val gridWidthDp = (containerWidthDp - 32.dp).coerceAtLeast(240.dp)
+    val naturalCellWDp = ((gridWidthDp - colGapDp * 2f) / 3f).coerceAtLeast(70.dp)
+    val availForTwoRowsDp = (dockTopDp - minFirstRowTopDp - stackHeadroomDp).coerceAtLeast(260.dp)
+    val baseGapDp = 12.dp
+    val maxCellHForTwoRowsDp = ((availForTwoRowsDp - baseGapDp * 2f) / 2f).coerceAtLeast(136.dp)
+    val coverHeightDp = minOf(
+        naturalCellWDp * 1.40f,
+        (maxCellHForTwoRowsDp - stackHeadroomDp - captionHeightDp).coerceAtLeast(92.dp),
+    )
+    val rowCellHeightDp = stackHeadroomDp + coverHeightDp + captionHeightDp
+    val slackDp = (availForTwoRowsDp - rowCellHeightDp * 2f).coerceAtLeast(16.dp)
+    val continuousRowGapDp = (slackDp / 2.2f).coerceIn(10.dp, 22.dp)
+    val firstRowTopDp = (dockTopDp - stackHeadroomDp - (rowCellHeightDp + continuousRowGapDp) * 2f)
+        .coerceAtLeast(minFirstRowTopDp)
+    return ShelfGridRow3DockLayout(
+        rowCellHeightDp = rowCellHeightDp,
+        rowGapDp = continuousRowGapDp,
+        firstRowTopDp = firstRowTopDp,
+    )
+}
+
 /**
  * 书架三列纯画廊连续滚动视图（连续滚动浏览模式）：
  * - 复用 `ShelfUnifiedTrayBookCell` 与标准 3 列间距几何；
@@ -719,6 +897,10 @@ internal fun ShelfGridContinuousScroll(
     onBlockLongClick: (ShelfBookBlock) -> Unit,
     topInset: Dp = 0.dp,
     sortResetKey: Any = Unit,
+    headerScrollState: ShelfHeaderScrollState? = null,
+    headerSpacerHeightDp: Dp = 0.dp,
+    collapseDistancePx: Float = 0f,
+    allowStickyAutoTuck: Boolean = true,
 ) {
     val latestIsActiveTarget = rememberUpdatedState(isActiveRenderTarget)
     val gridState = remember {
@@ -736,26 +918,29 @@ internal fun ShelfGridContinuousScroll(
     }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
     val colGapDp = 10.5.dp
-    val rowGapDp = 10.dp
     val stackHeadroomDp = 5.dp
     val captionHeightDp = 31.5.dp
     val topStartDp = topEdgeClearance
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
-    val availStageHeightDp = (dockTopDp - topStartDp - 6.dp).coerceAtLeast(380.dp)
-    val gridWidthDp = (containerWidthDp - 32.dp).coerceAtLeast(240.dp)
-    val naturalCellWDp = ((gridWidthDp - colGapDp * 2f) / 3f).coerceAtLeast(70.dp)
-    val maxRowSlotHDp = ((availStageHeightDp - rowGapDp * 2f) / 3f).coerceAtLeast(120.dp)
-    val coverHeightDp = minOf(
-        naturalCellWDp * 1.40f,
-        (maxRowSlotHDp - stackHeadroomDp - captionHeightDp).coerceAtLeast(88.dp),
-    )
-    val rowCellHeightDp = stackHeadroomDp + coverHeightDp + captionHeightDp
-    // Continuous-scroll 4th-row cover top aligns flush (+0dp) with Mini-Dock top, 1:1 with Discovery!
-    val row4OpticalTopDp = dockTopDp
-    val continuousSpanDp = (row4OpticalTopDp - topStartDp - stackHeadroomDp).coerceAtLeast(rowCellHeightDp * 3f)
-    val continuousRowGapDp = ((continuousSpanDp - rowCellHeightDp * 3f) / 3f).coerceIn(6.dp, 24.dp)
-    val basePageTopDp = (row4OpticalTopDp - stackHeadroomDp - (rowCellHeightDp + continuousRowGapDp) * 3f)
-        .coerceAtLeast(topStartDp)
+    val hasHeaderSpacer = headerSpacerHeightDp > 0.dp
+    val row3Layout = remember(containerWidthDp, dockTopDp, headerSpacerHeightDp, topStartDp, hasHeaderSpacer) {
+        val minFirstTop = if (hasHeaderSpacer) headerSpacerHeightDp else topStartDp
+        computeShelfGridRow3DockLayout(
+            containerWidthDp = containerWidthDp,
+            dockTopDp = dockTopDp,
+            minFirstRowTopDp = minFirstTop,
+            colGapDp = colGapDp,
+            stackHeadroomDp = stackHeadroomDp,
+            captionHeightDp = captionHeightDp,
+        )
+    }
+    val naturalGridWidthDp = (containerWidthDp - 32.dp).coerceAtLeast(240.dp)
+    val naturalCellWDp = ((naturalGridWidthDp - colGapDp * 2f) / 3f).coerceAtLeast(70.dp)
+    val naturalRowCellHeightDp = stackHeadroomDp + naturalCellWDp * 1.40f + captionHeightDp
+    val rowCellHeightDp = if (hasHeaderSpacer) row3Layout.rowCellHeightDp else naturalRowCellHeightDp
+    val continuousRowGapDp = if (hasHeaderSpacer) row3Layout.rowGapDp else 12.dp
+    val basePageTopDp = if (hasHeaderSpacer) row3Layout.firstRowTopDp else topStartDp
+    val effectiveGridHeaderSpacerDp = if (hasHeaderSpacer) row3Layout.firstRowTopDp else 0.dp
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
 
     val prevGridIndexByKey = remember { HashMap<String, Int>() }
@@ -786,7 +971,33 @@ internal fun ShelfGridContinuousScroll(
     }
     val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
-    val allowDockAutoHide = isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f
+    val density = LocalDensity.current
+    val gridSpacerHeightDp = (effectiveGridHeaderSpacerDp - continuousRowGapDp).coerceAtLeast(1.dp)
+    val spacerHeightPx = with(density) { effectiveGridHeaderSpacerDp.toPx().coerceAtLeast(1f) }
+    val liveGridScrollPxProvider = remember(gridState, hasHeaderSpacer, spacerHeightPx, collapseDistancePx) {
+        {
+            if (gridState.firstVisibleItemIndex == 0) {
+                gridState.firstVisibleItemScrollOffset.toFloat()
+            } else {
+                maxOf(spacerHeightPx, collapseDistancePx + 120f)
+            }
+        }
+    }
+    if (isActiveRenderTarget && headerScrollState != null) {
+        androidx.compose.runtime.SideEffect {
+            if (headerScrollState.activeScrollPxProvider !== liveGridScrollPxProvider) {
+                headerScrollState.activeScrollPxProvider = liveGridScrollPxProvider
+            }
+        }
+    }
+    LaunchedEffect(gridState, isActiveRenderTarget, headerScrollState) {
+        if (!isActiveRenderTarget || headerScrollState == null) return@LaunchedEffect
+        snapshotFlow {
+            gridState.firstVisibleItemIndex * 100_000 + gridState.firstVisibleItemScrollOffset
+        }.distinctUntilChanged().collect { tick ->
+            headerScrollState.scrollBakeTickPx.floatValue = tick.toFloat()
+        }
+    }
     var gridSortResetInitialized by remember { mutableStateOf(false) }
     LaunchedEffect(sortResetKey) {
         if (!gridSortResetInitialized) {
@@ -794,29 +1005,19 @@ internal fun ShelfGridContinuousScroll(
             return@LaunchedEffect
         }
         sharedTopChromeHost?.mainDockScrollHidden = false
+        headerScrollState?.stickyTuckRequestedState?.value = false
         gridState.scrollToItem(0, 0)
         androidx.compose.runtime.withFrameNanos { }
         if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
             gridState.scrollToItem(0, 0)
         }
     }
-    LaunchedEffect(gridState, allowDockAutoHide) {
-        if (!allowDockAutoHide || sharedTopChromeHost == null) return@LaunchedEffect
-        snapshotFlow { !gridState.canScrollBackward }
-            .distinctUntilChanged()
-            .collect { atTop ->
-                if (atTop && sharedTopChromeHost.mainDockScrollHidden) {
-                    sharedTopChromeHost.mainDockScrollHidden = false
-                }
-            }
-    }
-    val dockAutoHideConn = com.squartor.reader.ui.glass.rememberDockAutoHideNestedScrollConnection(
-        enabled = allowDockAutoHide && sharedTopChromeHost != null,
-        isAtTopProvider = { !gridState.canScrollBackward },
-        onScrollHiddenChanged = { hide ->
-            if (sharedTopChromeHost != null && sharedTopChromeHost.mainDockScrollHidden != hide) {
-                sharedTopChromeHost.mainDockScrollHidden = hide
-            }
+    val stickyAutoTuckConn = rememberShelfStickyFilterAutoTuckConnection(
+        enabled = allowStickyAutoTuck && isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f && headerScrollState != null,
+        collapseDistancePx = collapseDistancePx,
+        readScrollYPx = liveGridScrollPxProvider,
+        onTuckChanged = { tucked ->
+            headerScrollState?.stickyTuckRequestedState?.value = tucked
         },
     )
     val gridOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
@@ -829,14 +1030,14 @@ internal fun ShelfGridContinuousScroll(
         horizontalArrangement = Arrangement.spacedBy(colGapDp),
         verticalArrangement = Arrangement.spacedBy(continuousRowGapDp),
         contentPadding = PaddingValues(
-            top = basePageTopDp + searchShiftDp,
-            bottom = dockPillTopFromBottom + 16.dp,
+            top = if (hasHeaderSpacer) searchShiftDp else basePageTopDp + searchShiftDp,
+            bottom = dockPillTopFromBottom + 18.dp,
             start = 16.dp,
             end = 16.dp,
         ),
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(dockAutoHideConn)
+            .nestedScroll(stickyAutoTuckConn)
             .scrollEdgeVeil(
                 spec = topVeilSpec,
                 enableTop = gridState.canScrollBackward,
@@ -845,6 +1046,18 @@ internal fun ShelfGridContinuousScroll(
             )
             .then(gridOverscrollMod),
     ) {
+        if (hasHeaderSpacer) {
+            item(
+                key = "__shelf_header_spacer__",
+                span = { GridItemSpan(maxLineSpan) },
+            ) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(gridSpacerHeightDp),
+                )
+            }
+        }
         items(
             items = blocks,
             key = { block -> block.key },

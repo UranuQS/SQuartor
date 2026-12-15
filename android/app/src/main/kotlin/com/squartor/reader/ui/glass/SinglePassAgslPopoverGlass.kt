@@ -408,15 +408,16 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 val blur = latestBlur
                 val ease = 0.25f * blur + 0.75f * blur * blur
 
-                // Match Main Dock & FloatingBottomMiniDock (`trueRefractionFusedDockGlass`) 1:1 so
-                // floating popovers & panels share the exact same translucent crystal Liquid Glass tint
-                // instead of looking like a heavier opaque charcoal/milky card.
+                // iOS 26 .regular thick Liquid Glass for expanded popovers & menus:
+                // Small resting capsules remain crystal-clear (`defaultAnchorTint`), while expanded
+                // cards gain restrained frosted depth + chained hardware Gaussian scattering so underlying
+                // text and cover edges dissolve into soft ambient glow without turning into flat paint.
                 val isDockAnchorNow = latestIsDockAnchorProvider?.invoke() ?: latestIsDockOrbAnchor
                 val isStretchSnap = snap.opening == LiquidGlassPopupOpening.Stretch
                 val defaultPanelTint = if (latestIsDark) {
-                    Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
+                    Color(0xFF1C1D27).copy(alpha = (0.48f + ease * 0.14f).coerceIn(0.48f, 0.62f))
                 } else {
-                    Color.White.copy(alpha = (0.12f + ease * 0.24f).coerceIn(0.12f, 0.34f) * 0.85f)
+                    Color(0xFFFCFDFF).copy(alpha = (0.40f + ease * 0.14f).coerceIn(0.40f, 0.54f))
                 }
                 val panelTint = if (latestPanelTintOverride.isSpecified) {
                     latestPanelTintOverride
@@ -641,10 +642,22 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val effDimming = 0f
                     val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.94f + blur * 0.14f) * darkF
 
-                    val anchorDarkRimGain = if (isDockAnchorNow) 0.06f else 0.09f
-                    val panelDarkRimGain = 0.06f
-                    val effDarkRimGain = anchorDarkRimGain + (panelDarkRimGain - anchorDarkRimGain) * tMat
-                    val effRimGain = 0.30f * lightF + effDarkRimGain * darkF
+                    val effDarkRimGain = 0.06f
+                    // Match resting Chrome / Wash capsule outer rim brightness bit-for-bit at tMat -> 0:
+                    // real resting capsules have specular rim `0.30 * defaultAnchorTint.alpha` (attenuated by
+                    // `(1 - extraWashAlpha)` when a color-wash veil sits on top), while popover `uRimGain`
+                    // multiplies `effectiveAnchorTint.alpha` in AGSL. Interpolating smoothly to `restGain`
+                    // eliminates every bright-edge / dark-edge flash on both Light & Dark dismiss handoff.
+                    val effLightRimGain = if (snap.hasAnchorBody && !latestIsDark) {
+                        val denom = effectiveAnchorTint.alpha.coerceAtLeast(0.001f)
+                        val extraWashAlpha = (anchorTint.alpha - defaultAnchorTint.alpha).coerceIn(0f, 0.65f)
+                        val restRimProduct = 0.30f * defaultAnchorTint.alpha * (1f - extraWashAlpha)
+                        val restGain = (restRimProduct / denom).coerceIn(0.01f, 0.30f)
+                        restGain + (0.30f - restGain) * tMat
+                    } else {
+                        0.30f
+                    }
+                    val effRimGain = effLightRimGain * lightF + effDarkRimGain * darkF
 
                     val bevelPx = 12.dp.toPx()
                     val depthPx = 26.dp.toPx()
@@ -721,9 +734,28 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     shader.setFloatUniform("uPointer", ptrX, ptrY, ptrRad.coerceAtLeast(24f), ptrStr)
                     shader.setFloatUniform("uAlpha", alphaNow)
 
-                    val eff = AndroidRenderEffect
-                        .createRuntimeShaderEffect(shader, "backdrop")
-                        .asComposeRenderEffect()
+                    val thickGlassT = when {
+                        snap.useOpposingGradientUnion -> tMat
+                        isStretchSnap -> popupSmoothStep(0.26f, 0.78f, snap.openProgress)
+                        else -> snap.outFactor.coerceIn(0f, 1f)
+                    }
+                    val extraBlurPx = computePopoverThickGlassExtraBlurDp(
+                        blurLevel = blur,
+                        expandT = thickGlassT,
+                    ).dp.toPx()
+                    val shaderEff = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
+                    val eff = (
+                        if (extraBlurPx > 0.35f) {
+                            val blurEff = AndroidRenderEffect.createBlurEffect(
+                                extraBlurPx,
+                                extraBlurPx,
+                                android.graphics.Shader.TileMode.CLAMP,
+                            )
+                            AndroidRenderEffect.createChainEffect(shaderEff, blurEff)
+                        } else {
+                            shaderEff
+                        }
+                    ).asComposeRenderEffect()
                     drawCache.cachedEffect = eff
                     popoverLayer.renderEffect = eff
 
@@ -767,4 +799,25 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 }
             },
     )
+}
+
+/**
+ * iOS 26 size-adaptive thick-glass optical diffusion for expanded popovers & floating cards:
+ * - Strictly `0f` at resting anchor handoff (`expandT <= 0.008f`) so closing onto Chrome / Dock
+ *   capsules stays bit-for-bit identical with zero blur pop.
+ * - Smoothly ramps to `12..22.dp` hardware Gaussian scattering (scaled by the blur slider) when expanded, dissolving underlying
+ *   text and cover contours into soft luminous clouds while keeping crisp SDF lensing edges.
+ */
+internal fun computePopoverThickGlassExtraBlurDp(
+    blurLevel: Float,
+    expandT: Float,
+): Float {
+    val t = expandT.coerceIn(0f, 1f)
+    if (t <= 0.008f) return 0f
+    val blur = blurLevel.coerceIn(0f, 1f)
+    // 0% slider keeps crystal-clear glass; thickness grows monotonically with the blur slider.
+    if (blur <= 0.001f) return 0f
+    val targetDp = 12f + blur * 10f
+    val smooth = popupSmoothStep(0.008f, 1f, t)
+    return targetDp * smooth
 }

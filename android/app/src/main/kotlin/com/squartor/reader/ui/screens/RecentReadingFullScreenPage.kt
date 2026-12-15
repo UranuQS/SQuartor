@@ -761,7 +761,7 @@ fun RecentReadingFullScreenPage(
                     ShelfActionPillItem(
                         key = "view",
                         icon = if (isListView) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
-                        contentDescription = if (isListView) "切换为三列网格" else "切换为详情列表",
+                        contentDescription = if (isListView) "切换为三列网格" else "切换为列表视图",
                         tint = palette.text,
                         animateIconChange = true,
                         onClick = {

@@ -501,6 +501,7 @@ internal fun ShelfBookGridListPageContent(
     onBlockClick: (ShelfBookBlock, Rect?) -> Unit,
     onBlockLongClick: (ShelfBookBlock) -> Unit,
     onEditMeta: (BookEntry) -> Unit,
+    pageEndGlobalIndex: Int = (pageIdx + 1) * 3,
 ) {
     val density = LocalDensity.current
     val powerSave = LocalPowerSaveMode.current
@@ -531,7 +532,7 @@ internal fun ShelfBookGridListPageContent(
                         listGhosts.none { it.second.first.key == oldBlock.key }
                     ) {
                         val newGlobalIdx = allBlockIndexMap[oldBlock.key] ?: -1
-                        val pushedDownward = stillInShelf && newGlobalIdx >= (pageIdx + 1) * 3
+                        val pushedDownward = stillInShelf && newGlobalIdx >= pageEndGlobalIndex
                         listGhosts.add(oldIdx to (oldBlock to pushedDownward))
                     }
                 }
@@ -876,13 +877,16 @@ internal fun ShelfBookGridPage(
     onBlockPlaced: (ShelfBookBlock, LayoutCoordinates) -> Unit,
     onBlockClick: (ShelfBookBlock, Rect?) -> Unit,
     onBlockLongClick: (ShelfBookBlock) -> Unit,
+    rowsPerPage: Int = 3,
+    pageEndGlobalIndex: Int = (pageIdx + 1) * 9,
 ) {
     val density = LocalDensity.current
     val powerSave = LocalPowerSaveMode.current
     val enterLiftPx = with(density) { 14.dp.toPx() }
     val ghostDropPx = with(density) { 26.dp.toPx() }
 
-    val visibleBlocks = if (pageBlocks.size <= 9) pageBlocks else pageBlocks.subList(0, 9)
+    val maxItems = (rowsPerPage * 3).coerceAtLeast(3)
+    val visibleBlocks = if (pageBlocks.size <= maxItems) pageBlocks else pageBlocks.subList(0, maxItems)
     val committedGridState = remember(pageIdx) {
         object {
             var pageKeys: Set<String> = visibleBlocks.mapTo(HashSet()) { it.key }
@@ -899,8 +903,9 @@ internal fun ShelfBookGridPage(
     ) {
         val colGap = 10.5.dp
         val rowGap = 10.dp
+        val safeRows = rowsPerPage.coerceAtLeast(1)
         val cellW = ((maxWidth - colGap * 2f) / 3f).coerceAtLeast(1.dp)
-        val cellH = ((maxHeight - rowGap * 2f) / 3f).coerceAtLeast(1.dp)
+        val cellH = ((maxHeight - rowGap * (safeRows - 1)) / safeRows).coerceAtLeast(1.dp)
         val stepXPx = with(density) { (cellW + colGap).toPx() }
         val stepYPx = with(density) { (cellH + rowGap).toPx() }
 
@@ -919,7 +924,7 @@ internal fun ShelfBookGridPage(
                             gridGhosts.none { it.second.first.key == oldBlock.key }
                         ) {
                             val newGlobalIdx = allBlockIndexMap[oldBlock.key] ?: -1
-                            val pushedDownward = stillInShelf && newGlobalIdx >= (pageIdx + 1) * 9
+                            val pushedDownward = stillInShelf && newGlobalIdx >= pageEndGlobalIndex
                             gridGhosts.add(oldIdx to (oldBlock to pushedDownward))
                         }
                     }

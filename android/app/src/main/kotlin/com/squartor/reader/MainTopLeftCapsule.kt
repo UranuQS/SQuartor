@@ -267,6 +267,14 @@ internal fun SharedTopLeftTitlePill(
     }
     val tab2AnnotFrac = if (isStatsCleanCanvas) 1f else 0f
     val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
+    val tab1Wash = remember(host.tab1WashSeedColor, palette.primary, tab0Wash) {
+        val seed = host.tab1WashSeedColor
+        if (seed != Color.Unspecified && seed != palette.primary) {
+            computeLightColorWashPalette(seed)
+        } else {
+            tab0Wash
+        }
+    }
     val tab0PrimaryInk = if (useTab0WashInk) tab0Wash.inkPrimary else palette.text
     val tab0SubInk = if (useTab0WashInk) tab0Wash.inkSecondary else palette.text.copy(alpha = if (isLight) 0.74f else 0.82f)
     val tab0DividerColor = if (useTab0WashInk) Color.White.copy(alpha = 0.34f) else palette.text.copy(alpha = if (isLight) 0.18f else 0.22f)
@@ -275,6 +283,21 @@ internal fun SharedTopLeftTitlePill(
     val tab01SubInk = palette.text.copy(alpha = if (isLight) 0.84f else 0.82f)
     val tab01DividerColor = palette.text.copy(alpha = if (isLight) 0.20f else 0.22f)
     val tab01ChevronInk = palette.text.copy(alpha = if (isLight) 0.68f else 0.72f)
+    val useTab1WashInk = useTab0WashInk && host.tab1WaterfallTopActive
+    val tab1FallbackWashFrac by animateFloatAsState(
+        targetValue = if (useTab1WashInk) 1f else 0f,
+        animationSpec = if (powerSave) tween(1) else tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "tab1TopLeftWashFrac",
+    )
+    val tab1WashFrac = if (!useTab0WashInk) {
+        0f
+    } else {
+        (host.tab1WaterfallTopFracProvider?.invoke() ?: tab1FallbackWashFrac).coerceIn(0f, 1f)
+    }
+    val tab1PrimaryInk = lerpColor(tab01PrimaryInk, if (useTab0WashInk) tab1Wash.inkPrimary else palette.text, tab1WashFrac)
+    val tab1SubInk = lerpColor(tab01SubInk, if (useTab0WashInk) tab1Wash.inkSecondary else tab01SubInk, tab1WashFrac)
+    val tab1DividerColor = lerpColor(tab01DividerColor, tab0DividerColor, tab1WashFrac)
+    val tab1ChevronInk = lerpColor(tab01ChevronInk, if (useTab0WashInk) tab1Wash.inkSecondary.copy(alpha = 0.90f) else tab01ChevronInk, tab1WashFrac)
     val tab2PosterPrimaryInk = lerpColor(Color.White, Color(0xFF151720), tab2LightFrac)
     val tab2PosterSubInk = lerpColor(Color.White.copy(alpha = 0.84f), Color(0xFF4B4F5E), tab2LightFrac)
     val tab2PosterDividerColor = lerpColor(Color.White.copy(alpha = 0.24f), Color.Black.copy(alpha = 0.14f), tab2LightFrac)
@@ -316,7 +339,7 @@ internal fun SharedTopLeftTitlePill(
     } else {
         tab0FrontBadge
     }
-    val tab1Badge = host.tab1ShelfLabel.takeIf { it.isNotBlank() } ?: "默认书架"
+    val tab1Badge = host.tab1ShelfLabel.ifBlank { "默认书架" }
     val capsuleContext = LocalContext.current
     val defaultTab3VersionBadge = remember(capsuleContext) { "v${resolveAppVersionName(capsuleContext)}" }
     val tab3Badge = host.tab3VersionBadge.ifBlank { defaultTab3VersionBadge }
@@ -390,6 +413,8 @@ internal fun SharedTopLeftTitlePill(
             ),
         )
     }
+    val tab1TitleStyle = if (useTab1WashInk) tab0TitleStyle else titleStyle
+    val tab1BadgeStyle = if (useTab1WashInk) tab0BadgeStyle else badgeStyle
     val sharedBadgeMorphStyle = remember(baseTextStyle) {
         baseTextStyle.merge(
             TextStyle(
@@ -505,14 +530,6 @@ internal fun SharedTopLeftTitlePill(
             overflow = TextOverflow.Ellipsis,
             constraints = Constraints(maxWidth = maxSearchBadgeWidthPx),
         ).size.width.toFloat()
-        val badge1W = textMeasurer.measure(
-            text = tab1Badge,
-            style = badgeStyle,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            constraints = Constraints(maxWidth = maxBadgeWidthPx),
-        ).size.width.toFloat()
         val selectionW = textMeasurer.measure(
             text = selectionTitle,
             style = titleStyle,
@@ -576,9 +593,16 @@ internal fun SharedTopLeftTitlePill(
         val tab0SearchW = (tab0SearchFixedPx + badge0SearchW)
             .coerceIn(minPillPx, maxTab0SearchLeftWidthPx)
         val tab0W = if (isHomeSearchFace) tab0SearchW else tab0FrontW
+        val badge1W = textMeasurer.measure(
+            text = tab1Badge,
+            style = badgeStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = maxBadgeWidthPx),
+        ).size.width.toFloat()
         val tab1W = (startPadPx + dotClusterPx + titleSlotW +
-            dividerClusterPx + badge1W + chevronClusterPx +
-            endPadChevronPx + 2f).coerceAtLeast(minPillPx)
+            dividerClusterPx + badge1W + chevronClusterPx + endPadChevronPx + 2f).coerceAtLeast(minPillPx)
         val badge3W = textMeasurer.measure(
             text = tab3Badge,
             style = badgeStyle,
@@ -1252,15 +1276,29 @@ internal fun SharedTopLeftTitlePill(
                     val clampedVisibleW = resolveLeftWidthPx().coerceIn(minPillPx, maxW)
                     val isClipped = maxW - clampedVisibleW > 0.75f && size.height > 2f
                     val w0 = resolveLeftTabWeight(0)
+                    val w1 = resolveLeftTabWeight(1)
                     val w2 = resolveLeftTabWeight(2)
-                    // Tab 0 Light Color-Wash crystal glass tint (stays on Front face, clears as Back sheet glides up)
+                    // Tab 0 & Tab 1 Light Color-Wash crystal glass tint (identical 1:1 to Tab 0 Front face;
+                    // clears smoothly when Tab 0 flips to Back sheet or Tab 1 scrolls off the waterfall)
                     val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                         ?: if (isHomeSearchFace) 1f else 0f
                     val homeFrontWashFactor = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
-                    if (useTab0WashInk && w0 > 0.01f && homeFrontWashFactor > 0.005f && size.height > 2f) {
+                    val w0Wash = w0 * homeFrontWashFactor
+                    val liveTab1WashFrac = if (!useTab0WashInk) {
+                        0f
+                    } else {
+                        (host.tab1WaterfallTopFracProvider?.invoke() ?: tab1FallbackWashFrac).coerceIn(0f, 1f)
+                    }
+                    val w1Wash = w1 * liveTab1WashFrac
+                    val washWeight = (w0Wash + w1Wash).coerceIn(0f, 1f)
+                    if (useTab0WashInk && washWeight > 0.008f && size.height > 2f) {
                         val r = size.height * 0.5f
-                        val washTint = tab0Wash.glassTintForBlur(statsBlurLevel, readingStyle.activeWaterfallFilter(isLight))
-                        val veilA = (washTint.alpha * w0 * homeFrontWashFactor).coerceIn(0f, 0.72f)
+                        val activeFilter = readingStyle.activeWaterfallFilter(isLight)
+                        val washTint0 = tab0Wash.glassTintForBlur(statsBlurLevel, activeFilter)
+                        val washTint1 = tab1Wash.glassTintForBlur(statsBlurLevel, activeFilter)
+                        val tab1Blend = (w1Wash / washWeight).coerceIn(0f, 1f)
+                        val washTint = lerpColor(washTint0, washTint1, tab1Blend)
+                        val veilA = (washTint.alpha * washWeight).coerceIn(0f, 0.36f)
                         if (veilA > 0.004f) {
                             drawRoundRect(
                                 color = washTint.copy(alpha = veilA),
@@ -1512,8 +1550,8 @@ internal fun SharedTopLeftTitlePill(
                     }
                     Text(
                         text = "书架",
-                        color = tab01PrimaryInk,
-                        style = titleStyle,
+                        color = tab1PrimaryInk,
+                        style = tab1TitleStyle,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier
@@ -1659,13 +1697,17 @@ internal fun SharedTopLeftTitlePill(
                         slideSpanPx = slideSpanPx,
                         maxSearchBadgeDp = maxSearchBadgeDp,
                         tab0DividerColor = tab0DividerColor,
+                        tab1DividerColor = tab1DividerColor,
                         tab01DividerColor = tab01DividerColor,
                         tab0SubInk = tab0SubInk,
+                        tab1SubInk = tab1SubInk,
                         tab01SubInk = tab01SubInk,
                         tab0ChevronInk = tab0ChevronInk,
+                        tab1ChevronInk = tab1ChevronInk,
                         tab01ChevronInk = tab01ChevronInk,
                         sharedBadgeMorphStyle = sharedBadgeMorphStyle,
                         tab0BadgeStyle = tab0BadgeStyle,
+                        tab1BadgeStyle = tab1BadgeStyle,
                         badgeStyle = badgeStyle,
                         resolveLeftTabWeight = ::resolveLeftTabWeight,
                     )
@@ -1713,6 +1755,8 @@ internal fun SharedTopLeftTitlePill(
                 tab01PrimaryInk = tab01PrimaryInk,
                 tab01SubInk = tab01SubInk,
                 tab01DividerColor = tab01DividerColor,
+                selectionPrimaryInk = tab1PrimaryInk,
+                selectionTitleStyle = tab1TitleStyle,
                 tab2PrimaryInk = tab2PrimaryInk,
                 tab2SubInk = tab2SubInk,
                 tab2DividerColor = tab2DividerColor,

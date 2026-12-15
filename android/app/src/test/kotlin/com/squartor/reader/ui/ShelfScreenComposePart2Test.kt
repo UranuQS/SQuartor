@@ -117,7 +117,9 @@ class ShelfScreenComposePart2Test {
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("导入你的第一本书").assertCountEquals(0)
         composeRule.onNodeWithText("默认书架").assertIsDisplayed()
-        composeRule.onNodeWithText("全部 2").assertIsDisplayed()
+        composeRule.onNodeWithText("在读").assertIsDisplayed()
+        composeRule.onNodeWithText("未读").assertIsDisplayed()
+        composeRule.onNodeWithText("全部").assertIsDisplayed()
     }
 
     @Test
@@ -160,7 +162,9 @@ class ShelfScreenComposePart2Test {
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("导入你的第一本书").assertCountEquals(0)
         composeRule.onNodeWithText("默认书架").assertExists()
-        composeRule.onNodeWithText("全部 2").assertExists()
+        composeRule.onNodeWithText("在读").assertExists()
+        composeRule.onNodeWithText("未读").assertExists()
+        composeRule.onNodeWithText("全部").assertExists()
     }
 
     @Test
@@ -170,6 +174,7 @@ class ShelfScreenComposePart2Test {
             base.copy(
                 id = "grid_$idx",
                 title = "九宫格测试书_${idx.toString().padStart(2, '0')}",
+                coverPath = "/tmp/grid_cover_$idx.jpg",
                 seriesOverride = "__ungrouped__",
                 lastReadAtMillis = 500_000L - idx * 1000L,
                 importedAtMillis = 400_000L - idx * 1000L,
@@ -236,11 +241,10 @@ class ShelfScreenComposePart2Test {
         showShelf = true
         composeRule.waitForIdle()
 
-        // Default single-column list mode renders 3 generously spaced rows per page with vertical pagination
+        // Single-column list mode with waterfall header renders 2 Hero-sized rows on Page 0 (0..1) and 3 rows/page on Page 1+ (2..4)
         composeRule.onNodeWithText("默认书架").assertIsDisplayed()
         composeRule.onNodeWithText("九宫格测试书_00").assertIsDisplayed()
         composeRule.onNodeWithText("九宫格测试书_01").assertIsDisplayed()
-        composeRule.onNodeWithText("九宫格测试书_02").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").assertDoesNotExist()
         val listCoverRect = boundsResolver?.invoke("grid_0")
         assertTrue("Expected default list card cover bounds to be registered", listCoverRect != null)
@@ -250,7 +254,7 @@ class ShelfScreenComposePart2Test {
             listCoverRect.height >= 140f * densityPx,
         )
 
-        // Vertical swipe up flips single-column list pager from Page 0 (0..2) -> Page 1 (3..5)
+        // Vertical swipe up flips single-column list pager from Page 0 (0..1) -> Page 1 (2..4) while collapsing waterfall header
         composeRule.onRoot().performTouchInput {
             swipeUp(
                 startY = height * 0.72f,
@@ -260,15 +264,15 @@ class ShelfScreenComposePart2Test {
         }
         composeRule.mainClock.advanceTimeBy(480L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("九宫格测试书_03").assertIsDisplayed()
-        composeRule.onNodeWithText("九宫格测试书_05").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_02").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_04").assertIsDisplayed()
 
-        // Switch to 9-grid mode via More -> 视图样式 -> 九宫格 and verify 3-column layout + paged vertical swipe
+        // Switch to 3-column grid mode via More -> 视图样式 -> 三列网格 (auto-closes entire popover!)
         composeRule.onNodeWithContentDescription("更多操作").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("视图样式").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("九宫格").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("三列网格").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(480L)
         composeRule.waitForIdle()
 
@@ -340,25 +344,23 @@ class ShelfScreenComposePart2Test {
         }
         composeRule.waitForIdle()
 
-        // Default shelf shows all 5 books: 全部 5 / 在读 2 / 未读 3
+        // Top-left capsule displays 默认书架; straddling compact Mini-Dock displays 在读/未读/全部
         composeRule.onNodeWithText("默认书架").assertIsDisplayed()
-        composeRule.onNodeWithText("全部 5").assertIsDisplayed()
-        composeRule.onNodeWithText("在读 2").assertIsDisplayed()
-        composeRule.onNodeWithText("未读 3").assertIsDisplayed()
+        composeRule.onNodeWithText("在读").assertIsDisplayed()
+        composeRule.onNodeWithText("未读").assertIsDisplayed()
+        composeRule.onNodeWithText("全部").assertIsDisplayed()
 
-        // Tap top-left capsule to open shelf switcher dropdown
-        composeRule.onNodeWithText("默认书架").performClick()
+        // Tap top-left `• 书架 | 默认书架 ⌄` capsule to open direct 1-level shelf switcher -> `科幻`
+        composeRule.onNodeWithContentDescription("切换书架").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("新建书架").assertIsDisplayed()
         composeRule.onNodeWithText("科幻").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(480L)
         composeRule.waitForIdle()
 
-        // Filter bar counts immediately scope to "科幻" shelf: 全部 3 / 在读 1 / 未读 2
-        // AND switching shelves preserves the current "在读" tab (must NOT auto-switch to "全部"!)
-        composeRule.onNodeWithText("全部 3").assertIsDisplayed()
-        composeRule.onNodeWithText("在读 1").assertIsDisplayed()
-        composeRule.onNodeWithText("未读 2").assertIsDisplayed()
+        // Top-left badge updates to "科幻" + scoped reading books render immediately
+        composeRule.onNodeWithText("科幻").assertIsDisplayed()
         composeRule.onNodeWithText("科幻书1").assertIsDisplayed()
         composeRule.onAllNodesWithText("科幻书2").assertCountEquals(0)
     }
@@ -886,7 +888,7 @@ class ShelfScreenComposePart2Test {
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
         assertTrue("onMergeSeries must immediately flip tab1HasActiveDialog", sharedHost.tab1HasActiveDialog)
-        composeRule.onNodeWithText("合并为系列").assertIsDisplayed()
+        composeRule.onNodeWithText("合并系列").assertIsDisplayed()
 
         // Confirm merge dispatches onGroupSeries with both selected book IDs
         composeRule.onNodeWithText("合并").performClick()
@@ -990,5 +992,407 @@ class ShelfScreenComposePart2Test {
                 hasAttemptedDecode = false,
             ),
         )
+    }
+
+    @Test
+    fun shelfAdaptiveHeader_resolvesAllBoundaryStatesAndStickyPillGeometry() {
+        val base = sampleBooks().first()
+        // 1. Empty shelf (0 books) -> Empty
+        assertEquals(
+            com.squartor.reader.ui.screens.ShelfHeaderVisualMode.Empty,
+            com.squartor.reader.ui.screens.resolveShelfHeaderVisualMode(emptyList()),
+        )
+        // 2. 1–3 books -> FewBooksShowcase (never repeats single cover in tiled waterfall)
+        val oneCovered = listOf(base.copy(id = "c1", coverPath = "/tmp/c1.jpg"))
+        assertEquals(
+            com.squartor.reader.ui.screens.ShelfHeaderVisualMode.FewBooksShowcase,
+            com.squartor.reader.ui.screens.resolveShelfHeaderVisualMode(oneCovered),
+        )
+        val threeCovered = (1..3).map { base.copy(id = "c$it", coverPath = "/tmp/c$it.jpg") }
+        assertEquals(
+            com.squartor.reader.ui.screens.ShelfHeaderVisualMode.FewBooksShowcase,
+            com.squartor.reader.ui.screens.resolveShelfHeaderVisualMode(threeCovered),
+        )
+        // 3. >= 4 local TXT / coverless books -> TypographicWaterfall
+        val sixTxt = (1..6).map { base.copy(id = "t$it", format = BookFormat.txt, coverPath = null) }
+        assertEquals(
+            com.squartor.reader.ui.screens.ShelfHeaderVisualMode.TypographicWaterfall,
+            com.squartor.reader.ui.screens.resolveShelfHeaderVisualMode(sixTxt),
+        )
+        // 4. >= 4 covered books -> CoverWaterfall
+        val sixCovered = (1..6).map { base.copy(id = "m$it", coverPath = "/tmp/m$it.jpg") }
+        assertEquals(
+            com.squartor.reader.ui.screens.ShelfHeaderVisualMode.CoverWaterfall,
+            com.squartor.reader.ui.screens.resolveShelfHeaderVisualMode(sixCovered),
+        )
+
+        // 4b. Plan A auto-collapse gate: show tall waterfall ONLY when usable illustrated covers >= 4
+        assertFalse(com.squartor.reader.ui.screens.shouldShowShelfWaterfallHeader(emptyList()))
+        assertFalse(com.squartor.reader.ui.screens.shouldShowShelfWaterfallHeader(oneCovered))
+        assertFalse(com.squartor.reader.ui.screens.shouldShowShelfWaterfallHeader(threeCovered))
+        assertFalse(com.squartor.reader.ui.screens.shouldShowShelfWaterfallHeader(sixTxt))
+        val mixedThreeCoveredPlusTenTxt = threeCovered + sixTxt
+        assertFalse(com.squartor.reader.ui.screens.shouldShowShelfWaterfallHeader(mixedThreeCoveredPlusTenTxt))
+        assertTrue(com.squartor.reader.ui.screens.shouldShowShelfWaterfallHeader(sixCovered))
+        val sixR18Covered = (1..6).map {
+            base.copy(id = "r18_$it", title = "[R18] 禁书_$it", coverPath = "/tmp/r18_$it.jpg")
+        }
+        assertTrue(com.squartor.reader.ui.screens.shouldShowShelfWaterfallHeader(sixR18Covered, hideR18 = false))
+        assertFalse(com.squartor.reader.ui.screens.shouldShowShelfWaterfallHeader(sixR18Covered, hideR18 = true))
+
+        // 5. Straddling filter pill gentle in-place fade geometry on upward scroll (never slides off top bar)
+        val expanded = com.squartor.reader.ui.screens.computeShelfFilterPillGeometry(
+            scrollYPx = 0f,
+            fullWidthPx = 1140f,
+            expandedTopPx = 900f,
+            stickyTopPx = 280f,
+            expandedHeightPx = 138f,
+            searchShiftPx = 0f,
+            fadeSpanPx = 204f,
+            collapsibleHeaderEnabled = true,
+        )
+        assertEquals(0f, expanded.leftXPx, 0.01f)
+        assertEquals(900f, expanded.topYPx, 0.01f)
+        assertEquals(1140f, expanded.widthPx, 0.01f)
+        assertEquals(138f, expanded.heightPx, 0.01f)
+        assertEquals(1f, expanded.scrollAlpha, 0.001f)
+        assertTrue(expanded.isVisibleOnScreen)
+
+        val midFade = com.squartor.reader.ui.screens.computeShelfFilterPillGeometry(
+            scrollYPx = 102f,
+            fullWidthPx = 1140f,
+            expandedTopPx = 900f,
+            stickyTopPx = 280f,
+            expandedHeightPx = 138f,
+            searchShiftPx = 0f,
+            fadeSpanPx = 204f,
+            collapsibleHeaderEnabled = true,
+        )
+        assertEquals(0.5f, midFade.scrollAlpha, 0.01f)
+        assertTrue("Pill should gently drift in place rather than crashing into top bar", midFade.topYPx > 850f)
+        assertTrue(midFade.isVisibleOnScreen)
+
+        val fadedOut = com.squartor.reader.ui.screens.computeShelfFilterPillGeometry(
+            scrollYPx = 240f,
+            fullWidthPx = 1140f,
+            expandedTopPx = 900f,
+            stickyTopPx = 280f,
+            expandedHeightPx = 138f,
+            searchShiftPx = 0f,
+            fadeSpanPx = 204f,
+            collapsibleHeaderEnabled = true,
+        )
+        assertEquals(0f, fadedOut.scrollAlpha, 0.001f)
+        assertTrue("Faded pill stays near straddle position instead of translating off top edge", fadedOut.topYPx > 840f)
+        assertFalse(fadedOut.isVisibleOnScreen)
+
+        // 5b. Per-shelf dynamic accent seed book prioritizes the most recently read active ("在读", !isFinished) covered book
+        val shelfBooksForSeed = listOf(
+            base.copy(id = "old_read", coverPath = "/tmp/old.jpg", lastReadAtMillis = 1_700_000_100_000L, progress = 0.2, finishedAtMillis = null),
+            base.copy(id = "latest_read", coverPath = "/tmp/latest.jpg", lastReadAtMillis = 1_700_000_900_000L, progress = 0.5, finishedAtMillis = null),
+            base.copy(id = "newer_finished", coverPath = "/tmp/finished.jpg", lastReadAtMillis = 1_850_000_000_000L, progress = 1.0, finishedAtMillis = 1_850_000_000_000L),
+            base.copy(id = "newest_unread", coverPath = "/tmp/unread.jpg", lastReadAtMillis = null, progress = 0.0, importedAtMillis = 1_800_000_000_000L, finishedAtMillis = null),
+            base.copy(id = "read_no_cover", coverPath = null, lastReadAtMillis = 1_900_000_000_000L, progress = 0.9, finishedAtMillis = null),
+        )
+        assertEquals("latest_read", com.squartor.reader.ui.screens.pickShelfHeaderAccentSeedBook(shelfBooksForSeed)?.id)
+        val unreadOnlyShelf = listOf(
+            base.copy(id = "u1", coverPath = "/tmp/u1.jpg", lastReadAtMillis = null, progress = 0.0, importedAtMillis = 1_700_000_100_000L),
+            base.copy(id = "u2", coverPath = "/tmp/u2.jpg", lastReadAtMillis = null, progress = 0.0, importedAtMillis = 1_700_000_500_000L),
+        )
+        assertEquals("u2", com.squartor.reader.ui.screens.pickShelfHeaderAccentSeedBook(unreadOnlyShelf)?.id)
+        assertEquals(null, com.squartor.reader.ui.screens.pickShelfHeaderAccentSeedBook(sixTxt))
+
+        // 5c. Active shelf waterfall accent seed follows the #1 covered book in sortedBlocks (respecting sort mode)
+        val sortedByProgressBlocks = listOf(
+            com.squartor.reader.model.ShelfBookBlock(
+                key = "blk_first",
+                title = "排序第一本",
+                author = "作者A",
+                books = listOf(base.copy(id = "sort_first", coverPath = "/tmp/first.jpg", progress = 0.98)),
+            ),
+            com.squartor.reader.model.ShelfBookBlock(
+                key = "blk_second",
+                title = "排序第二本",
+                author = "作者B",
+                books = listOf(base.copy(id = "sort_second", coverPath = "/tmp/second.jpg", progress = 0.40)),
+            ),
+        )
+        assertEquals(
+            "sort_first",
+            com.squartor.reader.ui.screens.pickShelfWaterfallSeedBookFromSortedBlocks(
+                sortedBlocks = sortedByProgressBlocks,
+                fallbackShelfBooks = shelfBooksForSeed,
+            )?.id,
+        )
+        assertEquals(
+            "latest_read",
+            com.squartor.reader.ui.screens.pickShelfWaterfallSeedBookFromSortedBlocks(
+                sortedBlocks = emptyList(),
+                fallbackShelfBooks = shelfBooksForSeed,
+            )?.id,
+        )
+
+        // 5d. Diagonal color-uncover wipe sweeps cleanly from top-left (100% old) to bottom-right (100% new) parallel to -20° covers
+        val (top0, bot0) = com.squartor.reader.ui.screens.computeShelfDiagonalWipeTopAndBottomX(0f, 1080f, 900f)
+        assertEquals(0f, top0, 0.01f)
+        assertTrue("Bottom seam starts left of x=0 so entire header shows old color at p=0", bot0 < 0f)
+        val (topMid, botMid) = com.squartor.reader.ui.screens.computeShelfDiagonalWipeTopAndBottomX(0.5f, 1080f, 900f)
+        assertTrue("Diagonal seam slants parallel to -20° columns (topX > bottomX)", topMid > botMid + 200f)
+        val (top1, bot1) = com.squartor.reader.ui.screens.computeShelfDiagonalWipeTopAndBottomX(1f, 1080f, 900f)
+        assertTrue("Top seam finishes past right edge at p=1", top1 > 1080f)
+        assertEquals(1080f, bot1, 0.5f)
+
+        // 6. Grid3 continuous-scroll Row 3 cover optical top aligns pixel-flush (+0dp) with bottom Dock top
+        val gridLayout = com.squartor.reader.ui.screens.computeShelfGridRow3DockLayout(
+            containerWidthDp = 412.dp,
+            dockTopDp = 824.dp,
+            minFirstRowTopDp = 380.dp,
+        )
+        val row3OpticalTop = gridLayout.firstRowTopDp + (gridLayout.rowCellHeightDp + gridLayout.rowGapDp) * 2f + 5.dp
+        assertEquals(824f, row3OpticalTop.value, 0.1f)
+    }
+
+    @Test
+    fun shelfScreen_disablesLegacyBottomMiniDockAndUnifiesListMetadataAcrossAllStates() {
+        val base = sampleBooks().first()
+        val books = listOf(
+            base.copy(
+                id = "u_epub",
+                title = "未读轻小说",
+                author = "入间人间",
+                format = BookFormat.epub,
+                coverPath = null,
+                progress = 0.0,
+                lastReadAtMillis = null,
+                seriesOverride = "__ungrouped__",
+            ),
+            base.copy(
+                id = "r_txt",
+                title = "在读本地文档",
+                author = "本地 TXT",
+                format = BookFormat.txt,
+                coverPath = null,
+                progress = 0.62,
+                lastReadAtMillis = 1_700_000_500_000L,
+                seriesOverride = "__ungrouped__",
+            ),
+            base.copy(
+                id = "txt_3",
+                title = "短篇文库集",
+                author = "chameleon麋鹿",
+                format = BookFormat.txt,
+                coverPath = null,
+                progress = 0.0,
+                lastReadAtMillis = null,
+                seriesOverride = "__ungrouped__",
+            ),
+            base.copy(
+                id = "txt_4",
+                title = "第四本无封面书",
+                author = "未知作者",
+                format = BookFormat.txt,
+                coverPath = null,
+                progress = 0.0,
+                lastReadAtMillis = null,
+                seriesOverride = "__ungrouped__",
+            ),
+        )
+        val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+        val sharedHost = com.squartor.reader.SharedTopChromeHost()
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
+            Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(shelfViewMode = "ListView"),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                    com.squartor.reader.LocalSharedTopChromeHost provides sharedHost,
+                ) {
+                    ShelfScreen(
+                        books = books,
+                        shelves = listOf("单书架", "空书架"),
+                        palette = palette,
+                        onOpenBook = {},
+                        onImportFilesClick = {},
+                        onImportFolderClick = {},
+                        onDeleteBooks = {},
+                        onMoveBooksToShelf = { _, _ -> },
+                        onGroupSeries = { _, _ -> },
+                        onRemoveFromSeries = {},
+                        onUpdateBookMeta = { _, _, _, _ -> },
+                        onAddShelf = {},
+                        onDeleteShelf = {},
+                    )
+                }
+                VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Legacy bottom floating Shelf Mini-Dock must be completely disabled
+        assertFalse("Legacy tab1MiniDockVisible must remain false", sharedHost.tab1MiniDockVisible)
+        assertFalse("Legacy tab1ShelfSecondaryBarVisible must remain false", sharedHost.tab1ShelfSecondaryBarVisible)
+
+        // 2. Straddling compact Mini-Dock displays pure-text tabs (`在读` `未读` `全部`) + divider & active count (`| N 本`)
+        composeRule.onNodeWithText("在读").assertIsDisplayed()
+        composeRule.onNodeWithText("未读").assertIsDisplayed()
+        composeRule.onNodeWithText("全部").assertIsDisplayed()
+        composeRule.onNodeWithText("1 本").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("书架墨水小宠").assertIsDisplayed().performClick()
+        // All 4 books are coverless TXT -> Plan A collapses waterfall header so tab1WaterfallTopActive is false
+        assertFalse("Coverless shelf must collapse waterfall header under Plan A", sharedHost.tab1WaterfallTopActive)
+
+        // 3. Switch to 全部 directly on the straddling compact Mini-Dock and verify count updates + unified metadata
+        composeRule.onNodeWithText("全部").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(320L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("4 本").assertIsDisplayed()
+
+        composeRule.onNodeWithText("入间人间 · EPUB").assertIsDisplayed()
+        composeRule.onNodeWithText("chameleon麋鹿 · TXT").assertIsDisplayed()
+        composeRule.onAllNodesWithText("未开始").onFirst().assertIsDisplayed()
+        // No standalone bottom-right format pill (`EPUB` alone without author)
+        composeRule.onAllNodesWithText("EPUB").assertCountEquals(0)
+    }
+
+    @Test
+    fun livingInkPet_gazeTrackingPhysics_followScreenFingerAndWakeFromSleepy() {
+        // 1. Gaze target maps screen pointer direction smoothly into the unit circle
+        val (rightX, rightY) = com.squartor.reader.ui.screens.computeInkPetGazeTarget(
+            touchRootX = 900f,
+            touchRootY = 500f,
+            eyeCenterRootX = 500f,
+            eyeCenterRootY = 500f,
+            softRadiusPx = 200f,
+        )
+        assertTrue("Touch right of pet should yield positive gazeX", rightX > 0.6f && rightX < 0.75f)
+        assertTrue("Horizontal touch should keep gazeY near 0", kotlin.math.abs(rightY) < 0.01f)
+
+        val (diagX, diagY) = com.squartor.reader.ui.screens.computeInkPetGazeTarget(
+            touchRootX = 0f,
+            touchRootY = 1800f,
+            eyeCenterRootX = 800f,
+            eyeCenterRootY = 600f,
+            softRadiusPx = 200f,
+        )
+        val diagMag = kotlin.math.hypot(diagX, diagY)
+        assertTrue("Diagonal gaze must stay bounded inside unit circle: $diagMag", diagMag <= 1.0001f)
+        assertTrue("Touch bottom-left should point gaze left and down", diagX < -0.4f && diagY > 0.6f)
+
+        // 2. Rig physics smoothly follow finger touch, wake from Sleepy, and burst ballistic ink drops on poke
+        val rig = com.squartor.reader.ui.screens.InkPetRigState()
+        val gaze = com.squartor.reader.ui.screens.ScreenPointerGazeState()
+        rig.mood = com.squartor.reader.ui.screens.InkPetMood.Sleepy
+        gaze.recordTouch(x = 120f, y = 1400f, pressed = true)
+
+        repeat(30) {
+            rig.step(
+                dtSec = 1f / 60f,
+                gazeState = gaze,
+                eyeCenterRootX = 820f,
+                eyeCenterRootY = 600f,
+                softRadiusPx = 200f,
+                activeTabFraction = 0f,
+                scrollYPx = it * 12f,
+                densityPxPerDp = 3f,
+            )
+        }
+        assertEquals("Screen touch must immediately wake sleepy ink pet", com.squartor.reader.ui.screens.InkPetMood.Idle, rig.mood)
+        assertTrue("Pupils must converge left toward finger: ${rig.gazeXSpring.value}", rig.gazeXSpring.value < -0.45f)
+        assertTrue("Pupils must converge down toward finger: ${rig.gazeYSpring.value}", rig.gazeYSpring.value > 0.50f)
+
+        // 4-tier tap progression:
+        //   1st awake poke -> Curious (?), 2nd-3rd rapid -> Smug, 4th+ rapid -> Angry (💢),
+        //   poking while Sleepy -> startled Splatter burst!
+        rig.triggerPoke()
+        assertEquals(com.squartor.reader.ui.screens.InkPetMood.Curious, rig.mood)
+        rig.triggerPoke()
+        assertEquals(com.squartor.reader.ui.screens.InkPetMood.Smug, rig.mood)
+        rig.triggerPoke()
+        assertEquals(com.squartor.reader.ui.screens.InkPetMood.Smug, rig.mood)
+        rig.triggerPoke()
+        assertEquals(com.squartor.reader.ui.screens.InkPetMood.Angry, rig.mood)
+        repeat(85) { // ~1.42s cooldown -> back to Idle (short cute pout, not lingering!)
+            rig.step(
+                dtSec = 1f / 60f,
+                gazeState = null,
+                eyeCenterRootX = 820f,
+                eyeCenterRootY = 600f,
+                softRadiusPx = 200f,
+                activeTabFraction = 0f,
+                scrollYPx = 0f,
+                densityPxPerDp = 3f,
+            )
+        }
+        assertEquals(com.squartor.reader.ui.screens.InkPetMood.Idle, rig.mood)
+
+        // Poking while Sleepy (even after onDirectPressDown fires slightly earlier) -> startled Splatter burst
+        val sleepyRig = com.squartor.reader.ui.screens.InkPetRigState()
+        sleepyRig.mood = com.squartor.reader.ui.screens.InkPetMood.Sleepy
+        sleepyRig.onDirectPressDown()
+        sleepyRig.triggerPoke()
+        assertEquals(com.squartor.reader.ui.screens.InkPetMood.Splatter, sleepyRig.mood)
+        assertTrue(
+            "Startled wake poke must spawn ballistic flying ink droplets",
+            sleepyRig.splatterDrops.count { it.active } >= 8,
+        )
+
+        // 3. iOS 26 thick-glass popover diffusion stays strictly 0 at resting handoff and ramps smoothly when open
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.glass.computePopoverThickGlassExtraBlurDp(blurLevel = 0.5f, expandT = 0f),
+            0.0001f,
+        )
+        val midBlur = com.squartor.reader.ui.glass.computePopoverThickGlassExtraBlurDp(blurLevel = 0.5f, expandT = 0.5f)
+        val fullBlur = com.squartor.reader.ui.glass.computePopoverThickGlassExtraBlurDp(blurLevel = 0.5f, expandT = 1.0f)
+        assertTrue("Thick-glass extra blur must ramp monotonically: $midBlur -> $fullBlur", midBlur in 5f..15f && fullBlur >= 16f)
+
+        // 4. Vertical inertial slime fling: straight down past capsule -> taut dangling strands -> snap-back splat -> smug!
+        val topMetrics = com.squartor.reader.ui.screens.computeInkPetFlingMetrics(0f)
+        val danglingMetrics = com.squartor.reader.ui.screens.computeInkPetFlingMetrics(66.2f)
+        val flungAboveMetrics = com.squartor.reader.ui.screens.computeInkPetFlingMetrics(-22f)
+        assertFalse(topMetrics.inverted)
+        assertEquals(0f, topMetrics.strandLenDp, 0.01f)
+        assertTrue(danglingMetrics.inverted)
+        assertEquals(25.0f, danglingMetrics.danglingBelowDp, 0.05f)
+        assertFalse(flungAboveMetrics.inverted)
+        assertEquals(22.0f, flungAboveMetrics.flungAboveDp, 0.05f)
+
+        val hangRig = com.squartor.reader.ui.screens.InkPetRigState()
+        hangRig.setHangTarget(true, snap = false)
+        var sawSmugAfterLanding = false
+        var minEyePop = 1f
+        var maxLiquid = 0f
+        var dockY = 300f
+        repeat(60) {
+            dockY = (dockY - 14f).coerceAtLeast(110f)
+            hangRig.step(
+                dtSec = 1f / 60f,
+                gazeState = null,
+                eyeCenterRootX = 500f,
+                eyeCenterRootY = 500f,
+                softRadiusPx = 200f,
+                activeTabFraction = 0f,
+                scrollYPx = 0f,
+                densityPxPerDp = 3f,
+                dockTopDp = dockY,
+            )
+            minEyePop = minOf(minEyePop, hangRig.eyePopSpring.value)
+            maxLiquid = maxOf(maxLiquid, hangRig.liquidBlend)
+            if (!hangRig.flingLandingArmed && hangRig.mood == com.squartor.reader.ui.screens.InkPetMood.Smug) {
+                sawSmugAfterLanding = true
+            }
+        }
+        assertTrue("Flung slime must melt into faceless liquid paint (eyes gone): minEyePop=$minEyePop", minEyePop < 0.12f && maxLiquid > 0.9f)
+        assertTrue("Eyes must pop back out after landing: ${hangRig.eyePopSpring.value}", hangRig.eyePopSpring.value > 0.85f)
+        assertTrue("Solid dome must re-form after landing: ${hangRig.liquidBlend}", hangRig.liquidBlend < 0.05f)
+        assertTrue("Vertical fling must visibly overshoot & dangle below capsule: ${hangRig.peakFlingStrandDp}", hangRig.peakFlingStrandDp >= 16f)
+        assertTrue("Horizontal sway must stay local (zero wide side orbiting): ${hangRig.slimeSwayXDp}", kotlin.math.abs(hangRig.slimeSwayXDp) <= 4f)
+        assertTrue("Slime must snap back onto capsule bottom rim: ${hangRig.slimeDropYSpring.value}", hangRig.slimeDropYSpring.value in 39f..44f)
+        assertTrue("Slime must flip upside-down on bottom rim: ${hangRig.invertBlend}", hangRig.invertBlend > 0.9f)
+        assertTrue("Slime must show cheeky 'survived!' Smug expression after snapping onto rim", sawSmugAfterLanding)
     }
 }

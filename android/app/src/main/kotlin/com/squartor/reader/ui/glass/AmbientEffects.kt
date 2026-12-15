@@ -142,8 +142,9 @@ internal fun rememberAmbientFlowSeconds(
     isActive: Boolean = true,
     isActiveState: State<Boolean>? = null,
     minFrameIntervalNanos: Long = 0L,
+    ignoreShared: Boolean = false,
 ): FloatState {
-    val shared = LocalAmbientFlowSeconds.current
+    val shared = if (ignoreShared) null else LocalAmbientFlowSeconds.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val powerSave = LocalPowerSaveMode.current
     val isInspectionMode = LocalInspectionMode.current
