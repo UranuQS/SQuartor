@@ -447,6 +447,7 @@ class SettingsAndStatsComposeTest {
         assertEquals(
             listOf(
                 com.squartor.reader.model.LightWaterfallFilter.cinema,
+                com.squartor.reader.model.LightWaterfallFilter.obsidianSkylight,
                 com.squartor.reader.model.LightWaterfallFilter.split,
                 com.squartor.reader.model.LightWaterfallFilter.tinted,
             ),

@@ -297,6 +297,7 @@ object CoverAssetCache {
         filterMode: com.squartor.reader.model.LightWaterfallFilter = com.squartor.reader.model.LightWaterfallFilter.duotone,
         useAgslGradientMap: Boolean = false,
         skipScrimOverlay: Boolean = false,
+        useAgslObsidianSkylight: Boolean = false,
     ) = AmbientWaterfallRenderer.drawDiagonalCoverWaterfallToCanvas(
         canvas = canvas,
         w = w,
@@ -311,6 +312,7 @@ object CoverAssetCache {
         filterMode = filterMode,
         useAgslGradientMap = useAgslGradientMap,
         skipScrimOverlay = skipScrimOverlay,
+        useAgslObsidianSkylight = useAgslObsidianSkylight,
     )
 
     fun getWaterfallDynamicFrame(

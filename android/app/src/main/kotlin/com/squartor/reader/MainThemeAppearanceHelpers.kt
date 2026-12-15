@@ -175,23 +175,22 @@ internal fun MainListBottomScrollEdgeFadeHost(
 ) {
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val shelfBg = palette.unifiedCanvasBackground
+    val darkCoolEdgeBlack = Color(0xFF0C0C11)
     val settingsBg = iosSettingsCanvasBackground(palette)
 
     fun specForTab(tab: Int): Pair<Color, Float> = when (tab) {
-        // Tab 0, Tab 1, and Tab 2 AnnotationsWall apply a smooth dithered bottom dissolve
-        // (`DITHER_FLAG` + 9-stop S-curve, 0 banding) covering behind the Bottom Floating Mini-Dock
-        // + Main Navigation Dock so bright row-4 covers melt calmly beneath double floating glass.
-        0 -> (if (isLight) Color.White else shelfBg) to (if (isLight) 0.90f else 0.92f)
-        1 -> shelfBg to (if (isLight) 0.94f else 0.95f)
+        // Light Mode dissolves cleanly into pure #FFFFFF; Dark Mode keeps pure OLED #000000 across the
+        // middle canvas and transitions smoothly into cool midnight black (#0C0C11) behind the bottom Dock
+        // so floating Liquid Glass refracts the cool obsidian tone without a warm cast.
+        0 -> (if (isLight) Color.White else darkCoolEdgeBlack) to (if (isLight) 0.90f else 0.96f)
+        1 -> (if (isLight) shelfBg else darkCoolEdgeBlack) to (if (isLight) 0.94f else 0.96f)
         2 -> {
             val flipP = statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
             val landT = ((flipP - 0.72f) / 0.28f).coerceIn(0f, 1f)
             val smoothLand = landT * landT * (3f - 2f * landT)
-            (if (isLight) palette.background else shelfBg) to lerp(0f, if (isLight) 0.90f else 0.93f, smoothLand)
+            (if (isLight) palette.background else darkCoolEdgeBlack) to lerp(0f, if (isLight) 0.90f else 0.96f, smoothLand)
         }
-        // Tab 3 Settings is a static single-screen Bento layout with theme atmosphere glow;
-        // keep bottom unobstructed so the floating liquid glass Dock refracts the ambient glow cleanly.
-        3 -> settingsBg to 0f
+        3 -> if (isLight) (settingsBg to 0f) else (darkCoolEdgeBlack to 0.96f)
         else -> palette.background to 0f
     }
 

@@ -116,6 +116,10 @@ enum class LightWaterfallFilter(
         label = "富士分离色调",
         description = "保留书封淡雅自然本色，仅将暗部黑线染为主题色，日系胶片最耐看。",
     ),
+    obsidianSkylight(
+        label = "黑曜天光",
+        description = "纯锐中性黑曜石墨封面浮雕彻底解耦色彩，顶部铺洒丝绸主题天光，极端配色亦克制通透。",
+    ),
     cinema(
         label = "原彩影院柔幕",
         description = "保留 100% 饱满动漫原彩不染色，叠加克制主题微光暗幕托起纯透玻璃。",
@@ -123,14 +127,14 @@ enum class LightWaterfallFilter(
 
     companion object {
         val lightEntries: List<LightWaterfallFilter> = listOf(duotone, tritone, tinted, split, cinema)
-        val darkEntries: List<LightWaterfallFilter> = listOf(cinema, split, tinted)
+        val darkEntries: List<LightWaterfallFilter> = listOf(cinema, obsidianSkylight, split, tinted)
 
         fun entriesFor(isLight: Boolean): List<LightWaterfallFilter> =
             if (isLight) lightEntries else darkEntries
 
         fun coerceForBrightness(filter: LightWaterfallFilter, isLight: Boolean): LightWaterfallFilter =
             if (isLight) {
-                filter
+                if (filter == obsidianSkylight) duotone else filter
             } else {
                 if (filter == duotone || filter == tritone) cinema else filter
             }
@@ -139,7 +143,10 @@ enum class LightWaterfallFilter(
             name: String?,
             fallback: LightWaterfallFilter = duotone,
         ): LightWaterfallFilter =
-            entries.firstOrNull { it.name == name } ?: fallback
+            when (name) {
+                "mistDecoupled", "galleryBeam" -> obsidianSkylight
+                else -> entries.firstOrNull { it.name == name } ?: fallback
+            }
     }
 }
 

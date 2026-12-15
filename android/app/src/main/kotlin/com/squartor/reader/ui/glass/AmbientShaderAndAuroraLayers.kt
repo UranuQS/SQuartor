@@ -406,6 +406,26 @@ internal object AmbientWaterfallRenderer {
                 toneMatrix
             }
 
+            com.squartor.reader.model.LightWaterfallFilter.obsidianSkylight -> {
+                // Fallback ColorMatrix for API < 33 / Robolectric matching neutral obsidian-charcoal relief
+                val s = Color(0xFF070709)
+                val h = Color(0xFF32343A)
+                val dr = h.red - s.red
+                val dg = h.green - s.green
+                val db = h.blue - s.blue
+                val lr = 0.2126f
+                val lg = 0.7152f
+                val lb = 0.0722f
+                ColorMatrix(
+                    floatArrayOf(
+                        dr * lr, dr * lg, dr * lb, 0f, s.red * 255f,
+                        dg * lr, dg * lg, dg * lb, 0f, s.green * 255f,
+                        db * lr, db * lg, db * lb, 0f, s.blue * 255f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                )
+            }
+
             com.squartor.reader.model.LightWaterfallFilter.cinema -> {
                 // 100% full-color vibrant covers gently toned for crisp floating glass cards
                 val satMatrix = ColorMatrix().apply { setSaturation(if (isLight) 1.15f else 1.14f) }
@@ -452,6 +472,7 @@ internal object AmbientWaterfallRenderer {
         filterMode: com.squartor.reader.model.LightWaterfallFilter = com.squartor.reader.model.LightWaterfallFilter.duotone,
         useAgslGradientMap: Boolean = false,
         skipScrimOverlay: Boolean = false,
+        useAgslObsidianSkylight: Boolean = false,
     ) {
         val bgArgb = bgColor.toArgb()
         val useStyledStage = washSeedColor != Color.Unspecified
@@ -561,7 +582,7 @@ internal object AmbientWaterfallRenderer {
 
         val bitmapPaint = if (useCompactTiles) swBitmapPaint else hwBitmapPaint
         val dstRectF = if (useCompactTiles) swDstRectF else hwDstRectF
-        bitmapPaint.colorFilter = if (useStyledStage && !useAgslGradientMap) {
+        bitmapPaint.colorFilter = if (useStyledStage && !useAgslGradientMap && !useAgslObsidianSkylight) {
             resolveWaterfallColorFilter(washSeedColor, filterMode, isLight)
         } else {
             null

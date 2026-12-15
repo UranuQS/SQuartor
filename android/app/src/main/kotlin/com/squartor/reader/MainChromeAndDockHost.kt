@@ -62,7 +62,6 @@ import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop
 import com.squartor.reader.ui.glass.VitroPopoverHostState
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
-import com.squartor.reader.ui.glass.computeMainDockBottomDp
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
@@ -898,12 +897,34 @@ internal fun MainSharedTopWaterfallAmbientProducer(
     }
 
     val homeStageSurfaceBg = palette.unifiedCanvasBackground
+    val darkTopCoolBlackBrush = remember(palette.isLight) {
+        if (palette.isLight) {
+            null
+        } else {
+            val coolBlack = Color(0xFF0C0C11)
+            Brush.verticalGradient(
+                0.00f to coolBlack,
+                0.42f to coolBlack.copy(alpha = 0.94f),
+                0.72f to coolBlack.copy(alpha = 0.42f),
+                1.00f to Color.Transparent,
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(homeStageSurfaceBg),
     ) {
+        if (darkTopCoolBlackBrush != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(sharedStatusTopInset + 148.dp)
+                    .background(darkTopCoolBlackBrush),
+            )
+        }
         val waterfallTickState = remember {
             derivedStateOf {
                 if (isTabPagerTransitioningState.value && waterfallSlideCache.frozenTickForTransition >= 0) {

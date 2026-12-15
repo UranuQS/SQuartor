@@ -1395,23 +1395,24 @@ internal fun SQuartorRootApp(
                                 !chromeState.showImportPageState.value &&
                                 !chromeState.settingsSubPageOpenState.value
                             val shelfBg = palette.unifiedCanvasBackground
+                            val darkCoolEdgeBlack = Color(0xFF0C0C11)
                             val (fadeColor, fadePeak) = if (!fadeEnabled) {
                                 Color.Transparent to 0f
                             } else {
                                 when (tab) {
-                                    0 -> (if (isLight) Color.White else shelfBg) to (if (isLight) 0.74f else 0.92f)
-                                    1 -> shelfBg to (if (isLight) 0.80f else 0.95f)
+                                    0 -> (if (isLight) Color.White else darkCoolEdgeBlack) to (if (isLight) 0.90f else 0.96f)
+                                    1 -> (if (isLight) shelfBg else darkCoolEdgeBlack) to (if (isLight) 0.94f else 0.96f)
                                     2 -> {
                                         val flipP = chromeState.statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
                                         val landT = ((flipP - 0.72f) / 0.28f).coerceIn(0f, 1f)
                                         val smoothLand = landT * landT * (3f - 2f * landT)
-                                        (if (isLight) palette.background else shelfBg) to
-                                            androidx.compose.ui.util.lerp(0f, if (isLight) 0.74f else 0.93f, smoothLand)
+                                        (if (isLight) palette.background else darkCoolEdgeBlack) to
+                                            androidx.compose.ui.util.lerp(0f, if (isLight) 0.90f else 0.96f, smoothLand)
                                     }
                                     else -> Color.Transparent to 0f
                                 }
                             }
-                            val fadeHeightPx = with(rootDensity) { (navBottomInsetDp + if (isLight) 146.dp else 188.dp).toPx() }
+                            val fadeHeightPx = with(rootDensity) { (navBottomInsetDp + 188.dp).toPx() }
                             val rimWidthPx = with(rootDensity) { 0.7.dp.toPx() }
                             drawHeroBackdropCoverPatches(
                                 patches = patches,
