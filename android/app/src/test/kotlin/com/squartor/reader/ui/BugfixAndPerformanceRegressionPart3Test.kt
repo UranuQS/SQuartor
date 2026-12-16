@@ -1200,19 +1200,23 @@ class BugfixAndPerformanceRegressionPart3Test {
     }
 
     @Test
-    fun discoveryMiniDockAnchorTint_matchesLightPorcelainVeilAndLeavesDarkUnspecified() {
+    fun discoveryMiniDockAnchorTint_matchesLightPorcelainVeilAndDarkSmokedTint() {
+        val ease = 0.25f * 0.5f + 0.75f * 0.25f
         val darkTint = com.squartor.reader.ui.screens.resolveDiscoveryMiniDockAnchorTint(
             isDark = true,
             blurLevel = 0.5f,
         )
-        assertEquals(androidx.compose.ui.graphics.Color.Unspecified, darkTint)
+        val expectedDarkA = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f
+        assertEquals(0x1F / 255f, darkTint.red, 0.005f)
+        assertEquals(0x1E / 255f, darkTint.green, 0.005f)
+        assertEquals(0x2A / 255f, darkTint.blue, 0.005f)
+        assertEquals(expectedDarkA, darkTint.alpha, 0.0005f)
 
         val lightTint = com.squartor.reader.ui.screens.resolveDiscoveryMiniDockAnchorTint(
             isDark = false,
             blurLevel = 0.5f,
         )
         // Expected composite alpha: 1 - (1 - ease * 0.24 * 0.85) * (1 - 0.28)
-        val ease = 0.25f * 0.5f + 0.75f * 0.25f
         val baseA = (ease * 0.24f) * 0.85f
         val expectedA = 1f - (1f - baseA) * (1f - com.squartor.reader.ui.screens.MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA)
         assertEquals(expectedA, lightTint.alpha, 0.0005f)

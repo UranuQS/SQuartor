@@ -4,7 +4,9 @@
 
 ## 1. 当前基线与分支状态
 - 仓库：`/home/Uranu_QS/workspace/squartor`（WSL2 Ubuntu），Android 工程根在 `android/`。
-- 当前开发分支：`ai/gemini`（基于 `51c5860`，已将 2026-12-16 本轮 UI/物理/进度改动阶段提交，工作区干净；**本地 Antigravity 接手时请先切回 `main` 并合入 `ai/gemini`，后续直接在 `main` 上继续开发**）。
+- 主开发分支：`main`（已 fast-forward 合入 `ai/gemini` 的 `37662ef` 全部改动，并完成单测断言对齐与 0 Kotlin 编译警告修整）。
+- 沙盒分支：`ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次在 `main` 收尾后执行 `git branch -f ai/gemini main` 同步基线，外部 App 开发完毕再合回 `main`）。历史已合入冗余分支已清理，早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
+- 单测基线：**489 用例 / 0 failures / 0 errors / 0 Kotlin 编译警告**（`squartor.fastDev=false`）。
 - 配置文件：`android/gradle.properties` 保持 `squartor.fastDev=false`。
 - 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 26`）。
 - 目标真机：魅族 20（`MEIZU_20`，序列号 `381QYFER225QE`，Android 16 / API 36，144Hz）。
@@ -33,10 +35,10 @@
 - **`GlasmioLiquidMenuMorph.kt` 的 `largeSheetMode` 收起不要改回同频高阻尼直线缩放**；若需微调手感，保持 `x/y/shape/radius/src` 错速与中段圆角膨胀，且 `collapsedDiameter = min(target.w, target.h) * 0.92f` 保证 `visuallyCollapsed()` 稳定收敛。
 
 ## 4. 待真机验收与后续待办
-### A. 立即验收（刚装包）
+### A. 立即验收（基于 `37662ef` 已装真机包）
 1. 实测阅读器**书籍详情、书内插图、全书搜索**三个大卡片的收起动效，确认是否已与翻页（`PageWheel`）的液态玻璃收起质感一致、无过冲或残影。
 2. 连续翻页后覆盖安装新包，确认阅读进度不再回退到前几页。
-3. 合并回 `main` 前跑全量单测 `:app:testDebugUnitTest` + 全量 `:app:assembleRelease`。
+3. 阶段定稿或发版前执行全量 R8 `:app:assembleRelease` + `apksigner` V2 SHA-256 验签。
 
 ### B. 性能收尾（沿用基线，严格遵守「像素与时序 100% 等价 + 数据与画面双验收」）
 1. **冷启动首帧交互预热**：降低冷启动首次点击大卡片/切页与热态运行之间的首帧差距。

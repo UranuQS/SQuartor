@@ -130,7 +130,8 @@ class CoverlessNovelTypographyAndRefineTest {
         val noStatus = parseCoverlessNovelRowDisplay("Plain", listOf("魔法"), "简介文本")
         assertNull(noStatus.statusLabel)
 
-        // Coverless feeds with only R15 books must still expose 一般向 + R18 (NOT R15) in rating filter
+        // Single-rating feeds (e.g. only R15 / non-R18 books) must hide the rating facet so
+        // non-R18 sources never expose a bogus "R18 (0)" or "R15" filter option.
         val r15Only = listOf(
             VeneraComicSummary(
                 sourceKey = "src",
@@ -144,7 +145,7 @@ class CoverlessNovelTypographyAndRefineTest {
             ),
         )
         val r15Facets = extractSingleSearchFilterFacets(r15Only, emptyMap())
-        assertEquals(listOf("一般向", "R18"), r15Facets.ratings.map { it.first })
+        assertTrue(r15Facets.ratings.isEmpty())
         assertFalse(r15Facets.ratings.any { it.first == "R15" })
     }
 }

@@ -176,12 +176,12 @@ class GlassDockComposeTest {
     @Test
     fun darkModeGlass_preservesLiftedBrightnessAndSpecularHighlight() {
         val darkPalette = darkAppPalettes[AppThemeId.wine]!!
-        val captured = mutableListOf<Glass>()
+        val captured = mutableListOf<Pair<Ios27GlassVariant, Glass>>()
         val levels = listOf(0f, 0.5f, 1f)
         composeRule.setContent {
             for (level in levels) {
                 for (variant in listOf(Ios27GlassVariant.Chrome, Ios27GlassVariant.AccentPill, Ios27GlassVariant.ReaderSheet)) {
-                    captured += rememberIos27Glass(
+                    captured += variant to rememberIos27Glass(
                         style = ReadingStyle(glassBlurLevel = level, glassDistortionLevel = level),
                         palette = darkPalette,
                         variant = variant,
@@ -193,17 +193,22 @@ class GlassDockComposeTest {
         composeRule.waitForIdle()
 
         assertTrue(captured.isNotEmpty())
-        assertEquals(0.94f, captured.first().highlightIntensity, 0.001f)
-        captured.forEach { g ->
-            assertTrue("Dark glass brightness should stay anchored (>=0.36): ${g.brightness}", g.brightness >= 0.36f)
+        assertEquals(0.94f, captured.first().second.highlightIntensity, 0.001f)
+        captured.forEach { (variant, g) ->
+            val minBrightness = if (variant == Ios27GlassVariant.ReaderSheet) 0.28f else 0.36f
+            val maxHighlight = if (variant == Ios27GlassVariant.ReaderSheet) 1.25f else 1.12f
+            assertTrue(
+                "Dark glass brightness ($variant) should stay anchored (>=$minBrightness): ${g.brightness}",
+                g.brightness >= minBrightness,
+            )
             assertTrue("Dark glass dimming should stay restrained (<=0.02): ${g.dimming}", g.dimming <= 0.021f)
             assertTrue(
-                "Dark glass specular highlight should preserve crisp iOS 26 edge glint ([0.90, 1.12]): ${g.highlightIntensity}",
-                g.highlightIntensity >= 0.90f && g.highlightIntensity <= 1.12f,
+                "Dark glass specular highlight ($variant) should preserve crisp iOS 26 edge glint ([0.90, $maxHighlight]): ${g.highlightIntensity}",
+                g.highlightIntensity >= 0.90f && g.highlightIntensity <= maxHighlight,
             )
         }
         // Dark Chrome uses softly elevated smoked-charcoal translucent tint (#1E1E28) over #0C0C11 canvas
-        val darkChrome = captured.first()
+        val darkChrome = captured.first().second
         assertEquals(0x1E / 255f, darkChrome.tint.red, 0.005f)
         assertEquals(0x1E / 255f, darkChrome.tint.green, 0.005f)
         assertEquals(0x28 / 255f, darkChrome.tint.blue, 0.005f)

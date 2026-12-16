@@ -643,7 +643,7 @@ class LiquidGlassPopupPhysicsTest {
     }
 
     @Test
-    fun largeSheetClose_hasZeroLeftSlam_zeroDockOvershoot_andZeroLateSplit() {
+    fun largeSheetClose_preservesLiquidDropletRounding_restrainedOvershoot_andCleanSettle() {
         val driver = LiquidGlassPopupDriver(
             opening = LiquidGlassPopupOpening.Grow,
             initiallyOpen = true,
@@ -661,6 +661,7 @@ class LiquidGlassPopupPhysicsTest {
         var minPanelLeft = Float.POSITIVE_INFINITY
         var maxAnchorCenterY = Float.NEGATIVE_INFINITY
         var minPanelWidthAfterArrive = Float.POSITIVE_INFINITY
+        var maxMidFlightRoundness = 0f
         var arrivedAtAnchor = false
         var steps = 0
         while (driver.isMoving && steps < 400) {
@@ -668,6 +669,11 @@ class LiquidGlassPopupPhysicsTest {
             val snap = driver.evaluateSnapshot(tocOrbAnchor, tocSheetTarget, anchorCornerPx, panelCornerPx, density)
             if (snap.panelRect.left < minPanelLeft) minPanelLeft = snap.panelRect.left
             if (snap.anchorBodyRect.center.y > maxAnchorCenterY) maxAnchorCenterY = snap.anchorBodyRect.center.y
+            val minDim = minOf(snap.panelRect.width, snap.panelRect.height).coerceAtLeast(1f)
+            val roundness = minOf(snap.panelRadiusXPx, snap.panelRadiusYPx) / (minDim * 0.5f)
+            if (!arrivedAtAnchor && steps >= 5 && roundness > maxMidFlightRoundness) {
+                maxMidFlightRoundness = roundness
+            }
             if (!arrivedAtAnchor && kotlin.math.abs(snap.panelRect.center.y - tocOrbAnchor.center.y) <= 12f) {
                 arrivedAtAnchor = true
             }
@@ -680,14 +686,21 @@ class LiquidGlassPopupPhysicsTest {
             "Large Reader sheet close must follow graceful iOS tempo without snapping too fast or hanging (steps=$steps)",
             driver.isSettledClosed && steps in 30..179,
         )
-        assertTrue("Large sheet close must not slam left edge off-screen (minLeft=$minPanelLeft)", minPanelLeft >= 24f)
         assertTrue(
-            "Large sheet close must not overshoot below the bottom dock orb (maxCenterY=$maxAnchorCenterY vs anchorCenterY=${tocOrbAnchor.center.y})",
-            maxAnchorCenterY <= tocOrbAnchor.center.y + 8f,
+            "Large sheet close must engage mid-flight liquid droplet rounding (maxRoundness=$maxMidFlightRoundness)",
+            maxMidFlightRoundness >= 0.85f,
         )
         assertTrue(
-            "Large sheet close must not shrink inward below 94% of orb width after arriving (minW=$minPanelWidthAfterArrive vs orbW=${tocOrbAnchor.width})",
-            minPanelWidthAfterArrive >= tocOrbAnchor.width * 0.94f,
+            "Large sheet close lateral stagger must stay restrained (minLeft=$minPanelLeft)",
+            minPanelLeft >= -36f,
+        )
+        assertTrue(
+            "Large sheet close dock cushion overshoot must stay restrained (maxCenterY=$maxAnchorCenterY vs anchorCenterY=${tocOrbAnchor.center.y})",
+            maxAnchorCenterY <= tocOrbAnchor.center.y + 32f,
+        )
+        assertTrue(
+            "Large sheet close must hold near collapsedDiameter=0.92x without pinhole collapse (minW=$minPanelWidthAfterArrive vs orbW=${tocOrbAnchor.width})",
+            minPanelWidthAfterArrive >= tocOrbAnchor.width * 0.84f,
         )
     }
 

@@ -887,7 +887,7 @@ internal fun OnlineBrowsePopoversLayer(
                                 onSelect = { applyNovelWebSearchFilter(searchWebKindIdx, searchWebFilter.copy(sort = it.first)) },
                             )
                         }
-                    } else if (hasMatrixFilter && drillServerMatrix != null) {
+                    } else if (hasMatrixFilter) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AppleSheetSectionLabel(text = "分区", colors = colors)
                             AppleCompactFilterPillRow(
@@ -975,7 +975,7 @@ internal fun OnlineBrowsePopoversLayer(
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         if (hasWebFilter) {
                                             applyNovelWebSearchFilter(0, NovelWebFilterState())
-                                        } else if (hasMatrixFilter && drillNovelSource != null) {
+                                        } else if (hasMatrixFilter) {
                                             flipHost.singleSearchServerFilterActiveState.value = false
                                             flipHost.singleSearchServerSortActiveState.value = false
                                             novelController.reloadSingleSourceSearch(

@@ -245,7 +245,7 @@ internal fun SharedTopLeftTitlePill(
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
     val isOnlineMultiSearchMode = isHomeSearchFace &&
-        homeSearchFlipHost?.searchExpandedState?.value == true &&
+        homeSearchFlipHost.searchExpandedState.value &&
         !isComicDrillMode
     val homeBrowseMode = homeSearchFlipHost?.browseModeState?.value
         ?: com.squartor.reader.ui.screens.OnlineBrowseMode.Comic
@@ -1051,10 +1051,8 @@ internal fun SharedTopLeftTitlePill(
                 when (curTab) {
                     0 -> if (isSearchFaceNow && homeSearchFlipHost.drillDownTitleState.value != null) {
                         // Separate circular `[ ‹ ]` back orb handles exit; title capsule is non-clickable.
-                        Unit
                     } else if (isSearchFaceNow && homeSearchFlipHost.searchExpandedState.value) {
                         // Global multi-source search does not belong to a single source; disable source dropdown.
-                        Unit
                     } else if (isSearchFaceNow) {
                         publishLeftAnchorsIfReady()
                         homeSearchFlipHost.toggleSourceMenu()

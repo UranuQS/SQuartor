@@ -1254,8 +1254,9 @@ class ShelfScreenComposePart2Test {
         composeRule.onNodeWithText("入间人间 · EPUB").assertIsDisplayed()
         composeRule.onNodeWithText("chameleon麋鹿 · TXT").assertIsDisplayed()
         composeRule.onAllNodesWithText("未开始").onFirst().assertIsDisplayed()
-        // No standalone bottom-right format pill (`EPUB` alone without author)
-        composeRule.onAllNodesWithText("EPUB").assertCountEquals(0)
+        // Coverless typographic cover renders the `EPUB` format eyebrow (exactly 1 unmerged node);
+        // there must be no second standalone bottom-right format pill (`EPUB` alone).
+        composeRule.onAllNodesWithText("EPUB", useUnmergedTree = true).assertCountEquals(1)
     }
 
     @Test
