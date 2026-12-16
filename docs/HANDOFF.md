@@ -80,4 +80,11 @@
   TID="$(timeout 10s adb devices -l | awk '/device .*model:MEIZU_20/ { for(i=1;i<=NF;i++) if($i ~ /^transport_id:/){sub(/^transport_id:/,"",$i); print $i; exit} }')"
   timeout 45s adb -t "$TID" install -r /home/Uranu_QS/workspace/squartor/build/app/outputs/apk/devRelease/app-devRelease.apk
   ```
-- **环境小抄**：WSL 原生已装 `/usr/bin/ffmpeg` 与 Python `Pillow`，可直接原地抽帧拼图；用户上传的截图/视频位于 `~/.gemini/antigravity/brain/<conversation-id>/.user_uploaded/`。
+- **免 LocalSend 直拉魅族 20 最新截屏/录屏（仅在用户当轮明确要求时执行，纯只读不碰屏幕/相机相册，配合只读子代理看图防主上下文爆满）**：
+  ```bash
+  ./scripts/pull_review_media.sh --screenshots 2        # 拉最新 2 张 Squartor 截屏（加 --any-app 可含非 Squartor/涂鸦图）
+  ./scripts/pull_review_media.sh --videos 1             # 拉最新 1 段系统录屏
+  ./scripts/pull_review_media.sh --latest 3             # 按修改时间拉最新 3 个截屏/录屏
+  ./scripts/pull_review_media.sh --clear                # 本轮排查完清空 review_inbox/
+  ```
+- **环境小抄**：WSL 原生已装 `/usr/bin/ffmpeg` 与 Python `Pillow`，可直接原地抽帧拼图；直拉媒体落在 gitignored 目录 `review_inbox/`，用户手工上传的附件位于 `~/.gemini/antigravity/brain/<conversation-id>/.user_uploaded/`。
