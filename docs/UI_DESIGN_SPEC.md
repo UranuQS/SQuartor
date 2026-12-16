@@ -44,11 +44,16 @@
 
 ---
 
-## 3. 液态玻璃与动效防倒退红线
+## 3. 液态玻璃架构统一与动效防倒退红线
 
 1. 底部导航 Dock、顶栏胶囊与悬浮抽屉在滑入/滑出过渡期间保持实时玻璃质感，不得在动画中途切换为不透明色块闪屏。
 2. 开书/关书 Hero 封面过渡必须保持 Frame-0 目标框确定性与单调轨迹，冷开书不得被后台初始化阻塞动画或过早露白框。
 3. 任何性能优化均须执行「帧率数据 + 真机深/浅色逐帧画面」双验收。
+4. **全站液态玻璃统一收口（Phase B3 架构铁律）**：
+   - 正式材质唯一收敛为实时 `Liquid Glass`（`minSdk = 33`，已彻底移除 `LocalPowerSaveMode` 系统省电降级与 `SurfaceMaterialMode` 多档材质分支；仅内部快速弹窗硬件贴图与 Robolectric 测试保留兼容兜底）。
+   - `ui/screens/` 与 `ui/reader/` 业务代码严禁直接 import `io.github.itshedimisawi.vitro.*`、`com.kyant.backdrop.*` 或玻璃 UI `RuntimeShader`，也严禁手写 `dockRubberBand`、`if (useAgslLiquid) ... else if (useLiveVitro)` 分叉或自定义线性缩放弹窗；统一通过 `ui/glass/` 门面（`GlassSceneBackdrop` 等）与 5 个唯一对外原语构建：`LiquidGlassOrb`、`LiquidGlassCapsule`、`LiquidGlassCard`、`LiquidGlassPopover` / `LiquidGlassSheet`、`LiquidGlassSegmentedDock`（+ `LiquidGlassToggle` / `LiquidGlassSlider`）。
+   - **光学与交互原子绑定**：所有悬浮液态玻璃圆球与胶囊（包括阅读器顶栏关闭球、搜索快跳胶囊、融合三键胶囊、书签球与底栏目录/书名/Aa/章节听书条）统一复用 `LiquidGlassOrb` / `LiquidGlassCapsule`，天然具备 `0%..100%` 单趟 AGSL 真折射、按压膨胀、2D 双曲阻尼拖拽回弹（`dampingRatio = 0.62f, stiffness = 460f`）、触控流光与实时偏移 `liveBoundsInRoot()` 弹窗交接。
+   - **阅读器大卡片收起回弹保护**：`ReaderMorphingSheetHost` / `GlasmioLiquidMenuMorph` 的 `largeSheetMode` 独立低惯性收起阻尼必须长期保留，防止大面积面板收起时惯性过大发跳。
 
 ---
 
@@ -62,7 +67,7 @@
   - 展开首帧必须通过 `withFrameNanos { }` 延迟 1 帧再隐藏原生触发胶囊，同时通过实时 GPU `PopoverAnchorPortal` 把触发胶囊前景移交给浮层绘制，保证展开与收起全程 0 帧空白闪烁；
   - 若触发源叠加了特定磨砂面纱（如浅色 Mini-Dock 的 `cleanLightVeil`），必须通过 `anchorTintOverride` 传入与静止态 1:1 等价的复合材质参数，杜绝收起交接瞬间亮度与模糊度突变。
 - **严禁落位“原地震一下”二次回弹（已彻底废除）**：Glasmio `Grow` 本身已具备自然的玻璃收口阻尼，**绝对禁止**在浮层收起落位后对触发按钮再追加二次缩放/位移回弹（严禁 `snapTo(0.84f..0.86f)`、`dampingRatio = 0.36f` 或 `initialVelocity = -1.35f / 1.6f` 等遗留“抖一下/震一下”逻辑）。
-- **省电模式兼容**：`LocalPowerSaveMode.current == true` 时直接无动画瞬切落位，不残留离屏层。
+- **大面板低惯性收起曲线**：阅读器大尺寸形变面板（目录/搜索/插图/排版/书籍信息等）继续保留 `GlasmioLiquidMenuMorph` 的 `largeSheetMode` 独立低惯性阻尼曲线，不与小菜单混用高弹曲线。
 
 ---
 

@@ -4,12 +4,12 @@
 
 ## 1. 当前基线与分支状态
 - 仓库：`/home/Uranu_QS/workspace/squartor`（WSL2 Ubuntu），Android 工程根在 `android/`。
-- 主开发分支：`main`（已完成 12 月 16 日 Rounds 1–4 视觉与动效精修、主线收敛 `minSdk = 33` / 纯 `arm64-v8a` 与 Phase B2 三轮代码瘦身，累计净删 **3,141** 行并完成完整 R8 正式包验签）。
+- 主开发分支：`main`（已完成 12 月 16 日 Rounds 1–4 视觉与动效精修、`minSdk = 33` / 纯 `arm64-v8a` 收敛、Phase B2 三轮瘦身（净删 3,141 行）与 **Phase B3 液态玻璃架构大统一 + 废弃分支清理**（4 步累计净删 **~3,050 行**）并完成完整 R8 正式包验签）。
 - 沙盒与归档分支：
   - `ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。
   - `legacy/minsdk-26` + Tag `archive/minsdk-26-v1.1.2`（基于 `d6c65b6` 冻结的 Android 8–12 兼容版本快照）。
   - 早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
-- 单测基线：**49 套件 / 490 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`）。
+- 单测基线：**51 套件 / 499 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 `LiquidGlassPrimitivesTest` 与 `GlassArchitectureGuardrailTest` 自动化防乱写守门）。
 - 正式包验签：`:app:assembleRelease`（全量 R8 + `lintVitalRelease` 通过，22 MB，仅 `arm64-v8a`），`apksigner` V2 SHA-256 指纹与正式密钥 100% 匹配（`40:29:8F:...:8E:47:CF`）。
 - 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 33`，ABI 仅 `arm64-v8a`）。
 - 目标真机：魅族 20（`MEIZU_20`，序列号 `381QYFER225QE`，Android 16 / API 36，144Hz）。
@@ -39,6 +39,11 @@
    - `7531c95`（B2-1）：清理已废弃的 Pre-Vitro 屏幕双纹理 AGSL 背景引擎（`Modifier.liquidGlassCard`、`LocalLiquidGlassBackdrop`、`AmbientShaderAndAuroraLayers` 屏幕缓存等）及无引用孤儿组件（净删 1,465 行）。
    - `817a6b9`（B2-2）：固化 6 项已定稿的 `RenderPerfLabState` 实验开关（保留 FPS 浮窗、预模糊分辨率、点按抬泡、瀑布流模式、大卡分级），移除废弃的 Dock `+` 离屏合批链（`useCompositeAddBackdrop` / `dockCaptureLayer`）与预 Kyant0 水滴着色器（`AGSL_LIQUID_DOCK_LENS_CONTENT_SHADER` / `AGSL_DOCK_LIFTED_DROPLET_SHADER`）（净删 822 行）。
    - B2-3：在 `FloatingBottomMiniDockStandalone.kt` 中抽离共享的 `MiniDockBubblePhysics`、`MiniDockLiftedPrismDropletOverlay`、`miniDockSegmentedScrubGesture` 并复用 `MiniDockSegmentedInnerTrack`，与 `FloatingBottomMiniDock.kt` 合并重复的 144Hz 弹簧、7 波段棱镜水滴与拖动手势实现（净删 406 行，保持 `ShelfMiniDockInkPet.kt` 原封不动）。
+7. **Phase B3「液态玻璃架构大统一 + 废弃分支清理」（4 步闭环，累计净删 ~3,050 行）**
+   - `04c5a81`（B3-1）：全仓移除 `LocalPowerSaveMode` / `ACTION_POWER_SAVE_MODE_CHANGED` 系统省电降级与已废除的 `SurfaceMaterialMode`（`frostedGlass` / `cleanMinimal`）分支（143 文件，净删 2,163 行；保留 `nativePreBlurredFrostedSurface` 快速弹窗硬件贴图兜底、`isRobolectricRuntime()` 无限动画护栏与旧配置 JSON 兼容单测）。
+   - `944fc1b`（B3-2）：新增 `ui/glass/LiquidGlassPrimitives.kt`（`LiquidGlassOrb`、`LiquidGlassCapsule`）与 `LiquidGlassPrimitivesTest.kt`，将单趟 AGSL 折射、按压膨胀、2D 双曲阻尼拖拽回弹、触控流光与 `liveBoundsInRoot()` 交接原子绑定；全面接管阅读器顶栏（`FusedGlassCapsule`、关闭球、搜索快跳胶囊、书签球）与底栏（`ReaderDockActionOrb`、`ReaderAppleMusicBookCapsule`、`ReaderChapterTitleStrip`），根治顶栏无法拖动并净删 451 行生产代码（清掉未用旧 `GlassOrb44` 与 3 份重复 70 行拖拽样板）。
+   - `bc2a587`（B3-3 · 方案 A）：新增 `ui/glass/GlassBackdropFacade.kt` 统一门面与 `rememberResolvedLiquidGlassSampling`（合拢 `0%` 直采与 `>0%` 预模糊入口）；在 `ui/glass/` 完整落地 5 个对外原语（`LiquidGlassOrb`、`LiquidGlassCapsule`、`LiquidGlassCard`、`LiquidGlassPopover`/`LiquidGlassSheet`、`LiquidGlassSegmentedDock` + `LiquidGlassToggle`/`LiquidGlassSlider`）；将 Kyant0 彩虹水滴胶囊迁入 `ui/glass/LiquidGlassSegmentedDock.kt` 并删除 952 行冗余 `StatsChromeBottomCapsules.kt`；`ui/screens/` 与 `ui/reader/` 全面切换至 `ui/glass` 门面，实现 **0 直接 `vitro.*` / `kyant.*` 导入**（75 文件，净删 610 行；100% 保留阅读器 `largeSheetMode` 低惯性收起阻尼）。
+   - B3-4：在 `AGENTS.md` §6 与 `docs/UI_DESIGN_SPEC.md` §3/§4 固化防乱写门禁，并新增 `GlassArchitectureGuardrailTest.kt` 在单测中自动化拦截业务层 Vitro/Kyant/手写拖拽回归。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **非玻璃触发源（实体圆钮 / 无底框文字或图标）展开 `VitroGlassPopoverMenu` 统一复用 `SettingsPickerRow` 模板**：传入与静止态完全一致的 `anchorContent`、完整按钮外框 `anchorBoundsInRoot`、`anchorCornerDp = 16.dp`、`tintOverride = Color.Unspecified`，并用 `onOrbVisibilityChanged` 直接隐藏/回切整块静止触发 `Box`，且确保上下文提供 `SharedPreBlurredVitroBackdrop`。
@@ -48,17 +53,14 @@
 - **`GlasmioLiquidMenuMorph.kt` 的 `largeSheetMode` 收起需保持低惯性克制阻尼**，且阅读器 HUD 顶底栏在卡片切换期间保持常驻（严禁中段 `AnimatedVisibility` 卸载重挂载）。
 
 ## 4. 活跃待办
-### A. 下一阶段：Phase B3「液态玻璃架构大统一 + 废弃分支清理」
-1. **Step B3-1**：彻底拔除 `LocalPowerSaveMode` 系统省电降级与已废除的 `SurfaceMaterialMode` 多档材质分支（保留内部快速硬件贴图工具与 Robolectric 兼容兜底）。
-2. **Step B3-2**：封装「光学 + 交互」原子绑定的 `LiquidGlassOrb` 与 `LiquidGlassCapsule`，统一阅读器顶/底栏跟手 2D 阻尼拖拽与光学一致。
-3. **Step B3-3**：全站收口为 1 条底层主链 + 5 个唯一对外原语，并评估 Vitro 收缩为纯背景采集层或纯 `GraphicsLayer` 替代方案。
-4. **Step B3-4**：在 `AGENTS.md` 与 `docs/UI_DESIGN_SPEC.md` 固化防乱写门禁。
-5. **素材库持续补充**：后续如补充未裁切高清 Apple Books iOS 26 阅读目录 / `Aa` 主题面板实机图，按 `docs/design-references/ios26/INDEX.md` §3 规范转码归档即可。
-
-### B. 性能收尾（严格遵守「像素与时序 100% 等价 + 数据与画面双验收」）
+### A. 性能收尾（严格遵守「像素与时序 100% 等价 + 数据与画面双验收」）
 1. **冷启动首帧交互预热**：降低冷启动首次点击大卡片/切页与热态运行之间的首帧差距。
 2. **打开书籍系列掉帧排查**：定位并消除展开书籍系列时稳定掉 ~15 帧的热点（重组 / 封面解码 / 离屏合成）。
 3. **持续使用与机身发热掉帧优化**：定位应用驻留一段时间后容易跌至 125–130fps 的持续性 GPU/UI 负载来源。
+
+### B. 长期可选演进
+1. **底层 Vitro 纯 `GraphicsLayer` 替换评估**：业务层已 100% 与 Vitro 解耦，后续仅在需要去除最后几处无预模糊独立兜底或轻量 AAR 时，可在 `ui/glass/` 内部小范围替换。
+2. **素材库持续补充**：后续如补充未裁切高清 Apple Books iOS 26 阅读目录 / `Aa` 主题面板实机图，按 `docs/design-references/ios26/INDEX.md` §3 规范转码归档即可。
 
 ## 5. 快速迭代与验签小抄
 - **日常真机极速迭代包**（正式签名、跳过 R8/LintVital/ArtProfile、仅 `arm64-v8a`，不改脏 `gradle.properties`）：
