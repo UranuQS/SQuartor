@@ -15,8 +15,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
@@ -53,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -71,7 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReaderPalette
@@ -79,16 +75,11 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.FusedCapsuleAction
 import com.squartor.reader.ui.glass.FusedGlassCapsule
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.findPreBlurredBackdrop
+import com.squartor.reader.ui.glass.LiquidGlassCapsule
+import com.squartor.reader.ui.glass.LiquidGlassOrb
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
-import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
-import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import io.github.itshedimisawi.vitro.GlassBackdrop
-import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 internal class ChromeTopCapsuleMorphState(
@@ -173,42 +164,6 @@ internal fun rememberChromeTopCapsuleMorphState(
     }
 }
 
-private fun Modifier.chromeTopSideOrbMotionAndShadow(
-    alphaProvider: () -> Float,
-    isDockLight: Boolean,
-    useLiveVitro: Boolean = false,
-): Modifier = this
-    .drawBehind {
-        val vis = alphaProvider().coerceIn(0f, 1f)
-        // Live Vitro draws native single-layer analytical SDF shadow synced to jelly stretch;
-        // only draw PrebakedOuterShadow in fallback mode.
-        if (!useLiveVitro && vis > 0.004f && isDockLight) {
-            val s = 0.94f + 0.06f * vis
-            val scaledW = size.width * s
-            val scaledH = size.height * s
-            PrebakedOuterShadow.draw(
-                scope = this,
-                left = (size.width - scaledW) * 0.5f,
-                top = (size.height - scaledH) * 0.5f,
-                width = scaledW,
-                height = scaledH,
-                spreadPx = 10.dp.toPx() * s,
-                tint = Color.Black,
-                alpha = 0.085f * vis,
-                cornerRadiusPx = scaledH * 0.5f,
-            )
-        }
-    }
-    .graphicsLayer {
-        clip = false
-        compositingStrategy = CompositingStrategy.ModulateAlpha
-        val vis = alphaProvider().coerceIn(0f, 1f)
-        alpha = vis
-        val s = 0.94f + 0.06f * vis
-        scaleX = s
-        scaleY = s
-    }
-
 /**
  * Apple Books 27.2 Top Bar: Close Orb | [Search Quick-Jump Pill] + [Whole-Morphing Fused 3-Action Capsule] + [Liquid-Fill Bookmark Orb].
  * Kept mounted & stationary while any top-capsule sheet is open so the whole capsule morphs directly into/out of the window.
@@ -230,7 +185,6 @@ internal fun BoxScope.ChromeTopBarHost(
     glass: ReaderGlassColors,
     dockActiveTint: Color,
     isPaperDark: Boolean,
-    isDockLight: Boolean,
     readerBackdrop: GlassBackdrop,
     readerHudLightTint: Color,
     topCapsuleMorphState: ChromeTopCapsuleMorphState,
@@ -338,7 +292,6 @@ internal fun BoxScope.ChromeTopBarHost(
                 ChromeTopCloseOrb(
                     enabled = topBarButtonsEnabled,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
-                    isDockLight = isDockLight,
                     effectiveGlassPalette = effectiveGlassPalette,
                     style = style,
                     readerBackdrop = readerBackdrop,
@@ -357,7 +310,6 @@ internal fun BoxScope.ChromeTopBarHost(
                     totalHits = searchHitsCount,
                     activeHitIndex = activeSearchHitIndex,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
-                    isDockLight = isDockLight,
                     effectiveGlassPalette = effectiveGlassPalette,
                     style = style,
                     readerBackdrop = readerBackdrop,
@@ -370,7 +322,6 @@ internal fun BoxScope.ChromeTopBarHost(
                 )
 
                 // Top-right Fused Glass Capsule (canonical Shelf 132x44dp geometry): whole capsule morphs into window.
-                // Unified 100% with bottom Dock Chrome glass, tint, isolated backdrop sync, contrast rim, and pre-graphicsLayer PrebakedOuterShadow.
                 FusedGlassCapsule(
                     actions = topCapsuleActions,
                     palette = effectiveGlassPalette,
@@ -381,11 +332,8 @@ internal fun BoxScope.ChromeTopBarHost(
                     wholeVisibilityProvider = topCapsuleMorphState.topCapsuleRevealProvider,
                     wholeHidden = false,
                     receiveTrigger = topCapsuleMorphState.receiveTrigger,
-                    showFloatingCapsuleChrome = false,
-                    showFloatingCapsuleShadow = false,
-                    showContrastBorder = false,
+                    showFloatingCapsuleShadow = true,
                     tintOverride = readerHudLightTint,
-                    prebakedLightShadowAlphaProvider = topCapsuleMorphState.topCapsuleRevealProvider,
                     onCapsulePlaced = { coords ->
                         // Freeze resting anchor bounds once TopBar begins exiting off-screen so
                         // Search/Gallery/PageWheel collapse animations never chase y < 0 off-screen.
@@ -405,7 +353,6 @@ internal fun BoxScope.ChromeTopBarHost(
                     hasBookmarkHere = hasBookmarkHere,
                     bookmarkPulseSeq = bookmarkPulseSeq,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
-                    isDockLight = isDockLight,
                     effectiveGlassPalette = effectiveGlassPalette,
                     style = style,
                     readerBackdrop = readerBackdrop,
@@ -424,7 +371,6 @@ internal fun BoxScope.ChromeTopBarHost(
 private fun ChromeTopCloseOrb(
     enabled: Boolean,
     sideOrbsAlphaProvider: () -> Float,
-    isDockLight: Boolean,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
     readerBackdrop: GlassBackdrop,
@@ -434,89 +380,35 @@ private fun ChromeTopCloseOrb(
     view: View,
     onBack: () -> Unit,
 ) {
-    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val isolatedBackdrop = rememberIsolatedVitroBackdrop(readerBackdrop)
-    val useAgslLiquid = findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops) != null
-    val useLiveVitro = isolatedBackdrop != null && !useAgslLiquid
-    val closeInteraction = remember { MutableInteractionSource() }
-    val closeGlassState = rememberSafeGlassEffectState(
-        interactionSource = closeInteraction,
-        active = useLiveVitro && enabled,
-    )
-
-    // Top-left: 44dp Glass Close (X) orb — unified with SinglePassAgslLiquidGlass on API 33+
-    // so every Reader top-bar control shares identical specular rim luminance.
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(44.dp)
-            .then(
-                if (!useLiveVitro) {
-                    Modifier.glassPressable(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onBack()
-                        },
-                        shape = CircleShape,
-                        tier = GlassPressTier.Orb,
-                        enabled = enabled,
-                        haptic = null,
-                        isDarkSurface = isPaperDark,
-                        contentDescription = "退出阅读",
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .drawBehind {
-                if (!useAgslLiquid && isolatedBackdrop != null) {
-                    syncVitroBackdropCoordinates(from = readerBackdrop, to = isolatedBackdrop)
-                }
-            }
-            .chromeTopSideOrbMotionAndShadow(
-                alphaProvider = sideOrbsAlphaProvider,
-                isDockLight = isDockLight,
-                useLiveVitro = useLiveVitro || useAgslLiquid,
-            )
-            .ios27GlassSurface(
-                shape = CircleShape,
-                palette = effectiveGlassPalette,
-                style = style,
-                variant = READER_HUD_GLASS_VARIANT,
-                backdrop = if (useAgslLiquid) readerBackdrop else isolatedBackdrop,
-                tintOverride = readerHudLightTint,
-                isInteractive = useLiveVitro && enabled,
-                state = if (useLiveVitro) closeGlassState else null,
-                interactionSource = if (useLiveVitro) closeInteraction else null,
-                showContrastBorder = !useLiveVitro && !useAgslLiquid,
-                darkPaperOverride = isPaperDark,
-                shadowScale = if (useLiveVitro || useAgslLiquid) 1f else 0f,
-                showFingerHighlight = false,
-            )
-            .readerDockOpticalSpecularRim(
-                isLight = !isPaperDark,
-                enabled = !useLiveVitro && !useAgslLiquid,
-            )
-            .then(
-                if (useLiveVitro) {
-                    Modifier.clickable(
-                        enabled = enabled,
-                        interactionSource = closeInteraction,
-                        indication = null,
-                    ) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onBack()
-                    }
-                } else {
-                    Modifier
-                },
-            ),
+    // Top-left: 44dp Liquid Glass Close (X) orb with unified single-pass refraction + 2D rubber-band drag.
+    LiquidGlassOrb(
+        onTap = {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onBack()
+        },
+        palette = effectiveGlassPalette,
+        size = 44.dp,
+        style = style,
+        variant = READER_HUD_GLASS_VARIANT,
+        backdrop = readerBackdrop,
+        darkPaperOverride = isPaperDark,
+        tintOverride = readerHudLightTint,
+        enabled = enabled,
+        visibilityProvider = sideOrbsAlphaProvider,
+        scaleProvider = { 0.94f + 0.06f * sideOrbsAlphaProvider().coerceIn(0f, 1f) },
+        contentDescription = "退出阅读",
     ) {
         Icon(
             imageVector = Icons.Rounded.Close,
-            contentDescription = if (useLiveVitro) "退出阅读" else null,
+            contentDescription = null,
             tint = iconTint,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer {
+                    val s = glyphScale
+                    scaleX = s
+                    scaleY = s
+                },
         )
     }
 }
@@ -528,7 +420,6 @@ private fun ChromeTopSearchQuickJumpPill(
     totalHits: Int,
     activeHitIndex: Int,
     sideOrbsAlphaProvider: () -> Float,
-    isDockLight: Boolean,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
     readerBackdrop: GlassBackdrop,
@@ -551,119 +442,101 @@ private fun ChromeTopSearchQuickJumpPill(
             animationSpec = tween(140),
         ) + fadeOut(tween(130)),
     ) {
-        val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-        val isolatedBackdrop = rememberIsolatedVitroBackdrop(readerBackdrop)
-        val useAgslLiquid = findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops) != null
-        val useLiveVitro = isolatedBackdrop != null && !useAgslLiquid
-        val quickJumpGlassState = rememberSafeGlassEffectState(
-            active = useLiveVitro && enabled,
-        )
         val safeTotalHits = totalHits.coerceAtLeast(1)
         val displayHitNumber = (activeHitIndex.coerceAtLeast(0) + 1).coerceIn(1, safeTotalHits)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .padding(end = 8.dp)
-                .height(44.dp)
-                .drawBehind {
-                    if (!useAgslLiquid && isolatedBackdrop != null) {
-                        syncVitroBackdropCoordinates(from = readerBackdrop, to = isolatedBackdrop)
+        Box(modifier = Modifier.padding(end = 8.dp)) {
+            LiquidGlassCapsule(
+                palette = effectiveGlassPalette,
+                modifier = Modifier.height(44.dp),
+                shape = CircleShape,
+                style = style,
+                variant = READER_HUD_GLASS_VARIANT,
+                backdrop = readerBackdrop,
+                darkPaperOverride = isPaperDark,
+                tintOverride = readerHudLightTint,
+                enabled = enabled,
+                visibilityProvider = sideOrbsAlphaProvider,
+                scaleProvider = { 0.94f + 0.06f * sideOrbsAlphaProvider().coerceIn(0f, 1f) },
+                maxPullX = 14.dp,
+                maxPullY = 14.dp,
+                spotlightAccentColor = dockActiveTint,
+                spotlightIntensity = 0.72f,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 11.dp, end = 4.dp),
+                ) {
+                    Text(
+                        text = "$displayHitNumber/$safeTotalHits",
+                        color = dockActiveTint,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        style = TextStyle(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .glassPressable(
+                                onClick = {
+                                    if (!enabled) return@glassPressable
+                                    onOpenSearchSheet()
+                                },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                enabled = enabled,
+                                haptic = HapticFeedbackType.TextHandleMove,
+                                isDarkSurface = isPaperDark,
+                                contentDescription = "展开搜索结果",
+                            )
+                            .padding(horizontal = 3.dp, vertical = 6.dp),
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .glassPressable(
+                                onClick = { onStepSearchHit(-1) },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                enabled = enabled,
+                                haptic = HapticFeedbackType.TextHandleMove,
+                                isDarkSurface = isPaperDark,
+                                contentDescription = "上一处搜索结果",
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronLeft,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .glassPressable(
+                                onClick = { onStepSearchHit(1) },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                enabled = enabled,
+                                haptic = HapticFeedbackType.TextHandleMove,
+                                isDarkSurface = isPaperDark,
+                                contentDescription = "下一处搜索结果",
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(17.dp),
+                        )
                     }
                 }
-                .chromeTopSideOrbMotionAndShadow(
-                    alphaProvider = sideOrbsAlphaProvider,
-                    isDockLight = isDockLight,
-                    useLiveVitro = useLiveVitro || useAgslLiquid,
-                )
-                .ios27GlassSurface(
-                    shape = CircleShape,
-                    palette = effectiveGlassPalette,
-                    style = style,
-                    variant = READER_HUD_GLASS_VARIANT,
-                    backdrop = if (useAgslLiquid) readerBackdrop else isolatedBackdrop,
-                    tintOverride = readerHudLightTint,
-                    isInteractive = useLiveVitro && enabled,
-                    state = if (useLiveVitro) quickJumpGlassState else null,
-                    showContrastBorder = !useLiveVitro && !useAgslLiquid,
-                    darkPaperOverride = isPaperDark,
-                    shadowScale = if (useLiveVitro || useAgslLiquid) 1f else 0f,
-                    showFingerHighlight = false,
-                )
-                .readerDockOpticalSpecularRim(
-                    isLight = !isPaperDark,
-                    enabled = !useLiveVitro && !useAgslLiquid,
-                )
-                .padding(start = 11.dp, end = 4.dp),
-        ) {
-            Text(
-                text = "$displayHitNumber/$safeTotalHits",
-                color = dockActiveTint,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                style = TextStyle(
-                    fontFeatureSettings = "tnum",
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .glassPressable(
-                        onClick = {
-                            if (!enabled) return@glassPressable
-                            onOpenSearchSheet()
-                        },
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        enabled = enabled,
-                        haptic = HapticFeedbackType.TextHandleMove,
-                        isDarkSurface = isPaperDark,
-                        contentDescription = "展开搜索结果",
-                    )
-                    .padding(horizontal = 3.dp, vertical = 6.dp),
-            )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .glassPressable(
-                        onClick = { onStepSearchHit(-1) },
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        enabled = enabled,
-                        haptic = HapticFeedbackType.TextHandleMove,
-                        isDarkSurface = isPaperDark,
-                        contentDescription = "上一处搜索结果",
-                    ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronLeft,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(17.dp),
-                )
-            }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .glassPressable(
-                        onClick = { onStepSearchHit(1) },
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        enabled = enabled,
-                        haptic = HapticFeedbackType.TextHandleMove,
-                        isDarkSurface = isPaperDark,
-                        contentDescription = "下一处搜索结果",
-                    ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(17.dp),
-                )
             }
         }
     }
@@ -675,7 +548,6 @@ private fun ChromeTopBookmarkOrb(
     hasBookmarkHere: Boolean,
     bookmarkPulseSeq: Int,
     sideOrbsAlphaProvider: () -> Float,
-    isDockLight: Boolean,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
     readerBackdrop: GlassBackdrop,
@@ -704,95 +576,36 @@ private fun ChromeTopBookmarkOrb(
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "bookmarkLiquidFill",
     )
-    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val isolatedBackdrop = rememberIsolatedVitroBackdrop(readerBackdrop)
-    val useAgslLiquid = findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops) != null
-    val useLiveVitro = isolatedBackdrop != null && !useAgslLiquid
-    val bookmarkInteraction = remember { MutableInteractionSource() }
-    val bookmarkGlassState = rememberSafeGlassEffectState(
-        interactionSource = bookmarkInteraction,
-        active = useLiveVitro && enabled,
-    )
 
-    // Top-right: 44dp Standalone Bookmark glass orb — unified with SinglePassAgslLiquidGlass on API 33+.
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(44.dp)
-            .then(
-                if (!useLiveVitro) {
-                    Modifier.glassPressable(
-                        onClick = onToggleBookmark,
-                        shape = CircleShape,
-                        tier = GlassPressTier.Orb,
-                        enabled = enabled,
-                        haptic = null,
-                        isDarkSurface = isPaperDark,
-                        contentDescription = if (hasBookmarkHere) "移除书签" else "添加书签",
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .drawBehind {
-                if (!useAgslLiquid && isolatedBackdrop != null) {
-                    syncVitroBackdropCoordinates(from = readerBackdrop, to = isolatedBackdrop)
-                }
-            }
-            .chromeTopSideOrbMotionAndShadow(
-                alphaProvider = sideOrbsAlphaProvider,
-                isDockLight = isDockLight,
-                useLiveVitro = useLiveVitro || useAgslLiquid,
-            )
-            .ios27GlassSurface(
-                shape = CircleShape,
-                palette = effectiveGlassPalette,
-                style = style,
-                variant = READER_HUD_GLASS_VARIANT,
-                backdrop = if (useAgslLiquid) readerBackdrop else isolatedBackdrop,
-                tintOverride = readerHudLightTint,
-                isInteractive = useLiveVitro && enabled,
-                state = if (useLiveVitro) bookmarkGlassState else null,
-                interactionSource = if (useLiveVitro) bookmarkInteraction else null,
-                showContrastBorder = !useLiveVitro && !useAgslLiquid,
-                darkPaperOverride = isPaperDark,
-                shadowScale = if (useLiveVitro || useAgslLiquid) 1f else 0f,
-                showFingerHighlight = false,
-            )
-            .readerDockOpticalSpecularRim(
-                isLight = !isPaperDark,
-                enabled = !useLiveVitro && !useAgslLiquid,
-            )
-            .then(
-                if (useLiveVitro) {
-                    Modifier.clickable(
-                        enabled = enabled,
-                        interactionSource = bookmarkInteraction,
-                        indication = null,
-                    ) {
-                        onToggleBookmark()
-                    }
-                } else {
-                    Modifier
-                },
-            ),
+    // Top-right: 44dp Standalone Bookmark Liquid Glass orb with unified single-pass refraction + 2D drag.
+    LiquidGlassOrb(
+        onTap = { onToggleBookmark() },
+        palette = effectiveGlassPalette,
+        size = 44.dp,
+        style = style,
+        variant = READER_HUD_GLASS_VARIANT,
+        backdrop = readerBackdrop,
+        darkPaperOverride = isPaperDark,
+        tintOverride = readerHudLightTint,
+        enabled = enabled,
+        visibilityProvider = sideOrbsAlphaProvider,
+        scaleProvider = { 0.94f + 0.06f * sideOrbsAlphaProvider().coerceIn(0f, 1f) },
+        spotlightAccentColor = dockActiveTint,
+        contentDescription = if (hasBookmarkHere) "移除书签" else "添加书签",
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(20.dp)
                 .graphicsLayer {
-                    scaleX = bookmarkScale
-                    scaleY = bookmarkScale
+                    val s = bookmarkScale * glyphScale
+                    scaleX = s
+                    scaleY = s
                 },
         ) {
             Icon(
                 imageVector = Icons.Outlined.BookmarkBorder,
-                contentDescription = if (useLiveVitro) {
-                    if (hasBookmarkHere) "移除书签" else "添加书签"
-                } else {
-                    null
-                },
+                contentDescription = null,
                 tint = lerpColor(iconTint, dockActiveTint, bookmarkFillProgress * 0.65f),
                 modifier = Modifier
                     .fillMaxSize()
@@ -957,9 +770,4 @@ internal fun ReaderPaperFooter(
             modifier = Modifier.readerRightEdgeFadeMask(enabled = footerOverflow, fadeWidthDp = 14.dp),
         )
     }
-}
-
-internal fun dockRubberBand(offset: Float, limit: Float): Float {
-    if (limit <= 0f) return 0f
-    return (offset * limit) / (abs(offset) + limit)
 }

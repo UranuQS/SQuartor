@@ -3,9 +3,6 @@ package com.squartor.reader.ui.reader
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,11 +10,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -26,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,18 +35,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -70,28 +58,20 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.view.HapticFeedbackConstants
-import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
@@ -99,24 +79,14 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.findPreBlurredBackdrop
+import com.squartor.reader.ui.glass.LiquidGlassCapsule
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27FeatheredCenterVeil
-import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
-import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
-import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
-import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import java.util.Locale
-import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun ReaderBookCapsuleInterior(
@@ -507,10 +477,7 @@ internal fun ReaderChapterTitleStrip(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
     val stripShape = RoundedCornerShape(27.dp)
-    val stripInteraction = remember { MutableInteractionSource() }
     val latestSourceCapsuleAlphaProvider = rememberUpdatedState(audiobookSourceCapsuleAlphaProvider)
     val handoffHidden by remember {
         derivedStateOf {
@@ -522,246 +489,43 @@ internal fun ReaderChapterTitleStrip(
             latestSourceCapsuleAlphaProvider.value().coerceIn(0f, 1f) >= 0.95f
         }
     }
-    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val useAgslLiquid = findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
-    val useLiveVitro = !useAgslLiquid
     val stripInteractiveNow = dockInteractive && !audiobookPlayerExpanded && handoffAllowInput
     val stripHiddenNow = audiobookPlayerExpanded || handoffHidden
-    val stripGlassState = rememberSafeGlassEffectState(
-        interactionSource = stripInteraction,
-        active = useLiveVitro && stripInteractiveNow && !stripHiddenNow,
-    )
-    val isolatedStripBackdrop = rememberIsolatedVitroBackdrop(backdrop) ?: backdrop
-    var stripBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
-    var stripCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    val dragOffsetXState = remember { mutableFloatStateOf(0f) }
-    val dragOffsetYState = remember { mutableFloatStateOf(0f) }
-    var snapBackJob by remember { mutableStateOf<Job?>(null) }
-    var isDragging by remember { mutableStateOf(false) }
-    val pointerPosState = remember { mutableStateOf(Offset.Unspecified) }
-    val spotlightPressedState = remember { mutableStateOf(false) }
-    val maxPullXPx = with(density) { 24.dp.toPx() }
-    val maxPullYPx = with(density) { 18.dp.toPx() }
-    val currentInteractive by rememberUpdatedState(stripInteractiveNow)
-
-    val liftScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.035f else 1f,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 500f),
-        label = "chapterStripLiftScale",
-    )
-
-    fun snapshotLiveBounds(): Rect? {
-        val c = stripCoords
-        if (c != null && c.isAttached) {
-            return c.boundsInRoot().also { stripBoundsInRoot = it }
-        }
-        return stripBoundsInRoot
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) {
-                    stripCoords = coords
-                    val r = coords.boundsInRoot()
-                    stripBoundsInRoot = r
-                    onStripBoundsChanged(r)
-                }
-            },
+    LiquidGlassCapsule(
+        palette = effectiveGlassPalette,
+        modifier = modifier,
+        shape = stripShape,
+        style = style,
+        variant = READER_HUD_GLASS_VARIANT,
+        backdrop = backdrop,
+        darkPaperOverride = isPaperDark,
+        tintOverride = lightDockTintOverride,
+        enabled = stripInteractiveNow,
+        hidden = stripHiddenNow,
+        visibilityProvider = {
+            (siblingAlphaProvider().coerceIn(0f, 1f) * audiobookSourceCapsuleAlphaProvider().coerceIn(0f, 1f))
+                .coerceIn(0f, 1f)
+        },
+        scaleProvider = {
+            (0.94f + 0.06f * siblingAlphaProvider().coerceIn(0f, 1f)) * landScaleProvider()
+        },
+        pressSwellScale = 1.035f,
+        maxPullX = 24.dp,
+        maxPullY = 18.dp,
+        spotlightAccentColor = activeTint,
+        spotlightMaxRadiusDp = 64.dp,
+        spotlightIntensity = 0.78f,
+        onBoundsChanged = onStripBoundsChanged,
     ) {
+        val getLiveStripBounds = { liveBoundsInRoot() }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .offset {
-                    IntOffset(
-                        x = dragOffsetXState.floatValue.roundToInt(),
-                        y = dragOffsetYState.floatValue.roundToInt(),
-                    )
-                }
-                .drawBehind {
-                    if (!useAgslLiquid) {
-                        syncVitroBackdropCoordinates(
-                            from = backdrop,
-                            to = isolatedStripBackdrop,
-                        )
-                    }
-                    val siblingClamped = siblingAlphaProvider().coerceIn(0f, 1f)
-                    val handoffAlpha = audiobookSourceCapsuleAlphaProvider().coerceIn(0f, 1f)
-                    val alphaClamped = siblingClamped * handoffAlpha
-                    val landS = landScaleProvider()
-                    if (!useLiveVitro && !useAgslLiquid && alphaClamped > 0.004f && isLight) {
-                        val s = (0.94f + 0.06f * siblingClamped) * liftScale * landS
-                        val scaledW = size.width * s
-                        val scaledH = size.height * s
-                        PrebakedOuterShadow.draw(
-                            scope = this,
-                            left = (size.width - scaledW) * 0.5f,
-                            top = (size.height - scaledH) * 0.5f,
-                            width = scaledW,
-                            height = scaledH,
-                            spreadPx = 10.dp.toPx() * s,
-                            tint = Color.Black,
-                            alpha = 0.085f * alphaClamped,
-                            cornerRadiusPx = scaledH * 0.5f,
-                        )
-                    }
-                }
-                .graphicsLayer {
-                    val siblingClamped = siblingAlphaProvider().coerceIn(0f, 1f)
-                    val handoffAlpha = audiobookSourceCapsuleAlphaProvider().coerceIn(0f, 1f)
-                    val alphaClamped = siblingClamped * handoffAlpha
-                    alpha = alphaClamped
-                    val s = (0.94f + 0.06f * siblingClamped) * liftScale * landScaleProvider()
-                    scaleX = s
-                    scaleY = s
-                    compositingStrategy = CompositingStrategy.ModulateAlpha
-                }
-                .ios27GlassSurface(
-                    shape = stripShape,
-                    palette = effectiveGlassPalette,
-                    style = style,
-                    variant = READER_HUD_GLASS_VARIANT,
-                    backdrop = if (useAgslLiquid) backdrop else isolatedStripBackdrop,
-                    tintOverride = lightDockTintOverride,
-                    // Unified with SinglePassAgslLiquidGlass on API 33+ for 1:1 parity across both Dock rows.
-                    isInteractive = useLiveVitro && stripInteractiveNow && !stripHiddenNow,
-                    state = if (useLiveVitro) stripGlassState else null,
-                    interactionSource = if (useLiveVitro) stripInteraction else null,
-                    showContrastBorder = false,
-                    darkPaperOverride = isPaperDark,
-                    shadowScale = if ((useLiveVitro || useAgslLiquid) && !stripHiddenNow) 1f else 0f,
-                    isHidden = stripHiddenNow,
-                    showFingerHighlight = false,
-                )
-                .ios27FeatheredCenterVeil(
-                    isLight = isLight,
-                    peakAlpha = 0.24f,
-                    enabled = !useLiveVitro && !useAgslLiquid && isLight,
-                )
-                .readerDockOpticalSpecularRim(
-                    isLight = isLight,
-                    enabled = !useLiveVitro && !useAgslLiquid,
-                )
-                .then(
-                    if (useLiveVitro) {
-                        Modifier
-                    } else {
-                        Modifier.pointerInput(maxPullXPx, maxPullYPx) {
-                    val dragSlopPx = viewConfiguration.touchSlop * 0.70f
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        if (!currentInteractive) return@awaitEachGesture
-                        val press = PressInteraction.Press(down.position)
-                        if (!stripInteraction.tryEmit(press)) {
-                            scope.launch { stripInteraction.emit(press) }
-                        }
-                        snapBackJob?.cancel()
-                        pointerPosState.value = down.position
-                        spotlightPressedState.value = true
-                        var prevLocalX = down.position.x
-                        var prevLocalY = down.position.y
-                        var prevOffsetX = dragOffsetXState.floatValue
-                        var prevOffsetY = dragOffsetYState.floatValue
-                        var totalDx = 0f
-                        var totalDy = 0f
-                        var engagedDrag = false
-                        var lifted = false
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull()
-                                    ?: break
-                                if (!change.pressed) {
-                                    lifted = true
-                                    if (engagedDrag) {
-                                        change.consume()
-                                    }
-                                    break
-                                }
-                                pointerPosState.value = change.position
-                                val curOffsetX = dragOffsetXState.floatValue
-                                val curOffsetY = dragOffsetYState.floatValue
-                                totalDx += (change.position.x + curOffsetX) - (prevLocalX + prevOffsetX)
-                                totalDy += (change.position.y + curOffsetY) - (prevLocalY + prevOffsetY)
-                                prevLocalX = change.position.x
-                                prevLocalY = change.position.y
-                                prevOffsetX = curOffsetX
-                                prevOffsetY = curOffsetY
-                                if (!engagedDrag && hypot(totalDx, totalDy) > dragSlopPx) {
-                                    engagedDrag = true
-                                    isDragging = true
-                                }
-                                if (engagedDrag) {
-                                    dragOffsetXState.floatValue = dockRubberBand(totalDx, maxPullXPx)
-                                    dragOffsetYState.floatValue = dockRubberBand(totalDy, maxPullYPx)
-                                    change.consume()
-                                }
-                            }
-                        } finally {
-                            spotlightPressedState.value = false
-                            val endInteraction = if (lifted) {
-                                PressInteraction.Release(press)
-                            } else {
-                                PressInteraction.Cancel(press)
-                            }
-                            if (!stripInteraction.tryEmit(endInteraction)) {
-                                scope.launch { stripInteraction.emit(endInteraction) }
-                            }
-                            if (engagedDrag) {
-                                isDragging = false
-                                val releaseX = dragOffsetXState.floatValue
-                                val releaseY = dragOffsetYState.floatValue
-                                snapBackJob?.cancel()
-                                snapBackJob = scope.launch {
-                                    launch {
-                                        animate(
-                                            initialValue = releaseX,
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                                        ) { v, _ -> dragOffsetXState.floatValue = v }
-                                    }
-                                    launch {
-                                        animate(
-                                            initialValue = releaseY,
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                                        ) { v, _ -> dragOffsetYState.floatValue = v }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                    },
-                )
-                .vitroFingerSpotlight(
-                    shape = stripShape,
-                    accentColor = activeTint,
-                    isDarkSurface = !isLight,
-                    enabled = stripInteractiveNow,
-                    pointerProvider = { pointerPosState.value },
-                    pressedState = spotlightPressedState,
-                    externalPointer = true,
-                    maxRadiusDp = 64.dp,
-                    intensity = 0.78f,
-                )
-                .clickable(
-                    enabled = stripInteractiveNow,
-                    interactionSource = stripInteraction,
-                    indication = null,
-                ) {},
+                .clip(stripShape)
+                .padding(horizontal = 12.dp),
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(stripShape)
-                    .padding(horizontal = 12.dp),
-            ) {
             val chapterHalo = remember(isLight) {
                 glassLegibleTextShadow(isLight = isLight, subtle = true)
             }
@@ -809,7 +573,7 @@ internal fun ReaderChapterTitleStrip(
                                     .glassPressable(
                                         onClick = {
                                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            onOpenListenFromStrip(snapshotLiveBounds())
+                                            onOpenListenFromStrip(getLiveStripBounds())
                                         },
                                         shape = CircleShape,
                                         tier = GlassPressTier.CapsuleItem,
@@ -876,7 +640,7 @@ internal fun ReaderChapterTitleStrip(
                                 .glassPressable(
                                     onClick = {
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onOpenTtsSettings(snapshotLiveBounds())
+                                        onOpenTtsSettings(getLiveStripBounds())
                                     },
                                     shape = RoundedCornerShape(14.dp),
                                     tier = GlassPressTier.Row,
@@ -966,7 +730,7 @@ internal fun ReaderChapterTitleStrip(
                                 .glassPressable(
                                     onClick = {
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onOpenTtsSettings(snapshotLiveBounds())
+                                        onOpenTtsSettings(getLiveStripBounds())
                                     },
                                     shape = CircleShape,
                                     tier = GlassPressTier.CapsuleItem,
@@ -1012,7 +776,6 @@ internal fun ReaderChapterTitleStrip(
                         }
                     }
                 }
-            }
             }
         }
     }

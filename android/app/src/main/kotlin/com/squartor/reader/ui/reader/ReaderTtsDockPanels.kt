@@ -704,10 +704,6 @@ internal fun ReaderTtsMiniFloatingCapsule(
                 shadowScale = if (useLiveVitroMini || useAgslLiquidMini) 1f else 0f,
                 showFingerHighlight = false,
             )
-            .readerDockOpticalSpecularRim(
-                isLight = !isPaperDark,
-                enabled = !useLiveVitroMini && !useAgslLiquidMini,
-            )
             .clip(CircleShape)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },

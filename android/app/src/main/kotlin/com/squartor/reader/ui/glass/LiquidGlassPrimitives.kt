@@ -1,0 +1,793 @@
+package com.squartor.reader.ui.glass
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.squartor.reader.model.AppPalette
+import com.squartor.reader.model.ReadingStyle
+import io.github.itshedimisawi.vitro.GlassBackdrop
+import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+internal val DefaultAlwaysOneFloatProvider: () -> Float = { 1f }
+private val DefaultAlwaysTrueProvider: () -> Boolean = { true }
+
+/**
+ * Canonical iOS hyperbolic rubber-band curve for 2D Liquid Glass drag pull.
+ */
+internal fun liquidGlassRubberBand(offset: Float, limit: Float): Float {
+    if (limit <= 0f) return 0f
+    return (offset * limit) / (abs(offset) + limit)
+}
+
+/**
+ * Content scope for [LiquidGlassOrb], exposing live press/drag lift and dragged root bounds
+ * without forcing recompositions per frame when read inside `graphicsLayer` or click callbacks.
+ */
+interface LiquidGlassOrbScope : BoxScope {
+    val pressLift: Float
+    val glyphScale: Float
+    fun liveBoundsInRoot(): Rect?
+}
+
+/**
+ * Content scope for [LiquidGlassCapsule], exposing live drag lift and dragged root bounds
+ * for inner child controls (e.g., morphing sheet handoff anchors).
+ */
+interface LiquidGlassCapsuleScope : BoxScope {
+    val pressLift: Float
+    fun liveBoundsInRoot(): Rect?
+}
+
+private class LiquidGlassOrbScopeImpl(
+    private val delegate: BoxScope,
+    private val liftProvider: () -> Float,
+    private val swellScale: Float,
+    private val boundsProvider: () -> Rect?,
+) : LiquidGlassOrbScope, BoxScope by delegate {
+    override val pressLift: Float
+        get() = liftProvider()
+
+    override val glyphScale: Float
+        get() = 1f + (swellScale - 1f) * liftProvider()
+
+    override fun liveBoundsInRoot(): Rect? = boundsProvider()
+}
+
+private class LiquidGlassCapsuleScopeImpl(
+    private val delegate: BoxScope,
+    private val liftProvider: () -> Float,
+    private val boundsProvider: () -> Rect?,
+) : LiquidGlassCapsuleScope, BoxScope by delegate {
+    override val pressLift: Float
+        get() = liftProvider()
+
+    override fun liveBoundsInRoot(): Rect? = boundsProvider()
+}
+
+/**
+ * Canonical circular Liquid Glass button primitive.
+ *
+ * Atomically binds:
+ * - Single-pass AGSL true refraction (`0%..100%` blur, with isolated Vitro fallback when needed)
+ * - Immediate press swell (`1.06f` default)
+ * - 2D hyperbolic rubber-band drag & spring rebound (`dampingRatio = 0.62f, stiffness = 460f`)
+ * - Finger spotlight (`vitroFingerSpotlight`) tracking touch coordinates
+ * - Optional haptic feedback, `receiveTrigger` landing bounce, semantics, and live dragged bounds handoff
+ */
+@Composable
+fun LiquidGlassOrb(
+    onTap: (Rect?) -> Unit,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    size: Dp = FusedGlassCapsuleDefaults.Height,
+    style: ReadingStyle = LocalReadingStyle.current,
+    variant: Ios27GlassVariant = Ios27GlassVariant.Chrome,
+    backdrop: GlassBackdrop? = LocalVitroBackdrop.current,
+    darkPaperOverride: Boolean? = null,
+    tintOverride: Color = Color.Unspecified,
+    enabled: Boolean = true,
+    hidden: Boolean = false,
+    suspended: Boolean = false,
+    allowDragProvider: () -> Boolean = DefaultAlwaysTrueProvider,
+    allowPressLift: Boolean = true,
+    visibilityProvider: () -> Float = DefaultAlwaysOneFloatProvider,
+    scaleProvider: () -> Float = DefaultAlwaysOneFloatProvider,
+    receiveTrigger: Int = 0,
+    shadowScale: Float = 1f,
+    pressSwellScale: Float = 1.06f,
+    maxPullX: Dp = 14.dp,
+    maxPullY: Dp = 14.dp,
+    commitRadius: Dp = 44.dp,
+    spotlightAccentColor: Color = Color.Unspecified,
+    spotlightMaxRadiusDp: Dp = 52.dp,
+    spotlightIntensity: Float = 0.72f,
+    showSpotlight: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
+    externalPressed: Boolean = false,
+    externalDragging: Boolean = false,
+    onDraggingChanged: ((Boolean) -> Unit)? = null,
+    onBoundsChanged: ((Rect) -> Unit)? = null,
+    onPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    hapticFeedback: HapticFeedbackType? = null,
+    contentDescription: String? = null,
+    onClickActionLabel: String? = contentDescription,
+    content: @Composable LiquidGlassOrbScope.() -> Unit,
+) {
+    LiquidGlassInteractiveShell(
+        shape = CircleShape,
+        palette = palette,
+        modifier = modifier.size(size),
+        style = style,
+        variant = variant,
+        backdrop = backdrop,
+        darkPaperOverride = darkPaperOverride,
+        tintOverride = tintOverride,
+        enabled = enabled,
+        hidden = hidden,
+        suspended = suspended,
+        allowDragProvider = allowDragProvider,
+        allowPressLift = allowPressLift,
+        visibilityProvider = visibilityProvider,
+        scaleProvider = scaleProvider,
+        receiveTrigger = receiveTrigger,
+        shadowScale = shadowScale,
+        pressSwellScale = pressSwellScale,
+        maxPullX = maxPullX,
+        maxPullY = maxPullY,
+        commitRadius = commitRadius,
+        spotlightAccentColor = spotlightAccentColor,
+        spotlightMaxRadiusDp = spotlightMaxRadiusDp,
+        spotlightIntensity = spotlightIntensity,
+        showSpotlight = showSpotlight,
+        interactionSource = interactionSource,
+        externalPressed = externalPressed,
+        externalDragging = externalDragging,
+        onDraggingChanged = onDraggingChanged,
+        onBoundsChanged = onBoundsChanged,
+        onPlaced = onPlaced,
+        hapticFeedback = hapticFeedback,
+        contentDescription = contentDescription,
+        onClickActionLabel = onClickActionLabel,
+        onTap = onTap,
+    ) { liftProvider, boundsProvider ->
+        val orbScope = remember(this, liftProvider, pressSwellScale, boundsProvider) {
+            LiquidGlassOrbScopeImpl(
+                delegate = this,
+                liftProvider = liftProvider,
+                swellScale = pressSwellScale,
+                boundsProvider = boundsProvider,
+            )
+        }
+        orbScope.content()
+    }
+}
+
+/**
+ * Canonical pill/capsule Liquid Glass primitive supporting both:
+ * - **Single-action capsule** (`onTap != null`, e.g., Reader book progress capsule): immediate press
+ *   swell, 2D rubber-band drag, spotlight, and tap commit with live dragged bounds.
+ * - **Multi-child interactive container** (`onTap == null`, e.g., fused top-bar action capsule,
+ *   search quick-jump pill, bottom chapter/TTS strip): intercepts drags on `PointerEventPass.Initial`
+ *   past `0.70 * touchSlop` so inner buttons receive crisp taps while dragging anywhere pulls the
+ *   whole capsule cleanly with 2D rubber-band damping and cancels accidental child clicks.
+ */
+@Composable
+fun LiquidGlassCapsule(
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    shape: CornerBasedShape = CircleShape,
+    style: ReadingStyle = LocalReadingStyle.current,
+    variant: Ios27GlassVariant = Ios27GlassVariant.Chrome,
+    backdrop: GlassBackdrop? = LocalVitroBackdrop.current,
+    darkPaperOverride: Boolean? = null,
+    tintOverride: Color = Color.Unspecified,
+    enabled: Boolean = true,
+    hidden: Boolean = false,
+    suspended: Boolean = false,
+    allowDragProvider: () -> Boolean = DefaultAlwaysTrueProvider,
+    allowPressLift: Boolean = true,
+    visibilityProvider: () -> Float = DefaultAlwaysOneFloatProvider,
+    scaleProvider: () -> Float = DefaultAlwaysOneFloatProvider,
+    receiveTrigger: Int = 0,
+    shadowScale: Float = 1f,
+    pressSwellScale: Float = Float.NaN,
+    maxPullX: Dp = 16.dp,
+    maxPullY: Dp = 14.dp,
+    commitRadius: Dp = 46.dp,
+    spotlightAccentColor: Color = Color.Unspecified,
+    spotlightMaxRadiusDp: Dp = 64.dp,
+    spotlightIntensity: Float = 0.78f,
+    showSpotlight: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
+    externalPressed: Boolean = false,
+    externalDragging: Boolean = false,
+    onDraggingChanged: ((Boolean) -> Unit)? = null,
+    onBoundsChanged: ((Rect) -> Unit)? = null,
+    onPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    hapticFeedback: HapticFeedbackType? = null,
+    contentDescription: String? = null,
+    onClickActionLabel: String? = contentDescription,
+    onTap: ((Rect?) -> Unit)? = null,
+    content: @Composable LiquidGlassCapsuleScope.() -> Unit,
+) {
+    val resolvedPressSwell = if (pressSwellScale.isFinite()) {
+        pressSwellScale
+    } else if (onTap != null) {
+        1.02f
+    } else {
+        1.035f
+    }
+    LiquidGlassInteractiveShell(
+        shape = shape,
+        palette = palette,
+        modifier = modifier,
+        style = style,
+        variant = variant,
+        backdrop = backdrop,
+        darkPaperOverride = darkPaperOverride,
+        tintOverride = tintOverride,
+        enabled = enabled,
+        hidden = hidden,
+        suspended = suspended,
+        allowDragProvider = allowDragProvider,
+        allowPressLift = allowPressLift,
+        visibilityProvider = visibilityProvider,
+        scaleProvider = scaleProvider,
+        receiveTrigger = receiveTrigger,
+        shadowScale = shadowScale,
+        pressSwellScale = resolvedPressSwell,
+        maxPullX = maxPullX,
+        maxPullY = maxPullY,
+        commitRadius = commitRadius,
+        spotlightAccentColor = spotlightAccentColor,
+        spotlightMaxRadiusDp = spotlightMaxRadiusDp,
+        spotlightIntensity = spotlightIntensity,
+        showSpotlight = showSpotlight,
+        interactionSource = interactionSource,
+        externalPressed = externalPressed,
+        externalDragging = externalDragging,
+        onDraggingChanged = onDraggingChanged,
+        onBoundsChanged = onBoundsChanged,
+        onPlaced = onPlaced,
+        hapticFeedback = hapticFeedback,
+        contentDescription = contentDescription,
+        onClickActionLabel = onClickActionLabel,
+        onTap = onTap,
+    ) { liftProvider, boundsProvider ->
+        val capsuleScope = remember(this, liftProvider, boundsProvider) {
+            LiquidGlassCapsuleScopeImpl(
+                delegate = this,
+                liftProvider = liftProvider,
+                boundsProvider = boundsProvider,
+            )
+        }
+        capsuleScope.content()
+    }
+}
+
+@Composable
+private fun LiquidGlassInteractiveShell(
+    shape: CornerBasedShape,
+    palette: AppPalette,
+    modifier: Modifier,
+    style: ReadingStyle,
+    variant: Ios27GlassVariant,
+    backdrop: GlassBackdrop?,
+    darkPaperOverride: Boolean?,
+    tintOverride: Color,
+    enabled: Boolean,
+    hidden: Boolean,
+    suspended: Boolean,
+    allowDragProvider: () -> Boolean,
+    allowPressLift: Boolean,
+    visibilityProvider: () -> Float,
+    scaleProvider: () -> Float,
+    receiveTrigger: Int,
+    shadowScale: Float,
+    pressSwellScale: Float,
+    maxPullX: Dp,
+    maxPullY: Dp,
+    commitRadius: Dp,
+    spotlightAccentColor: Color,
+    spotlightMaxRadiusDp: Dp,
+    spotlightIntensity: Float,
+    showSpotlight: Boolean,
+    interactionSource: MutableInteractionSource?,
+    externalPressed: Boolean,
+    externalDragging: Boolean,
+    onDraggingChanged: ((Boolean) -> Unit)?,
+    onBoundsChanged: ((Rect) -> Unit)?,
+    onPlaced: ((LayoutCoordinates) -> Unit)?,
+    hapticFeedback: HapticFeedbackType?,
+    contentDescription: String?,
+    onClickActionLabel: String?,
+    onTap: ((Rect?) -> Unit)?,
+    content: @Composable BoxScope.(liftProvider: () -> Float, boundsProvider: () -> Rect?) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
+    val resolvedInteraction = interactionSource ?: remember { MutableInteractionSource() }
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    val preBlurredHolder = remember(backdrop, preBlurredBackdrops) {
+        findPreBlurredBackdrop(backdrop, preBlurredBackdrops)
+    }
+    val supportsDirectSharpAgsl = preBlurredHolder == null &&
+        backdrop != null &&
+        style.glassBlurLevel <= 0.001f &&
+        readVitroBackdropLayer(backdrop) != null
+    val useSinglePassAgsl = preBlurredHolder != null || supportsDirectSharpAgsl
+    val isolatedBackdrop = if (useSinglePassAgsl) {
+        null
+    } else {
+        rememberIsolatedVitroBackdrop(backdrop)
+    }
+    val effectiveBackdrop = if (useSinglePassAgsl) backdrop else isolatedBackdrop
+
+    var restingRect by remember { mutableStateOf<Rect?>(null) }
+    var restingCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val dragOffsetXState = remember { mutableFloatStateOf(0f) }
+    val dragOffsetYState = remember { mutableFloatStateOf(0f) }
+    var snapBackJob by remember { mutableStateOf<Job?>(null) }
+    var localPressed by remember { mutableStateOf(false) }
+    var localDragging by remember { mutableStateOf(false) }
+    val pointerPosState = remember { mutableStateOf(Offset.Unspecified) }
+    val spotlightPressedState = remember { mutableStateOf(false) }
+
+    val receiveScale = remember { Animatable(1f) }
+    LaunchedEffect(receiveTrigger) {
+        if (receiveTrigger > 0) {
+            receiveScale.animateTo(
+                targetValue = 1f,
+                initialVelocity = -1.85f,
+                animationSpec = spring(
+                    dampingRatio = 0.46f,
+                    stiffness = 460f,
+                    visibilityThreshold = 0.001f,
+                ),
+            )
+        }
+    }
+
+    val isSingleAction = onTap != null
+    val isLiftEngaged = allowPressLift && enabled && !hidden && if (isSingleAction) {
+        localPressed || localDragging || externalPressed || externalDragging
+    } else {
+        localDragging || externalDragging
+    }
+    val liftAnim = remember { Animatable(0f) }
+    LaunchedEffect(isLiftEngaged, isSingleAction) {
+        val target = if (isLiftEngaged) 1f else 0f
+        if (isSingleAction) {
+            liftAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.58f, stiffness = 460f),
+            )
+        } else {
+            liftAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.70f, stiffness = 500f),
+            )
+        }
+    }
+
+    LaunchedEffect(enabled, hidden) {
+        if (!enabled || hidden) {
+            localPressed = false
+            if (localDragging) {
+                localDragging = false
+                onDraggingChanged?.invoke(false)
+            }
+            spotlightPressedState.value = false
+            snapBackJob?.cancel()
+            if (hidden) {
+                dragOffsetXState.floatValue = 0f
+                dragOffsetYState.floatValue = 0f
+            } else if (abs(dragOffsetXState.floatValue) > 0.5f || abs(dragOffsetYState.floatValue) > 0.5f) {
+                val startX = dragOffsetXState.floatValue
+                val startY = dragOffsetYState.floatValue
+                snapBackJob = scope.launch {
+                    launch {
+                        animate(
+                            initialValue = startX,
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                        ) { v, _ -> dragOffsetXState.floatValue = v }
+                    }
+                    launch {
+                        animate(
+                            initialValue = startY,
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                        ) { v, _ -> dragOffsetYState.floatValue = v }
+                    }
+                }
+            }
+        }
+    }
+
+    val currentEnabled by rememberUpdatedState(enabled && !hidden)
+    val currentAllowDragProvider by rememberUpdatedState(allowDragProvider)
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnDraggingChanged by rememberUpdatedState(onDraggingChanged)
+    val currentHaptic by rememberUpdatedState(hapticFeedback)
+    val currentVisibilityProvider by rememberUpdatedState(visibilityProvider)
+    val currentScaleProvider by rememberUpdatedState(scaleProvider)
+
+    val maxPullXPx = with(density) { maxPullX.toPx() }
+    val maxPullYPx = with(density) { maxPullY.toPx() }
+    val commitRadiusPx = with(density) { commitRadius.toPx() }
+    val resolvedSpotlightAccent = if (spotlightAccentColor.isSpecified) {
+        spotlightAccentColor
+    } else {
+        palette.primarySoft
+    }
+
+    val snapshotLiveBounds: () -> Rect? = remember(pressSwellScale) {
+        {
+            val base = restingCoords?.takeIf { it.isAttached }?.boundsInRoot() ?: restingRect
+            if (base == null) {
+                null
+            } else {
+                val lift = liftAnim.value.coerceIn(0f, 1f)
+                val swell = 1f + (pressSwellScale - 1f) * lift
+                val halfW = base.width * 0.5f * swell
+                val halfH = base.height * 0.5f * swell
+                val cx = base.center.x + dragOffsetXState.floatValue
+                val cy = base.center.y + dragOffsetYState.floatValue
+                Rect(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+            }
+        }
+    }
+    val liftProvider: () -> Float = remember { { liftAnim.value.coerceIn(0f, 1f) } }
+
+    fun launchRebound() {
+        val releaseX = dragOffsetXState.floatValue
+        val releaseY = dragOffsetYState.floatValue
+        if (abs(releaseX) <= 0.1f && abs(releaseY) <= 0.1f) {
+            dragOffsetXState.floatValue = 0f
+            dragOffsetYState.floatValue = 0f
+            return
+        }
+        snapBackJob?.cancel()
+        snapBackJob = scope.launch {
+            launch {
+                animate(
+                    initialValue = releaseX,
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                ) { v, _ -> dragOffsetXState.floatValue = v }
+            }
+            launch {
+                animate(
+                    initialValue = releaseY,
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                ) { v, _ -> dragOffsetYState.floatValue = v }
+            }
+        }
+    }
+
+    val semanticsModifier = if (isSingleAction) {
+        Modifier.semantics(mergeDescendants = true) {
+            if (contentDescription != null) {
+                this.contentDescription = contentDescription
+            }
+            role = Role.Button
+            onClick(label = onClickActionLabel) {
+                if (currentEnabled) {
+                    currentHaptic?.let { haptics.performHapticFeedback(it) }
+                    currentOnTap?.invoke(snapshotLiveBounds())
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    } else if (contentDescription != null) {
+        Modifier.semantics {
+            this.contentDescription = contentDescription
+        }
+    } else {
+        Modifier
+    }
+
+    val gestureModifier = if (isSingleAction) {
+        Modifier.pointerInput(resolvedInteraction, maxPullXPx, maxPullYPx, commitRadiusPx) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (!currentEnabled) return@awaitEachGesture
+                down.consume()
+                snapBackJob?.cancel()
+                val press = PressInteraction.Press(down.position)
+                if (!resolvedInteraction.tryEmit(press)) {
+                    scope.launch { resolvedInteraction.emit(press) }
+                }
+                pointerPosState.value = down.position
+                spotlightPressedState.value = true
+                localPressed = true
+                localDragging = true
+                currentOnDraggingChanged?.invoke(true)
+                var prevLocalX = down.position.x
+                var prevLocalY = down.position.y
+                var prevOffsetX = dragOffsetXState.floatValue
+                var prevOffsetY = dragOffsetYState.floatValue
+                var totalDx = 0f
+                var totalDy = 0f
+                var lifted = false
+                var shouldCommitTap = false
+                var tapBounds: Rect? = null
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                            ?: event.changes.firstOrNull()
+                            ?: break
+                        if (!change.pressed) {
+                            lifted = true
+                            change.consume()
+                            break
+                        }
+                        pointerPosState.value = change.position
+                        val curOffsetX = dragOffsetXState.floatValue
+                        val curOffsetY = dragOffsetYState.floatValue
+                        totalDx += (change.position.x + curOffsetX) - (prevLocalX + prevOffsetX)
+                        totalDy += (change.position.y + curOffsetY) - (prevLocalY + prevOffsetY)
+                        prevLocalX = change.position.x
+                        prevLocalY = change.position.y
+                        prevOffsetX = curOffsetX
+                        prevOffsetY = curOffsetY
+                        val allowRubber = currentEnabled && currentAllowDragProvider()
+                        dragOffsetXState.floatValue = if (allowRubber) {
+                            liquidGlassRubberBand(totalDx, maxPullXPx)
+                        } else {
+                            0f
+                        }
+                        dragOffsetYState.floatValue = if (allowRubber) {
+                            liquidGlassRubberBand(totalDy, maxPullYPx)
+                        } else {
+                            0f
+                        }
+                        change.consume()
+                    }
+                    shouldCommitTap = lifted && hypot(totalDx, totalDy) <= commitRadiusPx
+                    if (shouldCommitTap) {
+                        tapBounds = snapshotLiveBounds()
+                    }
+                } finally {
+                    spotlightPressedState.value = false
+                    localPressed = false
+                    localDragging = false
+                    currentOnDraggingChanged?.invoke(false)
+                    val endInteraction = if (lifted) {
+                        PressInteraction.Release(press)
+                    } else {
+                        PressInteraction.Cancel(press)
+                    }
+                    if (!resolvedInteraction.tryEmit(endInteraction)) {
+                        scope.launch { resolvedInteraction.emit(endInteraction) }
+                    }
+                    launchRebound()
+                }
+                if (shouldCommitTap && currentEnabled) {
+                    currentHaptic?.let { haptics.performHapticFeedback(it) }
+                    currentOnTap?.invoke(tapBounds)
+                }
+            }
+        }
+    } else {
+        Modifier
+            .pointerInput(resolvedInteraction, maxPullXPx, maxPullYPx) {
+                val dragSlopPx = viewConfiguration.touchSlop * 0.70f
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!currentEnabled) return@awaitEachGesture
+                    val press = PressInteraction.Press(down.position)
+                    if (!resolvedInteraction.tryEmit(press)) {
+                        scope.launch { resolvedInteraction.emit(press) }
+                    }
+                    snapBackJob?.cancel()
+                    pointerPosState.value = down.position
+                    spotlightPressedState.value = true
+                    var prevLocalX = down.position.x
+                    var prevLocalY = down.position.y
+                    var prevOffsetX = dragOffsetXState.floatValue
+                    var prevOffsetY = dragOffsetYState.floatValue
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var engagedDrag = false
+                    var lifted = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+                            if (!change.pressed) {
+                                lifted = true
+                                if (engagedDrag) {
+                                    change.consume()
+                                }
+                                break
+                            }
+                            pointerPosState.value = change.position
+                            val curOffsetX = dragOffsetXState.floatValue
+                            val curOffsetY = dragOffsetYState.floatValue
+                            totalDx += (change.position.x + curOffsetX) - (prevLocalX + prevOffsetX)
+                            totalDy += (change.position.y + curOffsetY) - (prevLocalY + prevOffsetY)
+                            prevLocalX = change.position.x
+                            prevLocalY = change.position.y
+                            prevOffsetX = curOffsetX
+                            prevOffsetY = curOffsetY
+                            val allowRubber = currentEnabled && currentAllowDragProvider()
+                            if (allowRubber && !engagedDrag && hypot(totalDx, totalDy) > dragSlopPx) {
+                                engagedDrag = true
+                                localDragging = true
+                                currentOnDraggingChanged?.invoke(true)
+                            }
+                            if (engagedDrag) {
+                                dragOffsetXState.floatValue = liquidGlassRubberBand(totalDx, maxPullXPx)
+                                dragOffsetYState.floatValue = liquidGlassRubberBand(totalDy, maxPullYPx)
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        spotlightPressedState.value = false
+                        val endInteraction = if (lifted) {
+                            PressInteraction.Release(press)
+                        } else {
+                            PressInteraction.Cancel(press)
+                        }
+                        if (!resolvedInteraction.tryEmit(endInteraction)) {
+                            scope.launch { resolvedInteraction.emit(endInteraction) }
+                        }
+                        if (engagedDrag) {
+                            localDragging = false
+                            currentOnDraggingChanged?.invoke(false)
+                            launchRebound()
+                        }
+                    }
+                }
+            }
+            // Absorb bare taps on non-button glass padding so touches never leak through to the Reader canvas.
+            .clickable(
+                enabled = enabled && !hidden,
+                interactionSource = resolvedInteraction,
+                indication = null,
+            ) {}
+    }
+
+    val spotlightModifier = if (showSpotlight) {
+        Modifier.vitroFingerSpotlight(
+            shape = shape,
+            accentColor = resolvedSpotlightAccent,
+            isDarkSurface = isDark,
+            enabled = enabled && !hidden,
+            pointerProvider = { pointerPosState.value },
+            pressedState = spotlightPressedState,
+            externalPointer = true,
+            maxRadiusDp = spotlightMaxRadiusDp,
+            intensity = spotlightIntensity,
+        )
+    } else {
+        Modifier
+    }
+
+    CompositionLocalProvider(LocalGlassDarkTheme provides isDark) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .onPlaced { coords ->
+                    if (coords.isAttached) {
+                        restingCoords = coords
+                        onPlaced?.invoke(coords)
+                    }
+                }
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        restingCoords = coords
+                        val rect = coords.boundsInRoot()
+                        restingRect = rect
+                        onBoundsChanged?.invoke(rect)
+                    }
+                }
+                .offset {
+                    IntOffset(
+                        x = dragOffsetXState.floatValue.roundToInt(),
+                        y = dragOffsetYState.floatValue.roundToInt(),
+                    )
+                }
+                .drawBehind {
+                    if (!useSinglePassAgsl && isolatedBackdrop != null) {
+                        syncVitroBackdropCoordinates(from = backdrop, to = isolatedBackdrop)
+                    }
+                }
+                .graphicsLayer {
+                    clip = false
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    val vis = if (hidden) 0f else currentVisibilityProvider().coerceIn(0f, 1f)
+                    alpha = vis
+                    val lift = liftAnim.value.coerceIn(0f, 1f)
+                    val swell = 1f + (pressSwellScale - 1f) * lift
+                    val s = currentScaleProvider() * receiveScale.value * swell
+                    scaleX = s
+                    scaleY = s
+                }
+                .then(semanticsModifier)
+                .ios27GlassSurface(
+                    shape = shape,
+                    palette = palette,
+                    style = style,
+                    variant = variant,
+                    backdrop = effectiveBackdrop,
+                    tintOverride = tintOverride,
+                    isInteractive = false,
+                    state = null,
+                    interactionSource = null,
+                    showContrastBorder = false,
+                    darkPaperOverride = darkPaperOverride,
+                    shadowScale = if (!hidden) shadowScale else 0f,
+                    isHidden = hidden,
+                    suspendVitroBlur = suspended,
+                    showFingerHighlight = false,
+                )
+                .then(gestureModifier)
+                .then(spotlightModifier),
+        ) {
+            content(liftProvider, snapshotLiveBounds)
+        }
+    }
+}

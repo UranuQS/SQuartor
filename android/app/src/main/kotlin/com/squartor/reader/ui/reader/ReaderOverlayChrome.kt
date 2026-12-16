@@ -453,7 +453,6 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         glass = glass,
         dockActiveTint = dockActiveTint,
         isPaperDark = isPaperDark,
-        isDockLight = isDockLight,
         readerBackdrop = readerBackdrop,
         readerHudLightTint = readerHudLightTint,
         topCapsuleMorphState = topCapsuleMorphState,
