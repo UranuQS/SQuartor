@@ -4,13 +4,13 @@
 
 ## 1. 当前基线与分支状态
 - 仓库：`/home/Uranu_QS/workspace/squartor`（WSL2 Ubuntu），Android 工程根在 `android/`。
-- 主开发分支：`main`（已 fast-forward 合入 `ai/gemini` 的 `37662ef` 全部改动，并完成单测断言对齐与 0 Kotlin 编译警告修整）。
-- 沙盒分支：`ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次在 `main` 收尾后执行 `git branch -f ai/gemini main` 同步基线，外部 App 开发完毕再合回 `main`）。历史已合入冗余分支已清理，早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
-- 单测基线：**489 用例 / 0 failures / 0 errors / 0 Kotlin 编译警告**（`squartor.fastDev=false`）。
+- 主开发分支：`main`（已合入 `37662ef` 并完成 12 月 16 日阅读器大卡片收起 144Hz 去卡顿、顶底栏常驻同步与低惯性阻尼校准，真机实测验收满意）。
+- 沙盒分支：`ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；已同步至最新 `main`，每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。历史已合入冗余分支已清理，早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
+- 单测基线：**49 套件 / 490 用例 / 0 failures / 0 errors / 0 Kotlin 编译警告**（`squartor.fastDev=false`）。
 - 配置文件：`android/gradle.properties` 保持 `squartor.fastDev=false`。
 - 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 26`）。
 - 目标真机：魅族 20（`MEIZU_20`，序列号 `381QYFER225QE`，Android 16 / API 36，144Hz）。
-- 真机最新包：已静默安装包含本轮全部改动（含 `largeSheetMode` 液态玻璃收起物理与阅读进度防饿死落盘）的正式 Release APK（`app-release.apk`，19.1MB）。
+- 真机最新包：已静默安装包含本轮阅读器大卡片收起修整的正式签名迭代包（`app-devRelease.apk`）。
 
 ## 2. 本轮已完成改动（2026-12-16 · `ai/gemini`）
 1. **顶栏返回球分离与 2D 橡皮筋拖拽规范化**
@@ -21,9 +21,11 @@
 3. **书架居中过滤胶囊与瀑布流取色锚定**
    - `FloatingBottomMiniDockStandalone.kt` / `ShelfStraddlingFilterPill.kt`：`[ 在读 | 未读 | 全部 | N 本 ]` 样式统一为顶部胶囊同款白灰字与浅色玻璃。
    - `ShelfScreen.kt`：书架瀑布流取色锚定当前书架「在读」第一本书且不再跳过无封面书（切换 在读/未读/全部 不再跳色，仅切书架时变更；无封面时自动回退主题色与 Tab 0 一致）。
-4. **阅读器液态玻璃阴影修复与大卡片收起物理对齐 iOS 26/27**
-   - `SinglePassAgslPopoverGlass.kt` / `ReaderDockBar.kt` / `ReaderDockTitleAndBookCapsule.kt`：`useOpposingGradientUnion` 路径的 `shadowT` 改为跟踪 `snap.openProgress`，并为阅读器 Dock 按钮/书名胶囊/章节条补齐 `CompositingStrategy.ModulateAlpha`，根治收起时的阴影突变。
-   - `GlasmioLiquidMenuMorph.kt`：重构 `largeSheetMode = true` 的 `configureCollapse()`——恢复中段液滴成球（`width/height -> destination.width`，`radiusX/Y -> destination.width * 0.5f`）、错速弹性弹簧（`CollapseSpring` / `SheetClosePosYSpring 0.82` / `SheetCloseShapeSpring 0.84` / `SheetCloseRadiusSpring 0.86` / `SheetCloseSrcSpring 0.86`）、完整 `20dp` 双叶 `smooth-min` 粘连、克制吸附冲量（`kick -32` / `sourceKick +16`），并恢复 `portalBlur = 1.0f` 与提速 `SheetCloseContentSpring (1.0, 0.20×)`，使书籍详情/插图/搜索大卡片收起手感对齐 `PageWheel`。
+4. **阅读器液态玻璃大卡片收起 144Hz 去卡顿、顶底栏同步与低惯性物理校准（真机已验收）**
+   - `ReaderMorphingSheetHost.kt`：`sheetContentFreezeLayer` 改用轻量 `LayerCompositingStrategy.Auto` 被动保鲜 DisplayList（消除收起第 0 帧 9MB `Offscreen` FBO 分配卡顿与 draw 期状态翻转重绘），并将同排按钮显现窗口提前至 `boundsT: 0.55 -> 0.05` `smoothstep`。
+   - `ReaderOverlayChrome.kt` / `ReaderChromeTopAndFooter.kt`：HUD 激活期内保持顶栏 `ChromeTopBarHost` 与底栏 `ReaderBottomDockBar` 常驻免重挂载，改由 144Hz GPU `graphicsLayer(CompositingStrategy.ModulateAlpha)` 随卡片收缩同步柔滑归位，并给顶栏侧球补齐 `ModulateAlpha`。
+   - `GlasmioLiquidMenuMorph.kt` / `SinglePassAgslPopoverGlass.kt`：为 `largeSheetMode` 校准高阻尼错速收起弹簧（`PosX 0.98/0.38×`、`PosY 0.96/0.42×`、`Shape 0.94/0.42×`、`Aspect 0.94/0.40×`、`Radius 0.92/0.34×`、`Src 0.96/0.36×`）、收敛大卡片冲量（`kick = 0f`、`sourceKick = +3.5dp`）根治宿体甩飞过冲，支持横向宽胶囊（书籍详情/插图/搜索）按 `0.92×` 同心跑道胶囊收尾，并给 `shadowT` 补上几何尺寸托底 `geomShadowFloor`。
+   - `LiquidGlassPopupPhysicsTest.kt`：新增横向宽胶囊大卡片收起与 `<= 14px` 过冲防回归单测。
 5. **阅读进度防饿死后台定期落盘**
    - `AppViewModel.kt` / `AppViewModelAudioHandlers.kt`：增加非饿死后台 checkpoint（`scheduleActiveReadingDiskCheckpoint()`），避免连续翻页不断重置防抖计时器导致新包覆盖安装/进程被杀时进度回退数页。
 6. **其余关联整理**
@@ -32,13 +34,13 @@
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **带 alpha 动画的玻璃/阴影层必须设 `CompositingStrategy.ModulateAlpha`**，否则 HWUI 离屏 FBO 会在 `alpha < 1f` 时把外阴影裁成硬矩形，导致收起/入场最后一帧阴影突变（见 `docs/UI_DESIGN_SPEC.md` §6.7）。
 - **`StandaloneFloatingSegmentedMiniDock` 内部自带 `18.dp` `MINI_DOCK_OVERFLOW_PAD`**，放进水平 `Row` 与其他胶囊组合居中时，必须用真实可视尺寸 `Box` + `wrapContentSize(unbounded = true)` 包裹后再排布。
-- **`GlasmioLiquidMenuMorph.kt` 的 `largeSheetMode` 收起不要改回同频高阻尼直线缩放**；若需微调手感，保持 `x/y/shape/radius/src` 错速与中段圆角膨胀，且 `collapsedDiameter = min(target.w, target.h) * 0.92f` 保证 `visuallyCollapsed()` 稳定收敛。
+- **`GlasmioLiquidMenuMorph.kt` 的 `largeSheetMode` 收起需保持「液滴圆角塑形 + 低惯性克制阻尼」平衡**：不要改回同频直线缩放，也不要在 `300~400dp` 大位移上放回 `<=0.84` 低阻尼或大额 `kick/sourceKick`（会造成宿体砸穿底栏/冲入状态栏的过冲跳动）；宽胶囊宿体按 `0.92×` 同心跑道胶囊收尾、正圆宿体按 `0.92×` 直径收尾以保证 `visuallyCollapsed()` 稳定收敛。
+- **阅读器 HUD 顶栏与底栏在卡片切换期间保持常驻**：严禁在全高卡片展开/收起飞行中通过 `AnimatedVisibility` 卸载/重挂载 `ChromeTopBarHost` 或 `ReaderBottomDockBar`（会制造中段掉帧重帧与两拍割裂感）。
 
 ## 4. 待真机验收与后续待办
-### A. 立即验收（基于 `37662ef` 已装真机包）
-1. 实测阅读器**书籍详情、书内插图、全书搜索**三个大卡片的收起动效，确认是否已与翻页（`PageWheel`）的液态玻璃收起质感一致、无过冲或残影。
-2. 连续翻页后覆盖安装新包，确认阅读进度不再回退到前几页。
-3. 阶段定稿或发版前执行全量 R8 `:app:assembleRelease` + `apksigner` V2 SHA-256 验签。
+### A. 阶段收尾项
+1. 连续翻页后覆盖安装新包，复核阅读进度后台 checkpoint 不再回退。
+2. 阶段定稿或发版前执行全量 R8 `:app:assembleRelease` + `apksigner` V2 SHA-256 验签。
 
 ### B. 性能收尾（沿用基线，严格遵守「像素与时序 100% 等价 + 数据与画面双验收」）
 1. **冷启动首帧交互预热**：降低冷启动首次点击大卡片/切页与热态运行之间的首帧差距。

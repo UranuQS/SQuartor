@@ -292,7 +292,8 @@ internal fun rememberMorphSheetSiblingAlphaProvider(
             if (!latestSheetVisible.value || morph.isSettledClosed) {
                 1f
             } else {
-                (1f - (morph.boundsT / 0.35f).coerceIn(0f, 1f))
+                val raw = ((0.55f - morph.boundsT) / (0.55f - 0.05f)).coerceIn(0f, 1f)
+                raw * raw * (3f - 2f * raw)
             }
         }
     }
@@ -815,10 +816,6 @@ internal fun ReaderMorphingSheetHost(
 
     val sheetConsumeInteraction = remember { MutableInteractionSource() }
     val sheetContentFreezeLayer = rememberGraphicsLayer()
-    val closeFreezeReady = remember { mutableStateOf(false) }
-    if (targetOpen && closeFreezeReady.value) {
-        closeFreezeReady.value = false
-    }
     val sheetContentFreezeState = remember {
         object {
             var recorded = false
@@ -992,7 +989,7 @@ internal fun ReaderMorphingSheetHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            if (!targetOpen && closeFreezeReady.value && sheetContentFreezeState.recorded) {
+                            if (!targetOpen && sheetContentFreezeState.recorded) {
                                 drawLayer(sheetContentFreezeLayer)
                             }
                         },
@@ -1001,7 +998,7 @@ internal fun ReaderMorphingSheetHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            if (!targetOpen && closeFreezeReady.value) {
+                            if (!targetOpen && sheetContentFreezeState.recorded) {
                                 translationX = -100_000f
                                 alpha = 0f
                             }
@@ -1019,41 +1016,39 @@ internal fun ReaderMorphingSheetHost(
                         .drawWithContent {
                             val snap = evaluateSheetSnapshot()
                             val openP = snap?.openProgress ?: morph.boundsT
-                            val useFreezeNow = contentMounted &&
-                                ((!targetOpen && openP > 0.002f) || (!isPageWheel && openP in 0.01f..0.985f))
-                            if (useFreezeNow) {
-                                val wPx = size.width.roundToInt()
-                                val hPx = size.height.roundToInt()
-                                if (wPx > 0 && hPx > 0) {
-                                    val sizeInt = IntSize(wPx, hPx)
-                                    val canReuse = sheetContentFreezeState.recorded &&
-                                        sheetContentFreezeState.size == sizeInt &&
-                                        sheetContentFreezeState.targetOpen == targetOpen
-                                    if (!canReuse) {
-                                        sheetContentFreezeLayer.alpha = 1f
-                                        sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                                        sheetContentFreezeLayer.record(size = sizeInt) {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                        sheetContentFreezeState.recorded = true
-                                        sheetContentFreezeState.size = sizeInt
-                                        sheetContentFreezeState.targetOpen = targetOpen
-                                    }
-                                    if (!targetOpen) {
-                                        if (!closeFreezeReady.value) {
-                                            closeFreezeReady.value = true
-                                        }
+                            val wPx = size.width.roundToInt()
+                            val hPx = size.height.roundToInt()
+                            if (contentMounted && wPx > 0 && hPx > 0) {
+                                val sizeInt = IntSize(wPx, hPx)
+                                if (!targetOpen) {
+                                    // Replay the warm Auto DisplayList recorded during resting open
+                                    // with zero Frame-0 Offscreen FBO allocation or state flip.
+                                    if (sheetContentFreezeState.recorded && sheetContentFreezeState.size == sizeInt) {
                                         drawLayer(sheetContentFreezeLayer)
                                         return@drawWithContent
                                     }
-                                    drawLayer(sheetContentFreezeLayer)
+                                    this@drawWithContent.drawContent()
                                     return@drawWithContent
                                 }
-                            }
-                            if (sheetContentFreezeState.recorded) {
-                                sheetContentFreezeState.recorded = false
-                                sheetContentFreezeLayer.alpha = 1f
-                                sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                val reuseDuringOpenFlight = !isPageWheel &&
+                                    openP in 0.01f..0.985f &&
+                                    sheetContentFreezeState.recorded &&
+                                    sheetContentFreezeState.size == sizeInt &&
+                                    sheetContentFreezeState.targetOpen
+                                if (!reuseDuringOpenFlight) {
+                                    sheetContentFreezeLayer.alpha = 1f
+                                    if (sheetContentFreezeLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                                        sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                    }
+                                    sheetContentFreezeLayer.record(size = sizeInt) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    sheetContentFreezeState.recorded = true
+                                    sheetContentFreezeState.size = sizeInt
+                                    sheetContentFreezeState.targetOpen = true
+                                }
+                                drawLayer(sheetContentFreezeLayer)
+                                return@drawWithContent
                             }
                             this@drawWithContent.drawContent()
                         },

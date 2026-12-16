@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -152,7 +153,8 @@ internal fun rememberChromeTopCapsuleMorphState(
             if (!latestAnyTopCapsuleSheetVisible.value) {
                 1f
             } else {
-                (1f - (activeTopSheetBoundsTProvider() / 0.35f).coerceIn(0f, 1f))
+                val raw = ((0.55f - activeTopSheetBoundsTProvider()) / (0.55f - 0.05f)).coerceIn(0f, 1f)
+                raw * raw * (3f - 2f * raw)
             }
         }
     }
@@ -195,6 +197,7 @@ private fun Modifier.chromeTopSideOrbMotionAndShadow(
     }
     .graphicsLayer {
         clip = false
+        compositingStrategy = CompositingStrategy.ModulateAlpha
         val vis = alphaProvider().coerceIn(0f, 1f)
         alpha = vis
         val s = 0.94f + 0.06f * vis
@@ -210,6 +213,8 @@ private fun Modifier.chromeTopSideOrbMotionAndShadow(
 internal fun BoxScope.ChromeTopBarHost(
     visible: Boolean,
     topCapsuleSheetTargetOpen: Boolean,
+    sheetRevealProvider: () -> Float = { 1f },
+    sheetInteractive: Boolean = true,
     hasActiveSearchSession: Boolean,
     searchHitsCount: Int,
     activeSearchHitIndex: Int,
@@ -238,6 +243,8 @@ internal fun BoxScope.ChromeTopBarHost(
     val latestOnStepSearchHit by rememberUpdatedState(onStepSearchHit)
     val latestOnToggleBookmark by rememberUpdatedState(onToggleCurrentPageBookmark)
     val latestOnOpenTopCapsuleSheet by rememberUpdatedState(onOpenTopCapsuleSheet)
+    val latestSheetReveal by rememberUpdatedState(sheetRevealProvider)
+    val topBarButtonsEnabled = sheetInteractive && !topCapsuleSheetTargetOpen
 
     val topBarVisibleTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
     topBarVisibleTransitionState.targetState = visible
@@ -251,13 +258,20 @@ internal fun BoxScope.ChromeTopBarHost(
             targetOffsetY = { -it * 2 },
             animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
         ) + fadeOut(tween(150)),
-        modifier = Modifier.align(Alignment.TopCenter),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+                val r = latestSheetReveal().coerceIn(0f, 1f)
+                alpha = r
+                translationY = -(1f - r) * 16.dp.toPx()
+            },
     ) {
         val topCapsuleActions = remember(
             hasActiveSearchSession,
             dockActiveTint,
             glass.text,
-            topCapsuleSheetTargetOpen,
+            topBarButtonsEnabled,
             isWebComic,
         ) {
             listOf(
@@ -267,9 +281,9 @@ internal fun BoxScope.ChromeTopBarHost(
                     contentDescription = "全书搜索",
                     tint = if (hasActiveSearchSession) dockActiveTint else glass.text,
                     active = hasActiveSearchSession,
-                    enabled = !topCapsuleSheetTargetOpen,
+                    enabled = topBarButtonsEnabled,
                     onClick = {
-                        if (topCapsuleSheetTargetOpen) return@FusedCapsuleAction
+                        if (!topBarButtonsEnabled) return@FusedCapsuleAction
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         latestOnOpenTopCapsuleSheet(ReaderOverlayState.Search)
                     },
@@ -280,9 +294,9 @@ internal fun BoxScope.ChromeTopBarHost(
                     contentDescription = if (isWebComic) "章节目录" else "书内插图",
                     tint = glass.text,
                     active = false,
-                    enabled = !topCapsuleSheetTargetOpen,
+                    enabled = topBarButtonsEnabled,
                     onClick = {
-                        if (topCapsuleSheetTargetOpen) return@FusedCapsuleAction
+                        if (!topBarButtonsEnabled) return@FusedCapsuleAction
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         latestOnOpenTopCapsuleSheet(ReaderOverlayState.ImagesGallery)
                     },
@@ -293,9 +307,9 @@ internal fun BoxScope.ChromeTopBarHost(
                     contentDescription = "页码跳转",
                     tint = glass.text,
                     active = false,
-                    enabled = !topCapsuleSheetTargetOpen,
+                    enabled = topBarButtonsEnabled,
                     onClick = {
-                        if (topCapsuleSheetTargetOpen) return@FusedCapsuleAction
+                        if (!topBarButtonsEnabled) return@FusedCapsuleAction
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         latestOnOpenTopCapsuleSheet(ReaderOverlayState.PageWheel)
                     },
@@ -318,7 +332,7 @@ internal fun BoxScope.ChromeTopBarHost(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 ChromeTopCloseOrb(
-                    enabled = !topCapsuleSheetTargetOpen,
+                    enabled = topBarButtonsEnabled,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
                     isDockLight = isDockLight,
                     chromePowerSave = chromePowerSave,
@@ -336,7 +350,7 @@ internal fun BoxScope.ChromeTopBarHost(
 
                 ChromeTopSearchQuickJumpPill(
                     visible = hasActiveSearchSession,
-                    enabled = !topCapsuleSheetTargetOpen,
+                    enabled = topBarButtonsEnabled,
                     totalHits = searchHitsCount,
                     activeHitIndex = activeSearchHitIndex,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
@@ -380,7 +394,7 @@ internal fun BoxScope.ChromeTopBarHost(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 ChromeTopBookmarkOrb(
-                    enabled = !topCapsuleSheetTargetOpen,
+                    enabled = topBarButtonsEnabled,
                     hasBookmarkHere = hasBookmarkHere,
                     bookmarkPulseSeq = bookmarkPulseSeq,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,

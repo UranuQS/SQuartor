@@ -493,26 +493,42 @@ internal class GlasmioLiquidMenuMorphMotion {
             // Preserve authentic iOS 26/27 Liquid Glass droplet-rounding & dual-lobe smooth-min
             // absorption on large sheets (matching PageWheel's organic liquid feel) while keeping
             // damping >= 0.82 and moderate kick so tall sheets never overshoot off-screen.
-            val collapsedDiameter = if (closingPoint != null) {
-                target.width
+            // For wide horizontal capsule anchors (BookInfo / Search / ImagesGallery), converge into
+            // a concentric 0.92x stadium pill instead of a tiny circle so silhouette handoff stays 1:1.
+            val targetAspect = target.width / target.height.coerceAtLeast(1f)
+            val isWideCapsuleAnchor = closingPoint == null && targetAspect > 1.25f
+            val collapsedW: Float
+            val collapsedH: Float
+            if (closingPoint != null) {
+                collapsedW = target.width.coerceAtLeast(1f)
+                collapsedH = target.width.coerceAtLeast(1f)
+            } else if (isWideCapsuleAnchor) {
+                collapsedH = (target.height * 0.92f).coerceAtLeast(1f)
+                collapsedW = (target.width * 0.92f).coerceAtLeast(collapsedH)
             } else {
-                (min(target.width, target.height) * 0.92f).coerceAtLeast(1f)
+                val diameter = (min(target.width, target.height) * 0.92f).coerceAtLeast(1f)
+                collapsedW = diameter
+                collapsedH = diameter
             }
-            x.target(target.center.x, CollapseSpring)
+            val targetShapeHeight = destination.width * (collapsedH / collapsedW)
+            x.target(target.center.x, SheetClosePosXSpring)
             y.target(target.center.y, SheetClosePosYSpring)
             recoilY.target(target.center.y, SheetClosePosYSpring)
             width.target(destination.width, SheetCloseShapeSpring)
-            height.target(destination.width, SheetCloseShapeSpring)
-            incomingScale.target(collapsedDiameter / destination.width, SheetCloseShapeSpring)
+            height.target(targetShapeHeight, SheetCloseAspectSpring)
+            incomingScale.target(collapsedW / destination.width, SheetCloseShapeSpring)
             radiusX.target(destination.width * 0.5f, SheetCloseRadiusSpring)
             radiusY.target(destination.width * 0.5f, SheetCloseRadiusSpring)
-            sourceX.target(target.center.x, CollapseSpring)
+            sourceX.target(target.center.x, SheetClosePosXSpring)
             sourceY.target(target.center.y, SheetCloseSrcSpring)
             sourceWidth.target(target.width, SheetCloseSrcSpring)
             sourceHeight.target(target.height, SheetCloseSrcSpring)
             sourceScale.target(1f, SheetCloseSrcSpring)
-            kick.target(if (closingKickReleased) 0f else kickAmount(-32f), KickSpring)
-            sourceKick.target(if (sourceKickReleased) 0f else kickAmount(16f), KickSpring)
+            // Large sheets already travel ~300-400dp (10x PageWheel): skip reverse launch kick
+            // and keep landing sourceKick restrained (+3.5dp) so landing orbs never slingshot
+            // into the status bar or chapter strip.
+            kick.target(0f, KickSpring)
+            sourceKick.target(if (sourceKickReleased) 0f else kickAmount(3.5f), KickSpring)
             content.target(0f, SheetCloseContentSpring)
             sourceContent.target(if (closingPoint != null) 0f else 1f, SheetCloseSrcSpring)
             smoothing.target(
@@ -660,10 +676,14 @@ internal class GlasmioLiquidMenuMorphMotion {
         val lensFactor = lens.value.coerceIn(0f, 1f) *
             (lensDimension / (250f * density)).coerceAtMost(1f)
         val lensHeight = 75f * density * lensFactor
+        val clampStadiumPillRadius = largeSheetMode && !expanded && closingPoint == null &&
+            source.width > source.height * 1.25f
+        val maxRadX = if (clampStadiumPillRadius) min(size.width, size.height) * 0.5f else size.width * 0.5f
+        val maxRadY = if (clampStadiumPillRadius) min(size.width, size.height) * 0.5f else size.height * 0.5f
         return GlasmioLiquidMenuMorphFrame(
             bounds = incoming,
-            radiusX = (radiusX.value * scaleIn).coerceIn(0f, size.width / 2f),
-            radiusY = (radiusY.value * scaleIn).coerceIn(0f, size.height / 2f),
+            radiusX = (radiusX.value * scaleIn).coerceIn(0f, maxRadX),
+            radiusY = (radiusY.value * scaleIn).coerceIn(0f, maxRadY),
             contentProgress = content.value.coerceIn(0f, 1f),
             lensProgress = lens.value.coerceIn(0f, 1f),
             sourceLobe = sourceBounds,
@@ -710,11 +730,13 @@ internal class GlasmioLiquidMenuMorphMotion {
         val AbsorbSmoothingSpring = GlasmioLiquidMenuSpringSpec(1f, 0.1f * GeometrySpeed)
         val SmoothingReleaseSpring = GlasmioLiquidMenuSpringSpec(1f, 0.6f * GeometrySpeed)
         val SheetOpenSpring = GlasmioLiquidMenuSpringSpec(0.84f, 0.46f * GeometrySpeed)
-        val SheetClosePosYSpring = GlasmioLiquidMenuSpringSpec(0.82f, 0.46f * GeometrySpeed)
-        val SheetCloseShapeSpring = GlasmioLiquidMenuSpringSpec(0.84f, 0.44f * GeometrySpeed)
-        val SheetCloseRadiusSpring = GlasmioLiquidMenuSpringSpec(0.86f, 0.36f * GeometrySpeed)
-        val SheetCloseSrcSpring = GlasmioLiquidMenuSpringSpec(0.86f, 0.38f * GeometrySpeed)
-        val SheetCloseMergeSpring = GlasmioLiquidMenuSpringSpec(0.86f, 0.38f * GeometrySpeed)
+        val SheetClosePosXSpring = GlasmioLiquidMenuSpringSpec(0.98f, 0.38f * GeometrySpeed)
+        val SheetClosePosYSpring = GlasmioLiquidMenuSpringSpec(0.96f, 0.42f * GeometrySpeed)
+        val SheetCloseShapeSpring = GlasmioLiquidMenuSpringSpec(0.94f, 0.42f * GeometrySpeed)
+        val SheetCloseAspectSpring = GlasmioLiquidMenuSpringSpec(0.94f, 0.40f * GeometrySpeed)
+        val SheetCloseRadiusSpring = GlasmioLiquidMenuSpringSpec(0.92f, 0.34f * GeometrySpeed)
+        val SheetCloseSrcSpring = GlasmioLiquidMenuSpringSpec(0.96f, 0.36f * GeometrySpeed)
+        val SheetCloseMergeSpring = GlasmioLiquidMenuSpringSpec(0.94f, 0.36f * GeometrySpeed)
         val SheetCloseContentSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.20f * GeometrySpeed)
         val RecoilPlaybackRate = PI.toFloat() / (GlasmioGlassExpansionSpring.frequency * 0.250f)
     }

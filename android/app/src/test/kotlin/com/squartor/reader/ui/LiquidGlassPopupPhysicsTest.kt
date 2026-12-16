@@ -692,16 +692,68 @@ class LiquidGlassPopupPhysicsTest {
         )
         assertTrue(
             "Large sheet close lateral stagger must stay restrained (minLeft=$minPanelLeft)",
-            minPanelLeft >= -36f,
+            minPanelLeft >= -10f,
         )
         assertTrue(
-            "Large sheet close dock cushion overshoot must stay restrained (maxCenterY=$maxAnchorCenterY vs anchorCenterY=${tocOrbAnchor.center.y})",
-            maxAnchorCenterY <= tocOrbAnchor.center.y + 32f,
+            "Large sheet close dock cushion overshoot must stay calm <= 14px (maxCenterY=$maxAnchorCenterY vs anchorCenterY=${tocOrbAnchor.center.y})",
+            maxAnchorCenterY <= tocOrbAnchor.center.y + 14f,
         )
         assertTrue(
             "Large sheet close must hold near collapsedDiameter=0.92x without pinhole collapse (minW=$minPanelWidthAfterArrive vs orbW=${tocOrbAnchor.width})",
-            minPanelWidthAfterArrive >= tocOrbAnchor.width * 0.84f,
+            minPanelWidthAfterArrive >= tocOrbAnchor.width * 0.88f,
         )
+    }
+
+    @Test
+    fun largeSheetClose_wideCapsuleAnchor_roundsIntoStadiumPillAndMatchesHorizontalCapsule() {
+        val anchors = listOf(
+            "BookInfo" to Rect(240f, 2019f, 840f, 2161f), // ~228x54dp bottom book capsule
+            "TopRightCapsule" to Rect(586f, 130f, 932f, 246f), // ~132x44dp top-right 3-action capsule
+        )
+        val fullSheet = Rect(21f, 162f, 1059f, 2320f) // tall 2.1:1 full-height Reader sheet
+        val panelCornerPx = 28f * density
+        val dt = 1f / 120f
+
+        for ((label, anchor) in anchors) {
+            val driver = LiquidGlassPopupDriver(
+                opening = LiquidGlassPopupOpening.Grow,
+                initiallyOpen = true,
+                largeSheetMode = true,
+            )
+            val anchorCornerPx = anchor.height * 0.5f
+            driver.evaluateSnapshot(anchor, fullSheet, anchorCornerPx, panelCornerPx, density)
+            driver.requestGoal(goalOpen = false)
+
+            var maxMidFlightRoundness = 0f
+            var maxOvershootY = 0f
+            var finalWidth = 0f
+            var finalHeight = 0f
+            var steps = 0
+            val closingDownward = anchor.center.y > fullSheet.center.y
+            while (driver.isMoving && steps < 400) {
+                driver.step(dt, goalOpen = false, instant = false, itemCount = 1, anchorRect = anchor, targetRect = fullSheet, density = density, panelRadiusPx = panelCornerPx)
+                val snap = driver.evaluateSnapshot(anchor, fullSheet, anchorCornerPx, panelCornerPx, density)
+                val minDim = minOf(snap.panelRect.width, snap.panelRect.height).coerceAtLeast(1f)
+                val roundness = minOf(snap.panelRadiusXPx, snap.panelRadiusYPx) / (minDim * 0.5f)
+                if (steps in 5..35 && roundness > maxMidFlightRoundness) {
+                    maxMidFlightRoundness = roundness
+                }
+                val overshootY = if (closingDownward) {
+                    (snap.anchorBodyRect.center.y - anchor.center.y).coerceAtLeast(0f)
+                } else {
+                    (anchor.center.y - snap.anchorBodyRect.center.y).coerceAtLeast(0f)
+                }
+                if (overshootY > maxOvershootY) maxOvershootY = overshootY
+                finalWidth = snap.panelRect.width
+                finalHeight = snap.panelRect.height
+                steps++
+            }
+            assertTrue("$label wide-capsule close must settle cleanly (steps=$steps)", driver.isSettledClosed && steps in 25..179)
+            assertTrue("$label wide-capsule close must round into stadium pill mid-flight (roundness=$maxMidFlightRoundness)", maxMidFlightRoundness >= 0.85f)
+            assertTrue("$label landing capsule overshoot must stay calm <= 14px (overshootY=$maxOvershootY)", maxOvershootY <= 14f)
+            assertTrue("$label final width must stay concentric with wide capsule (finalW=$finalWidth vs anchorW=${anchor.width})", finalWidth >= anchor.width * 0.88f && finalWidth <= anchor.width * 1.05f)
+            assertTrue("$label final height must match capsule height (finalH=$finalHeight vs anchorH=${anchor.height})", finalHeight >= anchor.height * 0.84f && finalHeight <= anchor.height * 1.08f)
+        }
     }
 
     @Test

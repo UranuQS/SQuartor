@@ -512,11 +512,19 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val panelShadowSpreadPx = 15.dp.toPx()
                     val panelShadowOffYPx = 6.dp.toPx()
                     val panelShadowOp = if (latestIsDark) 0.34f else 0.15f
-                    // Drive outer shadow strictly by continuous geometric `openProgress` for Glasmio
-                    // opposing-gradient sheets so fast `contentAlpha` fade-out on close start NEVER
-                    // causes a 1-frame shadow drop while the sheet is still near full size!
+                    // Drive outer shadow by geometric size contraction (not fast contentAlpha fade-out)
+                    // for Glasmio opposing-gradient sheets so the drop shadow tracks the shrinking glass
+                    // continuously until landing with zero early collapse or last-frame pop.
+                    val geomShadowFloor = if (snap.useOpposingGradientUnion && snap.hasAnchorBody) {
+                        val anchorSpan = max(aRect.width, aRect.height).coerceAtLeast(1f)
+                        val excessRatio = (max(pRect.width - aRect.width, pRect.height - aRect.height) / anchorSpan)
+                            .coerceIn(0f, 2.6f)
+                        popupSmoothStep(0.05f, 1.80f, excessRatio)
+                    } else {
+                        0f
+                    }
                     val shadowT = when {
-                        snap.useOpposingGradientUnion -> snap.openProgress.coerceIn(0f, 1f)
+                        snap.useOpposingGradientUnion -> max(snap.openProgress.coerceIn(0f, 1f), geomShadowFloor)
                         snap.hasAnchorBody -> tMat
                         else -> snap.outFactor.coerceIn(0f, 1f)
                     }

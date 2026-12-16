@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -370,18 +371,34 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     }
 
     // 4. Apple Books 27.2 Top Bar: Close Orb | [Search Quick-Jump Pill] + [Whole-Morphing Fused 3-Action Capsule] + [Liquid-Fill Bookmark Orb]
-    // Wait until retreating full-height bottom sheets (TOC / BookInfo) clear the top chrome zone before sliding TopBar back in.
-    val tallBottomSheetBlockingTop by remember(tocSheetVisible, bookInfoSheetVisible, tocMorph, bookInfoMorph) {
-        derivedStateOf {
-            (tocSheetVisible && !tocMorph.isSettledClosed && tocMorph.boundsT > 0.55f) ||
-                (bookInfoSheetVisible && !bookInfoMorph.isSettledClosed && bookInfoMorph.boundsT > 0.55f)
+    // Keep TopBar mounted across bottom-sheet transitions (TOC / BookInfo / Aa / TTS) and drive its
+    // hide/reveal purely on GPU graphicsLayer so closing a sheet never triggers mid-flight remount jank.
+    val latestTocVisible = rememberUpdatedState(tocSheetVisible)
+    val latestSettingsVisible = rememberUpdatedState(settingsSheetVisible)
+    val latestBookInfoVisible = rememberUpdatedState(bookInfoSheetVisible)
+    val latestTtsVisible = rememberUpdatedState(ttsSheetVisible)
+    val latestSearchVisible = rememberUpdatedState(searchSheetVisible)
+    val latestImagesGalleryVisible = rememberUpdatedState(imagesGallerySheetVisible)
+    val topBarSheetRevealProvider = remember(tocMorph, settingsMorph, bookInfoMorph, ttsMorph) {
+        {
+            val maxBottomT = maxOf(
+                if (latestTocVisible.value && !tocMorph.isSettledClosed) tocMorph.boundsT else 0f,
+                if (latestSettingsVisible.value && !settingsMorph.isSettledClosed) settingsMorph.boundsT else 0f,
+                if (latestBookInfoVisible.value && !bookInfoMorph.isSettledClosed) bookInfoMorph.boundsT else 0f,
+                if (latestTtsVisible.value && !ttsMorph.isSettledClosed) ttsMorph.boundsT else 0f,
+            )
+            val raw = ((0.70f - maxBottomT) / (0.70f - 0.08f)).coerceIn(0f, 1f)
+            raw * raw * (3f - 2f * raw)
         }
     }
-    val topBarVisible = (overlayState == ReaderOverlayState.Chrome && !tallBottomSheetBlockingTop) || topCapsuleSheetTargetOpen
+    val topBarMounted = overlayState != ReaderOverlayState.None
+    val topBarInteractive = overlayState == ReaderOverlayState.Chrome || topCapsuleSheetTargetOpen
     val hasActiveSearchSession = searchQuery.isNotBlank() && searchHits.isNotEmpty()
     ChromeTopBarHost(
-        visible = topBarVisible,
+        visible = topBarMounted,
         topCapsuleSheetTargetOpen = topCapsuleSheetTargetOpen,
+        sheetRevealProvider = topBarSheetRevealProvider,
+        sheetInteractive = topBarInteractive,
         hasActiveSearchSession = hasActiveSearchSession,
         searchHitsCount = searchHits.size,
         activeSearchHitIndex = activeSearchHitIndex,
@@ -422,13 +439,13 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     val centerPressed by centerInteraction.collectIsPressedAsState()
     var centerDragging by remember { mutableStateOf(false) }
 
-    // Hide bottom Dock gently when top full-height tall sheets (Search / ImagesGallery) are actively open;
-    // keep Dock mounted & stationary during BookInfo so the center Book Capsule morphs with zero slide/pop flash.
+    // Keep bottom Dock mounted during top full-height sheets (Search / ImagesGallery) and softly tuck it
+    // on GPU graphicsLayer so closing Search/ImagesGallery never remounts Dock glass layers mid-flight.
     val fullHeightModalOpen = searchTargetOpen || imagesGalleryTargetOpen
-    val dockVisible = !fullHeightModalOpen &&
-        (overlayState != ReaderOverlayState.None || tocSheetVisible || settingsSheetVisible || bookInfoSheetVisible || ttsSheetVisible)
-    LaunchedEffect(dockVisible) {
-        if (!dockVisible) {
+    val dockVisible = overlayState != ReaderOverlayState.None ||
+        tocSheetVisible || settingsSheetVisible || bookInfoSheetVisible || ttsSheetVisible
+    LaunchedEffect(dockVisible, fullHeightModalOpen) {
+        if (!dockVisible || fullHeightModalOpen) {
             tocDragging = false
             aaDragging = false
             centerDragging = false
@@ -500,7 +517,16 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             .align(Alignment.BottomCenter)
             .padding(bottom = (dockBottomDp - 16.dp).coerceAtLeast(0.dp))
             .graphicsLayer {
-                alpha = if (settingsTargetOpen) settingsGhostAlphaState.value else 1f
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+                val settingsGhostA = if (settingsTargetOpen) settingsGhostAlphaState.value else 1f
+                val topModalT = maxOf(
+                    if (latestSearchVisible.value && !searchMorph.isSettledClosed) searchMorph.boundsT else 0f,
+                    if (latestImagesGalleryVisible.value && !imagesGalleryMorph.isSettledClosed) imagesGalleryMorph.boundsT else 0f,
+                )
+                val modalRevealRaw = ((0.70f - topModalT) / (0.70f - 0.08f)).coerceIn(0f, 1f)
+                val modalReveal = modalRevealRaw * modalRevealRaw * (3f - 2f * modalRevealRaw)
+                alpha = (settingsGhostA * modalReveal).coerceIn(0f, 1f)
+                translationY = (1f - modalReveal) * 20.dp.toPx()
             },
     ) {
         val activeFraction = overallProgress.toFloat().coerceIn(0f, 1f)
