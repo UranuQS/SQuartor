@@ -187,7 +187,6 @@ fun FusedGlassCapsule(
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val useAgslLiquid = !disableVitro &&
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         !powerSave &&
         findPreBlurredBackdrop(effectiveSourceBackdrop, preBlurredBackdrops) != null
     val useLiveVitroSingleLayer = !disableVitro &&
@@ -449,7 +448,6 @@ fun GlassOrb44(
     val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val useAgslLiquid = effectiveBackdrop != null &&
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         !powerSave &&
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
     val useLiveVitroSingleLayer = isolatedBackdrop != null &&

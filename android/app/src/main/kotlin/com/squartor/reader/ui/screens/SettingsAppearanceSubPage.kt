@@ -526,13 +526,13 @@ internal fun HonestLiquidGlassLivePreview(
     val previewPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
         blurLevel = previewStyle.glassBlurLevel.coerceAtLeast(0.05f),
         material = previewEffectiveMaterial,
-        enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+        enableLiquidPreBlur = true,
         liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
     )
     val previewPreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
         blurLevel = previewStyle.glassBlurLevel,
         material = previewEffectiveMaterial,
-        enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+        enableLiquidPreBlur = true,
     ).coerceAtLeast(if (previewEffectiveMaterial == SurfaceMaterialMode.frostedGlass) 2.6f else 0.75f)
     val usePreviewPreBlur = effectiveBackdrop != null &&
         !isRobolectric &&

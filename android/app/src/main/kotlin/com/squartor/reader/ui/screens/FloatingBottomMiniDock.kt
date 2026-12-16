@@ -119,7 +119,6 @@ import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.PULL_LIMIT
-import com.squartor.reader.ui.glass.RenderPerfLabState
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.followSpring
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
@@ -1093,7 +1092,6 @@ internal fun UnifiedFloatingBottomMiniDock(
     }
     val useSinglePassAgslMini = !powerSave &&
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         dockPreBlurredHolder != null
     val agslHolder = if (useSinglePassAgslMini) dockPreBlurredHolder else null
     val isolatedFallbackBackdrop = rememberIsolatedVitroBackdrop(if (agslHolder != null) null else backdrop)

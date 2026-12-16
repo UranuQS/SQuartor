@@ -82,7 +82,6 @@ import com.squartor.reader.ui.glass.FusedGlassCapsule
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
-import com.squartor.reader.ui.glass.RenderPerfLabState
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
@@ -449,7 +448,6 @@ private fun ChromeTopCloseOrb(
     val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val useAgslLiquid = effectiveBackdrop != null &&
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         !chromePowerSave &&
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
     val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid
@@ -574,7 +572,6 @@ private fun ChromeTopSearchQuickJumpPill(
         val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
         val useAgslLiquid = effectiveBackdrop != null &&
             surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-            RenderPerfLabState.singlePassAgslGlass &&
             !chromePowerSave &&
             findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
         val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid
@@ -735,7 +732,6 @@ private fun ChromeTopBookmarkOrb(
     val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val useAgslLiquid = effectiveBackdrop != null &&
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         !chromePowerSave &&
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
     val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid

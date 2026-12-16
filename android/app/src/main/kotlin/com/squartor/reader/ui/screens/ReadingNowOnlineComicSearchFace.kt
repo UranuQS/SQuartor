@@ -1873,13 +1873,13 @@ internal fun ReadingNowOnlineComicSearchFace(
         val onlinePreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
             blurLevel = readingStyle.glassBlurLevel,
             material = surfaceMaterial,
-            enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+            enableLiquidPreBlur = true,
             liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
         )
         val onlinePreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
             blurLevel = readingStyle.glassBlurLevel,
             material = surfaceMaterial,
-            enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+            enableLiquidPreBlur = true,
         )
         val useOnlineTopPreBlur = needLocalWallBackdrop &&
             !onlineIsRobolectric &&

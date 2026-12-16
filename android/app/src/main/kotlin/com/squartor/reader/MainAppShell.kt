@@ -404,20 +404,18 @@ internal fun SQuartorRootApp(
     LaunchedEffect(context) {
         com.squartor.reader.ui.glass.RenderPerfLabState.init(context)
     }
-    val labLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur
     val labPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
-    val labDualBandLists = com.squartor.reader.ui.glass.RenderPerfLabState.dualBandPreBlurOnLists
     val useRealtimeBackdrop = !isPowerSave && effectiveSurfaceMaterial.usesRealtimeBackdrop
     val sharedPreBlurDownsampleScale = resolvePreBlurDownsampleScale(
         blurLevel = glassReadingStyle.glassBlurLevel,
         material = effectiveSurfaceMaterial,
-        enableLiquidPreBlur = labLiquidPreBlur,
+        enableLiquidPreBlur = true,
         liquidPreBlurScale = labPreBlurScale,
     )
     val sharedPreBlurFullResDp = computeSharedPreBlurFullResDp(
         blurLevel = glassReadingStyle.glassBlurLevel,
         material = effectiveSurfaceMaterial,
-        enableLiquidPreBlur = labLiquidPreBlur,
+        enableLiquidPreBlur = true,
     )
     val useSharedPreBlur = useRealtimeBackdrop &&
         !isRobolectric &&
@@ -595,8 +593,7 @@ internal fun SQuartorRootApp(
                     host.pendingOpenDetailOriginRectState.value = sourceRect
                     host.pendingOpenDetailSourceBookIdState.value = book.id
                     host.pendingOpenDetailSlotKindState.value = slotKind
-                    host.pendingOpenDetailLandingBottomFadeActiveState.value =
-                        fromShelfTab && com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
+                    host.pendingOpenDetailLandingBottomFadeActiveState.value = fromShelfTab
                     host.pendingOpenDetailLandingBottomFadeShelfSpecState.value = fromShelfTab
                     host.pendingOpenDetailRestingSlotAlphaState.floatValue = restingAlpha
                     val initialBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
@@ -660,8 +657,7 @@ internal fun SQuartorRootApp(
                     host.pendingOpenDetailOriginRectState.value = sourceRect
                     host.pendingOpenDetailSourceBookIdState.value = book.id
                     host.pendingOpenDetailSlotKindState.value = slotKind
-                    host.pendingOpenDetailLandingBottomFadeActiveState.value =
-                        fromShelfTab && com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
+                    host.pendingOpenDetailLandingBottomFadeActiveState.value = fromShelfTab
                     host.pendingOpenDetailLandingBottomFadeShelfSpecState.value = fromShelfTab
                     host.pendingOpenDetailRestingSlotAlphaState.floatValue = restingAlpha
                     // Let OnlineComicDetailFullScreenContent arm detailHeroBookIdState once its
@@ -1397,8 +1393,7 @@ internal fun SQuartorRootApp(
                                 ?.takeIf { it > 1f }
                                 ?: size.height
                             val tab = settledDisplayTabState.intValue
-                            val fadeEnabled = com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade &&
-                                !hideDockState.value &&
+                            val fadeEnabled = !hideDockState.value &&
                                 !readerFullyOpaqueState.value &&
                                 !chromeState.showStatsDetailState.value &&
                                 !chromeState.showImportPageState.value &&
@@ -1746,7 +1741,7 @@ internal fun SQuartorRootApp(
                                                                 }
                                                             }
                                                         }
-                                                        isTabTransitioning || (labDualBandLists && !isSettledTab0) -> {
+                                                        isTabTransitioning || !isSettledTab0 -> {
                                                             // Continuous 185Hz single-atlas top+bottom dual-band hardware blur across
                                                             // both scrolling and tab slides (zero blur jump on tab landing!);
                                                             // during Stats 320ms 3D wall flip, pace dual-band re-bakes to ~40Hz so

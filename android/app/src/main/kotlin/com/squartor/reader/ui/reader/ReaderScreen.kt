@@ -1095,19 +1095,17 @@ fun ReaderScreen(
         val readerBackdropLayer = remember(readerBackdrop) {
             com.squartor.reader.extractVitroBackdropLayer(readerBackdrop)
         }
-        val labReaderLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur
         val labReaderPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
-        val labReaderFreezeSheet = com.squartor.reader.ui.glass.RenderPerfLabState.fastModalSheetBlit
         val readerPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
             blurLevel = style.glassBlurLevel,
             material = surfaceMaterial,
-            enableLiquidPreBlur = labReaderLiquidPreBlur,
+            enableLiquidPreBlur = true,
             liquidPreBlurScale = labReaderPreBlurScale,
         )
         val readerPreBlurFullResDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
             blurLevel = style.glassBlurLevel,
             material = surfaceMaterial,
-            enableLiquidPreBlur = labReaderLiquidPreBlur,
+            enableLiquidPreBlur = true,
         )
         val useReaderSharedPreBlur = !powerSaveActive &&
             surfaceMaterial.usesRealtimeBackdrop &&
@@ -1273,7 +1271,7 @@ fun ReaderScreen(
                                     fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
                                     downsampleScale = readerPreBlurScale,
                                     sourceCoords = readerRootCoordsHolder[0],
-                                    minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
+                                    minBakeIntervalMs = 60_000L,
                                     contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                 )
                             }
@@ -1317,7 +1315,7 @@ fun ReaderScreen(
                                     fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
                                     downsampleScale = readerPreBlurScale,
                                     sourceCoords = readerRootCoordsHolder[0],
-                                    minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
+                                    minBakeIntervalMs = 60_000L,
                                     contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                 )
                             }
@@ -1375,7 +1373,7 @@ fun ReaderScreen(
                                     fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
                                     downsampleScale = readerPreBlurScale,
                                     sourceCoords = readerRootCoordsHolder[0],
-                                    minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
+                                    minBakeIntervalMs = 60_000L,
                                     contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                 )
                             }

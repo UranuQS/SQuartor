@@ -233,8 +233,7 @@ internal fun MainListBottomScrollEdgeFadeHost(
             .fillMaxWidth()
             .height(bottomInset + 188.dp)
             .drawBehind {
-                if (!com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade ||
-                    hideDockState.value ||
+                if (hideDockState.value ||
                     readerFullyOpaqueState.value ||
                     showStatsDetailState.value ||
                     showImportPageState.value ||

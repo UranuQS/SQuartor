@@ -85,7 +85,6 @@ import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.PopoverBlurEffectCache
-import com.squartor.reader.ui.glass.RenderPerfLabState
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.SinglePassAgslPopoverGlassLayer
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
@@ -196,8 +195,7 @@ internal fun ReaderFootnoteGlassPopup(
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val agslHolder = remember(readerBackdrop, preBlurredBackdrops, powerSave, surfaceMaterial) {
         if (!powerSave &&
-            surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-            RenderPerfLabState.singlePassAgslGlass
+            surfaceMaterial == SurfaceMaterialMode.liquidGlass
         ) {
             findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops)
         } else {

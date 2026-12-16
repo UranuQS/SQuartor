@@ -761,8 +761,7 @@ internal fun SharedTopRightActionCapsule(
                 }
                 .drawWithContent {
                     val pillVis = resolveRightPillVis()
-                    val agslOwnsVisibleWidth = preserveRightOuterAgslShadow &&
-                        com.squartor.reader.ui.glass.RenderPerfLabState.singlePassAgslGlass
+                    val agslOwnsVisibleWidth = preserveRightOuterAgslShadow
                     val maxW = size.width.coerceAtLeast(minPillPx)
                     val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
                     if (pillVis > 0.005f && computeWideShellAlpha(clampedVisibleW) > 0.005f) {

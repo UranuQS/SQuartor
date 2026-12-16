@@ -952,8 +952,6 @@ fun Modifier.ios27GlassSurface(
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val labHeroCardMode = RenderPerfLabState.heroCardMode
     val labWaterfallVisible = RenderPerfLabState.waterfallMode != LabWaterfallMode.Off
-    val labCleanMinimalPolish = RenderPerfLabState.cleanMinimalCardPolish
-    val labFastModalSheetBlit = RenderPerfLabState.fastModalSheetBlit
     val forceHeroTintedTranslucent = variant == Ios27GlassVariant.Card &&
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         labHeroCardMode == LabHeroCardRenderMode.TintedTranslucent
@@ -961,8 +959,7 @@ fun Modifier.ios27GlassSurface(
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         labHeroCardMode == LabHeroCardRenderMode.FastFrostedBlit
     val forceModalSheetFastBlit = variant == Ios27GlassVariant.ReaderSheet &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        labFastModalSheetBlit
+        surfaceMaterial == SurfaceMaterialMode.liquidGlass
     val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop || forceHeroTintedTranslucent) null else backdrop
     val appearanceOverride = if (isDark) GlassAppearance.Dark else GlassAppearance.Light
     val baseGlass = glassOverride ?: rememberIos27Glass(
@@ -1029,7 +1026,6 @@ fun Modifier.ios27GlassSurface(
     val blur = style.glassBlurLevel.coerceIn(0f, 1f)
     val isCleanMinimal = !surfaceMaterial.usesRealtimeBackdrop
     val isPolishedCleanCard = isCleanMinimal &&
-        labCleanMinimalPolish &&
         (variant == Ios27GlassVariant.Card || variant == Ios27GlassVariant.FusibleCard)
     val fallbackAlpha = when {
         forceHeroTintedTranslucent -> if (labWaterfallVisible) 0.82f else 0.94f
@@ -1225,7 +1221,6 @@ fun Modifier.ios27GlassSurface(
         blur <= 0.001f &&
         readVitroBackdropLayer(effectiveBackdrop) != null
     val useSinglePassAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         // Never intercept interactive Vitro Liquid Glass controls (Reader HUD orbs/capsules,
         // FusedGlassCapsule, interactive buttons): those rely on Vitro's native GlassEffectState
         // for 2D jelly drag, press swell, and touch specular highlights (while still skipping

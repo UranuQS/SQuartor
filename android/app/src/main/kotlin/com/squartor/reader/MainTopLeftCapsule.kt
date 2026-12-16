@@ -1215,8 +1215,7 @@ internal fun SharedTopLeftTitlePill(
                 }
                 .drawWithContent {
                     if (resolveLeftPillVis() <= 0.005f) return@drawWithContent
-                    val agslOwnsVisibleWidth = preserveLeftOuterAgslShadow &&
-                        com.squartor.reader.ui.glass.RenderPerfLabState.singlePassAgslGlass
+                    val agslOwnsVisibleWidth = preserveLeftOuterAgslShadow
                     val maxW = size.width.coerceAtLeast(minPillPx)
                     val clampedVisibleW = resolveLeftWidthPx().coerceIn(minPillPx, maxW)
                     if (!agslOwnsVisibleWidth && maxW - clampedVisibleW > 0.75f && size.height > 2f) {

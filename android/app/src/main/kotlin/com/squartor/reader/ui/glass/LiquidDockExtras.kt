@@ -1,7 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.graphics.Paint as AndroidPaint
-import android.graphics.RuntimeShader
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.runtimeShaderEffect
@@ -68,7 +66,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -88,11 +85,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.itshedimisawi.vitro.Glass
-import io.github.itshedimisawi.vitro.GlassAppearance
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassEffect
-import io.github.itshedimisawi.vitro.glassEffectContainer
 import kotlin.math.roundToInt
 
 internal class DockActiveIconsBackdrop(
@@ -147,42 +139,22 @@ internal class DockActiveIconsBackdrop(
 @Composable
 internal fun BoxScope.LiquidDockDropletOverlay(
     useVitroDroplet: Boolean,
-    dockSceneBackdrop: GlassBackdrop?,
     dockKyantBackdrop: Backdrop? = null,
     dockActiveIconsBackdrop: Backdrop? = null,
-    activeIconsLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null,
-    activeIconsCoordsState: State<LayoutCoordinates?>? = null,
-    activeIconsRecordedProvider: () -> Boolean = { false },
-    dockPreBlurredHolder: SharedPreBlurredVitroBackdrop? = null,
     batchProgressState: State<Float>,
     isDockGlassSuspended: Boolean,
     isLensLiftedState: State<Boolean>,
     lift: DockSpring,
     stretch: DockSpring,
-    glow: DockSpring,
-    glowSpread: DockSpring,
-    glowAtProvider: () -> Offset,
     animatedPillWidthState: State<Dp>,
     targetPillWidthDp: Dp = 300.dp,
     computeLensRectPx: (Float) -> Rect,
     appIsLight: Boolean,
     darkSurfaceFracState: State<Float>,
     powerSave: Boolean,
-    blurLevel: Float,
-    distortionLevel: Float,
-    dockAppearance: GlassAppearance,
-    lensShellShader: RuntimeShader?,
-    cachedLensShellPaint: AndroidPaint,
 ) {
-    val rootKyantBackdrop = LocalKyantBackdrop.current
-    val useKyantDroplet = dockKyantBackdrop != null &&
-        !powerSave
-    if (useVitroDroplet && dockSceneBackdrop != null) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .then(if (useKyantDroplet) Modifier else Modifier.glassEffectContainer(spacing = 0.dp)),
-        ) {
+    if (useVitroDroplet && dockKyantBackdrop != null && !powerSave) {
+        Box(modifier = Modifier.matchParentSize()) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val batchFade = (1f - batchProgressState.value.coerceIn(0f, 1f))
                 if (batchFade <= 0.005f || isDockGlassSuspended) return@Canvas
@@ -214,11 +186,8 @@ internal fun BoxScope.LiquidDockDropletOverlay(
                 )
             }
             DockLiftedGlassDroplet(
-                dockSceneBackdrop = dockSceneBackdrop,
-                dockKyantBackdrop = if (useKyantDroplet) dockKyantBackdrop else null,
-                dockActiveIconsBackdrop = if (useKyantDroplet) dockActiveIconsBackdrop else null,
-                rootKyantBackdrop = if (useKyantDroplet) rootKyantBackdrop else null,
-                rootPreBlurredHolder = if (useKyantDroplet) dockPreBlurredHolder else null,
+                dockKyantBackdrop = dockKyantBackdrop,
+                dockActiveIconsBackdrop = dockActiveIconsBackdrop,
                 isLensLiftedState = isLensLiftedState,
                 isDockGlassSuspended = isDockGlassSuspended,
                 liftState = lift,
@@ -228,48 +197,6 @@ internal fun BoxScope.LiquidDockDropletOverlay(
                 computeLensRectPx = computeLensRectPx,
                 appIsLight = appIsLight,
                 darkSurfaceFracState = darkSurfaceFracState,
-                blurLevel = blurLevel,
-                distortionLevel = distortionLevel,
-                appearance = dockAppearance,
-            )
-        }
-    }
-    if (!useKyantDroplet &&
-        useVitroDroplet &&
-        lensShellShader != null &&
-        !powerSave
-    ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val batchFade = (1f - batchProgressState.value.coerceIn(0f, 1f))
-            if (batchFade <= 0.005f || isDockGlassSuspended) return@Canvas
-            val lifted = lift.value.coerceIn(0f, 1.08f)
-            if (lifted <= 0.005f) return@Canvas
-            if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
-            val pillWidthPx = animatedPillWidthState.value.toPx()
-            val rawLens = computeLensRectPx(pillWidthPx)
-            val stretchPx = stretch.value
-            val lensRectPx = Rect(
-                left = rawLens.left + stretchPx,
-                top = rawLens.top,
-                right = rawLens.right + stretchPx,
-                bottom = rawLens.bottom,
-            )
-            if (lensRectPx.width <= 1f || lensRectPx.height <= 1f) return@Canvas
-            val glowReachPx = GLOW_REACH_DP.dp.toPx() * (1f + GLOW_GROWTH * glowSpread.value)
-            val glowStrength = (GLOW_PEAK * glow.value * glow.value * batchFade).coerceIn(0f, 1f)
-            val shellScale = 0.88f + distortionLevel * 0.34f
-            drawLiftedDropletShell(
-                shader = lensShellShader,
-                paint = cachedLensShellPaint,
-                lensRectPx = lensRectPx,
-                cornerRadiusPx = lensRectPx.height * 0.5f,
-                lift = lifted,
-                batchFade = batchFade,
-                darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f),
-                glowAt = glowAtProvider().let { Offset(it.x + stretchPx, it.y) },
-                glowStrength = glowStrength,
-                glowReachPx = glowReachPx,
-                shellScale = shellScale,
             )
         }
     }
@@ -368,11 +295,8 @@ internal fun LiquidDockBatchRow(
 
 @Composable
 internal fun DockLiftedGlassDroplet(
-    dockSceneBackdrop: GlassBackdrop,
-    dockKyantBackdrop: Backdrop? = null,
+    dockKyantBackdrop: Backdrop,
     dockActiveIconsBackdrop: Backdrop? = null,
-    rootKyantBackdrop: Backdrop? = null,
-    rootPreBlurredHolder: SharedPreBlurredVitroBackdrop? = null,
     isLensLiftedState: State<Boolean>,
     isDockGlassSuspended: Boolean = false,
     liftState: DockSpring,
@@ -382,12 +306,8 @@ internal fun DockLiftedGlassDroplet(
     computeLensRectPx: (Float) -> Rect,
     appIsLight: Boolean,
     darkSurfaceFracState: State<Float>,
-    blurLevel: Float,
-    distortionLevel: Float,
-    appearance: GlassAppearance,
 ) {
-    if (dockKyantBackdrop != null) {
-        val density = androidx.compose.ui.platform.LocalDensity.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
         val latestSuspended = rememberUpdatedState(isDockGlassSuspended)
         val latestPillWidthDpProvider = rememberUpdatedState(pillWidthDpProvider)
         val latestComputeLensRectPx = rememberUpdatedState(computeLensRectPx)
@@ -560,111 +480,6 @@ internal fun DockLiftedGlassDroplet(
                     onDrawSurface = dropletOnDrawSurface,
                 ),
         )
-        return
-    }
-    val liftedGlass = if (isDockGlassSuspended || !isLensLiftedState.value) {
-        Glass.Identity
-    } else {
-        val t = liftState.value.coerceIn(0f, 1f)
-        if (t <= 0.005f) {
-            Glass.Identity
-        } else {
-            val tSmooth = t * t
-            val clampedBlur = blurLevel.coerceIn(0f, 1f)
-            val clampedDistortion = distortionLevel.coerceIn(0f, 1f)
-            // Skip per-resize BlurTaps acrossEffect FBO pyramid on the fast-moving droplet so
-            // optical magnification, edge refraction, brightness, and specular rim stay crisp at zero FBO churn.
-            val blurVal = 0.dp
-            val refractionHeightVal = (8.5f + clampedDistortion * 10.5f) * t
-            val refractionAmountVal = (6.0f + clampedDistortion * 13.0f) * t
-            val dispersionVal = (1.8f + clampedDistortion * 2.4f) * t
-            val magnificationVal = 1f + (0.09f + clampedDistortion * 0.14f) * t
-            val brightnessVal = (if (appIsLight) 0.008f + clampedBlur * 0.032f else 0.014f + clampedBlur * 0.056f) * tSmooth
-            val highlightVal = (0.95f + clampedDistortion * 0.55f) * t
-            val saturationVal = 1f + (0.06f + clampedDistortion * 0.14f) * t
-            val tintAlpha = if (appIsLight) (clampedBlur * 0.08f) * tSmooth else (clampedBlur * 0.05f) * tSmooth
-            val tintVal = when {
-                tintAlpha <= 0.001f -> Color.Unspecified
-                appIsLight -> Color.White.copy(alpha = tintAlpha)
-                else -> Color(0xFFE8EEF8).copy(alpha = tintAlpha)
-            }
-            Glass.Clear.copy(
-                blurRadius = blurVal,
-                refractionHeight = refractionHeightVal.dp,
-                refractionAmount = refractionAmountVal.dp,
-                dispersion = dispersionVal,
-                magnification = magnificationVal,
-                saturation = saturationVal,
-                brightness = brightnessVal,
-                appearance = appearance,
-                tint = tintVal,
-                dimming = 0f,
-                highlightIntensity = highlightVal,
-                shadowRadius = 0.dp,
-                shadowOffset = 0.dp,
-                shadowOpacity = 0f,
-                isInteractive = false,
-            )
-        }
-    }
-    Box(
-        modifier = Modifier
-            .layout { measurable, _ ->
-                val pillW = pillWidthDpProvider().toPx()
-                val r = computeLensRectPx(pillW)
-                val w = r.width.roundToInt().coerceAtLeast(1)
-                val h = r.height.roundToInt().coerceAtLeast(1)
-                val placeable = measurable.measure(Constraints.fixed(w, h))
-                layout(w, h) {
-                    placeable.placeRelative(
-                        stretchState.value.roundToInt() + r.left.roundToInt(),
-                        r.top.roundToInt(),
-                    )
-                }
-            }
-            .glassEffect(
-                backdrop = dockSceneBackdrop,
-                glass = liftedGlass,
-                shape = CircleShape,
-            ),
-    )
-}
-
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiftedDropletShell(
-    shader: RuntimeShader,
-    paint: AndroidPaint,
-    lensRectPx: Rect,
-    cornerRadiusPx: Float,
-    lift: Float,
-    batchFade: Float,
-    darkFrac: Float,
-    glowAt: Offset,
-    glowStrength: Float,
-    glowReachPx: Float,
-    shellScale: Float,
-) {
-    shader.setFloatUniform("uLensOrigin", lensRectPx.left, lensRectPx.top)
-    shader.setFloatUniform("uLensSize", lensRectPx.width, lensRectPx.height)
-    shader.setFloatUniform("uLift", lift)
-    shader.setFloatUniform("uBatchFade", batchFade)
-    shader.setFloatUniform("uIsDark", darkFrac.coerceIn(0f, 1f))
-    shader.setFloatUniform("uGlowAt", glowAt.x, glowAt.y)
-    shader.setFloatUniform("uGlowStrength", glowStrength)
-    shader.setFloatUniform("uGlowReach", glowReachPx)
-    shader.setFloatUniform("uDensity", this.density)
-    shader.setFloatUniform("uShellScale", shellScale)
-    paint.shader = shader
-    drawIntoCanvas { canvas ->
-        canvas.nativeCanvas.drawRoundRect(
-            lensRectPx.left,
-            lensRectPx.top,
-            lensRectPx.right,
-            lensRectPx.bottom,
-            cornerRadiusPx,
-            cornerRadiusPx,
-            paint,
-        )
-    }
 }
 
 @Composable

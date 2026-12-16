@@ -1,7 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.graphics.RenderEffect as AndroidRenderEffect
-import android.graphics.RuntimeShader
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -34,7 +32,6 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -137,7 +134,6 @@ internal fun LiquidDockExpandedTabsOverlay(
     activeIconsRecordCache: LiquidDockActiveIconsRecordCache,
     activeIconsLayer: GraphicsLayer,
     powerSave: Boolean,
-    lensContentShader: RuntimeShader?,
     onCenterDestinationCenterXChanged: ((Float) -> Unit)?,
     latestOnExpandFromCompact: State<(() -> Unit)?>,
     audiobookCompactState: AudiobookDockCompactState?,
@@ -536,36 +532,6 @@ internal fun LiquidDockExpandedTabsOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(
-                                if (!useKyantDockDroplet &&
-                                    !powerSave &&
-                                    lensContentShader != null &&
-                                    isDragScrubbing
-                                ) {
-                                    Modifier.graphicsLayer {
-                                        val lifted = lift.value.coerceIn(0f, 1.08f)
-                                        val lensRectPx = computeLensRectPx(size.width)
-                                        if (lifted > 0.005f &&
-                                            lensRectPx.width > 1f &&
-                                            lensRectPx.height > 1f
-                                        ) {
-                                            lensContentShader.setFloatUniform("uLensOrigin", lensRectPx.left, lensRectPx.top)
-                                            lensContentShader.setFloatUniform("uLensSize", lensRectPx.width, lensRectPx.height)
-                                            lensContentShader.setFloatUniform("uLift", lifted)
-                                            lensContentShader.setFloatUniform("uIsDark", darkSurfaceFracState.value.coerceIn(0f, 1f))
-                                            lensContentShader.setFloatUniform("uDensity", this.density)
-                                            renderEffect = AndroidRenderEffect.createRuntimeShaderEffect(
-                                                lensContentShader,
-                                                "uTexture",
-                                            ).asComposeRenderEffect()
-                                        } else {
-                                            renderEffect = null
-                                        }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
                             .padding(
                                 horizontal = (BAR_PADDING_DP * 2f).dp,
                                 vertical = (LENS_OVERFLOW_PAD_DP + BAR_PADDING_DP).dp,
@@ -587,8 +553,7 @@ internal fun LiquidDockExpandedTabsOverlay(
                                             }
                                         }
                                         .graphicsLayer {
-                                            val useAgslZoom = !powerSave &&
-                                                (useKyantDockDroplet || (lensContentShader != null && isDragScrubbing))
+                                            val useAgslZoom = !powerSave && useKyantDockDroplet
                                             val magnifyScale = if (useAgslZoom) {
                                                 1f
                                             } else {

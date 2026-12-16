@@ -1,7 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.graphics.Paint as AndroidPaint
-import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -88,11 +86,8 @@ import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.squartor.reader.model.AppPalette
-import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
 import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.glassEffect
 import io.github.itshedimisawi.vitro.glassEffectContainer
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlin.math.abs
@@ -506,25 +501,6 @@ fun LiquidNavigationDock(
 
     val enableDropletShaders = !powerSave &&
         surfaceMaterial.usesDynamicDropletShaders
-    val lensContentShader = remember(enableDropletShaders) {
-        if (enableDropletShaders) {
-            try {
-                RuntimeShader(AGSL_LIQUID_DOCK_LENS_CONTENT_SHADER)
-            } catch (_: Throwable) {
-                null
-            }
-        } else null
-    }
-    val lensShellShader = remember(enableDropletShaders) {
-        if (enableDropletShaders) {
-            try {
-                RuntimeShader(AGSL_DOCK_LIFTED_DROPLET_SHADER)
-            } catch (_: Throwable) {
-                null
-            }
-        } else null
-    }
-    val cachedLensShellPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG) }
 
     val allowDragDropletLiftState = rememberUpdatedState(
         !powerSave && surfaceMaterial.usesRealtimeBackdrop,
@@ -734,7 +710,6 @@ fun LiquidNavigationDock(
     val useNativeFrostedDock = surfaceMaterial == com.squartor.reader.model.SurfaceMaterialMode.frostedGlass &&
         dockPreBlurredHolder != null
     val useSinglePassAgslDock = surfaceMaterial == com.squartor.reader.model.SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         dockPreBlurredHolder != null
     val dockBackdropPreBlurred = remember(vitroBackdrop, preBlurredLayers, dockPreBlurredHolder) {
         dockPreBlurredHolder != null || isBackdropLayerPreBlurred(vitroBackdrop, preBlurredLayers)
@@ -1178,32 +1153,12 @@ fun LiquidNavigationDock(
 
         val useVitroDroplet = vitroBackdrop != null &&
             enableDropletShaders
-        val dockSceneBackdrop = if (useVitroDroplet) rememberGlassBackdrop() else null
         val isLensLiftedState = remember {
             derivedStateOf {
                 lift.value > 0.005f &&
                     batchProgressState.value < 0.98f &&
                     compactProgressState.value < 0.05f
             }
-        }
-        val passthroughGlass = remember(dockAppearance) {
-            Glass.Clear.copy(
-                blurRadius = 0.dp,
-                refractionHeight = 1.dp,
-                refractionAmount = 0.dp,
-                dispersion = 0f,
-                magnification = 1f,
-                saturation = 1f,
-                brightness = 0f,
-                appearance = dockAppearance,
-                tint = Color.Unspecified,
-                dimming = 0f,
-                highlightIntensity = 0f,
-                shadowRadius = 0.dp,
-                shadowOffset = 0.dp,
-                shadowOpacity = 0f,
-                isInteractive = false,
-            )
         }
         val backdropOverflowDp = 24.dp
         // Always record Dock content inside `dockKyantBackdrop` (zero conditional skip!) and keep both
@@ -1222,8 +1177,7 @@ fun LiquidNavigationDock(
                 layerCoordsState = activeIconsCoordsState,
             )
         }
-        val useKyantDockDroplet = useVitroDroplet &&
-            !powerSave
+        val useKyantDockDroplet = useVitroDroplet
 
         val orbDragX = remember { Animatable(0f) }
         val orbDragY = remember { Animatable(0f) }
@@ -1278,7 +1232,7 @@ fun LiquidNavigationDock(
 
         Box(contentAlignment = Alignment.CenterStart) {
             Box(
-                modifier = if (useVitroDroplet && dockSceneBackdrop != null) {
+                modifier = if (useKyantDockDroplet) {
                     Modifier
                         .layout { measurable, constraints ->
                             val padIntPx = backdropOverflowDp.roundToPx()
@@ -1293,48 +1247,11 @@ fun LiquidNavigationDock(
                                 placeable.placeRelative(-padIntPx, 0)
                             }
                         }
-                        .then(if (!useKyantDockDroplet) Modifier.glassBackdrop(dockSceneBackdrop) else Modifier)
-                        .then(
-                            if (useKyantDockDroplet) {
-                                Modifier.layerBackdrop(dockKyantBackdrop)
-                            } else {
-                                Modifier
-                            },
-                        )
+                        .layerBackdrop(dockKyantBackdrop)
                 } else {
                     Modifier
                 },
             ) {
-                if (useVitroDroplet && !useKyantDockDroplet) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .glassEffectContainer(spacing = 0.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .layout { measurable, _ ->
-                                    val pillW = animatedPillWidthState.value.toPx()
-                                    val r = computeLensRectPx(pillW)
-                                    val hPadPx = backdropOverflowDp.roundToPx()
-                                    val w = r.width.roundToInt().coerceAtLeast(1)
-                                    val h = r.height.roundToInt().coerceAtLeast(1)
-                                    val placeable = measurable.measure(Constraints.fixed(w, h))
-                                    layout(w, h) {
-                                        placeable.placeRelative(
-                                            hPadPx + stretch.value.roundToInt() + r.left.roundToInt(),
-                                            r.top.roundToInt(),
-                                        )
-                                    }
-                                }
-                                .glassEffect(
-                                    backdrop = vitroBackdrop,
-                                    glass = if (isLensLiftedState.value && !isBackgroundGlassSuspended) passthroughGlass else Glass.Identity,
-                                    shape = CircleShape,
-                                ),
-                        )
-                    }
-                }
 
         Row(
             modifier = Modifier
@@ -1429,8 +1346,6 @@ fun LiquidNavigationDock(
                 darkPhotoRestCapsuleStroke = darkPhotoRestCapsuleStroke,
                 computeLensRectPx = computeLensRectPx,
                 computeFusionContactProgress = computeFusionContactProgress,
-                lensShellShader = lensShellShader,
-                cachedLensShellPaint = cachedLensShellPaint,
                 cachedShadowClipPath = cachedShadowClipPath,
                 cachedPillRimPath = cachedPillRimPath,
                 cachedRimStroke = cachedRimStroke,
@@ -1765,7 +1680,6 @@ fun LiquidNavigationDock(
                             activeIconsRecordCache = activeIconsRecordCache,
                             activeIconsLayer = activeIconsLayer,
                             powerSave = powerSave,
-                            lensContentShader = lensContentShader,
                             onCenterDestinationCenterXChanged = onCenterDestinationCenterXChanged,
                             latestOnExpandFromCompact = latestOnExpandFromCompact,
                             audiobookCompactState = audiobookCompactState,
@@ -1852,21 +1766,13 @@ fun LiquidNavigationDock(
             // D. 抬升/拖拽态 Kyant0 7 波段凸透镜棱镜水滴（置于活跃图标录制层之后，单次 Pass 同步折射胶囊外缘与活跃图标文字！）
             LiquidDockDropletOverlay(
                 useVitroDroplet = useVitroDroplet,
-                dockSceneBackdrop = dockSceneBackdrop,
                 dockKyantBackdrop = if (useKyantDockDroplet) dockKyantBackdrop else null,
                 dockActiveIconsBackdrop = if (useKyantDockDroplet) dockActiveIconsBackdrop else null,
-                activeIconsLayer = if (useKyantDockDroplet) activeIconsLayer else null,
-                activeIconsCoordsState = if (useKyantDockDroplet) activeIconsCoordsState else null,
-                activeIconsRecordedProvider = { activeIconsRecordCache.recorded },
-                dockPreBlurredHolder = dockPreBlurredHolder,
                 batchProgressState = batchProgressState,
                 isDockGlassSuspended = isDockGlassSuspended,
                 isLensLiftedState = isLensLiftedState,
                 lift = lift,
                 stretch = stretch,
-                glow = glow,
-                glowSpread = glowSpread,
-                glowAtProvider = { touchState.glowAt },
                 animatedPillWidthState = animatedPillWidthState,
                 // Constant midpoint pill width across ALL 4 tabs (never changes when `+` orb shows/hides)
                 // so Kyant0 DrawBackdropNode + HighlightNode never resize or churn RenderNodes mid-tap!
@@ -1875,11 +1781,6 @@ fun LiquidNavigationDock(
                 appIsLight = appIsLight,
                 darkSurfaceFracState = darkSurfaceFracState,
                 powerSave = powerSave,
-                blurLevel = blurLevel,
-                distortionLevel = distortionLevel,
-                dockAppearance = dockAppearance,
-                lensShellShader = lensShellShader,
-                cachedLensShellPaint = cachedLensShellPaint,
             )
         } // close wrapContent Box
     }

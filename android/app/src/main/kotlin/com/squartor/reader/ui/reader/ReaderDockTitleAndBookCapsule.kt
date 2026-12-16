@@ -102,7 +102,6 @@ import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
-import com.squartor.reader.ui.glass.RenderPerfLabState
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
@@ -529,7 +528,6 @@ internal fun ReaderChapterTitleStrip(
     }
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         !dockPowerSave &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid

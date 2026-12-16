@@ -253,8 +253,7 @@ internal fun VitroGlassMorphingPanelCore(
     val preBlurredBackdropsRoot = LocalPreBlurredVitroBackdrops.current
     val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {
         if (!powerSave &&
-            surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-            RenderPerfLabState.singlePassAgslGlass
+            surfaceMaterial == SurfaceMaterialMode.liquidGlass
         ) {
             findPreBlurredBackdrop(backdrop, preBlurredBackdropsRoot)
         } else {

@@ -608,7 +608,6 @@ fun Modifier.vitroInteractiveCard(
     }
     val clipVisibleWidthModifier = if (clipVisibleWidthPxProvider != null && clipWidthPath != null) {
         val agslSurfaceActive = LocalSurfaceMaterialMode.current == com.squartor.reader.model.SurfaceMaterialMode.liquidGlass &&
-            RenderPerfLabState.singlePassAgslGlass &&
             (
                 findPreBlurredBackdrop(resolvedBackdrop, LocalPreBlurredVitroBackdrops.current) != null ||
                     (resolvedBackdrop != null && resolvedStyle.glassBlurLevel <= 0.001f)

@@ -948,8 +948,7 @@ internal fun MainReaderHeroOverlay(
                 !launchedFromSeriesSheetState.value &&
                 !shelfSeriesSheetOpenState.value &&
                 (effectiveLandingSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
-                    effectiveLandingSlotKind == HeroLandingSlotKind.ShelfList) &&
-                com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
+                    effectiveLandingSlotKind == HeroLandingSlotKind.ShelfList)
             val (shelfFadeColor, shelfFadePeakAlpha, shelfFadeExtraDp) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
                 useShelfSpec = true,
                 isLight = isLight,

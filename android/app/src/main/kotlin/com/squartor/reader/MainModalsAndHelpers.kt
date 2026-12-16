@@ -51,7 +51,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -66,22 +65,16 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
-import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -705,47 +698,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             ),
         )
     }
-    // Capture the bottom Dock into a lightweight GraphicsLayer ONLY on legacy API < 33 / fallback Vitro paths
-    // where SinglePassAgslPopoverGlass is unavailable; on API 33+ AGSL, Dock `+` shares activeDockBackdrop
-    // directly for 1:1 circular orb optical parity and zero extra offscreen compositing overhead.
-    val useCompositeAddBackdrop = !com.squartor.reader.ui.glass.RenderPerfLabState.singlePassAgslGlass
     val addMenuTargetVisible = showAddBookMenuState.value && !hideDockState.value && !isShelfBatchDockActive
-    val addMenuBackdropActive = useCompositeAddBackdrop &&
-        (addMenuTargetVisible || addPopoverPresentingState.value || addPopoverRawPresentingState.value)
-    val latestAddMenuBackdropActive by rememberUpdatedState(addMenuBackdropActive)
-    val dockCaptureLayer = rememberGraphicsLayer()
-    val dockOriginInRootRef = remember { arrayOf(Offset.Zero) }
-    val dockCaptureValidRef = remember { booleanArrayOf(false) }
-    val hostOriginInRootRef = remember { arrayOf(Offset.Zero) }
-    val (addMenuCompositeLayer, addMenuCompositeBackdrop) = com.squartor.reader.ui.glass.rememberCompositeVitroBackdrop(
-        enabled = activeDockBackdrop != null && !isPowerSave,
-    )
-    val rootLayerForPopover = remember(rootBackdrop, needRootBackdrop) {
-        if (needRootBackdrop) extractVitroBackdropLayer(rootBackdrop) else null
-    }
-    // Keep dockCaptureLayer & addMenuCompositeLayer Offscreen strictly while the `+` orb popover is active
-    // so L1/L2 popover Vitro panes sample ONE rasterized texture instead of nested-replaying rootBackdrop +
-    // Dock Vitro shaders 2-4x/frame at 144Hz; reset immediately to Auto when dismissed (0 idle VRAM).
-    SideEffect {
-        val useOffscreen = addMenuBackdropActive && activeDockBackdrop != null && !isPowerSave
-        val targetStrategy = if (useOffscreen) {
-            LayerCompositingStrategy.Offscreen
-        } else {
-            LayerCompositingStrategy.Auto
-        }
-        if (dockCaptureLayer.compositingStrategy != targetStrategy) {
-            dockCaptureLayer.compositingStrategy = targetStrategy
-        }
-        if (addMenuCompositeLayer.compositingStrategy != targetStrategy) {
-            addMenuCompositeLayer.compositingStrategy = targetStrategy
-        }
-    }
-    DisposableEffect(dockCaptureLayer, addMenuCompositeLayer) {
-        onDispose {
-            dockCaptureLayer.compositingStrategy = LayerCompositingStrategy.Auto
-            addMenuCompositeLayer.compositingStrategy = LayerCompositingStrategy.Auto
-        }
-    }
 
     val docksRetreatedOffscreenState = remember(heroDockRetreatDepthProvider) {
         derivedStateOf { (heroDockRetreatDepthProvider?.invoke() ?: 0f) >= 0.19f }
@@ -920,10 +873,6 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         readerFullyOpaque = readerFullyOpaque,
         dockCenterIconCenterXPxState = dockCenterIconCenterXPxState,
         dockBottom = dockBottom,
-        dockCaptureLayer = dockCaptureLayer,
-        captureDockForPopoverProvider = { latestAddMenuBackdropActive && activeDockBackdrop != null && !isPowerSave },
-        dockOriginInRootRef = dockOriginInRootRef,
-        dockCaptureValidRef = dockCaptureValidRef,
     )
     }
     }
@@ -932,37 +881,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .zIndex(69f)
-            .onGloballyPositioned { coords ->
-                hostOriginInRootRef[0] = coords.positionInRoot()
-            }
-            .drawBehind {
-                if (latestAddMenuBackdropActive &&
-                    activeDockBackdrop != null &&
-                    addMenuCompositeBackdrop != null &&
-                    rootLayerForPopover != null
-                ) {
-                    val wPx = size.width.roundToInt()
-                    val hPx = size.height.roundToInt()
-                    if (wPx > 1 && hPx > 1) {
-                        val padPx = DOCK_CAPTURE_SHADOW_PAD_DP.roundToPx().toFloat()
-                        val dockDx = dockOriginInRootRef[0].x - hostOriginInRootRef[0].x - padPx
-                        val dockDy = dockOriginInRootRef[0].y - hostOriginInRootRef[0].y - padPx
-                        addMenuCompositeLayer.record(size = IntSize(wPx, hPx)) {
-                            drawLayer(rootLayerForPopover)
-                            if (dockCaptureValidRef[0]) {
-                                translate(left = dockDx, top = dockDy) {
-                                    drawLayer(dockCaptureLayer)
-                                }
-                            }
-                        }
-                        com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
-                            from = activeDockBackdrop,
-                            to = addMenuCompositeBackdrop,
-                        )
-                    }
-                }
-            },
+            .zIndex(69f),
     ) {
         VitroPopoverOverlayHost(
             hostState = popoverHostState,
@@ -997,7 +916,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         anchorIconTint = if (palette.isLight) palette.text else Color(0xFF9EA2B0),
         anchorCornerDp = 29.dp,
         width = 218.dp,
-        backdrop = if (useCompositeAddBackdrop) (addMenuCompositeBackdrop ?: activeDockBackdrop) else activeDockBackdrop,
+        backdrop = activeDockBackdrop,
         onPresentingChanged = { presenting ->
             addPopoverRawPresentingState.value = presenting
             if (!presenting) {

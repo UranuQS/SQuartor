@@ -1422,13 +1422,13 @@ fun ShelfScreen(
             val shelfPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
                 blurLevel = shelfReadingStyle.glassBlurLevel,
                 material = surfaceMaterial,
-                enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+                enableLiquidPreBlur = true,
                 liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
             )
             val shelfPreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
                 blurLevel = shelfReadingStyle.glassBlurLevel,
                 material = surfaceMaterial,
-                enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+                enableLiquidPreBlur = true,
             )
             val parentPreBlurredHolders = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
             val parentPreBlurredLayers = com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers.current

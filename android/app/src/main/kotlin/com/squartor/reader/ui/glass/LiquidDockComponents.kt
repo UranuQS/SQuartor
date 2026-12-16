@@ -1,7 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.graphics.Paint as AndroidPaint
-import android.graphics.RuntimeShader
 import com.kyant.backdrop.Backdrop
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -202,8 +200,6 @@ internal fun LiquidDockPillBase(
     darkPhotoRestCapsuleStroke: Color,
     computeLensRectPx: (Float) -> Rect,
     computeFusionContactProgress: Density.() -> Float,
-    lensShellShader: RuntimeShader?,
-    cachedLensShellPaint: AndroidPaint,
     cachedShadowClipPath: Path,
     cachedPillRimPath: Path,
     cachedRimStroke: Stroke,
@@ -550,67 +546,46 @@ internal fun LiquidDockPillBase(
                 )
             }
 
-            // 2) 抬升/拖拽态：非 Vitro 回退分支（API 33+ Vitro 路径由外层 DockLiftedGlassDroplet 直接对 dockSceneBackdrop 做真实玻璃折射放大）
+            // 2) 抬升/拖拽态：非液态水滴回退分支（毛玻璃 / 纯净质感 / 省电模式使用轻量高光描边与触控流光）
             if (!useVitroDroplet && lifted > 0.005f && lensRectPx.width > 1f && lensRectPx.height > 1f) {
-                val hwAccel = drawContext.canvas.nativeCanvas.isHardwareAccelerated
-                if (lensShellShader != null &&
-                    hwAccel &&
-                    !isDockGlassSuspended &&
-                    !powerSave
-                ) {
-                    drawLiftedDropletShell(
-                        shader = lensShellShader,
-                        paint = cachedLensShellPaint,
-                        lensRectPx = lensRectPx,
-                        cornerRadiusPx = lensR,
-                        lift = lifted,
-                        batchFade = batchFade,
-                        darkFrac = darkFrac,
-                        glowAt = glowAtProvider(),
-                        glowStrength = glowStrength.coerceIn(0f, 1f),
-                        glowReachPx = glowReachPx,
-                        shellScale = 1f,
-                    )
-                } else {
-                    val specStrokePx = 1.dp.toPx()
-                    val insetHalf = specStrokePx * 0.5f
-                    val topRimAlpha = (0.88f + (0.56f - 0.88f) * darkFrac) * lifted * batchFade
-                    val botRimAlpha = (0.58f + (0.36f - 0.58f) * darkFrac) * lifted * batchFade
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            0f to Color.White.copy(alpha = topRimAlpha),
-                            0.48f to Color.White.copy(alpha = 0.06f * lifted * batchFade),
-                            1f to Color.White.copy(alpha = botRimAlpha),
-                            start = lensRectPx.topLeft,
-                            end = lensRectPx.bottomRight,
-                        ),
-                        topLeft = Offset(lensRectPx.left + insetHalf, lensRectPx.top + insetHalf),
-                        size = Size(
-                            (lensRectPx.width - specStrokePx).coerceAtLeast(1f),
-                            (lensRectPx.height - specStrokePx).coerceAtLeast(1f),
-                        ),
-                        cornerRadius = CornerRadius(
-                            (lensR - insetHalf).coerceAtLeast(1f),
-                            (lensR - insetHalf).coerceAtLeast(1f),
-                        ),
-                        style = Stroke(width = specStrokePx),
-                    )
-                    if (glowStrength > 0.002f && glowReachPx > 1f) {
-                        cachedShadowClipPath.reset()
-                        cachedShadowClipPath.addRoundRect(RoundRect(lensRectPx, lensCorner))
-                        clipPath(cachedShadowClipPath) {
-                            withTransform({
-                                val glowCenter = glowAtProvider()
-                                translate(left = glowCenter.x, top = glowCenter.y)
-                                scale(scaleX = glowReachPx, scaleY = glowReachPx, pivot = Offset.Zero)
-                            }) {
-                                drawCircle(
-                                    brush = cachedUnitGlowBrush,
-                                    radius = 1f,
-                                    center = Offset.Zero,
-                                    alpha = glowStrength.coerceIn(0f, 1f),
-                                )
-                            }
+                val specStrokePx = 1.dp.toPx()
+                val insetHalf = specStrokePx * 0.5f
+                val topRimAlpha = (0.88f + (0.56f - 0.88f) * darkFrac) * lifted * batchFade
+                val botRimAlpha = (0.58f + (0.36f - 0.58f) * darkFrac) * lifted * batchFade
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        0f to Color.White.copy(alpha = topRimAlpha),
+                        0.48f to Color.White.copy(alpha = 0.06f * lifted * batchFade),
+                        1f to Color.White.copy(alpha = botRimAlpha),
+                        start = lensRectPx.topLeft,
+                        end = lensRectPx.bottomRight,
+                    ),
+                    topLeft = Offset(lensRectPx.left + insetHalf, lensRectPx.top + insetHalf),
+                    size = Size(
+                        (lensRectPx.width - specStrokePx).coerceAtLeast(1f),
+                        (lensRectPx.height - specStrokePx).coerceAtLeast(1f),
+                    ),
+                    cornerRadius = CornerRadius(
+                        (lensR - insetHalf).coerceAtLeast(1f),
+                        (lensR - insetHalf).coerceAtLeast(1f),
+                    ),
+                    style = Stroke(width = specStrokePx),
+                )
+                if (glowStrength > 0.002f && glowReachPx > 1f) {
+                    cachedShadowClipPath.reset()
+                    cachedShadowClipPath.addRoundRect(RoundRect(lensRectPx, lensCorner))
+                    clipPath(cachedShadowClipPath) {
+                        withTransform({
+                            val glowCenter = glowAtProvider()
+                            translate(left = glowCenter.x, top = glowCenter.y)
+                            scale(scaleX = glowReachPx, scaleY = glowReachPx, pivot = Offset.Zero)
+                        }) {
+                            drawCircle(
+                                brush = cachedUnitGlowBrush,
+                                radius = 1f,
+                                center = Offset.Zero,
+                                alpha = glowStrength.coerceIn(0f, 1f),
+                            )
                         }
                     }
                 }

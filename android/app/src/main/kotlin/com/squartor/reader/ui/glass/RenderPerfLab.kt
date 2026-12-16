@@ -59,28 +59,12 @@ object RenderPerfLabState {
     var showFpsHud by mutableStateOf(false)
         private set
 
-    /** P1: 液态玻璃滑块 > 0% 时启用硬件共享预模糊（Vitro 内降为 1 次采样/像素） */
-    var liquidSharedPreBlur by mutableStateOf(true)
-        private set
-
     /** P1a: 共享预模糊分辨率档位（0.5x 锐利 / 0.35x 185Hz 极速） */
     var preBlurResolution by mutableStateOf(LabPreBlurResolution.Third)
         private set
 
-    /** P1b: 书架 / 统计 / 设置等静止页仅用单图集烘焙顶/底窄带，跳过中间 ~70% 内容区 */
-    var dualBandPreBlurOnLists by mutableStateOf(true)
-        private set
-
-    /** P1c: 展开大弹窗（系列/阅读器信息卡/目录/Aa）与书架筛选条使用零 FBO 重建极速玻璃贴图 + 静态背景一次冻结 */
-    var fastModalSheetBlit by mutableStateOf(true)
-        private set
-
     /** P1d: 液态玻璃/毛玻璃模式下点击切 Tab 是否抬起底部折射放大液泡（纯净质感与省电模式始终关闭） */
     var tapLiftsDockDroplet by mutableStateOf(true)
-        private set
-
-    /** P1e: 二阶段真折射 + 真融桥合批 AGSL 液态玻璃（Vitro 光学同源，单 Pass 含曲面像素折射/融桥/高光/投影，可随时切回原版 Vitro 做 A/B 对照） */
-    var singlePassAgslGlass by mutableStateOf(true)
         private set
 
     /** P2: 在读页背景瀑布流模式（动态 / 静态 / 关闭） */
@@ -91,51 +75,31 @@ object RenderPerfLabState {
     var heroCardMode by mutableStateOf(LabHeroCardRenderMode.FullLiquidRefraction)
         private set
 
-    /** 纯净质感（普通材质）优化：大卡 84% 柔透融主题淡彩 + 继续阅读主题强调色按钮 */
-    var cleanMinimalCardPolish by mutableStateOf(true)
-        private set
-
-    /** 列表页（在读/书架/设置）底部 iOS 26 内容渐隐开关 */
-    var listBottomScrollFade by mutableStateOf(true)
-        private set
-
     fun init(context: Context) {
         if (initialized) return
         initialized = true
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         showFpsHud = prefs.getBoolean("show_fps_hud", false)
-        liquidSharedPreBlur = prefs.getBoolean("liquid_shared_pre_blur", true)
         preBlurResolution = LabPreBlurResolution.entries.getOrElse(
             prefs.getInt("pre_blur_resolution", LabPreBlurResolution.Third.ordinal),
         ) { LabPreBlurResolution.Third }
-        dualBandPreBlurOnLists = prefs.getBoolean("dual_band_pre_blur", true)
-        fastModalSheetBlit = prefs.getBoolean("fast_modal_sheet_blit", true)
         tapLiftsDockDroplet = prefs.getBoolean("tap_lifts_dock_droplet_v2", true)
-        singlePassAgslGlass = prefs.getBoolean("true_refraction_agsl_glass_v3", true)
         waterfallMode = LabWaterfallMode.entries.getOrElse(
             prefs.getInt("waterfall_mode", LabWaterfallMode.Dynamic.ordinal),
         ) { LabWaterfallMode.Dynamic }
         heroCardMode = LabHeroCardRenderMode.entries.getOrElse(
             prefs.getInt("hero_card_mode", LabHeroCardRenderMode.FullLiquidRefraction.ordinal),
         ) { LabHeroCardRenderMode.FullLiquidRefraction }
-        cleanMinimalCardPolish = prefs.getBoolean("clean_minimal_card_polish", true)
-        listBottomScrollFade = prefs.getBoolean("list_bottom_scroll_fade", true)
     }
 
     private fun save(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putBoolean("show_fps_hud", showFpsHud)
-            .putBoolean("liquid_shared_pre_blur", liquidSharedPreBlur)
             .putInt("pre_blur_resolution", preBlurResolution.ordinal)
-            .putBoolean("dual_band_pre_blur", dualBandPreBlurOnLists)
-            .putBoolean("fast_modal_sheet_blit", fastModalSheetBlit)
             .putBoolean("tap_lifts_dock_droplet_v2", tapLiftsDockDroplet)
-            .putBoolean("true_refraction_agsl_glass_v3", singlePassAgslGlass)
             .putInt("waterfall_mode", waterfallMode.ordinal)
             .putInt("hero_card_mode", heroCardMode.ordinal)
-            .putBoolean("clean_minimal_card_polish", cleanMinimalCardPolish)
-            .putBoolean("list_bottom_scroll_fade", listBottomScrollFade)
             .apply()
     }
 
@@ -144,33 +108,13 @@ object RenderPerfLabState {
         save(context)
     }
 
-    fun updateLiquidSharedPreBlur(context: Context, enabled: Boolean) {
-        liquidSharedPreBlur = enabled
-        save(context)
-    }
-
     fun updatePreBlurResolution(context: Context, res: LabPreBlurResolution) {
         preBlurResolution = res
         save(context)
     }
 
-    fun updateDualBandPreBlurOnLists(context: Context, enabled: Boolean) {
-        dualBandPreBlurOnLists = enabled
-        save(context)
-    }
-
-    fun updateFastModalSheetBlit(context: Context, enabled: Boolean) {
-        fastModalSheetBlit = enabled
-        save(context)
-    }
-
     fun updateTapLiftsDockDroplet(context: Context, enabled: Boolean) {
         tapLiftsDockDroplet = enabled
-        save(context)
-    }
-
-    fun updateSinglePassAgslGlass(context: Context, enabled: Boolean) {
-        singlePassAgslGlass = enabled
         save(context)
     }
 
@@ -184,41 +128,19 @@ object RenderPerfLabState {
         save(context)
     }
 
-    fun updateCleanMinimalCardPolish(context: Context, enabled: Boolean) {
-        cleanMinimalCardPolish = enabled
-        save(context)
-    }
-
-    fun updateListBottomScrollFade(context: Context, enabled: Boolean) {
-        listBottomScrollFade = enabled
-        save(context)
-    }
-
     fun applyRecommendedSmoothPreset(context: Context) {
-        liquidSharedPreBlur = true
         preBlurResolution = LabPreBlurResolution.Third
-        dualBandPreBlurOnLists = true
-        fastModalSheetBlit = true
         tapLiftsDockDroplet = true
-        singlePassAgslGlass = true
         waterfallMode = LabWaterfallMode.Static
         heroCardMode = LabHeroCardRenderMode.FastFrostedBlit
-        cleanMinimalCardPolish = true
-        listBottomScrollFade = true
         save(context)
     }
 
     fun resetToBaseline(context: Context) {
-        liquidSharedPreBlur = false
         preBlurResolution = LabPreBlurResolution.Half
-        dualBandPreBlurOnLists = false
-        fastModalSheetBlit = false
         tapLiftsDockDroplet = true
-        singlePassAgslGlass = false
         waterfallMode = LabWaterfallMode.Dynamic
         heroCardMode = LabHeroCardRenderMode.FullLiquidRefraction
-        cleanMinimalCardPolish = false
-        listBottomScrollFade = true
         save(context)
     }
 }

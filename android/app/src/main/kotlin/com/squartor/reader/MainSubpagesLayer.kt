@@ -26,20 +26,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlin.math.roundToInt
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
@@ -185,8 +176,6 @@ internal fun BoxScope.MainStatsMiniDockSlot(
     )
 }
 
-internal val DOCK_CAPTURE_SHADOW_PAD_DP = 24.dp
-
 @Composable
 internal fun BoxScope.MainBottomNavigationDockSlot(
     selectedTabState: MutableIntState,
@@ -208,10 +197,6 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
     readerFullyOpaque: Boolean,
     dockCenterIconCenterXPxState: MutableFloatState,
     dockBottom: androidx.compose.ui.unit.Dp,
-    dockCaptureLayer: GraphicsLayer? = null,
-    captureDockForPopoverProvider: () -> Boolean = { false },
-    dockOriginInRootRef: Array<Offset>? = null,
-    dockCaptureValidRef: BooleanArray? = null,
 ) {
     val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
     val adaptiveDockIsLightOverrideState = remember(statsAdaptiveChrome, isShelfBatchDockActive) {
@@ -330,33 +315,6 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .padding(start = 16.dp, end = 16.dp, bottom = dockBottom)
-            .onGloballyPositioned { coords ->
-                dockOriginInRootRef?.set(0, coords.positionInRoot())
-            }
-            .drawWithContent {
-                if (dockCaptureLayer != null && captureDockForPopoverProvider()) {
-                    val wPx = size.width.roundToInt()
-                    val hPx = size.height.roundToInt()
-                    if (wPx > 1 && hPx > 1) {
-                        // Pad the Offscreen FBO on all 4 sides so LiquidNavigationDock's 12-14dp
-                        // PrebakedOuterShadow and press-swell never hard-clip to the tight Dock bounds.
-                        val padPx = DOCK_CAPTURE_SHADOW_PAD_DP.roundToPx()
-                        val padF = padPx.toFloat()
-                        dockCaptureLayer.record(size = IntSize(wPx + padPx * 2, hPx + padPx * 2)) {
-                            translate(left = padF, top = padF) {
-                                this@drawWithContent.drawContent()
-                            }
-                        }
-                        dockCaptureValidRef?.set(0, true)
-                        translate(left = -padF, top = -padF) {
-                            drawLayer(dockCaptureLayer)
-                        }
-                        return@drawWithContent
-                    }
-                }
-                dockCaptureValidRef?.set(0, false)
-                drawContent()
-            }
             .graphicsLayer(),
     )
 }

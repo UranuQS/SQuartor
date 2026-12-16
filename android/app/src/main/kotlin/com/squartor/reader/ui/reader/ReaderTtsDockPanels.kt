@@ -77,7 +77,6 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
-import com.squartor.reader.ui.glass.RenderPerfLabState
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -689,7 +688,6 @@ internal fun ReaderTtsMiniFloatingCapsule(
     val miniGlassTint = rememberReaderDockGlassTint(isLight = !isPaperDark, blurLevel = style.glassBlurLevel)
     val useAgslLiquidMini = backdrop != null &&
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         !powerSave &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitroMini = backdrop != null && surfaceMaterial.usesOpticalRefraction && !powerSave && !useAgslLiquidMini

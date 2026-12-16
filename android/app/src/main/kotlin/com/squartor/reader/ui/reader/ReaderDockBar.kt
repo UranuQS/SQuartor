@@ -75,7 +75,6 @@ import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
-import com.squartor.reader.ui.glass.RenderPerfLabState
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.ios27FeatheredCenterVeil
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -530,7 +529,6 @@ internal fun ReaderDockActionOrb(
     // SinglePassAgslPopoverGlassLayer on API 33+ so morphing sheet -> resting orb handoff
     // has 0.00% brightness/rim shift while keeping our 1.06x press swell & 2D rubber-band drag.
     val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         !dockPowerSave &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid
@@ -778,7 +776,6 @@ internal fun ReaderAppleMusicBookCapsule(
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        RenderPerfLabState.singlePassAgslGlass &&
         !dockPowerSave &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid

@@ -193,13 +193,13 @@ internal fun ShelfSeriesModalOverlay(
         val seriesPreBlurScale = resolvePreBlurDownsampleScale(
             blurLevel = seriesPreBlurStyle.glassBlurLevel,
             material = seriesSurfaceMaterial,
-            enableLiquidPreBlur = RenderPerfLabState.liquidSharedPreBlur,
+            enableLiquidPreBlur = true,
             liquidPreBlurScale = RenderPerfLabState.preBlurResolution.scale,
         )
         val seriesPreBlurDp = computeSharedPreBlurFullResDp(
             blurLevel = seriesPreBlurStyle.glassBlurLevel,
             material = seriesSurfaceMaterial,
-            enableLiquidPreBlur = RenderPerfLabState.liquidSharedPreBlur,
+            enableLiquidPreBlur = true,
         )
         val useSeriesPreBlur = !powerSave &&
             seriesSurfaceMaterial.usesRealtimeBackdrop &&

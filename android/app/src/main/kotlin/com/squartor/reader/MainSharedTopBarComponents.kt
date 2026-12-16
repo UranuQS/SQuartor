@@ -753,18 +753,17 @@ internal fun DualFaceBackSheetTransitTopBar(
             parentPreBlurredHolders
         }
     }
-    val labLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur
     val labPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
     val blurDownsampleScale = resolvePreBlurDownsampleScale(
         blurLevel = readingStyle.glassBlurLevel,
         material = surfaceMaterial,
-        enableLiquidPreBlur = labLiquidPreBlur,
+        enableLiquidPreBlur = true,
         liquidPreBlurScale = labPreBlurScale,
     )
     val blurFullResDp = computeSharedPreBlurFullResDp(
         blurLevel = readingStyle.glassBlurLevel,
         material = surfaceMaterial,
-        enableLiquidPreBlur = labLiquidPreBlur,
+        enableLiquidPreBlur = true,
     )
 
     val density = androidx.compose.ui.platform.LocalDensity.current

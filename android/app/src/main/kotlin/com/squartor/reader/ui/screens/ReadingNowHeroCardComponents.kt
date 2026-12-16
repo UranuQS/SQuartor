@@ -140,8 +140,7 @@ internal fun ContinueHeroCard(
             else -> glassLegibleTextShadow(isLight = false, subtle = true)
         }
     }
-    val labCleanPolish = com.squartor.reader.ui.glass.RenderPerfLabState.cleanMinimalCardPolish
-    val effectiveActionPalette = remember(useWashGlassInk, isLight, wash, actionPalette, palette, labCleanPolish) {
+    val effectiveActionPalette = remember(useWashGlassInk, isLight, wash, actionPalette, palette) {
         when {
             useWashGlassInk -> HeroActionPalette(
                 accent = wash.accentHighlight,
@@ -151,21 +150,13 @@ internal fun ContinueHeroCard(
                 ctaContainerEnd = wash.inkPrimary.copy(alpha = 0.86f),
                 ctaContent = wash.ctaInk,
             )
-            isLight && labCleanPolish -> HeroActionPalette(
+            isLight -> HeroActionPalette(
                 accent = palette.primary,
                 ringProgress = lerpColor(palette.primarySoft, Color.White, 0.35f),
                 ringUnreached = palette.primary.copy(alpha = 0.22f),
                 ctaContainer = palette.primary,
                 ctaContainerEnd = lerpColor(palette.primary, palette.accentText, 0.24f),
                 ctaContent = Color.White,
-            )
-            isLight -> HeroActionPalette(
-                accent = palette.primary,
-                ringProgress = palette.primary,
-                ringUnreached = palette.primary.copy(alpha = 0.16f),
-                ctaContainer = lerpColor(Color(0xFFF3F4F8), palette.primary, 0.14f),
-                ctaContainerEnd = lerpColor(Color(0xFFF7F7FA), palette.primary, 0.08f),
-                ctaContent = palette.accentText,
             )
             else -> actionPalette
         }

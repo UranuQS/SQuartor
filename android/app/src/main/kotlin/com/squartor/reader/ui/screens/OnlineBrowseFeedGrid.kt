@@ -899,8 +899,7 @@ internal fun OnlineBrowseFeedGridView(
             columnsCount == 3 -> com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfGrid3
             else -> com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfList
         }
-        val landingBottomFadeActive = !searchExpanded &&
-            com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
+        val landingBottomFadeActive = !searchExpanded
         val landingMainDockVisible = !searchExpanded &&
             sharedTopChromeHost?.mainDockScrollHidden != true
         onLaunchComicDetail(

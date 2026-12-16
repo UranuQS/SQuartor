@@ -82,49 +82,16 @@ internal fun RenderPerfLabSubPage(
             header = "185Hz 渲染加速（P1）",
             palette = palette,
         ) {
-            SettingsToggleRow(
-                title = "P1 硬件共享预模糊",
-                subtitle = "由 Android 硬件 RenderEffect 每帧单次模糊，大幅降低着色器采样",
-                checked = RenderPerfLabState.liquidSharedPreBlur,
-                palette = palette,
-                rowShape = topRowShape,
-                onCheckedChange = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateLiquidSharedPreBlur(context, it)
-                },
-            )
-            SettingsRowDivider(palette)
             SettingsPickerRow(
                 title = "P1a 共享预模糊分辨率",
                 subtitle = RenderPerfLabState.preBlurResolution.desc,
                 options = preBlurResOptions,
                 selected = RenderPerfLabState.preBlurResolution,
                 palette = palette,
+                rowShape = topRowShape,
                 onSelect = { next ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     RenderPerfLabState.updatePreBlurResolution(context, next)
-                },
-            )
-            SettingsRowDivider(palette)
-            SettingsToggleRow(
-                title = "P1b 单图集顶/底窄带烘焙",
-                subtitle = "顶栏与 Dock 打包进单张紧凑离屏图硬件模糊（FBO 切换 6→1）",
-                checked = RenderPerfLabState.dualBandPreBlurOnLists,
-                palette = palette,
-                onCheckedChange = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateDualBandPreBlurOnLists(context, it)
-                },
-            )
-            SettingsRowDivider(palette)
-            SettingsToggleRow(
-                title = "P1c 弹窗与筛选条静态背景冻结",
-                subtitle = "系列展开、阅读器面板与筛选条直采冻结预模糊层，消除变形重建开销",
-                checked = RenderPerfLabState.fastModalSheetBlit,
-                palette = palette,
-                onCheckedChange = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateFastModalSheetBlit(context, it)
                 },
             )
             SettingsRowDivider(palette)
@@ -133,21 +100,10 @@ internal fun RenderPerfLabSubPage(
                 subtitle = "液态玻璃与毛玻璃下点按切页同步抬起放大折射液滴",
                 checked = RenderPerfLabState.tapLiftsDockDroplet,
                 palette = palette,
-                onCheckedChange = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateTapLiftsDockDroplet(context, it)
-                },
-            )
-            SettingsRowDivider(palette)
-            SettingsToggleRow(
-                title = "P1e 真折射合批 AGSL 液态玻璃",
-                subtitle = "单 Pass 完成边缘曲面折射、Dock 融桥与高光，关闭可切回原版对照",
-                checked = RenderPerfLabState.singlePassAgslGlass,
-                palette = palette,
                 rowShape = bottomRowShape,
                 onCheckedChange = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateSinglePassAgslGlass(context, it)
+                    RenderPerfLabState.updateTapLiftsDockDroplet(context, it)
                 },
             )
         }
@@ -176,32 +132,10 @@ internal fun RenderPerfLabSubPage(
                 options = heroCardOptions,
                 selected = RenderPerfLabState.heroCardMode,
                 palette = palette,
+                rowShape = bottomRowShape,
                 onSelect = { next ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     RenderPerfLabState.updateHeroCardMode(context, next)
-                },
-            )
-            SettingsRowDivider(palette)
-            SettingsToggleRow(
-                title = "纯净材质大卡柔透与强调按钮",
-                subtitle = "纯净质感下大卡采用柔透主题淡彩，行动按钮使用强调色胶囊",
-                checked = RenderPerfLabState.cleanMinimalCardPolish,
-                palette = palette,
-                onCheckedChange = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateCleanMinimalCardPolish(context, it)
-                },
-            )
-            SettingsRowDivider(palette)
-            SettingsToggleRow(
-                title = "列表页底边内容渐隐",
-                subtitle = "在读、书架与设置页底部 Dock 后方柔和渐隐至底色",
-                checked = RenderPerfLabState.listBottomScrollFade,
-                palette = palette,
-                rowShape = bottomRowShape,
-                onCheckedChange = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateListBottomScrollFade(context, it)
                 },
             )
         }
