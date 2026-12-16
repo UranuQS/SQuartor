@@ -124,17 +124,26 @@ internal fun resolvePopoverStableTint(
 internal fun resolveChildSubmenuStableTint(
     stablePopoverTint: Color,
     isDark: Boolean,
+    blurLevel: Float,
     tintOverride: Color,
     usingFallback: Boolean,
-): Color = when {
-    usingFallback -> stablePopoverTint
-    tintOverride.isSpecified ->
-        stablePopoverTint.copy(alpha = (stablePopoverTint.alpha + 0.10f).coerceAtMost(0.58f))
-    isDark ->
-        lerpColor(stablePopoverTint, Color(0xFF343846), 0.24f)
-            .copy(alpha = (stablePopoverTint.alpha + 0.10f).coerceAtMost(0.76f))
-    else ->
-        stablePopoverTint.copy(alpha = (stablePopoverTint.alpha + 0.06f).coerceAtMost(0.64f))
+): Color {
+    if (usingFallback) return stablePopoverTint
+    val blur = blurLevel.coerceIn(0f, 1f)
+    val ease = 0.25f * blur + 0.75f * blur * blur
+    return when {
+        tintOverride.isSpecified ->
+            stablePopoverTint.copy(
+                alpha = ((stablePopoverTint.alpha / 0.85f) + 0.04f).coerceIn(0.18f, 0.88f),
+            )
+        isDark ->
+            // Match L1 SinglePassAgslPopoverGlass dark thick-glass depth (#1C1D27 @ 0.48..0.62)
+            // with a subtle stacked-card lift (#21232E) while compensating for SinglePassAgslLiquidGlass's
+            // 0.85x tint-alpha scaling so cascaded submenus never wash out over bright covers.
+            Color(0xFF21232E).copy(alpha = (0.62f + ease * 0.16f).coerceIn(0.62f, 0.78f))
+        else ->
+            Color(0xFFFCFDFF).copy(alpha = (0.52f + ease * 0.16f).coerceIn(0.52f, 0.68f))
+    }
 }
 
 internal fun createPopoverChildOpticalRimBrush(isDark: Boolean, hasLightInk: Boolean): Brush =
@@ -631,6 +640,7 @@ internal class VitroPopoverEntry(
     neckAnchorCenterXInRoot: Float? = null,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
+    onTargetBoundsChanged: ((Rect) -> Unit)? = null,
     preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
     preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
 ) {
@@ -660,6 +670,7 @@ internal class VitroPopoverEntry(
     var neckAnchorCenterXInRoot by mutableStateOf(neckAnchorCenterXInRoot)
     var onPresentingChanged by mutableStateOf(onPresentingChanged)
     internal var onOrbVisibilityChanged by mutableStateOf(onOrbVisibilityChanged)
+    var onTargetBoundsChanged by mutableStateOf(onTargetBoundsChanged)
     var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)
     var preBlurredLayers by mutableStateOf(preBlurredLayers)
 }

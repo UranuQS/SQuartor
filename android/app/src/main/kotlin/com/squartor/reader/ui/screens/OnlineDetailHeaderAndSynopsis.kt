@@ -625,16 +625,24 @@ internal fun OnlineDetailActionAndSynopsisSection(
                     tier = GlassPressTier.Orb,
                     isDarkSurface = isDark,
                 )
-                .ios27GlassSurface(
-                    shape = CircleShape,
-                    palette = palette,
-                    style = readingStyle,
-                    variant = Ios27GlassVariant.Chrome,
-                    backdrop = null,
-                    isInteractive = false,
-                    showContrastBorder = false,
-                    shadowScale = 0.55f,
-                    showFingerHighlight = false,
+                .then(
+                    if (!isDark) {
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFFF0F1F4))
+                    } else {
+                        Modifier.ios27GlassSurface(
+                            shape = CircleShape,
+                            palette = palette,
+                            style = readingStyle,
+                            variant = Ios27GlassVariant.Chrome,
+                            backdrop = null,
+                            isInteractive = false,
+                            showContrastBorder = false,
+                            shadowScale = 0.55f,
+                            showFingerHighlight = false,
+                        )
+                    },
                 ),
         ) {
             Icon(

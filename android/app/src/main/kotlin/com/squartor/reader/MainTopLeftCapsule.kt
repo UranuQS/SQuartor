@@ -244,6 +244,9 @@ internal fun SharedTopLeftTitlePill(
     )
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+    val isOnlineMultiSearchMode = isHomeSearchFace &&
+        homeSearchFlipHost?.searchExpandedState?.value == true &&
+        !isComicDrillMode
     val homeBrowseMode = homeSearchFlipHost?.browseModeState?.value
         ?: com.squartor.reader.ui.screens.OnlineBrowseMode.Comic
     val homeSearchTitle = if (homeBrowseMode == com.squartor.reader.ui.screens.OnlineBrowseMode.Comic) {
@@ -478,6 +481,7 @@ internal fun SharedTopLeftTitlePill(
         tab2AnnotLabelState,
         isStatsAnnotationsWall,
         isHomeSearchFace,
+        isOnlineMultiSearchMode,
         homeSearchTitle,
         homeSearchSubtitle,
         tab2SeriesTitle,
@@ -577,12 +581,14 @@ internal fun SharedTopLeftTitlePill(
             }
             val drillFixedPx = with(density) {
                 if (hasCountSegment) {
-                    (15.dp + 20.dp + 4.dp + 7.dp + 1.dp + 7.dp + 12.dp).toPx()
+                    (15.5.dp + 7.dp + 1.dp + 7.dp + 15.5.dp).toPx()
                 } else {
-                    (15.dp + 20.dp + 4.dp + 15.dp).toPx()
+                    (15.5.dp + 15.5.dp).toPx()
                 }
             }
-            (drillFixedPx + dTitleW + dCountW + 2f).coerceIn(minPillPx, minOf(maxTab2LeftWidthPx, maxTab0SearchLeftWidthPx))
+            val maxDrillTitlePillPx = (minOf(maxTab2LeftWidthPx, maxTab0SearchLeftWidthPx) - with(density) { (topPillHeight + 8.dp).toPx() })
+                .coerceAtLeast(minPillPx)
+            (drillFixedPx + dTitleW + dCountW + 2f).coerceIn(minPillPx, maxDrillTitlePillPx)
         } else {
             tab2NormalW
         }
@@ -590,8 +596,13 @@ internal fun SharedTopLeftTitlePill(
         val tab0FrontW = (startPadPx + dotClusterPx + titleSlotW +
             (if (tab0FrontBadge != null) dividerClusterPx + badge0FrontW else 0f) +
             tab0TrailPx + 2f).coerceAtLeast(minPillPx)
-        val tab0SearchW = (tab0SearchFixedPx + badge0SearchW)
-            .coerceIn(minPillPx, maxTab0SearchLeftWidthPx)
+        val tab0SearchW = if (isOnlineMultiSearchMode) {
+            (startPadPx + dotClusterPx + titleSearchW + endPadPlainPx + 2f)
+                .coerceIn(minPillPx, maxTab0SearchLeftWidthPx)
+        } else {
+            (tab0SearchFixedPx + badge0SearchW)
+                .coerceIn(minPillPx, maxTab0SearchLeftWidthPx)
+        }
         val tab0W = if (isHomeSearchFace) tab0SearchW else tab0FrontW
         val badge1W = textMeasurer.measure(
             text = tab1Badge,
@@ -1039,17 +1050,11 @@ internal fun SharedTopLeftTitlePill(
             if (visibleState.value) {
                 when (curTab) {
                     0 -> if (isSearchFaceNow && homeSearchFlipHost.drillDownTitleState.value != null) {
-                        if (!latestPowerSave.value) {
-                            scope.launch {
-                                leftLandBounceScale.snapTo(0.91f)
-                                leftLandBounceScale.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                                    initialVelocity = 1.1f,
-                                )
-                            }
-                        }
-                        homeSearchFlipHost.onExitDrillDown?.invoke()
+                        // Separate circular `[ ‹ ]` back orb handles exit; title capsule is non-clickable.
+                        Unit
+                    } else if (isSearchFaceNow && homeSearchFlipHost.searchExpandedState.value) {
+                        // Global multi-source search does not belong to a single source; disable source dropdown.
+                        Unit
                     } else if (isSearchFaceNow) {
                         publishLeftAnchorsIfReady()
                         homeSearchFlipHost.toggleSourceMenu()
@@ -1167,7 +1172,8 @@ internal fun SharedTopLeftTitlePill(
                 },
                 isDarkSurfaceProvider = { leftSpotIsDarkState.value },
                 alignRight = false,
-                enabled = activeChromeTabState.value != 3,
+                enabled = true,
+                clickEnabled = activeChromeTabState.value != 3 && !isComicDrillMode && !isOnlineMultiSearchMode,
                 suppressVisualsProvider = { resolveLeftPillVis() <= 0.01f },
                 onClick = stableLeftPillClick,
             )
@@ -1691,6 +1697,7 @@ internal fun SharedTopLeftTitlePill(
                         homeSearchSubtitle = homeSearchSubtitle,
                         isLight = isLight,
                         isHomeSearchFace = isHomeSearchFace,
+                        isOnlineMultiSearchMode = isOnlineMultiSearchMode,
                         homeSearchFlipHost = homeSearchFlipHost,
                         activeChromeTabState = activeChromeTabState,
                         morphDirectionState = morphDirectionState,
@@ -1749,6 +1756,8 @@ internal fun SharedTopLeftTitlePill(
                 showComicDrillLayer = showComicDrillLayer,
                 displayTab0DrillTitle = displayTab0DrillTitle,
                 tab0DrillCountText = tab0DrillCountText,
+                tab0DrillWidthPx = tab0DrillWidthPx,
+                tab0DotAccent = tab0DotAccent,
                 comicDrillMorphAnim = comicDrillMorphAnim,
                 slideSpanPx = slideSpanPx,
                 maxTab2LeftWidthPx = maxTab2LeftWidthPx,

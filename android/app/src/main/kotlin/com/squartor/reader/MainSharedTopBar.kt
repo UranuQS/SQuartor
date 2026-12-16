@@ -96,6 +96,8 @@ internal class SharedTopChromeHost {
     var tab0MiniDockCategoryLabel by mutableStateOf("分类")
     var tab0MiniDockCategoryActive by mutableStateOf(false)
     var tab0MiniDockCategoryIsRanking by mutableStateOf(false)
+    var tab0MiniDockRightLabelOverride by mutableStateOf<String?>(null)
+    var tab0MiniDockRightActive by mutableStateOf(false)
     var tab0MiniDockLeftVisProvider by mutableStateOf<(() -> Float)?>(null)
     var tab0MiniDockCenterVisProvider by mutableStateOf<(() -> Float)?>(null)
     var tab0MiniDockOnLeftPlaced by mutableStateOf<((Rect) -> Unit)?>(null)
@@ -403,6 +405,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     isDarkSurfaceProvider: () -> Boolean,
     alignRight: Boolean = true,
     enabled: Boolean = true,
+    clickEnabled: Boolean = true,
     suppressVisualsProvider: () -> Boolean = { false },
     onClick: () -> Unit,
 ): Modifier {
@@ -413,6 +416,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     val maxPullPx = with(density) { maxPullDp.toPx().coerceAtLeast(0f) }
     val clickThresholdPx = maxOf(touchSlop * 1.2f, with(density) { 18.dp.toPx() })
     val currentOnClick by rememberUpdatedState(onClick)
+    val currentClickEnabled by rememberUpdatedState(clickEnabled)
     val currentVisibleWidth by rememberUpdatedState(visibleWidthPxProvider)
     val currentIsDark by rememberUpdatedState(isDarkSurfaceProvider)
     val currentSuppressVisuals by rememberUpdatedState(suppressVisualsProvider)
@@ -461,7 +465,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
 
     return this
         .then(
-            if (enabled) {
+            if (enabled && clickEnabled) {
                 Modifier.semantics(mergeDescendants = false) {
                     role = Role.Button
                     onClick {
@@ -505,7 +509,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                         val d = hypot(change.position.x - startPos.x, change.position.y - startPos.y)
                         if (d > maxMoved) maxMoved = d
                     }
-                    if (committed && !handedOff && maxMoved < clickThresholdPx) {
+                    if (currentClickEnabled && committed && !handedOff && maxMoved < clickThresholdPx) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         currentOnClick()
                     }
@@ -566,7 +570,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                         vy = (vel.y * 0.30f).coerceIn(-1400f, 1400f),
                     )
                 }
-                if (committed && !handedOff && !dragLocked && maxMoved < clickThresholdPx) {
+                if (currentClickEnabled && committed && !handedOff && !dragLocked && maxMoved < clickThresholdPx) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     currentOnClick()
                 }

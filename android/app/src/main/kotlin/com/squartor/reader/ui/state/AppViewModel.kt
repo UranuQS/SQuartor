@@ -331,6 +331,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal var progressCommitJob: Job? = null
 
+    internal var activeProgressCheckpointJob: Job? = null
+
+    @Volatile
+    internal var lastProgressCheckpointElapsedMs: Long = 0L
+
     internal var misclickDwellCommitJob: Job? = null
 
     internal var booksSaveJob: Job? = null
@@ -881,6 +886,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun moveBooksToShelf(ids: Set<String>, shelfName: String?) = moveBooksToShelfImpl(ids, shelfName)
 
+    fun moveBooksToShelves(ids: Set<String>, customShelves: Set<String>) = moveBooksToShelvesImpl(ids, customShelves)
+
     fun groupBooksAsSeries(ids: Set<String>, seriesName: String) = groupBooksAsSeriesImpl(ids, seriesName)
 
     fun removeBookFromSeries(bookId: String) = removeBookFromSeriesImpl(bookId)
@@ -1293,10 +1300,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal fun scheduleActiveReadingDiskCheckpoint() {
+        // Non-starving throttled background disk checkpoint during active reading:
+        // NEVER cancels an in-flight checkpoint on subsequent page turns and NEVER mutates `_books.value`
+        // (zero Home/Shelf recomposition or reorder), so continuous reading flushes to disk every <= 2s
+        // and even sudden SIGKILL / `adb install -r` won't lose pages.
+        if (activeProgressCheckpointJob?.isActive == true) return
+        activeProgressCheckpointJob = viewModelScope.launch(Dispatchers.IO) {
+            val elapsedSinceLast = (android.os.SystemClock.elapsedRealtime() - lastProgressCheckpointElapsedMs)
+                .coerceAtLeast(0L)
+            val waitMs = (2000L - elapsedSinceLast).coerceAtLeast(350L)
+            delay(waitMs)
+            val snapshot = synchronized(patchLock) {
+                if (pendingBookPatches.isEmpty()) return@synchronized null
+                val current = _books.value
+                current.map { b ->
+                    val patch = pendingBookPatches[b.id]
+                    if (patch != null) applyProgressPatch(b, patch) else b
+                }
+            } ?: return@launch
+            repository.saveBooks(snapshot)
+            lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+        }
+    }
+
     internal fun persistBooksDebounced(
         booksSnapshot: List<BookEntry>,
         delayMs: Long = 450L,
     ) {
+        activeProgressCheckpointJob?.cancel()
         pendingBooksToSave = booksSnapshot
         booksSaveJob?.cancel()
         booksSaveJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1304,14 +1336,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val snapshot = pendingBooksToSave ?: return@launch
             pendingBooksToSave = null
             repository.saveBooks(snapshot)
+            lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
         }
     }
 
     internal fun persistBooksAsync(booksSnapshot: List<BookEntry>) {
+        activeProgressCheckpointJob?.cancel()
         pendingBooksToSave = null
         booksSaveJob?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveBooks(booksSnapshot)
+            lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
         }
     }
 

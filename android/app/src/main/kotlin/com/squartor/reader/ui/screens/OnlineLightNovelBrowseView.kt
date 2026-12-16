@@ -81,14 +81,24 @@ internal class OnlineLightNovelBrowseController(
     private var singleSearchReloadJob: Job? = null
     private var loadMoreSearchJob: Job? = null
 
+    var webFilterState by mutableStateOf(NovelWebFilterState())
+
     val activeKind: LegadoExploreKind?
-        get() = activeKinds.getOrNull(selectedKindIdx.coerceIn(0, (activeKinds.size - 1).coerceAtLeast(0)))
+        get() {
+            val raw = activeKinds.getOrNull(selectedKindIdx.coerceIn(0, (activeKinds.size - 1).coerceAtLeast(0)))
+                ?: return null
+            return applyNovelWebFilter(raw, webFilterState)
+        }
+
+    private fun webFilterCacheSuffix(): String =
+        if (webFilterState == NovelWebFilterState()) ""
+        else "_f${webFilterState.type}_${webFilterState.level}_${webFilterState.translate}_${webFilterState.sort}"
 
     fun exploreTabId(sourceUrl: String?, kindIdx: Int, page: Int): String =
-        "novel_${sourceUrl ?: "none"}_k${kindIdx}_p$page"
+        "novel_${sourceUrl ?: "none"}_k${kindIdx}${webFilterCacheSuffix()}_p$page"
 
     fun exploreContinuousTabId(sourceUrl: String?, kindIdx: Int, anchorPage: Int): String =
-        "novel_${sourceUrl ?: "none"}_k${kindIdx}_cont_p$anchorPage"
+        "novel_${sourceUrl ?: "none"}_k${kindIdx}${webFilterCacheSuffix()}_cont_p$anchorPage"
 
     private fun indexNovels(list: List<OnlineNovelSummary>) {
         for (n in list) {
@@ -133,6 +143,7 @@ internal class OnlineLightNovelBrowseController(
             kindsError = null
             kindsRequiresLogin = false
             selectedKindIdx = 0
+            webFilterState = NovelWebFilterState()
             explorePage = 1
             exploreBundledEndPage = 1
             continuousAnchorPage = 1
@@ -242,8 +253,16 @@ internal class OnlineLightNovelBrowseController(
     fun selectKind(index: Int, source: LegadoBookSource?) {
         val safeIdx = index.coerceIn(0, (activeKinds.size - 1).coerceAtLeast(0))
         selectedKindIdx = safeIdx
-        val kind = activeKinds.getOrNull(safeIdx)
+        val raw = activeKinds.getOrNull(safeIdx)
+        val kind = raw?.let { applyNovelWebFilter(it, webFilterState) }
         loadExplore(source, kind, page = 1, kindIdxOverride = safeIdx)
+    }
+
+    fun updateWebFilter(next: NovelWebFilterState, source: LegadoBookSource?) {
+        if (webFilterState == next) return
+        webFilterState = next
+        val kind = activeKind ?: return
+        loadExplore(source, kind, page = 1, forceRefresh = false, kindIdxOverride = selectedKindIdx)
     }
 
     fun loadExplore(
@@ -689,6 +708,59 @@ internal class OnlineLightNovelBrowseController(
             } else {
                 searchSections = searchSections.map {
                     if (it.sourceKey == sourceUrl) it.copy(loadingMore = false, hasMore = false) else it
+                }
+            }
+        }
+    }
+
+    fun goToSingleSourceSearchPage(sourceUrl: String, targetPage: Int) {
+        val q = submittedSearch.trim()
+        if (q.isEmpty()) return
+        val safePage = targetPage.coerceAtLeast(1)
+        val activeOverride = if (searchServerOverrideSourceUrl == sourceUrl) searchServerUrlOverride else null
+        singleSearchReloadJob?.cancel()
+        loadMoreSearchJob?.cancel()
+        searchSections = searchSections.map { sec ->
+            if (sec.sourceKey == sourceUrl) {
+                sec.copy(loading = true, loadingMore = false, error = null)
+            } else {
+                sec
+            }
+        }
+        singleSearchReloadJob = scope.launch {
+            val res = runCatching {
+                withTimeoutOrNull(20_000L) {
+                    repo.searchSource(sourceUrl, q, page = safePage, searchUrlOverride = activeOverride)
+                }
+            }.getOrNull()
+            if (res != null) {
+                if (res.novels.isNotEmpty()) {
+                    indexNovels(res.novels)
+                }
+                searchNovelsBySource[sourceUrl] = res.novels
+                val unified = res.novels.map { it.toUnifiedFeedSummary() }
+                searchSections = searchSections.map { sec ->
+                    if (sec.sourceKey == sourceUrl) {
+                        sec.copy(
+                            comics = unified,
+                            loading = false,
+                            loadingMore = false,
+                            hasMore = res.hasMore && unified.isNotEmpty(),
+                            currentPage = safePage,
+                            error = res.error,
+                        )
+                    } else {
+                        sec
+                    }
+                }
+                searchResults = searchNovelsBySource.values.flatten()
+            } else {
+                searchSections = searchSections.map { sec ->
+                    if (sec.sourceKey == sourceUrl) {
+                        sec.copy(loading = false, loadingMore = false, error = "翻页超时，请稍后重试")
+                    } else {
+                        sec
+                    }
                 }
             }
         }

@@ -133,8 +133,10 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
                 )
             }
             var inputFocused by remember { mutableStateOf(false) }
-            val trayBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.088f)
-            val neutralOrbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+            // iOS 26 Inset Grouped Row elevated fills: near-opaque charcoal/white surfaces create
+            // crisp figure-ground separation against the translucent Liquid Glass outer sheet.
+            val trayBg = if (isLight) Color.White else Color(0xFF1F2026).copy(alpha = 0.92f)
+            val neutralOrbBg = if (isLight) Color.White else Color(0xFF26272E).copy(alpha = 0.88f)
             val canSave = newSeriesName.isNotBlank()
             val submitRename = {
                 val trimmed = newSeriesName.trim()
@@ -410,8 +412,10 @@ internal fun BookMetaEditBottomSheet(
             }
             var titleFocused by remember { mutableStateOf(false) }
             var authorFocused by remember { mutableStateOf(false) }
-            val trayBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.088f)
-            val neutralOrbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+            // iOS 26 Inset Grouped Row elevated fills: near-opaque charcoal/white surfaces create
+            // crisp figure-ground separation against the translucent Liquid Glass outer sheet.
+            val trayBg = if (isLight) Color.White else Color(0xFF1F2026).copy(alpha = 0.92f)
+            val neutralOrbBg = if (isLight) Color.White else Color(0xFF26272E).copy(alpha = 0.88f)
             val canSave = titleInput.isNotBlank()
 
             val submitEdit = {
@@ -823,21 +827,28 @@ internal fun BookMetaEditBottomSheet(
                             isDarkSurface = !isLight,
                         )
                         .clip(RoundedCornerShape(16.dp))
-                        .background(accent.copy(alpha = if (isLight) 0.10f else 0.16f))
+                        .background(
+                            if (isLight) {
+                                Color.White
+                            } else {
+                                lerpColor(Color(0xFF1F2026), palette.primary, 0.22f).copy(alpha = 0.92f)
+                            },
+                        )
                         .padding(horizontal = 15.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
+                    val actionInk = if (isLight) lerpColor(accent, palette.text, 0.24f) else accent
                     Icon(
                         imageVector = Icons.Rounded.Replay,
                         contentDescription = null,
-                        tint = accent,
+                        tint = actionInk,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "重新阅读（清空已读完并回到第 1 页）",
-                        color = accent,
+                        color = actionInk,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -862,21 +873,28 @@ internal fun BookMetaEditBottomSheet(
                             isDarkSurface = !isLight,
                         )
                         .clip(RoundedCornerShape(16.dp))
-                        .background(accent.copy(alpha = if (isLight) 0.10f else 0.16f))
+                        .background(
+                            if (isLight) {
+                                Color.White
+                            } else {
+                                lerpColor(Color(0xFF1F2026), palette.primary, 0.22f).copy(alpha = 0.92f)
+                            },
+                        )
                         .padding(horizontal = 15.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
+                    val actionInk = if (isLight) lerpColor(accent, palette.text, 0.24f) else accent
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = accent,
+                        tint = actionInk,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "标注为已读完",
-                        color = accent,
+                        color = actionInk,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )

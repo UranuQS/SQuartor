@@ -124,6 +124,15 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
     onCategoryClick: () -> Unit,
     onPageJumpClick: () -> Unit,
     onGoToPage: (Int) -> Unit,
+    isSingleSearchDrill: Boolean = false,
+    singleSearchFilterLabel: String = "筛选",
+    singleSearchFilterActive: Boolean = false,
+    singleSearchPage: Int = 1,
+    singleSearchHasMore: Boolean = false,
+    singleSearchLoading: Boolean = false,
+    onSingleSearchFilterClick: () -> Unit = {},
+    onSingleSearchGoToPage: (Int) -> Unit = {},
+    onSingleSearchPageJumpClick: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
@@ -503,7 +512,15 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             val stableComicAlphaProvider = remember(paginationBarExpandAnim) {
                 { paginationBarExpandAnim.value.coerceIn(0f, 1f) }
             }
+            val latestIsSingleSearchDrill = rememberUpdatedState(isSingleSearchDrill)
+            val latestSingleSearchPage = rememberUpdatedState(singleSearchPage)
+            val latestSingleSearchHasMore = rememberUpdatedState(singleSearchHasMore)
+            val latestSingleSearchLoading = rememberUpdatedState(singleSearchLoading)
+            val latestOnSingleSearchFilterClick = rememberUpdatedState(onSingleSearchFilterClick)
+            val latestOnSingleSearchGoToPage = rememberUpdatedState(onSingleSearchGoToPage)
+            val latestOnSingleSearchPageJumpClick = rememberUpdatedState(onSingleSearchPageJumpClick)
             val comicSecondaryVisible = renderPaginationSlot && hasSecondaryBarTarget && !searchExpanded
+            val miniDockVisibleNow = comicSecondaryVisible || isSingleSearchDrill
             val stableMiniLeftVis = remember { { latestCategoryVisProvider.value() } }
             val stableMiniCenterVis = remember { { latestPageJumpVisProvider.value() } }
             val stableMiniOnLeftPlaced = remember { { rect: Rect -> latestOnCategoryAnchorRectPlaced.value(rect) } }
@@ -511,21 +528,38 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             val stableMiniOnCategoryClick = remember {
                 {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    latestOnCategoryClick.value()
+                    if (latestIsSingleSearchDrill.value) {
+                        latestOnSingleSearchFilterClick.value()
+                    } else {
+                        latestOnCategoryClick.value()
+                    }
                 }
             }
             val stableMiniOnPrevPage = remember {
                 {
-                    val curP = latestBarPage.value
-                    if (curP > 1 && !latestBarLoading.value) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestGoToBarPage.value(curP - 1)
+                    if (latestIsSingleSearchDrill.value) {
+                        val curP = latestSingleSearchPage.value
+                        if (curP > 1 && !latestSingleSearchLoading.value) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnSingleSearchGoToPage.value(curP - 1)
+                        }
+                    } else {
+                        val curP = latestBarPage.value
+                        if (curP > 1 && !latestBarLoading.value) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestGoToBarPage.value(curP - 1)
+                        }
                     }
                 }
             }
             val stableMiniOnNextPage = remember {
                 {
-                    if (latestBarHasMore.value && !latestBarLoading.value) {
+                    if (latestIsSingleSearchDrill.value) {
+                        if (latestSingleSearchHasMore.value && !latestSingleSearchLoading.value) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnSingleSearchGoToPage.value(latestSingleSearchPage.value + 1)
+                        }
+                    } else if (latestBarHasMore.value && !latestBarLoading.value) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         latestGoToBarPage.value(latestBarNextRemotePage.value)
                     }
@@ -533,11 +567,19 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             }
             val stableMiniOnPageJumpClick = remember {
                 {
-                    val curP = latestBarPage.value
-                    val curMax = latestBarMaxPage.value
-                    if (curP > 1 || latestBarHasMore.value || (curMax != null && curMax > 1)) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestOnPageJumpClick.value()
+                    if (latestIsSingleSearchDrill.value) {
+                        val curP = latestSingleSearchPage.value
+                        if (curP > 1 || latestSingleSearchHasMore.value) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnSingleSearchPageJumpClick.value()
+                        }
+                    } else {
+                        val curP = latestBarPage.value
+                        val curMax = latestBarMaxPage.value
+                        if (curP > 1 || latestBarHasMore.value || (curMax != null && curMax > 1)) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnPageJumpClick.value()
+                        }
                     }
                 }
             }
@@ -548,14 +590,16 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                 sharedTopChromeHost.tab0ComicSecondaryBarVisible = comicSecondaryVisible
                 sharedTopChromeHost.tab0ComicSecondaryBarOffsetYDpProvider = stableComicOffsetProvider
                 sharedTopChromeHost.tab0ComicSecondaryBarAlphaProvider = stableComicAlphaProvider
-                sharedTopChromeHost.tab0MiniDockVisible = comicSecondaryVisible
-                sharedTopChromeHost.tab0MiniDockPage = barPage
-                sharedTopChromeHost.tab0MiniDockMaxPage = barMaxPage
-                sharedTopChromeHost.tab0MiniDockHasNext = barHasMore
-                sharedTopChromeHost.tab0MiniDockLoading = barLoading
-                sharedTopChromeHost.tab0MiniDockCategoryLabel = barCategoryLabel
-                sharedTopChromeHost.tab0MiniDockCategoryActive = barCategoryActive
-                sharedTopChromeHost.tab0MiniDockCategoryIsRanking = barCategoryIsRanking
+                sharedTopChromeHost.tab0MiniDockVisible = miniDockVisibleNow
+                sharedTopChromeHost.tab0MiniDockPage = if (isSingleSearchDrill) singleSearchPage else barPage
+                sharedTopChromeHost.tab0MiniDockMaxPage = if (isSingleSearchDrill) null else barMaxPage
+                sharedTopChromeHost.tab0MiniDockHasNext = if (isSingleSearchDrill) singleSearchHasMore else barHasMore
+                sharedTopChromeHost.tab0MiniDockLoading = if (isSingleSearchDrill) singleSearchLoading else barLoading
+                sharedTopChromeHost.tab0MiniDockCategoryLabel = if (isSingleSearchDrill) singleSearchFilterLabel else barCategoryLabel
+                sharedTopChromeHost.tab0MiniDockCategoryActive = if (isSingleSearchDrill) singleSearchFilterActive else barCategoryActive
+                sharedTopChromeHost.tab0MiniDockCategoryIsRanking = if (isSingleSearchDrill) false else barCategoryIsRanking
+                sharedTopChromeHost.tab0MiniDockRightLabelOverride = null
+                sharedTopChromeHost.tab0MiniDockRightActive = false
                 if (sharedTopChromeHost.tab0MiniDockLeftVisProvider !== stableMiniLeftVis) {
                     sharedTopChromeHost.tab0MiniDockLeftVisProvider = stableMiniLeftVis
                 }

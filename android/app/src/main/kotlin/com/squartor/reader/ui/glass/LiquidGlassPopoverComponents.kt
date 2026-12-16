@@ -97,6 +97,7 @@ internal fun VitroGlassPopoverMenuCore(
     animateOnEnter: Boolean,
     onPresentingChanged: ((Boolean) -> Unit)?,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
+    onTargetBoundsChanged: ((Rect) -> Unit)? = null,
     onSettled: (() -> Unit)?,
 ) {
     val density = LocalDensity.current
@@ -106,6 +107,7 @@ internal fun VitroGlassPopoverMenuCore(
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnPresentingChanged by rememberUpdatedState(onPresentingChanged)
     val currentOnOrbVisibilityChanged by rememberUpdatedState(onOrbVisibilityChanged)
+    val currentOnTargetBoundsChanged by rememberUpdatedState(onTargetBoundsChanged)
 
     var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var overlaySizePx by remember { mutableStateOf(Size.Zero) }
@@ -467,15 +469,15 @@ internal fun VitroGlassPopoverMenuCore(
                 1f
             }
         }
-        val childGlassState = if (backdrop != null) rememberGlassEffectState() else null
+        val childGlassState = if (!useSinglePassAgsl && backdrop != null) rememberGlassEffectState() else null
         val childDockShadowCache = remember { Ios27DockElevationRenderCache() }
         val childDockRimCache = remember { Ios27DockElevationRenderCache() }
         val childCardShape = remember { RoundedCornerShape(24.dp) }
         val childCardCurHRef = remember { floatArrayOf(1f) }
         val hasLightInk = palette.text.luminance() > 0.5f
 
-        val stableChildTint = remember(stablePopoverTint, isDark, tintOverride, usingFallback) {
-            resolveChildSubmenuStableTint(stablePopoverTint, isDark, tintOverride, usingFallback)
+        val stableChildTint = remember(stablePopoverTint, isDark, blurLevel, tintOverride, usingFallback) {
+            resolveChildSubmenuStableTint(stablePopoverTint, isDark, blurLevel, tintOverride, usingFallback)
         }
         val childOpticalRimBrush = remember(isDark, hasLightInk) {
             createPopoverChildOpticalRimBrush(isDark, hasLightInk)
@@ -897,6 +899,9 @@ internal fun VitroGlassPopoverMenuCore(
             val targetRectChanged = targetRectRef[0] != targetGeo.targetRect
             anchorRectRef[0] = targetGeo.anchorRect
             targetRectRef[0] = targetGeo.targetRect
+            if (targetRectChanged && visible && !targetGeo.targetRect.isEmpty) {
+                currentOnTargetBoundsChanged?.invoke(targetGeo.targetRect.translate(overlayOriginInRoot))
+            }
 
             // Always sync Glasmio settled bounds inside Layout whenever targetRect resizes (e.g. armed-delete label
             // expansion) BEFORE either glass or content graphicsLayer draws, preventing stale curW/fullW horizontal squish!

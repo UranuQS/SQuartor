@@ -1,6 +1,9 @@
 package com.squartor.reader.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,15 +11,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -24,10 +32,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -108,6 +118,7 @@ internal fun ShelfManagementDialogsAndSheets(
     onAddShelf: (String) -> Unit,
     onDeleteShelf: (String) -> Unit,
     onMoveBooksToShelf: (Set<String>, String?) -> Unit,
+    onMoveBooksToShelves: ((Set<String>, Set<String>) -> Unit)? = null,
     onGroupSeries: (Set<String>, String) -> Unit,
     onDeleteBooks: (Set<String>) -> Unit,
     onRestartReading: ((String) -> Unit)? = null,
@@ -209,78 +220,354 @@ internal fun ShelfManagementDialogsAndSheets(
             }
         }
 
-        // Move Selected Books to Shelf In-Window Vitro Bottom Sheet (hoisted above Dock bar)
+        // Move Selected Books to Shelf In-Window Vitro Bottom Sheet (aligned with Detail's "加入书架" Multi-Select FlowRow capsule sheet)
+        var moveSelectedCustomShelves by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var moveShowNewShelfInput by remember { mutableStateOf(false) }
+        var moveNewShelfDraft by remember { mutableStateOf("") }
+        var lastMoveBookCount by remember { mutableIntStateOf(0) }
+        if (selectedBookIds.isNotEmpty()) {
+            lastMoveBookCount = selectedBookIds.size
+        }
+        val moveNewShelfFocusRequester = remember { FocusRequester() }
+        val moveKeyboardController = LocalSoftwareKeyboardController.current
+
+        LaunchedEffect(showMoveShelfSheet) {
+            if (showMoveShelfSheet) {
+                val targetBooks = books.filter { it.id in selectedBookIds }
+                moveSelectedCustomShelves = when {
+                    targetBooks.size == 1 -> targetBooks.first().allCustomShelfNames.toSet()
+                    targetBooks.size > 1 -> targetBooks
+                        .map { it.allCustomShelfNames.toSet() }
+                        .reduce { acc, set -> acc intersect set }
+                    selectedTab != DEFAULT_SHELF_NAME -> setOf(selectedTab)
+                    else -> emptySet()
+                }
+                moveShowNewShelfInput = false
+                moveNewShelfDraft = ""
+            } else {
+                moveShowNewShelfInput = false
+                moveKeyboardController?.hide()
+            }
+        }
+        LaunchedEffect(moveShowNewShelfInput) {
+            if (moveShowNewShelfInput) {
+                delay(80)
+                runCatching { moveNewShelfFocusRequester.requestFocus() }
+                moveKeyboardController?.show()
+            } else {
+                moveKeyboardController?.hide()
+            }
+        }
+
         InWindowVitroBottomSheet(
             visible = showMoveShelfSheet,
             onDismissRequest = { onShowMoveShelfSheetChange(false) },
             palette = palette,
             backdrop = effectiveBackdrop,
             zIndex = 60f,
-            bottomPadding = 16.dp,
+            bottomPadding = 12.dp,
+            horizontalPadding = 20.dp,
+            verticalPadding = 14.dp,
         ) {
-            Text(
-                text = "移动 ${selectedBookIds.size} 本书至书架",
-                color = palette.text,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-
-            ShelfMoveOptionCard(
-                label = "默认书架（移出自定义分类）",
-                palette = palette,
-                backdrop = null,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onMoveBooksToShelf(selectedBookIds, null)
-                    onClearSelection()
-                    onShowMoveShelfSheetChange(false)
-                },
-            )
-
-            customShelves.forEach { shelf ->
-                ShelfMoveOptionCard(
-                    label = shelf,
-                    palette = palette,
-                    backdrop = null,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onMoveBooksToShelf(selectedBookIds, shelf)
-                        onClearSelection()
-                        onShowMoveShelfSheetChange(false)
-                    },
-                )
+            val isDark = !palette.isLight
+            val accent = if (isDark) lerpColor(palette.primarySoft, Color.White, 0.22f) else lerpColor(palette.accentText, palette.text, 0.28f)
+            val primarySolidBg = palette.primary.copy(alpha = if (isDark) 0.92f else 0.94f)
+            // iOS 26 Light Mode Inset Grouped controls use 100% Pure Solid White (#FFFFFF) over the
+            // translucent glass sheet (no dusty tint wash); selected state differentiates cleanly via accent border + check + ink.
+            val closeBtnBg = if (isDark) Color(0xFF26272E).copy(alpha = 0.88f) else Color.White
+            val unselectedChipBg = if (isDark) Color(0xFF1F2026).copy(alpha = 0.90f) else Color.White
+            val unselectedChipBorder = if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.08f)
+            val selectedChipBg = if (isDark) {
+                lerpColor(Color(0xFF1F2026), palette.primary, 0.28f).copy(alpha = 0.92f)
+            } else {
+                Color.White
             }
+            val selectedChipBorder = accent.copy(alpha = if (isDark) 0.62f else 0.72f)
+            val dividerColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
 
-            val newShelfBg = palette.primary.copy(alpha = if (palette.isLight) 0.94f else 0.90f)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
                 modifier = Modifier
-                    .align(Alignment.End)
-                    .defaultMinSize(minHeight = 44.dp)
-                    .glassPressable(
-                        onClick = {
-                            onShowMoveShelfSheetChange(false)
-                            onShowCreateShelfDialogChange(true)
-                        },
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = !palette.isLight,
-                    )
-                    .clip(CircleShape)
-                    .background(newShelfBg, CircleShape)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f))
+                    .imePadding(),
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "新建书架",
-                    color = Color.White,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                // Apple iOS 26 3-Part Navigation Header: [×]   移动 N 本书至书架   [保存]
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .size(34.dp)
+                            .glassPressable(
+                                onClick = { onShowMoveShelfSheetChange(false) },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = isDark,
+                            )
+                            .clip(CircleShape)
+                            .background(closeBtnBg),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = palette.text,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = "移动 ${lastMoveBookCount.coerceAtLeast(1)} 本书至书架",
+                        color = palette.text,
+                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
+                        maxLines = 1,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .height(34.dp)
+                            .glassPressable(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val multiMove = onMoveBooksToShelves
+                                    if (multiMove != null) {
+                                        multiMove(selectedBookIds, moveSelectedCustomShelves)
+                                    } else {
+                                        onMoveBooksToShelf(selectedBookIds, moveSelectedCustomShelves.firstOrNull())
+                                    }
+                                    onClearSelection()
+                                    onShowMoveShelfSheetChange(false)
+                                },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = isDark,
+                            )
+                            .clip(CircleShape)
+                            .background(primarySolidBg)
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Text(
+                            text = "保存",
+                            color = Color.White,
+                            style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = dividerColor)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "选择要放入的书架",
+                        color = palette.muted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "已选 ${1 + moveSelectedCustomShelves.size} 个书架",
+                        color = accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    ShelfCapsuleChip(
+                        title = "默认书架",
+                        count = books.size,
+                        checked = true,
+                        accent = accent,
+                        selectedBg = selectedChipBg,
+                        selectedBorder = selectedChipBorder,
+                        unselectedBg = unselectedChipBg,
+                        unselectedBorder = unselectedChipBorder,
+                        palette = palette,
+                        onToggle = {
+                            if (moveSelectedCustomShelves.isNotEmpty()) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                moveSelectedCustomShelves = emptySet()
+                            }
+                        },
+                    )
+                    customShelves.forEach { shelf ->
+                        val count = remember(books, shelf) {
+                            books.count { it.belongsToCustomShelf(shelf) }
+                        }
+                        val isSelected = shelf in moveSelectedCustomShelves
+                        ShelfCapsuleChip(
+                            title = shelf,
+                            count = count,
+                            checked = isSelected,
+                            accent = accent,
+                            selectedBg = selectedChipBg,
+                            selectedBorder = selectedChipBorder,
+                            unselectedBg = unselectedChipBg,
+                            unselectedBorder = unselectedChipBorder,
+                            palette = palette,
+                            onToggle = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                moveSelectedCustomShelves = if (isSelected) {
+                                    moveSelectedCustomShelves - shelf
+                                } else {
+                                    moveSelectedCustomShelves + shelf
+                                }
+                            },
+                        )
+                    }
+                    if (!moveShowNewShelfInput) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .glassPressable(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        moveShowNewShelfInput = true
+                                    },
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = isDark,
+                                )
+                                .clip(CircleShape)
+                                .background(unselectedChipBg)
+                                .border(1.dp, selectedChipBorder, CircleShape)
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "新建书架",
+                                color = accent,
+                                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = moveShowNewShelfInput,
+                    enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                    exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                    modifier = Modifier.clipToBounds(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(unselectedChipBg)
+                                    .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp),
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.CenterStart,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    if (moveNewShelfDraft.isEmpty()) {
+                                        Text(
+                                            text = "输入新书架名称",
+                                            color = palette.muted.copy(alpha = 0.7f),
+                                            fontSize = 14.sp,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = moveNewShelfDraft,
+                                        onValueChange = { moveNewShelfDraft = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            color = palette.text,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        cursorBrush = SolidColor(accent),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(
+                                            onDone = {
+                                                val clean = moveNewShelfDraft.trim()
+                                                if (clean.isNotEmpty() && clean != DEFAULT_SHELF_NAME) {
+                                                    onAddShelf(clean)
+                                                    moveSelectedCustomShelves = moveSelectedCustomShelves + clean
+                                                    moveNewShelfDraft = ""
+                                                    moveShowNewShelfInput = false
+                                                }
+                                            },
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(moveNewShelfFocusRequester),
+                                    )
+                                }
+                            }
+                            val canCreate = moveNewShelfDraft.trim().let { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .glassPressable(
+                                        onClick = {
+                                            val clean = moveNewShelfDraft.trim()
+                                            if (clean.isNotEmpty() && clean != DEFAULT_SHELF_NAME) {
+                                                onAddShelf(clean)
+                                                moveSelectedCustomShelves = moveSelectedCustomShelves + clean
+                                                moveNewShelfDraft = ""
+                                                moveShowNewShelfInput = false
+                                            }
+                                        },
+                                        enabled = canCreate,
+                                        shape = RoundedCornerShape(16.dp),
+                                        tier = GlassPressTier.CapsuleItem,
+                                        isDarkSurface = isDark,
+                                    )
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (canCreate) primarySolidBg else closeBtnBg)
+                                    .padding(horizontal = 16.dp),
+                            ) {
+                                Text(
+                                    text = "创建",
+                                    color = if (canCreate) Color.White else palette.muted,
+                                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
             }
-            Spacer(modifier = Modifier.height(4.dp))
         }
 
         // Group Selected Books as Series — Apple iOS 26 Nonlinear Bottom-Rising Liquid Glass Sheet
@@ -338,8 +625,10 @@ internal fun ShelfManagementDialogsAndSheets(
                 )
             }
             var inputFocused by remember { mutableStateOf(false) }
-            val trayBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.088f)
-            val neutralOrbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+            // Align with iOS 26 Inset Grouped elevated surfaces: 100% Pure Solid White in Light Mode,
+            // high-opacity charcoal in Dark Mode.
+            val trayBg = if (isLight) Color.White else Color(0xFF1F2026).copy(alpha = 0.92f)
+            val neutralOrbBg = if (isLight) Color.White else Color(0xFF26272E).copy(alpha = 0.88f)
             val canGroup = seriesNameInput.isNotBlank()
 
             // Apple iOS 26 Sheet Navigation Header: [×]   合并为系列   [合并]
@@ -595,10 +884,12 @@ internal fun ShelfMoveOptionCard(
     backdrop: GlassBackdrop?,
     onClick: () -> Unit,
 ) {
+    // iOS 26 Inset Grouped Row elevated fill: high-opacity charcoal/white surface avoids milky
+    // additive wash-out over the translucent Liquid Glass sheet backdrop.
     val optionBg = if (palette.isLight) {
-        Color.Black.copy(alpha = 0.048f)
+        Color.White
     } else {
-        Color.White.copy(alpha = 0.085f)
+        Color(0xFF1F2026).copy(alpha = 0.92f)
     }
     val shape = RoundedCornerShape(16.dp)
     Box(

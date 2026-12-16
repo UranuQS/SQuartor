@@ -131,8 +131,6 @@ internal fun ShelfStraddlingStickyFilterPill(
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedTopBarBottom = topBarBottomDp
-    @Suppress("UNUSED_VARIABLE")
-    val unusedWashSeedColor = washSeedColor
 
     val density = LocalDensity.current
     val readingStyle = LocalReadingStyle.current
@@ -247,6 +245,42 @@ internal fun ShelfStraddlingStickyFilterPill(
                     MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2 + INK_PET_TOP_HEADROOM_DP + INK_PET_HANG_EXTRA_BOTTOM_DP,
                 ),
             ) {
+                val useLightWashStyling = palette.isLight && !isPetHanging
+                val washPalette = remember(useLightWashStyling, washSeedColor) {
+                    if (useLightWashStyling) {
+                        com.squartor.reader.ui.glass.computeLightColorWashPalette(washSeedColor)
+                    } else {
+                        null
+                    }
+                }
+                val selectedInkOverride = when {
+                    washPalette != null -> washPalette.inkPrimary
+                    !palette.isLight -> Color.White
+                    else -> Color.Unspecified
+                }
+                val inactiveInkOverride = when {
+                    washPalette != null -> washPalette.inkSecondary
+                    !palette.isLight -> Color.White.copy(alpha = 0.72f)
+                    else -> Color.Unspecified
+                }
+                val glassTintOverride = if (washPalette != null) {
+                    washPalette.glassTintForBlur(
+                        blurLevel = readingStyle.glassBlurLevel,
+                        filter = readingStyle.lightWaterfallFilter,
+                    )
+                } else {
+                    Color.Unspecified
+                }
+                val restPillFillOverride = if (washPalette != null) {
+                    Color.White.copy(alpha = 0.24f)
+                } else {
+                    Color.Unspecified
+                }
+                val dividerColorOverride = if (washPalette != null) {
+                    Color.White.copy(alpha = 0.34f)
+                } else {
+                    Color.Unspecified
+                }
                 StandaloneFloatingSegmentedMiniDock(
                     labels = labels,
                     selectedIndex = selectedIdx,
@@ -266,6 +300,11 @@ internal fun ShelfStraddlingStickyFilterPill(
                     touchEnabled = isTouchableState.value,
                     trailingLabel = countText,
                     trailingSlotWidth = countSlotWidth,
+                    selectedInkOverride = selectedInkOverride,
+                    inactiveInkOverride = inactiveInkOverride,
+                    glassTintOverride = glassTintOverride,
+                    restPillFillOverride = restPillFillOverride,
+                    dividerColorOverride = dividerColorOverride,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = INK_PET_TOP_HEADROOM_DP),

@@ -158,9 +158,11 @@ internal fun resolveDiscoveryMiniDockAnchorTint(
     isDark: Boolean,
     blurLevel: Float,
 ): Color {
-    if (isDark) return Color.Unspecified
     val blur = blurLevel.coerceIn(0f, 1f)
     val ease = 0.25f * blur + 0.75f * blur * blur
+    if (isDark) {
+        return Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
+    }
     val baseTintA = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f
     val combinedA = (1f - (1f - baseTintA) * (1f - MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA)).coerceIn(0f, 0.92f)
     return Color.White.copy(alpha = combinedA)
@@ -284,6 +286,8 @@ internal fun UnifiedFloatingBottomMiniDock(
     discoveryCategoryLabel: String,
     discoveryCategoryActive: Boolean,
     discoveryCategoryIsRanking: Boolean,
+    discoveryRightLabelOverride: String? = null,
+    discoveryRightActive: Boolean = false,
     discoveryLeftVisProvider: () -> Float,
     discoveryCenterVisProvider: () -> Float,
     onDiscoveryLeftPlaced: (Rect) -> Unit,
@@ -334,12 +338,13 @@ internal fun UnifiedFloatingBottomMiniDock(
 
     // Discovery dynamic width (P2 mirrored single-trigger `[ ⊞ 分类 | 第 1 页 ⇅ ]`, smoothly animated when label changes)
     val cleanCatLabel = discoveryCategoryLabel.trim().ifEmpty { "分类" }
-    val hasMaxPage = discoveryMaxPage != null && discoveryMaxPage > 1
-    val pageText = if (hasMaxPage) "$discoveryPage/$discoveryMaxPage 页" else "第 $discoveryPage 页"
+    val hasMaxPage = discoveryRightLabelOverride == null && discoveryMaxPage != null && discoveryMaxPage > 1
+    val pageText = discoveryRightLabelOverride?.takeIf { it.isNotBlank() }
+        ?: if (hasMaxPage) "$discoveryPage/$discoveryMaxPage 页" else "第 $discoveryPage 页"
     val (targetDiscLeftW, targetDiscRightW) = resolveDiscoveryMiniDockSegmentWidths(
         categoryLabel = cleanCatLabel,
         pageText = pageText,
-        hasMaxPage = hasMaxPage,
+        hasMaxPage = hasMaxPage || discoveryRightLabelOverride != null,
     )
     val animDiscLeftW by animateDpAsState(
         targetValue = targetDiscLeftW,
@@ -392,9 +397,15 @@ internal fun UnifiedFloatingBottomMiniDock(
         else -> UnifiedMiniDockMode.None
     }
 
-    val globallySuppressedState = remember(hideDockState, showStatsDetailState, showImportPageState) {
+    val globallySuppressedState = remember(hideDockState, showStatsDetailState, showImportPageState, selectedTabState, homeSearchFlipHost) {
         derivedStateOf {
-            hideDockState.value ||
+            val isSingleSearchDrill = selectedTabState.value == 0 &&
+                homeSearchFlipHost?.isSearchFaceState?.value == true &&
+                homeSearchFlipHost.isSingleSearchDrillDownState.value &&
+                !homeSearchFlipHost.showRecentReadingPageState.value &&
+                !homeSearchFlipHost.showComicUpdatesPageState.value
+            val effectiveHideDock = hideDockState.value && !isSingleSearchDrill
+            effectiveHideDock ||
                 showStatsDetailState.value ||
                 showImportPageState.value ||
                 latestReaderOpaque
@@ -1620,7 +1631,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     pageText = pageText,
                                     canGoPrev = discoveryPage > 1 && !discoveryLoading,
                                     canGoNext = discoveryHasNext && !discoveryLoading,
-                                    canJumpPage = discoveryPage > 1 || discoveryHasNext || hasMaxPage,
+                                    canJumpPage = discoveryRightLabelOverride != null || discoveryPage > 1 || discoveryHasNext || hasMaxPage,
                                     isLoading = discoveryLoading,
                                     appPalette = appPalette,
                                     interactive = isPrimary,

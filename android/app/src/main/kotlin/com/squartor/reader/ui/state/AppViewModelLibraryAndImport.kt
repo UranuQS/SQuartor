@@ -522,13 +522,27 @@ internal fun AppViewModel.deleteShelfImpl(name: String) {
 }
 
 internal fun AppViewModel.moveBooksToShelfImpl(ids: Set<String>, shelfName: String?) {
-    if (ids.isEmpty()) return
     val normalizedShelf = shelfName?.trim()?.takeIf {
         it.isNotEmpty() && it != DEFAULT_SHELF_NAME
     }
+    moveBooksToShelvesImpl(ids, if (normalizedShelf != null) setOf(normalizedShelf) else emptySet())
+}
+
+internal fun AppViewModel.moveBooksToShelvesImpl(ids: Set<String>, customShelves: Set<String>) {
+    if (ids.isEmpty()) return
+    val cleaned = customShelves
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }
+        .distinct()
+    val primaryShelf = cleaned.firstOrNull()
+    val extraShelves = cleaned.drop(1)
     val nextBooks = synchronized(patchLock) {
         consumePendingPatchesLocked(_books.value).map { book ->
-            if (book.id in ids) book.copy(shelfName = normalizedShelf, extraShelfNames = emptyList()) else book
+            if (book.id in ids) {
+                book.copy(shelfName = primaryShelf, extraShelfNames = extraShelves)
+            } else {
+                book
+            }
         }.also { _books.value = it }
     }
     persistBooksAsync(nextBooks)
@@ -655,6 +669,7 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
     if (_isSyncing.value) return
 
     // Mark syncing immediately so the top-right WebDAV indicator starts spinning on Frame 0.
+    val spinStartElapsedMs = android.os.SystemClock.elapsedRealtime()
     _isSyncing.value = true
     _cloudSyncFailed.value = false
     viewModelScope.launch(Dispatchers.IO) {
@@ -728,6 +743,13 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
             )
             _cloudSyncSettings.value = updatedSettings
             repository.saveCloudSyncSettings(updatedSettings)
+            // Keep the top-right spinning indicator visible for at least 950ms so cold-start sync
+            // feedback is clearly perceptible before morphing into the green checkmark, without
+            // delaying actual book/progress data application above.
+            val remainingSpinMs = 950L - (android.os.SystemClock.elapsedRealtime() - spinStartElapsedMs)
+            if (remainingSpinMs > 0L) {
+                delay(remainingSpinMs)
+            }
             markCloudSyncSucceeded()
         } catch (_: Throwable) {
             // Surface failure cleanly via the top-right sync exclamation badge without flashing banners.

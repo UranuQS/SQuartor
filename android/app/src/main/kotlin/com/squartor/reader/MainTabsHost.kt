@@ -878,6 +878,7 @@ internal fun MainTabsStageContent(
             onImportFolderClick = { latestPickBookFolder() },
             onDeleteBooks = viewModel::deleteBooks,
             onMoveBooksToShelf = viewModel::moveBooksToShelf,
+            onMoveBooksToShelves = viewModel::moveBooksToShelves,
             onGroupSeries = viewModel::groupBooksAsSeries,
             onReorderSeriesBooks = viewModel::reorderSeriesBooks,
             onRemoveFromSeries = viewModel::removeBookFromSeries,

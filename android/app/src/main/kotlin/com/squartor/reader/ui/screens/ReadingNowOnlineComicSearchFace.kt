@@ -1811,6 +1811,23 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
+    val darkTopCoolBlackHeightPx = with(density) { (topInset + 148.dp).toPx() }
+    val darkTopCoolBlackBrush = remember(palette.isLight, darkTopCoolBlackHeightPx) {
+        if (palette.isLight || darkTopCoolBlackHeightPx <= 1f) {
+            null
+        } else {
+            val coolBlack = Color(0xFF0C0C11)
+            Brush.verticalGradient(
+                0.00f to coolBlack,
+                0.42f to coolBlack.copy(alpha = 0.94f),
+                0.72f to coolBlack.copy(alpha = 0.42f),
+                1.00f to Color.Transparent,
+                startY = 0f,
+                endY = darkTopCoolBlackHeightPx,
+            )
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -1818,6 +1835,14 @@ internal fun ReadingNowOnlineComicSearchFace(
             .drawBehind {
                 if (anyPopoverBackdropActive) {
                     drawRect(canvasBg)
+                    if (darkTopCoolBlackBrush != null) {
+                        // Keep top cool-black (#0C0C11) behind top Liquid Glass capsules & popovers
+                        // when popoverBackdrop paints an opaque canvas backing.
+                        drawRect(
+                            brush = darkTopCoolBlackBrush,
+                            size = Size(size.width, darkTopCoolBlackHeightPx),
+                        )
+                    }
                 }
             },
     ) {
@@ -2118,6 +2143,63 @@ internal fun ReadingNowOnlineComicSearchFace(
                 showPageJumpMenu = !showPageJumpMenu
             },
             onGoToPage = ::goToActiveExplorePage,
+            isSingleSearchDrill = flipHost?.isSingleSearchDrillDownState?.value == true,
+            singleSearchFilterLabel = run {
+                val fh = flipHost
+                val hasActive = fh != null && (fh.singleSearchServerFilterActiveState.value || fh.singleSearchServerSortActiveState.value)
+                if (hasActive) "已筛选" else "筛选"
+            },
+            singleSearchFilterActive = flipHost?.singleSearchServerFilterActiveState?.value == true ||
+                flipHost?.singleSearchServerSortActiveState?.value == true,
+            singleSearchPage = activeSingleSearchForPill?.currentPage ?: 1,
+            singleSearchHasMore = activeSingleSearchForPill?.hasMore == true,
+            singleSearchLoading = activeSingleSearchForPill?.loading == true || activeSingleSearchForPill?.loadingMore == true,
+            onSingleSearchFilterClick = {
+                showPageJumpMenu = false
+                flipHost?.openSearchFilterMenu()
+            },
+            onSingleSearchGoToPage = { targetP ->
+                val srcKey = expandedSearchSourceKey
+                if (!srcKey.isNullOrBlank()) {
+                    if (browseMode == OnlineBrowseMode.LightNovel) {
+                        novelController.goToSingleSourceSearchPage(srcKey, targetP)
+                    } else {
+                        val safeP = targetP.coerceAtLeast(1)
+                        searchJob?.cancel()
+                        searchSections = searchSections.map { sec ->
+                            if (sec.sourceKey == srcKey) sec.copy(loading = true, loadingMore = false, error = null) else sec
+                        }
+                        searchJob = scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching { repo.searchSource(srcKey, submittedQuery, page = safeP) }.getOrNull()
+                            }
+                            searchSections = searchSections.map { sec ->
+                                if (sec.sourceKey == srcKey) {
+                                    if (res != null) {
+                                        sec.copy(
+                                            comics = res.comics,
+                                            loading = false,
+                                            loadingMore = false,
+                                            nextToken = res.nextToken,
+                                            hasMore = ((res.maxPage ?: safeP) > safeP || !res.nextToken.isNullOrBlank()) && res.comics.isNotEmpty(),
+                                            currentPage = safeP,
+                                            error = null,
+                                        )
+                                    } else {
+                                        sec.copy(loading = false, loadingMore = false, error = "翻页失败，请重试")
+                                    }
+                                } else {
+                                    sec
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            onSingleSearchPageJumpClick = {
+                flipHost?.showSearchFilterMenuState?.value = false
+                showPageJumpMenu = !showPageJumpMenu
+            },
         )
         }
     }
@@ -2161,6 +2243,46 @@ internal fun ReadingNowOnlineComicSearchFace(
         activeNovelSource = activeNovelSource,
         novelController = novelController,
         expandedSearchSourceKey = expandedSearchSourceKey,
+        singleSearchPage = activeSingleSearchForPill?.currentPage ?: 1,
+        singleSearchHasMore = activeSingleSearchForPill?.hasMore == true,
+        onSingleSearchGoToPage = { targetP ->
+            val srcKey = expandedSearchSourceKey
+            if (!srcKey.isNullOrBlank()) {
+                if (browseMode == OnlineBrowseMode.LightNovel) {
+                    novelController.goToSingleSourceSearchPage(srcKey, targetP)
+                } else {
+                    val safeP = targetP.coerceAtLeast(1)
+                    searchJob?.cancel()
+                    searchSections = searchSections.map { sec ->
+                        if (sec.sourceKey == srcKey) sec.copy(loading = true, loadingMore = false, error = null) else sec
+                    }
+                    searchJob = scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching { repo.searchSource(srcKey, submittedQuery, page = safeP) }.getOrNull()
+                        }
+                        searchSections = searchSections.map { sec ->
+                            if (sec.sourceKey == srcKey) {
+                                if (res != null) {
+                                    sec.copy(
+                                        comics = res.comics,
+                                        loading = false,
+                                        loadingMore = false,
+                                        nextToken = res.nextToken,
+                                        hasMore = ((res.maxPage ?: safeP) > safeP || !res.nextToken.isNullOrBlank()) && res.comics.isNotEmpty(),
+                                        currentPage = safeP,
+                                        error = null,
+                                    )
+                                } else {
+                                    sec.copy(loading = false, loadingMore = false, error = "翻页失败，请重试")
+                                }
+                            } else {
+                                sec
+                            }
+                        }
+                    }
+                }
+            }
+        },
         showPageJumpMenu = showPageJumpMenu,
         pageJumpAnchorRect = pageJumpAnchorRect,
         onDismissPageJumpMenu = { showPageJumpMenu = false },

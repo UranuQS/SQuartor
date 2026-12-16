@@ -1101,13 +1101,23 @@ class BugfixAndPerformanceRegressionPart3Test {
         assertEquals(0.94f, sLightPeak, 0.001f)
         assertEquals(188f, sLightH, 0.01f)
 
+        val expectedDarkCoolBlack = androidx.compose.ui.graphics.Color(0xFF0C0C11)
+        val (dDarkCol, dDarkPeak, dDarkH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+            useShelfSpec = false,
+            isLight = false,
+            unifiedCanvasBackground = darkCanvas,
+        )
+        assertEquals(expectedDarkCoolBlack, dDarkCol)
+        assertEquals(0.96f, dDarkPeak, 0.001f)
+        assertEquals(188f, dDarkH, 0.01f)
+
         val (sDarkCol, sDarkPeak, sDarkH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
             useShelfSpec = true,
             isLight = false,
             unifiedCanvasBackground = darkCanvas,
         )
-        assertEquals(darkCanvas, sDarkCol)
-        assertEquals(0.95f, sDarkPeak, 0.001f)
+        assertEquals(expectedDarkCoolBlack, sDarkCol)
+        assertEquals(0.96f, sDarkPeak, 0.001f)
         assertEquals(188f, sDarkH, 0.01f)
     }
 

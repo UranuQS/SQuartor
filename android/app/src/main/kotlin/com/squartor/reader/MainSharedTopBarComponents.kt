@@ -1,8 +1,20 @@
 package com.squartor.reader
 
 import android.view.Choreographer
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material3.Icon
+import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.ios27GlassSurface
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -26,6 +38,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -474,12 +487,89 @@ internal fun BoxScope.SharedTopChromeBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取；多选退出统一由右下角 Dock `[×]` 承接）：
+                    // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取；方案 3A：单源搜索/钻取时左侧独立正圆 `[ ‹ ]` 返回钮 + 独立标题胶囊 `[ • Komiic ]`）：
+                    val topBarSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+                    val showSeparateDrillBackOrb by remember(activeChromeTabState, topBarSearchFlipHost, visibleState) {
+                        derivedStateOf {
+                            visibleState.value &&
+                                activeChromeTabState.value == 0 &&
+                                topBarSearchFlipHost?.isSearchFaceState?.value == true &&
+                                topBarSearchFlipHost.drillDownTitleState.value != null
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .weight(1f, fill = false),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val topPillHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                            topPillHeight.toPx()
+                        }
+                        val drillBackOrbReveal by animateFloatAsState(
+                            targetValue = if (showSeparateDrillBackOrb) 1f else 0f,
+                            animationSpec = if (powerSave) {
+                                tween(1)
+                            } else if (showSeparateDrillBackOrb) {
+                                tween(220, easing = FastOutSlowInEasing)
+                            } else {
+                                tween(160, easing = FastOutSlowInEasing)
+                            },
+                            label = "topLeftDrillBackOrbReveal",
+                        )
+                        if (drillBackOrbReveal > 0.005f) {
+                            val clampedReveal = drillBackOrbReveal.coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .width((topPillHeight + 8.dp) * clampedReveal)
+                                    .height(topPillHeight),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .wrapContentSize(align = Alignment.CenterStart, unbounded = true)
+                                        .size(topPillHeight)
+                                        .graphicsLayer {
+                                            val s = 0.86f + 0.14f * clampedReveal
+                                            alpha = clampedReveal
+                                            scaleX = s
+                                            scaleY = s
+                                            compositingStrategy =
+                                                androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                        }
+                                        .sharedTopRightCapsuleInteractive(
+                                            maxPullDp = 24.dp,
+                                            pressScaleTarget = 1.06f,
+                                            palette = palette,
+                                            powerSave = powerSave,
+                                            visibleWidthPxProvider = { topPillHeightPx },
+                                            isDarkSurfaceProvider = { !isLight },
+                                            alignRight = false,
+                                            enabled = showSeparateDrillBackOrb,
+                                            onClick = { topBarSearchFlipHost?.onExitDrillDown?.invoke() },
+                                        )
+                                        .ios27GlassSurface(
+                                            shape = CircleShape,
+                                            palette = palette,
+                                            style = readingStyle,
+                                            variant = Ios27GlassVariant.Chrome,
+                                            backdrop = chromeBackdrop,
+                                            isInteractive = false,
+                                            showContrastBorder = false,
+                                            shadowScale = clampedReveal,
+                                            suspendVitroBlur = suspended,
+                                            showFingerHighlight = false,
+                                        ),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronLeft,
+                                        contentDescription = "返回全部结果",
+                                        tint = palette.text,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                        }
                         SharedTopLeftTitlePill(
                             host = host,
                             activeChromeTabState = activeChromeTabState,

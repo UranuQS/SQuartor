@@ -377,6 +377,9 @@ internal fun AppViewModel.updateBookProgressImpl(
         progressCommitJob?.cancel()
         commitPendingBookPatches(bookId = null, immediateDiskWrite = false)
     } else {
+        if (isActiveOpen && positionChanged) {
+            scheduleActiveReadingDiskCheckpoint()
+        }
         scheduleDeferredBookPatchCommitImpl(
             minDelayMs = if (isActiveOpen) 650L else 0L,
             debounceDelayMs = 1200L,

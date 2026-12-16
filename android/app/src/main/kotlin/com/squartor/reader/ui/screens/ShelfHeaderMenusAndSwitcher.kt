@@ -29,7 +29,10 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -61,7 +64,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.lerp as lerpDp
+import kotlin.math.roundToInt
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -223,15 +233,16 @@ internal fun ShelfHeaderMenus(
             val createTintOverride = remember(isLight, readingStyle.glassBlurLevel) {
                 val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
                 if (isLight) {
-                    Color(0xFFF7F8FC).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+                    Color(0xFFFDFDFF).copy(alpha = (0.34f + blur * 0.12f).coerceIn(0.32f, 0.46f))
                 } else {
-                    Color(0xFF1A1C24).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+                    Color(0xFF0E0F15).copy(alpha = (0.64f + blur * 0.12f).coerceIn(0.62f, 0.76f))
                 }
             }
             val dismissShelfEditor: () -> Unit = {
                 createShelfKeyboard?.hide()
                 showRenameShelfDialog = false
                 onShowCreateShelfDialogChange(false)
+                onDismissShelfMenu()
             }
             val submitShelfEditor: () -> Unit = {
                 val trimmed = shelfNameInput.trim()
@@ -255,6 +266,8 @@ internal fun ShelfHeaderMenus(
             }
 
             var deleteShelfArmedInMenu by remember { mutableStateOf(false) }
+            var lastShelfMenuRectInRoot by remember { mutableStateOf<Rect?>(null) }
+            var morphEditorFromMenu by remember { mutableStateOf(false) }
             LaunchedEffect(showShelfMenu, selectedShelf) {
                 deleteShelfArmedInMenu = false
             }
@@ -300,6 +313,7 @@ internal fun ShelfHeaderMenus(
                                 onClick = {
                                     deleteShelfArmedInMenu = false
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    morphEditorFromMenu = lastShelfMenuRectInRoot != null
                                     showRenameShelfDialog = true
                                 },
                             ),
@@ -334,6 +348,7 @@ internal fun ShelfHeaderMenus(
                             onClick = {
                                 deleteShelfArmedInMenu = false
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                morphEditorFromMenu = lastShelfMenuRectInRoot != null
                                 showRenameShelfDialog = false
                                 onShowCreateShelfDialogChange(true)
                             },
@@ -434,6 +449,15 @@ internal fun ShelfHeaderMenus(
                     }
                 }
             }
+            // Keep native VitroGlassPopoverMenu 100% intact (preserving iOS 26 finger-scrub highlight capsule,
+            // typography & haptics), and hand off its exact live Rect to VitroGlassMorphingPanel so the menu
+            // morphs seamlessly into the Rename/Create card without shrinking back to the tiny top-left pill!
+            LaunchedEffect(editorActive, shelfEditorPresenting) {
+                if (!editorActive && !shelfEditorPresenting) {
+                    morphEditorFromMenu = false
+                }
+            }
+
             VitroGlassPopoverMenu(
                 visible = showShelfMenu && !editorActive,
                 anchorBoundsInRoot = shelfAnchorRect,
@@ -460,21 +484,47 @@ internal fun ShelfHeaderMenus(
                     shelfMenuOrbVis = vis
                     publishShelfAnchorState()
                 },
+                onTargetBoundsChanged = { rect ->
+                    lastShelfMenuRectInRoot = rect
+                },
             )
+
+            val editorStartAnchor = if (editorActive && morphEditorFromMenu && lastShelfMenuRectInRoot != null) {
+                lastShelfMenuRectInRoot
+            } else {
+                shelfAnchorRect
+            }
+            val editorStartCorner = if (editorActive && morphEditorFromMenu && lastShelfMenuRectInRoot != null) {
+                24.dp
+            } else {
+                headerCornerDp
+            }
+            val usePillAnchorOverlay = !(editorActive && morphEditorFromMenu && lastShelfMenuRectInRoot != null)
 
             VitroGlassMorphingPanel(
                 visible = editorActive,
-                anchorBoundsInRoot = shelfAnchorRect,
+                anchorBoundsInRoot = editorStartAnchor,
                 palette = palette,
                 onDismiss = dismissShelfEditor,
                 backdrop = activeScreenBackdrop,
                 width = createCardWidthDp,
                 horizontalMarginDp = 20.dp,
-                anchorCornerDp = headerCornerDp,
+                anchorCornerDp = editorStartCorner,
                 panelCornerDp = 28.dp,
-                anchorContent = shelfLeftPillAnchorContent,
-                anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
+                anchorContent = if (usePillAnchorOverlay) shelfLeftPillAnchorContent else null,
+                anchorPortal = if (usePillAnchorOverlay) sharedTopChromeHost?.leftForegroundPortal else null,
                 tintOverride = createTintOverride,
+                anchorTintOverride = if (popoverAnchorTint.isSpecified) {
+                    popoverAnchorTint
+                } else {
+                    com.squartor.reader.ui.glass.ios27ChromeTint(
+                        baseTintAlpha = com.squartor.reader.ui.glass.ios27BaseTintAlpha(
+                            blur = readingStyle.glassBlurLevel,
+                            isDark = !isLight,
+                        ),
+                        isDark = !isLight,
+                    ).let { it.copy(alpha = it.alpha * 0.85f) }
+                },
                 scrimAlpha = if (isLight) 0.16f else 0.36f,
                 onPresentingChanged = { presenting ->
                     shelfEditorPresenting = presenting
@@ -485,7 +535,7 @@ internal fun ShelfHeaderMenus(
                     publishShelfAnchorState()
                 },
             ) {
-                val accent = if (isLight) lerpColor(palette.accentText, Color.Black, 0.14f) else palette.accentText
+                val accent = if (isLight) lerpColor(palette.accentText, palette.text, 0.28f) else palette.accentText
                 val selectionColors = remember(accent) {
                     TextSelectionColors(
                         handleColor = accent,
@@ -493,8 +543,9 @@ internal fun ShelfHeaderMenus(
                     )
                 }
                 var fieldFocused by remember { mutableStateOf(false) }
-                val trayBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.09f)
-                val orbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+                // iOS 26 elevated solid surfaces inside the translucent Liquid Glass panel
+                val trayBg = if (isLight) Color.White else Color(0xFF1F2026).copy(alpha = 0.92f)
+                val orbBg = if (isLight) Color.White else Color(0xFF26272E).copy(alpha = 0.88f)
                 val trimmedInput = shelfNameInput.trim()
                 val canSubmit = if (isRenameMode) {
                     trimmedInput.isNotEmpty() &&

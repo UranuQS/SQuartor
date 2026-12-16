@@ -45,6 +45,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
     homeSearchSubtitle: String,
     isLight: Boolean,
     isHomeSearchFace: Boolean,
+    isOnlineMultiSearchMode: Boolean = false,
     homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost?,
     activeChromeTabState: State<Int>,
     morphDirectionState: androidx.compose.runtime.MutableIntState,
@@ -196,6 +197,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                         .height(11.dp)
                         .drawBehind {
                             val w0 = resolveLeftTabWeight(0)
+                            if (isOnlineMultiSearchMode && w0 > 0.5f) return@drawBehind
                             val tab0Div = if (isHomeSearchFace) tab01DividerColor else tab0DividerColor
                             val divColor = if (isLight) {
                                 lerpColor(tab1DividerColor, tab0Div, w0)
@@ -281,12 +283,12 @@ internal fun SharedTopLeftTab01BadgeSlot(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .then(if (!isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
+                                .then(if (!isHomeSearchFace || isOnlineMultiSearchMode) Modifier.clearAndSetSemantics {} else Modifier)
                                 .graphicsLayer {
                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                     val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                         ?: if (isHomeSearchFace) 1f else 0f
-                                    alpha = if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1f else 0f
+                                    alpha = if (!isOnlineMultiSearchMode && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1f else 0f
                                     scaleX = 1f
                                     scaleY = 1f
                                 },
@@ -658,6 +660,8 @@ internal fun SharedTopLeftSecondaryLayers(
     showComicDrillLayer: Boolean,
     displayTab0DrillTitle: String,
     tab0DrillCountText: String,
+    tab0DrillWidthPx: Float,
+    tab0DotAccent: Color = Color.Unspecified,
     comicDrillMorphAnim: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     slideSpanPx: Float,
     maxTab2LeftWidthPx: Float,
@@ -754,14 +758,15 @@ internal fun SharedTopLeftSecondaryLayers(
         }
     }
 
-    // Tab 0 Comic drill-down layer (`‹ Komiic | 8本`) — 1:1 visual clone of Stats' Series capsule!
+    // Scheme 3A: Tab 0 drill-down title capsule (`• Komiic`) paired with separate 44dp circular `[ ‹ ]` back orb.
     if (showComicDrillLayer) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
             modifier = Modifier
                 .fillMaxHeight()
-                .widthIn(max = with(density) { maxTab2LeftWidthPx.toDp() })
-                .padding(start = 15.dp, end = 12.dp)
+                .width(with(density) { tab0DrillWidthPx.toDp() })
+                .padding(horizontal = 15.5.dp)
                 .graphicsLayer {
                     val drillT = comicDrillMorphAnim.value.coerceIn(0f, 1f)
                     val a = ((drillT - 0.25f) / 0.75f).coerceIn(0f, 1f)
@@ -772,13 +777,6 @@ internal fun SharedTopLeftSecondaryLayers(
                     translationX = slideSpanPx * (1f - drillT)
                 },
         ) {
-            Icon(
-                imageVector = Icons.Rounded.ChevronLeft,
-                contentDescription = "返回全部结果",
-                tint = tab01PrimaryInk,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = displayTab0DrillTitle,
                 color = tab01PrimaryInk,

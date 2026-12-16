@@ -241,7 +241,9 @@ internal fun extractSingleSearchFilterFacets(
             nonR18Count++
         }
     }
-    if (isCoverlessList || statusCounts.isNotEmpty() || engineCounts.isNotEmpty() || r18Count > 0) {
+    // Only expose content rating when results actually contain BOTH R18 and non-R18 items
+    // so non-R18 sources (e.g. Komiic) never display a bogus "R18 (0)" filter option.
+    if (r18Count > 0 && nonR18Count > 0) {
         ratingCounts["一般向"] = nonR18Count
         ratingCounts["R18"] = r18Count
     }

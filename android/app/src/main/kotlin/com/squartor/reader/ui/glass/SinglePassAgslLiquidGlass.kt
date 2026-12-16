@@ -378,6 +378,7 @@ private class SingleAgslGlassDrawCache {
     var uShadR: Float = Float.NaN
     var uShadO: Float = Float.NaN
     var uShadOp: Float = Float.NaN
+    var uExtraBlurPx: Float = Float.NaN
 
     fun reset() {
         lastLayerW = -1
@@ -395,6 +396,7 @@ private class SingleAgslGlassDrawCache {
         bakedSlot0.reset()
         bakedSlot1.reset()
         cachedEffect = null
+        uExtraBlurPx = Float.NaN
     }
 }
 
@@ -498,6 +500,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     alignVisibleWidthRight: Boolean = false,
     suspended: Boolean = false,
     hidden: Boolean = false,
+    extraBlurDp: Float = 0f,
     backdropSampleRectProvider: ((LayoutCoordinates) -> Rect)? = null,
 ): Modifier {
     val paneCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -520,6 +523,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     val latestAlignVisibleWidthRight by rememberUpdatedState(alignVisibleWidthRight)
     val latestSuspended by rememberUpdatedState(suspended)
     val latestHidden by rememberUpdatedState(hidden)
+    val latestExtraBlurDp by rememberUpdatedState(extraBlurDp.coerceAtLeast(0f))
     val latestSampleRectProvider by rememberUpdatedState(backdropSampleRectProvider)
     val flipCoordCtx = LocalDualFaceFlipCoordContext.current
 
@@ -762,6 +766,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 val sat = g.saturation
                 val dimF = g.dimming.coerceIn(0f, 1f)
                 val hiF = g.highlightIntensity
+                val extraBlurPx = if (latestExtraBlurDp > 0.05f) latestExtraBlurDp.dp.toPx() else 0f
 
                 val uniformsChanged = drawCache.cachedEffect == null ||
                     layerW != drawCache.lastLayerW ||
@@ -789,7 +794,8 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     !nearEq(drawCache.uTintA, tintAlpha) ||
                     !nearEq(drawCache.uShadR, shadowRadPx, 0.1f) ||
                     !nearEq(drawCache.uShadO, shadowOffPx, 0.1f) ||
-                    !nearEq(drawCache.uShadOp, shadowOp)
+                    !nearEq(drawCache.uShadOp, shadowOp) ||
+                    !nearEq(drawCache.uExtraBlurPx, extraBlurPx, 0.25f)
 
                 val curBakeVersion = h?.bakeVersion ?: -1L
                 val bakeChanged = h != null && curBakeVersion != drawCache.lastBakeVersion
@@ -883,9 +889,22 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     shader.setFloatUniform("uLight", lx, ly)
                     shader.setFloatUniform("uTint", tintR, tintG, tintB, tintAlpha)
                     shader.setFloatUniform("uShadow", shadowRadPx, shadowOffPx, shadowOp)
-                    val eff = AndroidRenderEffect
-                        .createRuntimeShaderEffect(shader, "backdrop")
-                        .asComposeRenderEffect()
+                    val shaderEff = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
+                    val eff = (
+                        if (extraBlurPx > 0.35f) {
+                            // iOS 26 size-adaptive thick-sheet scattering: dissolve busy covers before
+                            // AGSL refraction so large sheets feel substantially thicker while keeping
+                            // curved bevel lensing and specular rims crisp.
+                            val blurEff = AndroidRenderEffect.createBlurEffect(
+                                extraBlurPx,
+                                extraBlurPx,
+                                android.graphics.Shader.TileMode.CLAMP,
+                            )
+                            AndroidRenderEffect.createChainEffect(shaderEff, blurEff)
+                        } else {
+                            shaderEff
+                        }
+                    ).asComposeRenderEffect()
                     drawCache.cachedEffect = eff
                     drawCache.uVisW = visW
                     drawCache.uVisH = visH
@@ -910,6 +929,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     drawCache.uShadR = shadowRadPx
                     drawCache.uShadO = shadowOffPx
                     drawCache.uShadOp = shadowOp
+                    drawCache.uExtraBlurPx = extraBlurPx
                     activeRefractLayer.renderEffect = eff
                 }
 

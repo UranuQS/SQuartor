@@ -128,6 +128,7 @@ fun ShelfScreen(
     onImportFolderClick: () -> Unit,
     onDeleteBooks: (Set<String>) -> Unit,
     onMoveBooksToShelf: (Set<String>, String?) -> Unit,
+    onMoveBooksToShelves: ((Set<String>, Set<String>) -> Unit)? = null,
     onGroupSeries: (Set<String>, String) -> Unit,
     onReorderSeriesBooks: (List<String>) -> Unit = {},
     onRemoveFromSeries: (String) -> Unit,
@@ -500,6 +501,10 @@ fun ShelfScreen(
             batchDeleteArmed = false
             forceSelectionMode = false
             selectedBookIds = emptySet()
+            // 搜索默认面向当前书架全部书籍，自动切到「全部」分组
+            if (selectedTab != DEFAULT_SHELF_NAME) {
+                selectedTab = DEFAULT_SHELF_NAME
+            }
             searchExpanded = true
         }
     }
@@ -1121,12 +1126,28 @@ fun ShelfScreen(
             },
             label = "shelfFilterExpandedTopDp",
         )
-        val shelfAccentSeedBook = remember(sortedBlocks, shelfScopedBooks, readingStyle.hideR18InWaterfall) {
-            pickShelfWaterfallSeedBookFromSortedBlocks(
-                sortedBlocks = sortedBlocks,
-                fallbackShelfBooks = shelfScopedBooks,
-                hideR18 = readingStyle.hideR18InWaterfall,
-            )
+        // 书架瀑布流取色始终锚定当前书架「在读」列表的第一本书（不跳过无封面书：无封面时回落主题色，与在读页 1:1 一致；
+        // 仅在切换书架时变化，切换 在读/未读/全部 不变色）
+        val shelfAccentSeedBook = remember(shelfScopedBooks, sortMode, readingStyle.hideR18InWaterfall) {
+            val readingBooks = shelfScopedBooks.filter {
+                (it.progress > 0.0 || it.lastReadAtMillis != null) && !it.isFinished
+            }
+            val readingBlocks = if (readingBooks.isNotEmpty()) {
+                val raw = buildShelfBookBlocks(readingBooks)
+                when (sortMode) {
+                    ShelfSortMode.Recent -> raw.sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
+                    ShelfSortMode.Title -> raw.sortedBy { it.title }
+                    ShelfSortMode.Imported -> raw.sortedByDescending { it.importedAtMillis }
+                    ShelfSortMode.Progress -> raw.sortedByDescending { it.progress }
+                }
+            } else {
+                emptyList()
+            }
+            val firstReadingBook = readingBlocks
+                .asSequence()
+                .flatMap { it.books.asSequence() }
+                .firstOrNull { !readingStyle.hideR18InWaterfall || !isLikelyR18Book(it) }
+            firstReadingBook ?: pickShelfHeaderAccentSeedBook(shelfScopedBooks, readingStyle.hideR18InWaterfall)
         }
         // Pre-extract cover color for the active sort-leader book immediately, and warm top visible books
         // plus every custom shelf's seed book so sort & shelf switches land on Frame 0 with zero lag.
@@ -1364,6 +1385,7 @@ fun ShelfScreen(
                 onAddShelf = onAddShelf,
                 onDeleteShelf = onDeleteShelf,
                 onMoveBooksToShelf = onMoveBooksToShelf,
+                onMoveBooksToShelves = onMoveBooksToShelves,
                 onGroupSeries = onGroupSeries,
                 onDeleteBooks = onDeleteBooks,
                 onRestartReading = onRestartReading,
@@ -1831,6 +1853,10 @@ fun ShelfScreen(
                                 focusManager.clearFocus(force = true)
                                 softwareKeyboardController?.hide()
                             } else {
+                                // 搜索默认面向当前书架全部书籍，自动切到「全部」分组
+                                if (selectedTab != DEFAULT_SHELF_NAME) {
+                                    selectedTab = DEFAULT_SHELF_NAME
+                                }
                                 searchExpanded = true
                             }
                         }

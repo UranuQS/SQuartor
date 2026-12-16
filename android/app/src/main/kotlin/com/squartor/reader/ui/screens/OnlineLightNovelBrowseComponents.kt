@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,6 +96,70 @@ import kotlinx.coroutines.launch
  *   AGSL `horizontalScrollEdgeBlurFade` (`CompositingStrategy.Auto`) and content uses §7
  *   `unifiedScrollEdgeBlurFade` with `rememberScrollState()` scoped inside `AnimatedContent`.
  */
+internal data class NovelWebFilterState(
+    val type: Int = 0,       // 0=全部, 1=连载中, 2=已完结, 3=短篇
+    val level: Int = 0,      // 0=全部, 1=一般向, 2=R18
+    val translate: Int = 0,  // 0=全部, 1=GPT, 2=Sakura
+    val sort: Int = 0,       // 0=更新, 1=点击, 2=相关
+)
+
+private val NOVEL_WEB_KNOWN_PROVIDERS = setOf(
+    "kakuyomu", "syosetu", "novelup", "hameln", "pixiv", "alphapolis",
+)
+
+internal fun isNovelWebApiKind(kind: LegadoExploreKind): Boolean {
+    val url = kind.url.trim()
+    if (url.isBlank()) return false
+    val low = url.lowercase()
+    if (low.contains("favored-web") || low.contains("read-history") || low.contains("/api/wenku")) return false
+    return low.contains("/api/novel?") ||
+        low.contains("provider=") ||
+        (low.contains("/api/novel") && low.contains("page="))
+}
+
+internal fun isNovelWebFilterableGroup(entries: List<Pair<Int, LegadoExploreKind>>): Boolean {
+    if (entries.isEmpty()) return false
+    val hasApiUrl = entries.any { isNovelWebApiKind(it.second) }
+    val providerHits = entries.count { (_, k) ->
+        val t = k.title.trim().lowercase()
+        t in NOVEL_WEB_KNOWN_PROVIDERS || k.url.contains("provider=", ignoreCase = true)
+    }
+    return hasApiUrl && providerHits >= 2
+}
+
+private fun upsertUrlQueryParam(urlPart: String, key: String, value: Int): String {
+    val rx = Regex("""([?&])$key=[^&]*""", RegexOption.IGNORE_CASE)
+    return if (rx.containsMatchIn(urlPart)) {
+        rx.replaceFirst(urlPart, "$1$key=$value")
+    } else {
+        val sep = if (urlPart.contains('?')) '&' else '?'
+        "$urlPart$sep$key=$value"
+    }
+}
+
+internal fun applyNovelWebFilter(
+    kind: LegadoExploreKind,
+    filter: NovelWebFilterState,
+): LegadoExploreKind {
+    if (filter == NovelWebFilterState()) return kind
+    if (!isNovelWebApiKind(kind)) return kind
+    val raw = kind.url
+    val optIdx = raw.indexOf(",{")
+    val urlPart = if (optIdx >= 0) raw.substring(0, optIdx) else raw
+    val optTail = if (optIdx >= 0) raw.substring(optIdx) else ""
+    var rewritten = upsertUrlQueryParam(urlPart, "type", filter.type)
+    rewritten = upsertUrlQueryParam(rewritten, "level", filter.level)
+    rewritten = upsertUrlQueryParam(rewritten, "translate", filter.translate)
+    rewritten = upsertUrlQueryParam(rewritten, "sort", filter.sort)
+    val finalUrl = rewritten + optTail
+    return if (finalUrl == raw) kind else kind.copy(url = finalUrl)
+}
+
+private val NOVEL_WEB_TYPE_OPTIONS = listOf(0 to "全部", 1 to "连载中", 2 to "已完结", 3 to "短篇")
+private val NOVEL_WEB_LEVEL_OPTIONS = listOf(0 to "全部", 1 to "一般向", 2 to "R18")
+private val NOVEL_WEB_TRANSLATE_OPTIONS = listOf(0 to "全部", 1 to "GPT", 2 to "Sakura")
+private val NOVEL_WEB_SORT_OPTIONS = listOf(0 to "更新", 1 to "点击", 2 to "相关")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OnlineNovelCategoryMorphPanelContent(
@@ -104,22 +169,21 @@ internal fun OnlineNovelCategoryMorphPanelContent(
     isLoading: Boolean,
     palette: AppPalette,
     accentTint: Color,
+    onDismiss: () -> Unit,
     onSelectKind: (Int) -> Unit,
+    onSelectKindKeepOpen: ((Int) -> Unit)? = null,
+    webFilterState: NovelWebFilterState = NovelWebFilterState(),
+    onUpdateWebFilter: ((next: NovelWebFilterState, ensureKindIdx: Int?) -> Unit)? = null,
     kindsError: String? = null,
     kindsRequiresLogin: Boolean = false,
     onRetry: (() -> Unit)? = null,
     onOpenLogin: (() -> Unit)? = null,
 ) {
-    val isDark = !palette.isLight
     val powerSave = LocalPowerSaveMode.current
     val haptics = LocalHapticFeedback.current
     val t2sEnabled = LocalReadingStyle.current.convertAppTraditionalToSimplified
-    val density = LocalDensity.current
-    val dividerColor = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
-    val chipFillIdle = if (isDark) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.055f)
-    val chipFillActive = accentTint.copy(alpha = if (isDark) 0.22f else 0.14f)
-    val chipBorderActive = accentTint.copy(alpha = if (isDark) 0.48f else 0.36f)
-    val chipTextIdle = if (isDark) Color(0xFFEEF1F8) else Color(0xFF1F222A)
+    val colors = rememberAppleCategorySheetColors(palette = palette, accentTint = accentTint)
+    val shimmerShape = remember { RoundedCornerShape(14.dp) }
 
     val orderedGroups = remember(kinds) {
         val map = LinkedHashMap<String, MutableList<Pair<Int, LegadoExploreKind>>>()
@@ -141,62 +205,38 @@ internal fun OnlineNovelCategoryMorphPanelContent(
     }
     val useGroupTabs = exploreMatrix == null && kinds.isNotEmpty() && orderedGroups.size > 1 && orderedGroups.any { it.key.isNotEmpty() }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-    ) {
-        if (!useGroupTabs && exploreMatrix == null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+    val activeGroupIndexFromSelection = remember(orderedGroups, selectedKindIdx) {
+        orderedGroups.indexOfFirst { (_, list) -> list.any { it.first == selectedKindIdx } }
+            .takeIf { it >= 0 } ?: 0
+    }
+    var selectedGroupTabIdx by remember(sourceName, orderedGroups.size) {
+        mutableIntStateOf(activeGroupIndexFromSelection)
+    }
+    LaunchedEffect(activeGroupIndexFromSelection) {
+        selectedGroupTabIdx = activeGroupIndexFromSelection
+    }
+    val safeGroupIdx = selectedGroupTabIdx.coerceIn(0, (orderedGroups.size - 1).coerceAtLeast(0))
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        if (isLoading && kinds.isEmpty()) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .drawBehind {
-                        drawLine(
-                            color = dividerColor,
-                            start = Offset(0f, size.height - 0.5.dp.toPx()),
-                            end = Offset(size.width, size.height - 0.5.dp.toPx()),
-                            strokeWidth = 0.7.dp.toPx(),
-                        )
-                    }
-                    .padding(top = 4.dp, bottom = 11.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP, bottom = 16.dp),
             ) {
-                Text(
-                    text = "${sourceName.displayAppZh(t2sEnabled)} · 分类",
-                    color = chipTextIdle,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (kinds.isNotEmpty()) {
-                    Text(
-                        text = "${kinds.size} 项",
-                        color = palette.muted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (isLoading && kinds.isEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                repeat(3) {
+                repeat(4) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        repeat(4) {
+                        repeat(2) {
                             OnlineComicShimmerBlock(
                                 palette = palette,
-                                shape = CircleShape,
+                                shape = shimmerShape,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp),
+                                    .height(42.dp),
                             )
                         }
                     }
@@ -212,13 +252,13 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP, bottom = 16.dp),
             ) {
                 Text(
                     text = emptyMessage,
-                    color = if (kindsRequiresLogin || !kindsError.isNullOrBlank()) palette.text.copy(alpha = 0.84f) else palette.muted,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
+                    color = if (kindsRequiresLogin || !kindsError.isNullOrBlank()) colors.textPrimary.copy(alpha = 0.86f) else colors.textMuted,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
                 )
                 if (onRetry != null || (kindsRequiresLogin && onOpenLogin != null)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -226,16 +266,17 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .height(32.dp)
+                                    .height(34.dp)
                                     .clip(CircleShape)
-                                    .background(chipFillIdle)
+                                    .background(colors.cardBg, CircleShape)
+                                    .border(0.6.dp, colors.cardBorder, CircleShape)
                                     .clickable { onRetry() }
                                     .padding(horizontal = 14.dp),
                             ) {
                                 Text(
                                     text = "重新获取",
-                                    color = chipTextIdle,
-                                    fontSize = 12.sp,
+                                    color = colors.textPrimary,
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -244,17 +285,17 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .height(32.dp)
+                                    .height(34.dp)
                                     .clip(CircleShape)
-                                    .background(chipFillActive)
-                                    .border(0.8.dp, chipBorderActive, CircleShape)
+                                    .background(colors.activePillBg, CircleShape)
+                                    .border(0.8.dp, colors.activePillBorder, CircleShape)
                                     .clickable { onOpenLogin() }
                                     .padding(horizontal = 14.dp),
                             ) {
                                 Text(
                                     text = "登录 / 同步 Cookie",
-                                    color = accentTint,
-                                    fontSize = 12.sp,
+                                    color = if (colors.isDark) colors.textActive else colors.accentTint,
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -263,8 +304,7 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                 }
             }
         } else if (exploreMatrix != null) {
-            // Plan A: Auto-detected 2D Matrix (`Partition × Sort`, e.g. ESJ Zone) —
-            // 1-tap instant refresh for both partitions & sorts, zero redundant slide animation!
+            // 2D Matrix (e.g. ESJ Zone): Compact Partition pills + Inset Grouped 2-col Sort list + bottom Quick-Action card
             val activePartIdx = exploreMatrix.partitions.indexOfFirst { (_, list) ->
                 list.any { it.first == selectedKindIdx }
             }.takeIf { it >= 0 } ?: 0
@@ -272,340 +312,67 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                 ?.indexOfFirst { it.first == selectedKindIdx }
                 ?.takeIf { it >= 0 } ?: 0
             val isInStandalone = exploreMatrix.standaloneKinds.any { it.first == selectedKindIdx }
+            val activePartList = exploreMatrix.partitions.getOrNull(activePartIdx)?.second.orEmpty()
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP, bottom = 16.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "分区",
-                        color = palette.muted,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AppleSheetSectionLabel(text = "分区", colors = colors)
+                    AppleCompactFilterPillRow(
+                        options = exploreMatrix.partitions.withIndex().toList(),
+                        isSelected = { !isInStandalone && it.index == activePartIdx },
+                        labelOf = { it.value.first.displayAppZh(t2sEnabled) },
+                        colors = colors,
+                        onSelect = { indexedPart ->
+                            val targetKindIdx = indexedPart.value.second.getOrNull(activeSortIdx)?.first
+                                ?: indexedPart.value.second.first().first
+                            onSelectKind(targetKindIdx)
+                        },
                     )
-                    if (exploreMatrix.standaloneKinds.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            exploreMatrix.standaloneKinds.take(2).forEach { (idx, kind) ->
-                                val stSelected = idx == selectedKindIdx
-                                Text(
-                                    text = "${kind.title.displayAppZh(t2sEnabled)} ›",
-                                    color = if (stSelected) accentTint else accentTint.copy(alpha = 0.86f),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectKind(idx)
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
                 }
 
-                // Tier 1: Partitions (single tap immediately applies with current sort!)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    exploreMatrix.partitions.forEachIndexed { pIdx, (partTitle, list) ->
-                        val selected = !isInStandalone && pIdx == activePartIdx
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 52.dp)
-                                .height(32.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) chipFillActive else chipFillIdle, CircleShape)
-                                .then(
-                                    if (selected) Modifier.border(0.9.dp, chipBorderActive, CircleShape) else Modifier,
-                                )
-                                .glassPressable(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val targetKindIdx = list.getOrNull(activeSortIdx)?.first ?: list.first().first
-                                        onSelectKind(targetKindIdx)
-                                    },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.CapsuleItem,
-                                    isDarkSurface = isDark,
-                                )
-                                .padding(horizontal = 12.dp),
-                        ) {
-                            Text(
-                                text = partTitle.displayAppZh(t2sEnabled),
-                                color = if (selected) accentTint else chipTextIdle.copy(alpha = 0.88f),
-                                fontSize = 12.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                maxLines = 1,
-                                softWrap = false,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AppleSheetSectionLabel(text = "排序", colors = colors)
+                    AppleInsetGroupedTwoColList(
+                        items = exploreMatrix.sortLabels.withIndex().toList(),
+                        isSelected = { !isInStandalone && it.index == activeSortIdx },
+                        labelOf = { it.value },
+                        colors = colors,
+                        onClick = { indexedSort ->
+                            val targetKindIdx = activePartList.getOrNull(indexedSort.index)?.first ?: return@AppleInsetGroupedTwoColList
+                            onSelectKind(targetKindIdx)
+                        },
+                    )
+                }
+
+                if (exploreMatrix.standaloneKinds.isNotEmpty()) {
+                    val quickActions = remember(exploreMatrix.standaloneKinds, selectedKindIdx, t2sEnabled) {
+                        exploreMatrix.standaloneKinds.take(2).map { (idx, kind) ->
+                            val label = kind.title.displayAppZh(t2sEnabled)
+                            AppleQuickActionItem(
+                                label = label,
+                                selected = idx == selectedKindIdx,
+                                icon = resolveAppleQuickActionIcon(label),
+                                onClick = { onSelectKind(idx) },
                             )
                         }
                     }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.6.dp)
-                        .background(dividerColor),
-                )
-
-                Text(
-                    text = "排序",
-                    color = palette.muted,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-
-                // Tier 2: Sort options in tidy 4-column rows (e.g. 8 items -> 2 balanced rows of 4)
-                val activePartList = exploreMatrix.partitions.getOrNull(activePartIdx)?.second.orEmpty()
-                val sortRows = remember(exploreMatrix.sortLabels) {
-                    exploreMatrix.sortLabels.withIndex().toList().chunked(4)
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    sortRows.forEach { rowItems ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            rowItems.forEach { (sIdx, sortLabel) ->
-                                val selected = !isInStandalone && sIdx == activeSortIdx
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(32.dp)
-                                        .clip(CircleShape)
-                                        .background(if (selected) chipFillActive else chipFillIdle, CircleShape)
-                                        .then(
-                                            if (selected) Modifier.border(0.9.dp, chipBorderActive, CircleShape) else Modifier,
-                                        )
-                                        .glassPressable(
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                val targetKindIdx = activePartList.getOrNull(sIdx)?.first ?: return@glassPressable
-                                                onSelectKind(targetKindIdx)
-                                            },
-                                            shape = CircleShape,
-                                            tier = GlassPressTier.CapsuleItem,
-                                            isDarkSurface = isDark,
-                                        )
-                                        .padding(horizontal = 4.dp),
-                                ) {
-                                    Text(
-                                        text = sortLabel,
-                                        color = if (selected) accentTint else chipTextIdle.copy(alpha = 0.86f),
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            if (rowItems.size < 4) {
-                                repeat(4 - rowItems.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
+                    AppleQuickActionCard(items = quickActions, colors = colors)
                 }
             }
         } else {
-            val activeGroupIndexFromSelection = remember(orderedGroups, selectedKindIdx) {
-                orderedGroups.indexOfFirst { (_, list) -> list.any { it.first == selectedKindIdx } }
-                    .takeIf { it >= 0 } ?: 0
-            }
-            var selectedGroupTabIdx by remember(sourceName, orderedGroups.size) {
-                mutableIntStateOf(activeGroupIndexFromSelection)
-            }
-            LaunchedEffect(activeGroupIndexFromSelection) {
-                selectedGroupTabIdx = activeGroupIndexFromSelection
-            }
-            val safeGroupIdx = selectedGroupTabIdx.coerceIn(0, (orderedGroups.size - 1).coerceAtLeast(0))
-
-            if (useGroupTabs) {
-                val groupBarScroll = rememberScrollState()
-                var barViewportWidthPx by remember { mutableIntStateOf(0) }
-                val tabBoundsPx = remember(sourceName, orderedGroups.size) {
-                    mutableStateMapOf<Int, Pair<Float, Float>>()
-                }
-                val indLeft = remember(sourceName, orderedGroups.size) { Animatable(0f) }
-                val indWidth = remember(sourceName, orderedGroups.size) { Animatable(0f) }
-                var indInitialized by remember(sourceName, orderedGroups.size) { mutableStateOf(false) }
-
-                val leftFadeStrength by animateFloatAsState(
-                    targetValue = if (groupBarScroll.canScrollBackward) 1f else 0f,
-                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                    label = "novelCatGroupLeftFade",
-                )
-                val rightFadeStrength by animateFloatAsState(
-                    targetValue = if (groupBarScroll.canScrollForward) 1f else 0f,
-                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                    label = "novelCatGroupRightFade",
-                )
-                LaunchedEffect(safeGroupIdx, powerSave) {
-                    snapshotFlow { tabBoundsPx[safeGroupIdx] }.collectLatest { bounds ->
-                        if (bounds == null || bounds.second <= 0f) return@collectLatest
-                        val (tLeft, tW) = bounds
-                        val barW = (tW * 0.68f).coerceIn(22f, tW)
-                        val barLeft = tLeft + (tW - barW) * 0.5f
-                        if (!indInitialized || powerSave) {
-                            indLeft.snapTo(barLeft)
-                            indWidth.snapTo(barW)
-                            indInitialized = true
-                        } else {
-                            coroutineScope {
-                                launch { indLeft.animateTo(barLeft, spring(dampingRatio = 0.78f, stiffness = 460f)) }
-                                launch { indWidth.animateTo(barW, spring(dampingRatio = 0.78f, stiffness = 460f)) }
-                            }
-                        }
-                    }
-                }
-                LaunchedEffect(safeGroupIdx, barViewportWidthPx) {
-                    val bounds = tabBoundsPx[safeGroupIdx] ?: return@LaunchedEffect
-                    if (barViewportWidthPx <= 0) return@LaunchedEffect
-                    val leftPx = bounds.first.toInt()
-                    val widthPx = bounds.second.toInt()
-                    val centerOffset = (leftPx + widthPx / 2 - barViewportWidthPx / 2)
-                        .coerceIn(0, groupBarScroll.maxValue)
-                    val safeMarginPx = with(density) { 24.dp.roundToPx() }
-                    val visibleStart = groupBarScroll.value + safeMarginPx
-                    val visibleEnd = groupBarScroll.value + barViewportWidthPx - safeMarginPx
-                    if (leftPx < visibleStart || leftPx + widthPx > visibleEnd) {
-                        groupBarScroll.animateScrollTo(centerOffset)
-                    }
-                }
-
-                // Level-1 Borderless Underline Group Tab Bar (1:1 OnlineComicCategoryMorphPanelContent
-                // & UI_DESIGN_SPEC §6.4 / §6.5 — safe AGSL horizontal fade, zero Offscreen DstIn!)
-                CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onSizeChanged { barViewportWidthPx = it.width }
-                            .drawBehind {
-                                drawLine(
-                                    color = dividerColor,
-                                    start = Offset(0f, size.height - 0.5.dp.toPx()),
-                                    end = Offset(size.width, size.height - 0.5.dp.toPx()),
-                                    strokeWidth = 0.7.dp.toPx(),
-                                )
-                            }
-                            .horizontalScrollEdgeBlurFade(
-                                enableLeft = true,
-                                enableRight = true,
-                                leftSpan = 22.dp,
-                                rightSpan = 26.dp,
-                                maxBlur = 5.dp,
-                                leftStrengthProvider = { leftFadeStrength },
-                                rightStrengthProvider = { rightFadeStrength },
-                            ),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(groupBarScroll)
-                                .drawBehind {
-                                    if (indInitialized && indWidth.value > 1f) {
-                                        val hPx = 2.4.dp.toPx()
-                                        drawRoundRect(
-                                            color = accentTint,
-                                            topLeft = Offset(indLeft.value, size.height - hPx),
-                                            size = Size(indWidth.value, hPx),
-                                            cornerRadius = CornerRadius(hPx * 0.5f, hPx * 0.5f),
-                                        )
-                                    }
-                                },
-                        ) {
-                            orderedGroups.forEachIndexed { gIdx, (groupTitle, list) ->
-                                val isGroupSelected = gIdx == safeGroupIdx
-                                val containsActiveKind = list.any { it.first == selectedKindIdx }
-                                val tabLabel = groupTitle.ifBlank { "分类" }.displayAppZh(t2sEnabled)
-                                val tabTextColor by animateColorAsState(
-                                    targetValue = when {
-                                        isGroupSelected -> palette.text
-                                        containsActiveKind -> accentTint.copy(alpha = 0.88f)
-                                        else -> palette.muted
-                                    },
-                                    animationSpec = tween(durationMillis = 160),
-                                    label = "novelCatTabTextColor",
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier
-                                        .onGloballyPositioned { coords ->
-                                            tabBoundsPx[gIdx] = coords.positionInParent().x to coords.size.width.toFloat()
-                                        }
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (list.size == 1) {
-                                                onSelectKind(list[0].first)
-                                            } else {
-                                                selectedGroupTabIdx = gIdx
-                                            }
-                                        }
-                                        .padding(top = 4.dp, bottom = 11.dp),
-                                ) {
-                                    Text(
-                                        text = tabLabel,
-                                        color = tabTextColor,
-                                        fontSize = 14.5.sp,
-                                        fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                        maxLines = 1,
-                                    )
-                                    if (containsActiveKind && !isGroupSelected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(5.dp)
-                                                .clip(CircleShape)
-                                                .background(accentTint),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-            }
-
             AnimatedContent(
                 targetState = if (useGroupTabs) safeGroupIdx else -1,
                 transitionSpec = {
-                    val dir = if (targetState >= initialState) 1 else -1
-                    (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { (it * 0.14f * dir).roundToInt() } +
-                        fadeIn(tween(170))) togetherWith
-                        (slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { (-it * 0.10f * dir).roundToInt() } +
-                            fadeOut(tween(130)))
+                    (fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                        .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ ->
+                            tween(200, easing = FastOutSlowInEasing)
+                        })
                 },
                 label = "novelCatGroupSlide",
             ) { groupTabTarget ->
@@ -616,111 +383,180 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                 }
                 val tabScrollState = rememberScrollState()
                 val tabOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
-                val topEdgeStrength by animateFloatAsState(
-                    targetValue = if (tabScrollState.canScrollBackward) 1f else 0f,
-                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                    label = "novelCatTopEdgeStrength",
-                )
-                val bottomEdgeStrength by animateFloatAsState(
-                    targetValue = if (tabScrollState.canScrollForward) 1f else 0f,
-                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                    label = "novelCatBottomEdgeStrength",
-                )
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 452.dp)
+                        .clipToBounds(),
+                ) {
                     CompositionLocalProvider(LocalOverscrollFactory provides null) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 264.dp)
-                                .clipToBounds()
-                                .unifiedScrollEdgeBlurFade(
-                                    enableTop = true,
-                                    topFadeStart = ScrollEdgeTokens.SheetTop.topFadeStart,
-                                    topFadeEnd = 30.dp,
-                                    enableBottom = true,
-                                    bottomFadeSpan = ScrollEdgeTokens.SheetTop.bottomFadeSpan,
-                                    bottomFadeInset = ScrollEdgeTokens.SheetTop.bottomFadeInset,
-                                    maxBlur = ScrollEdgeTokens.SheetTop.maxBlur,
-                                    enabled = true,
-                                    topStrengthProvider = { topEdgeStrength },
-                                    bottomStrengthProvider = { bottomEdgeStrength },
-                                    keepEffectMounted = true,
-                                )
+                                .defaultMinSize(minHeight = 148.dp)
                                 .then(if (tabScrollState.maxValue > 0) tabOverscrollMod else Modifier)
                                 .verticalScroll(tabScrollState)
-                                .padding(top = 6.dp, bottom = 12.dp),
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP,
+                                    bottom = 16.dp,
+                                ),
                         ) {
-                            targetGroups.forEachIndexed { grpIdx, (groupTitle, entries) ->
-                                if (grpIdx > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(0.6.dp)
-                                            .background(dividerColor),
-                                    )
+                            targetGroups.forEach { (groupTitle, entries) ->
+                                val supportsWebFilters = remember(entries) {
+                                    onUpdateWebFilter != null && isNovelWebFilterableGroup(entries)
                                 }
-                                val displayEntries = remember(entries, t2sEnabled) {
-                                    entries.map { (idx, kind) -> idx to kind.title.displayAppZh(t2sEnabled) }
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (!useGroupTabs && groupTitle.isNotEmpty()) {
-                                        Text(
-                                            text = groupTitle.displayAppZh(t2sEnabled),
-                                            color = palette.muted,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                    // Adaptive pure-typography FlowRow (1:1 OnlineComicBrowseChrome.kt:1125):
-                                    // borderless CircleShape pills with zero heavy grey boxes and zero truncation.
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                if (supportsWebFilters && onUpdateWebFilter != null) {
+                                    // Multi-dimension web novel filter (e.g. n.novelia.cc 网络小说: 来源 × 类型 × 分级 × 翻译 × 排序)
+                                    val ensureKindIdx = if (entries.any { it.first == selectedKindIdx }) null else entries.first().first
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        displayEntries.forEach { (idx, displayTitle) ->
-                                            val selected = idx == selectedKindIdx
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .defaultMinSize(minWidth = 54.dp)
-                                                    .height(34.dp)
-                                                    .clip(CircleShape)
-                                                    .then(
-                                                        if (selected) {
-                                                            Modifier
-                                                                .background(chipFillActive, CircleShape)
-                                                                .border(0.9.dp, chipBorderActive, CircleShape)
-                                                        } else {
-                                                            Modifier
-                                                        },
-                                                    )
-                                                    .glassPressable(
-                                                        onClick = { onSelectKind(idx) },
-                                                        shape = CircleShape,
-                                                        tier = GlassPressTier.CapsuleItem,
-                                                        isDarkSurface = isDark,
-                                                    )
-                                                    .padding(horizontal = 11.dp),
-                                            ) {
-                                                Text(
-                                                    text = displayTitle,
-                                                    color = if (selected) accentTint else chipTextIdle.copy(alpha = 0.88f),
-                                                    fontSize = 13.sp,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                )
-                                            }
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            AppleSheetSectionLabel(text = "来源", colors = colors)
+                                            AppleCompactFilterPillRow(
+                                                options = entries,
+                                                isSelected = { it.first == selectedKindIdx },
+                                                labelOf = { it.second.title.displayAppZh(t2sEnabled) },
+                                                colors = colors,
+                                                onSelect = { (idx, _) -> (onSelectKindKeepOpen ?: onSelectKind)(idx) },
+                                            )
                                         }
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            AppleSheetSectionLabel(text = "类型", colors = colors)
+                                            AppleCompactFilterPillRow(
+                                                options = NOVEL_WEB_TYPE_OPTIONS,
+                                                isSelected = { it.first == webFilterState.type },
+                                                labelOf = { it.second },
+                                                colors = colors,
+                                                onSelect = { (valIdx, _) ->
+                                                    onUpdateWebFilter(webFilterState.copy(type = valIdx), ensureKindIdx)
+                                                },
+                                            )
+                                        }
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            AppleSheetSectionLabel(text = "分级", colors = colors)
+                                            AppleCompactFilterPillRow(
+                                                options = NOVEL_WEB_LEVEL_OPTIONS,
+                                                isSelected = { it.first == webFilterState.level },
+                                                labelOf = { it.second },
+                                                colors = colors,
+                                                onSelect = { (valIdx, _) ->
+                                                    onUpdateWebFilter(webFilterState.copy(level = valIdx), ensureKindIdx)
+                                                },
+                                            )
+                                        }
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            AppleSheetSectionLabel(text = "翻译", colors = colors)
+                                            AppleCompactFilterPillRow(
+                                                options = NOVEL_WEB_TRANSLATE_OPTIONS,
+                                                isSelected = { it.first == webFilterState.translate },
+                                                labelOf = { it.second },
+                                                colors = colors,
+                                                onSelect = { (valIdx, _) ->
+                                                    onUpdateWebFilter(webFilterState.copy(translate = valIdx), ensureKindIdx)
+                                                },
+                                            )
+                                        }
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            AppleSheetSectionLabel(text = "排序", colors = colors)
+                                            AppleCompactFilterPillRow(
+                                                options = NOVEL_WEB_SORT_OPTIONS,
+                                                isSelected = { it.first == webFilterState.sort },
+                                                labelOf = { it.second },
+                                                colors = colors,
+                                                onSelect = { (valIdx, _) ->
+                                                    onUpdateWebFilter(webFilterState.copy(sort = valIdx), ensureKindIdx)
+                                                },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        if (!useGroupTabs && groupTitle.isNotEmpty()) {
+                                            AppleSheetSectionLabel(
+                                                text = groupTitle.displayAppZh(t2sEnabled),
+                                                colors = colors,
+                                            )
+                                        }
+                                        AppleInsetGroupedTwoColList(
+                                            items = entries,
+                                            isSelected = { it.first == selectedKindIdx },
+                                            labelOf = { it.second.title.displayAppZh(t2sEnabled) },
+                                            colors = colors,
+                                            onClick = { (idx, _) -> onSelectKind(idx) },
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+
+        // Floating Apple iOS 26 Header Overlay: scrolled rows glide right underneath & dissolve softly
+        AppleSheetFloatingHeaderOverlay(
+            isLight = palette.isLight,
+            colors = colors,
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (useGroupTabs) {
+                    val tabLabels = remember(orderedGroups, t2sEnabled) {
+                        orderedGroups.map { (groupTitle, _) -> groupTitle.ifBlank { "分类" }.displayAppZh(t2sEnabled) }
+                    }
+                    val activeDots = remember(orderedGroups, selectedKindIdx) {
+                        orderedGroups.mapIndexedNotNull { gIdx, (_, list) ->
+                            if (list.any { it.first == selectedKindIdx }) gIdx else null
+                        }.toSet()
+                    }
+                    if (tabLabels.size == 2 && tabLabels.all { it.length <= 4 }) {
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            AppleSheetSegmentedControl(
+                                labels = tabLabels,
+                                selectedIndex = safeGroupIdx,
+                                colors = colors,
+                                onSelect = { gIdx ->
+                                    val list = orderedGroups.getOrNull(gIdx)?.value.orEmpty()
+                                    if (list.size == 1) onSelectKind(list[0].first) else selectedGroupTabIdx = gIdx
+                                },
+                            )
+                        }
+                    } else {
+                        AppleSheetScrollableTabBar(
+                            labels = tabLabels,
+                            selectedIndex = safeGroupIdx,
+                            activeDotIndices = activeDots,
+                            colors = colors,
+                            onSelect = { gIdx ->
+                                val list = orderedGroups.getOrNull(gIdx)?.value.orEmpty()
+                                if (list.size == 1) onSelectKind(list[0].first) else selectedGroupTabIdx = gIdx
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = sourceName.displayAppZh(t2sEnabled),
+                        color = colors.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp),
+                    )
+                }
+                AppleSheetCloseButton(colors = colors, onClick = onDismiss)
             }
         }
     }

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -40,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -873,46 +875,74 @@ internal fun OnlineComicUpdatesFullScreenPage(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .drawBehind {
-                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
-                    }
-                    .vitroInteractiveCard(
-                        shape = CircleShape,
-                        variant = Ios27GlassVariant.Chrome,
-                        palette = palette,
-                        style = readingStyle,
-                        backdrop = isolatedHeaderBackdrop,
-                        disableVitroBackdrop = isolatedHeaderBackdrop == null,
-                        verticalOnly = false,
-                        maxPullDp = 20.dp,
-                        useLayoutOffset = true,
-                        pressScaleTarget = 1.06f,
-                        showFingerHighlight = true,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onBack()
-                        },
-                    )
-                    .padding(start = 12.dp, end = 15.5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
-                    tint = palette.text,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "追更更新",
-                    color = palette.text,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    maxLines = 1,
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .drawBehind {
+                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
+                        }
+                        .vitroInteractiveCard(
+                            shape = CircleShape,
+                            variant = Ios27GlassVariant.Chrome,
+                            palette = palette,
+                            style = readingStyle,
+                            backdrop = isolatedHeaderBackdrop,
+                            disableVitroBackdrop = isolatedHeaderBackdrop == null,
+                            verticalOnly = false,
+                            maxPullDp = 24.dp,
+                            useLayoutOffset = true,
+                            pressScaleTarget = 1.06f,
+                            showFingerHighlight = true,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onBack()
+                            },
+                        ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronLeft,
+                        contentDescription = "返回",
+                        tint = palette.text,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .drawBehind {
+                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
+                        }
+                        .vitroInteractiveCard(
+                            shape = CircleShape,
+                            variant = Ios27GlassVariant.Chrome,
+                            palette = palette,
+                            style = readingStyle,
+                            backdrop = isolatedHeaderBackdrop,
+                            disableVitroBackdrop = isolatedHeaderBackdrop == null,
+                            verticalOnly = false,
+                            maxPullDp = 24.dp,
+                            useLayoutOffset = true,
+                            pressScaleTarget = 1.06f,
+                            showFingerHighlight = true,
+                            onClick = null,
+                        )
+                        .padding(horizontal = 16.dp),
+                ) {
+                    Text(
+                        text = "追更",
+                        color = palette.text,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        maxLines = 1,
+                    )
+                }
             }
 
             Box(
@@ -999,17 +1029,22 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 mediaTabCounts.mapIndexedNotNull { idx, (_, _, upd) -> if (upd > 0) idx else null }.toSet()
             }
             val bottomDockPad = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom)
+            val segPillWidthDp = 64.dp * updatesMiniDockLabels.size + MINI_DOCK_PAD * 2
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = (bottomDockPad - 18.dp).coerceAtLeast(0.dp)),
+                    .padding(bottom = bottomDockPad),
             ) {
                 Box(
-                    modifier = Modifier.drawBehind {
-                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
-                    },
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .width(segPillWidthDp)
+                        .height(MINI_DOCK_HEIGHT)
+                        .drawBehind {
+                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
+                        },
                 ) {
                     StandaloneFloatingSegmentedMiniDock(
                         labels = updatesMiniDockLabels,
@@ -1026,6 +1061,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         dotIndices = unreadDotIndices,
                         slotWidth = 64.dp,
                         style = readingStyle,
+                        modifier = Modifier.wrapContentSize(unbounded = true),
                     )
                 }
                 if (availableSourcesForTab.isNotEmpty()) {

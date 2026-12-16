@@ -231,6 +231,23 @@ internal fun OnlineBrowseFeedStageLayer(
     onContinuousScrollCommandHandled: (Int) -> Unit,
     onContinuousVisiblePageChanged: (modeTag: String, visibleP: Int) -> Unit,
 ) {
+    val stageDensity = androidx.compose.ui.platform.LocalDensity.current
+    val darkTopCoolBlackHeightPx = with(stageDensity) { (metrics.topInset + 148.dp).toPx() }
+    val darkTopCoolBlackBrush = remember(palette.isLight, darkTopCoolBlackHeightPx) {
+        if (palette.isLight || darkTopCoolBlackHeightPx <= 1f) {
+            null
+        } else {
+            val coolBlack = Color(0xFF0C0C11)
+            Brush.verticalGradient(
+                0.00f to coolBlack,
+                0.42f to coolBlack.copy(alpha = 0.94f),
+                0.72f to coolBlack.copy(alpha = 0.42f),
+                1.00f to Color.Transparent,
+                startY = 0f,
+                endY = darkTopCoolBlackHeightPx,
+            )
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -260,6 +277,15 @@ internal fun OnlineBrowseFeedStageLayer(
             .drawBehind {
                 if (needLocalWallBackdrop) {
                     drawRect(canvasBg)
+                    if (darkTopCoolBlackBrush != null) {
+                        // Mirror MainSharedTopWaterfallAmbientProducer's dark top cool-black (#0C0C11)
+                        // behind top Liquid Glass capsules & search bar so local backdrop fill never
+                        // occludes the cool-black header into pure #000000.
+                        drawRect(
+                            brush = darkTopCoolBlackBrush,
+                            size = Size(size.width, darkTopCoolBlackHeightPx),
+                        )
+                    }
                 }
             },
     ) {
@@ -345,6 +371,7 @@ internal fun OnlineBrowseFeedStageLayer(
                 tagContinuousAnchorPage,
                 activeNovelSource?.bookSourceUrl,
                 novelController.selectedKindIdx,
+                novelController.webFilterState,
                 novelController.explorePage,
                 novelController.continuousAnchorPage,
                 viewMode,

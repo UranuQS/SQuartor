@@ -482,6 +482,12 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val stretchPanelMix = popupSmoothStep(0.26f, 0.78f, snap.openProgress)
                     effectivePanelTint = lerpColor(anchorTint, panelTint, stretchPanelMix)
                     effectiveAnchorTint = anchorTint
+                } else if (latestAnchorTintOverride.isSpecified) {
+                    // Grow mode with explicit anchor tint (e.g. opaque Apple sheet blooming from Liquid Glass Mini-Dock):
+                    // dissolve smoothly back to exact anchor glass tint well before landing to eliminate closing material pop.
+                    val growPanelMix = popupSmoothStep(0.06f, 0.68f, snap.openProgress)
+                    effectivePanelTint = lerpColor(anchorTint, panelTint, growPanelMix)
+                    effectiveAnchorTint = anchorTint
                 } else {
                     effectivePanelTint = panelTint
                     effectiveAnchorTint = anchorTint
@@ -506,7 +512,14 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val panelShadowSpreadPx = 15.dp.toPx()
                     val panelShadowOffYPx = 6.dp.toPx()
                     val panelShadowOp = if (latestIsDark) 0.34f else 0.15f
-                    val shadowT = if (snap.hasAnchorBody) tMat else snap.outFactor.coerceIn(0f, 1f)
+                    // Drive outer shadow strictly by continuous geometric `openProgress` for Glasmio
+                    // opposing-gradient sheets so fast `contentAlpha` fade-out on close start NEVER
+                    // causes a 1-frame shadow drop while the sheet is still near full size!
+                    val shadowT = when {
+                        snap.useOpposingGradientUnion -> snap.openProgress.coerceIn(0f, 1f)
+                        snap.hasAnchorBody -> tMat
+                        else -> snap.outFactor.coerceIn(0f, 1f)
+                    }
                     val hasRestingLightShadow = snap.hasAnchorBody && !latestIsDark
                     val shadowSpreadPx: Float
                     val shadowOffYPx: Float

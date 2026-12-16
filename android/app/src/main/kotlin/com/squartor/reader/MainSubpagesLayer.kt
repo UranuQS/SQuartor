@@ -125,7 +125,11 @@ internal fun BoxScope.MainStatsMiniDockSlot(
             sharedTopChromeHost.mainDockScrollHidden = false
         }
     }
-    val lowerMiniDockOnScroll = sharedTopChromeHost.mainDockScrollHidden &&
+    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val isSingleSearchDrillActive = selectedTabState.value == 0 &&
+        homeSearchFlipHost?.isSearchFaceState?.value == true &&
+        homeSearchFlipHost.isSingleSearchDrillDownState.value
+    val lowerMiniDockOnScroll = (sharedTopChromeHost.mainDockScrollHidden || isSingleSearchDrillActive) &&
         !isTabPagerTransitioningState.value &&
         !isShelfBatchDockActive &&
         selectedTabState.value == 0
@@ -154,6 +158,8 @@ internal fun BoxScope.MainStatsMiniDockSlot(
         discoveryCategoryLabel = sharedTopChromeHost.tab0MiniDockCategoryLabel,
         discoveryCategoryActive = sharedTopChromeHost.tab0MiniDockCategoryActive,
         discoveryCategoryIsRanking = sharedTopChromeHost.tab0MiniDockCategoryIsRanking,
+        discoveryRightLabelOverride = sharedTopChromeHost.tab0MiniDockRightLabelOverride,
+        discoveryRightActive = sharedTopChromeHost.tab0MiniDockRightActive,
         discoveryLeftVisProvider = { sharedTopChromeHost.tab0MiniDockLeftVisProvider?.invoke() ?: 1f },
         discoveryCenterVisProvider = { sharedTopChromeHost.tab0MiniDockCenterVisProvider?.invoke() ?: 1f },
         onDiscoveryLeftPlaced = { rect -> sharedTopChromeHost.tab0MiniDockOnLeftPlaced?.invoke(rect) },

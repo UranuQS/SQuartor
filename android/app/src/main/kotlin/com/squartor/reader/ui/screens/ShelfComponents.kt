@@ -25,13 +25,19 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clipToBounds
+import com.squartor.reader.model.BookFormat
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -519,6 +525,20 @@ internal fun CoverSkeletonShimmer(palette: AppPalette) {
  * Deterministic 6-hue muted editorial gradient + subtle left book-spine crease + centered title
  * + optional subtle bottom author caption (100% pixel-identical across Hero handoff & local/online).
  */
+private fun resolveTypographicFormatEyebrow(book: BookEntry): String = when {
+    book.format == BookFormat.txt -> "TXT"
+    book.format == BookFormat.pdf -> "PDF"
+    book.format == BookFormat.epub -> "EPUB"
+    book.format == BookFormat.mobi -> "MOBI"
+    book.format == BookFormat.cbz -> "CBZ"
+    book.format == BookFormat.webNovel -> "LIGHT NOVEL"
+    book.format == BookFormat.webComic -> {
+        val src = book.remoteComicMeta?.sourceName?.trim().orEmpty()
+        if (src.isNotBlank()) "ONLINE · ${src.uppercase().take(10)}" else "ONLINE COMIC"
+    }
+    else -> book.format.name.uppercase()
+}
+
 @Composable
 internal fun UnifiedTypographicBookCover(
     title: String,
@@ -530,6 +550,8 @@ internal fun UnifiedTypographicBookCover(
     maxLines: Int = if (isCompact) 2 else 3,
     contentPadding: Dp? = null,
     isDarkOverride: Boolean? = null,
+    formatLabel: String = "",
+    bookId: String = "",
     modifier: Modifier = Modifier,
 ) {
     val isDark = isDarkOverride ?: !palette.isLight
@@ -538,38 +560,62 @@ internal fun UnifiedTypographicBookCover(
         val clean = author.trim()
         if (clean.isEmpty() || clean == "未知" || clean == "未知作者") "" else clean
     }.displayAppZh()
-    val topColor = remember(palette.primary, isDark) {
+    val seed = remember(bookId, displayTitle) {
+        (if (bookId.isNotBlank()) bookId else displayTitle).hashCode() and 0x7fffffff
+    }
+    val toneVariant = (seed % 4) / 3f
+    val primaryMix = 0.06f + toneVariant * 0.07f
+    val topColor = remember(palette.primary, isDark, toneVariant) {
         if (isDark) {
-            lerpColor(Color(0xFF20232C), palette.primary, 0.24f)
+            val topNeutral = lerpColor(Color(0xFF1E212B), Color(0xFF262A36), toneVariant)
+            lerpColor(topNeutral, palette.primary, primaryMix)
         } else {
-            lerpColor(Color(0xFFF6F7FA), palette.primary, 0.14f)
+            val topNeutral = lerpColor(Color(0xFFF6F7FB), Color(0xFFEEF1F7), toneVariant)
+            lerpColor(topNeutral, palette.primary, primaryMix * 0.85f)
         }
     }
-    val bottomColor = remember(palette.primary, isDark) {
+    val bottomColor = remember(palette.primary, isDark, toneVariant) {
         if (isDark) {
-            lerpColor(Color(0xFF13151C), palette.primary, 0.15f)
+            val botNeutral = lerpColor(Color(0xFF11131A), Color(0xFF161922), toneVariant)
+            lerpColor(botNeutral, palette.primary, primaryMix * 0.65f)
         } else {
-            lerpColor(Color(0xFFECEFF4), palette.primary, 0.23f)
+            val botNeutral = lerpColor(Color(0xFFEAEFF6), Color(0xFFE3E8F1), toneVariant)
+            lerpColor(botNeutral, palette.primary, primaryMix * 0.95f)
         }
     }
-    val spineLineColor = if (isDark) {
-        Color.White.copy(alpha = 0.095f)
+    val accentCol = remember(palette.primary, isDark) {
+        if (isDark) {
+            lerpColor(palette.primary, Color.White, 0.42f)
+        } else {
+            lerpColor(palette.primary, Color(0xFF1D222B), 0.16f)
+        }
+    }
+    val accentGlow = remember(palette.primary, isDark) {
+        palette.primary.copy(alpha = if (isDark) 0.18f else 0.11f)
+    }
+    val watermarkChar = remember(displayTitle) {
+        displayTitle.firstOrNull { !it.isWhitespace() }?.toString().orEmpty()
+    }
+    val watermarkColor = if (isDark) {
+        Color.White.copy(alpha = 0.07f)
     } else {
-        palette.primary.copy(alpha = 0.16f)
+        palette.primary.copy(alpha = 0.085f)
     }
     val inkColor = if (isDark) {
-        Color(0xFFEDF0F6).copy(alpha = 0.90f)
+        Color(0xFFF3F5FA)
     } else {
-        lerpColor(Color(0xFF1D222B), palette.primary, 0.18f).copy(alpha = 0.88f)
+        lerpColor(Color(0xFF1A1E28), palette.primary, 0.12f)
     }
     val authorInkColor = if (isDark) {
-        Color(0xFFEDF0F6).copy(alpha = 0.54f)
+        Color(0xB8C2CADB)
     } else {
-        lerpColor(Color(0xFF1D222B), palette.primary, 0.14f).copy(alpha = 0.52f)
+        lerpColor(Color(0xFF3E4656), palette.primary, 0.10f).copy(alpha = 0.72f)
     }
-    val resolvedFontSize = fontSize ?: if (isCompact) 10.sp else 11.5.sp
+    val rimColor = if (isDark) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.06f)
+    val resolvedFontSize = fontSize ?: if (isCompact) 10.sp else 12.sp
     val resolvedLineHeight = lineHeight ?: if (isCompact) 13.5.sp else 16.sp
-    val resolvedPad = contentPadding ?: if (isCompact) 6.dp else 9.dp
+    val resolvedPad = contentPadding ?: if (isCompact) 6.dp else 10.dp
+    val showEyebrow = !isCompact && formatLabel.isNotBlank()
     val showAuthor = !isCompact && displayAuthor.isNotEmpty()
 
     Box(
@@ -577,47 +623,95 @@ internal fun UnifiedTypographicBookCover(
             .fillMaxSize()
             .background(Brush.linearGradient(colors = listOf(topColor, bottomColor)))
             .drawBehind {
-                val creaseX = (size.width * 0.085f).coerceIn(4.dp.toPx(), 12.dp.toPx())
-                drawLine(
-                    color = spineLineColor,
-                    start = Offset(creaseX, 0f),
-                    end = Offset(creaseX, size.height),
-                    strokeWidth = 1.dp.toPx(),
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(accentGlow, Color.Transparent),
+                        center = Offset(size.width * 0.84f, size.height * 0.16f),
+                        radius = size.width * 0.90f,
+                    ),
+                )
+                drawRect(
+                    color = rimColor,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.75.dp.toPx()),
                 )
             }
-            .padding(
-                start = resolvedPad + (if (isCompact) 2.5.dp else 4.dp),
-                end = resolvedPad,
-                top = resolvedPad,
-                bottom = resolvedPad,
-            ),
+            .clipToBounds(),
     ) {
-        Text(
-            text = displayTitle,
-            color = inkColor,
-            fontSize = resolvedFontSize,
-            lineHeight = resolvedLineHeight,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(bottom = if (showAuthor) 12.dp else 0.dp),
-        )
-        if (showAuthor) {
+        // Style B watermark: giant subtle serif first character anchored bottom-right
+        if (watermarkChar.isNotEmpty()) {
             Text(
-                text = displayAuthor,
-                color = authorInkColor,
-                fontSize = 9.5.sp,
-                lineHeight = 12.sp,
+                text = watermarkChar,
+                color = watermarkColor,
+                fontSize = if (isCompact) 44.sp else 74.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
+                softWrap = false,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 1.dp),
+                    .align(Alignment.BottomEnd)
+                    .offset(x = if (isCompact) 4.dp else 8.dp, y = if (isCompact) 6.dp else 10.dp),
             )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(resolvedPad),
+        ) {
+            if (showEyebrow) {
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .height(18.dp)
+                            .clip(CircleShape)
+                            .background(accentCol),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = formatLabel,
+                        color = accentCol,
+                        fontSize = 7.5.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.weight(0.55f))
+            } else {
+                Spacer(modifier = Modifier.weight(0.35f))
+            }
+
+            Text(
+                text = displayTitle,
+                color = inkColor,
+                fontSize = resolvedFontSize,
+                lineHeight = resolvedLineHeight,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Start,
+            )
+
+            if (showAuthor) {
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = displayAuthor,
+                    color = authorInkColor,
+                    fontSize = 9.sp,
+                    lineHeight = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Start,
+                )
+            }
+            Spacer(modifier = Modifier.weight(0.65f))
         }
     }
 }
@@ -678,20 +772,22 @@ internal fun TypographicCoverPlaceholder(
         isCompact = isCompact,
         fontSize = when {
             isCompact -> 10.sp
-            isLarge -> 13.5.sp
+            isLarge -> 14.sp
             else -> 12.sp
         },
         lineHeight = when {
             isCompact -> 13.5.sp
-            isLarge -> 18.5.sp
-            else -> 16.5.sp
+            isLarge -> 19.sp
+            else -> 16.sp
         },
-        maxLines = if (isCompact) 2 else 4,
+        maxLines = if (isCompact) 2 else 3,
         contentPadding = when {
             isCompact -> 6.dp
             isLarge -> 12.dp
             else -> 9.dp
         },
+        formatLabel = resolveTypographicFormatEyebrow(book),
+        bookId = book.id,
     )
 }
 

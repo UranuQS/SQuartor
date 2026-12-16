@@ -627,6 +627,7 @@ internal fun ReaderChapterTitleStrip(
                     val s = (0.94f + 0.06f * siblingClamped) * liftScale * landScaleProvider()
                     scaleX = s
                     scaleY = s
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
                 .ios27GlassSurface(
                     shape = stripShape,

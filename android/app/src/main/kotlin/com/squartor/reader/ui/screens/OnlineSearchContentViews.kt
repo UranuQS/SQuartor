@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -344,10 +345,25 @@ internal fun OnlineGroupedSearchResultsView(
     val allFinishedEmpty = pendingCount == 0 && nonEmptySections.isEmpty()
     var failedExpanded by remember(activeSearchSections.map { it.sourceKey }) { mutableStateOf(false) }
     val groupedListState = rememberLazyListState()
+    val orderedVisibleSections = remember(nonEmptySections, pendingSections) {
+        (nonEmptySections + pendingSections).distinctBy { it.sourceKey }
+    }
+    // Pin scroll to top anchor whenever a faster source completes and prepends while user is still at top.
+    val orderedKeysSignature = remember(orderedVisibleSections) {
+        orderedVisibleSections.joinToString("|") { "${it.sourceKey}:${it.comics.size}" }
+    }
+    LaunchedEffect(orderedKeysSignature) {
+        if (!groupedListState.isScrollInProgress &&
+            groupedListState.firstVisibleItemIndex <= 1 &&
+            groupedListState.firstVisibleItemScrollOffset == 0
+        ) {
+            groupedListState.scrollToItem(0)
+        }
+    }
     SideEffect { activeFeedScrollCheckRef[0] = { groupedListState.isScrollInProgress } }
     val groupedScrolled by remember(groupedListState) {
         derivedStateOf {
-            groupedListState.firstVisibleItemIndex > 0 || groupedListState.firstVisibleItemScrollOffset > 0
+            groupedListState.firstVisibleItemIndex > 1 || groupedListState.firstVisibleItemScrollOffset > 0
         }
     }
     val groupedTopFadeHeightDp = topInset + 10.dp + 44.dp + 24.dp
@@ -366,7 +382,7 @@ internal fun OnlineGroupedSearchResultsView(
             LazyColumn(
                 state = groupedListState,
                 contentPadding = PaddingValues(
-                    top = dynamicChromeBottomDp + 4.dp,
+                    top = (dynamicChromeBottomDp - 18.dp).coerceAtLeast(0.dp),
                     bottom = (if (searchExpanded) dockBottom + 24.dp else dockPillTopFromBottom + 20.dp),
                 ),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -374,6 +390,11 @@ internal fun OnlineGroupedSearchResultsView(
                     .fillMaxSize()
                     .then(groupedOverscrollMod),
             ) {
+                // Fixed 0dp top anchor prevents Compose LazyColumn from chasing a previously-first
+                // pending source's key downward when another source finishes first and prepends.
+                item(key = "grouped_search_top_anchor") {
+                    Spacer(modifier = Modifier.height(0.dp))
+                }
                 if (allFinishedEmpty) {
                     item(key = "grouped_search_empty") {
                         Column(
@@ -403,7 +424,6 @@ internal fun OnlineGroupedSearchResultsView(
                     // Unified stable key per source (`sec_${sourceKey}`) with smooth
                     // AnimatedContent crossfade (skeleton -> results) and LazyColumn
                     // animateItem fadeOut + placement spring when empty sources dismiss!
-                    val orderedVisibleSections = (nonEmptySections + pendingSections).distinctBy { it.sourceKey }
                     lazyItems(
                         items = orderedVisibleSections,
                         key = { "sec_${it.sourceKey}" },

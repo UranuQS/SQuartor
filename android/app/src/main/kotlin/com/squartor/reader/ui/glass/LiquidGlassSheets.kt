@@ -49,15 +49,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
@@ -301,10 +306,12 @@ private fun InWindowVitroModalCore(
             if (palette.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1E)
         } else {
             val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+            // iOS 26 Liquid Glass modal: dark uses deep obsidian tint; light aligns with Apple's
+            // official iOS UI Kit Regular Light (~32% white) so edge refraction & cover vibrancy shine through.
             if (!palette.isLight) {
-                Color(0xFF1A1D26).copy(alpha = (0.62f + blur * 0.14f).coerceIn(0.60f, 0.78f))
+                Color(0xFF0E0F15).copy(alpha = (0.58f + blur * 0.12f).coerceIn(0.56f, 0.70f))
             } else {
-                Color(0xFFF7F8FC).copy(alpha = (0.64f + blur * 0.14f).coerceIn(0.62f, 0.80f))
+                Color(0xFFFDFDFF).copy(alpha = (0.30f + blur * 0.12f).coerceIn(0.28f, 0.42f))
             }
         }
     }
@@ -549,14 +556,18 @@ private fun InWindowVitroBottomSheetCore(
             if (palette.isLight) Color(0xFFF7F8FC).copy(alpha = 0.92f) else Color(0xFF1A1D26).copy(alpha = 0.92f)
         } else {
             val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+            // iOS 26 Liquid Glass partial-height sheet: dark uses deep obsidian tint; light aligns with
+            // Apple's official iOS UI Kit Regular Light (~32% white) instead of opaque milky washout.
             if (!palette.isLight) {
-                Color(0xFF1A1D26).copy(alpha = (0.62f + blur * 0.14f).coerceIn(0.60f, 0.78f))
+                Color(0xFF0E0F15).copy(alpha = (0.58f + blur * 0.12f).coerceIn(0.56f, 0.70f))
             } else {
-                Color(0xFFF7F8FC).copy(alpha = (0.64f + blur * 0.14f).coerceIn(0.62f, 0.80f))
+                Color(0xFFFDFDFF).copy(alpha = (0.30f + blur * 0.12f).coerceIn(0.28f, 0.42f))
             }
         }
     }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var sheetRestOriginInRoot by remember { mutableStateOf<Offset?>(null) }
+    var sheetSizePx by remember { mutableStateOf(IntSize.Zero) }
     val bottomTravelPx = with(density) { (bottomPadding + 72.dp).toPx() }
     val dismissThresholdPx = with(density) { 84.dp.toPx() }
     val dragOffsetAnim = remember { Animatable(0f) }
@@ -621,6 +632,14 @@ private fun InWindowVitroBottomSheetCore(
                 .then(if (fillHeightSymmetric) Modifier.fillMaxHeight() else Modifier)
                 .onSizeChanged { sz ->
                     if (sz.height > 0) sheetHeightPx = sz.height.toFloat()
+                    if (sz.width > 0 && sz.height > 0) sheetSizePx = sz
+                }
+                .onGloballyPositioned { coords ->
+                    // Capture resting layout origin BEFORE graphicsLayer translationY so backdrop
+                    // sampling tracks live drag-to-dismiss offsets 1:1 without bottom-edge clamping.
+                    if (coords.isAttached) {
+                        sheetRestOriginInRoot = coords.positionInRoot()
+                    }
                 }
                 .then(
                     if (!useOpaqueIosSurface && isolatedBackdrop != null) {
@@ -695,8 +714,26 @@ private fun InWindowVitroBottomSheetCore(
                             showContrastBorder = false,
                             darkPaperOverride = !palette.isLight,
                             showFingerHighlight = false,
+                            backdropSampleRectProvider = { bCoords ->
+                                val restPos = sheetRestOriginInRoot
+                                val sz = sheetSizePx
+                                if (restPos != null && sz.width > 1 && sz.height > 1 && bCoords.isAttached) {
+                                    val bOrigin = bCoords.positionInRoot()
+                                    val travel = (sheetHeightPx.coerceAtLeast(320f) + bottomTravelPx)
+                                    val liveTransY = (1f - slideProgress) * travel + dragOffsetAnim.value.coerceAtLeast(0f)
+                                    val relX = restPos.x - bOrigin.x
+                                    val relY = (restPos.y - bOrigin.y) + liveTransY
+                                    Rect(
+                                        left = relX,
+                                        top = relY,
+                                        right = relX + sz.width.toFloat(),
+                                        bottom = relY + sz.height.toFloat(),
+                                    )
+                                } else {
+                                    Rect.Zero
+                                }
+                            },
                         )
-                            .border(width = 0.7.dp, brush = cleanBorderBrush, shape = sheetShape)
                     },
                 )
                 .padding(horizontal = horizontalPadding, vertical = verticalPadding),

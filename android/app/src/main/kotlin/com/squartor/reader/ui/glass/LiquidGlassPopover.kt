@@ -85,6 +85,7 @@ class VitroPopoverHostState internal constructor() {
         neckAnchorCenterXInRoot: Float? = null,
         onPresentingChanged: ((Boolean) -> Unit)?,
         onOrbVisibilityChanged: ((Float) -> Unit)?,
+        onTargetBoundsChanged: ((Rect) -> Unit)? = null,
         preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
         preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
     ) {
@@ -120,6 +121,7 @@ class VitroPopoverHostState internal constructor() {
             existing.neckAnchorCenterXInRoot = neckAnchorCenterXInRoot
             existing.onPresentingChanged = onPresentingChanged
             existing.onOrbVisibilityChanged = onOrbVisibilityChanged
+            existing.onTargetBoundsChanged = onTargetBoundsChanged
             existing.preBlurredBackdrops = preBlurredBackdrops
             existing.preBlurredLayers = preBlurredLayers
             if (visible && items.isNotEmpty()) {
@@ -160,6 +162,7 @@ class VitroPopoverHostState internal constructor() {
                     neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
                     onPresentingChanged = onPresentingChanged,
                     onOrbVisibilityChanged = onOrbVisibilityChanged,
+                    onTargetBoundsChanged = onTargetBoundsChanged,
                     preBlurredBackdrops = preBlurredBackdrops,
                     preBlurredLayers = preBlurredLayers,
                 ),
@@ -361,6 +364,7 @@ fun VitroPopoverOverlayHost(
                         animateOnEnter = true,
                         onPresentingChanged = entry.onPresentingChanged,
                         onOrbVisibilityChanged = entry.onOrbVisibilityChanged,
+                        onTargetBoundsChanged = entry.onTargetBoundsChanged,
                         onSettled = { hostState.settleIfClosed(entry.token) },
                     )
                 }
@@ -441,6 +445,7 @@ fun VitroGlassPopoverMenu(
     neckAnchorCenterXInRoot: Float? = null,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
+    onTargetBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
     val readingStyle = LocalReadingStyle.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
@@ -479,6 +484,7 @@ fun VitroGlassPopoverMenu(
                 neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
                 onPresentingChanged = onPresentingChanged,
                 onOrbVisibilityChanged = onOrbVisibilityChanged,
+                onTargetBoundsChanged = onTargetBoundsChanged,
                 preBlurredBackdrops = preBlurredBackdrops,
                 preBlurredLayers = preBlurredLayers,
             )
@@ -519,6 +525,7 @@ fun VitroGlassPopoverMenu(
         animateOnEnter = false,
         onPresentingChanged = onPresentingChanged,
         onOrbVisibilityChanged = onOrbVisibilityChanged,
+        onTargetBoundsChanged = onTargetBoundsChanged,
         onSettled = null,
     )
 }

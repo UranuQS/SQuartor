@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -41,7 +42,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Close
@@ -88,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
+import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
@@ -95,6 +99,7 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
+import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import java.time.Instant
@@ -103,8 +108,8 @@ import java.time.ZoneId
 
 private enum class RecentReadingFilterTab(val label: String) {
     All("全部"),
-    Shelf("书架"),
-    OnlineComic("在线漫画"),
+    Local("本地"),
+    Online("在线"),
 }
 
 internal enum class RecentReadingBucket(val label: String) {
@@ -200,7 +205,7 @@ fun RecentReadingFullScreenPage(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val suspendBlurState = remember { mutableStateOf(false) }
-    val recentMiniDockLabels = remember { listOf("全部", "书架", "漫画") }
+    val recentMiniDockLabels = remember { listOf("全部", "本地", "在线") }
     LaunchedEffect(searchExpanded) {
         searchExpandAnim.animateTo(
             targetValue = if (searchExpanded) 1f else 0f,
@@ -306,7 +311,9 @@ fun RecentReadingFullScreenPage(
                         RecentReadingItemModel(
                             book = book,
                             isOnShelf = true,
-                            isOnlineComic = book.format == BookFormat.webComic,
+                            isOnlineComic = book.format == BookFormat.webComic ||
+                                book.format == BookFormat.webNovel ||
+                                book.remoteComicMeta != null,
                             timestampMillis = ts,
                             bucket = bucket,
                             totalReadSeconds = totalSec,
@@ -328,7 +335,9 @@ fun RecentReadingFullScreenPage(
                         RecentReadingItemModel(
                             book = book,
                             isOnShelf = false,
-                            isOnlineComic = book.format == BookFormat.webComic || book.remoteComicMeta != null,
+                            isOnlineComic = book.format == BookFormat.webComic ||
+                                book.format == BookFormat.webNovel ||
+                                book.remoteComicMeta != null,
                             timestampMillis = ts,
                             bucket = bucket,
                             totalReadSeconds = totalSec,
@@ -390,8 +399,8 @@ fun RecentReadingFullScreenPage(
     val filteredItems = remember(allItems, selectedFilter, searchQuery) {
         val base = when (selectedFilter) {
             RecentReadingFilterTab.All -> allItems
-            RecentReadingFilterTab.Shelf -> allItems.filter { it.isOnShelf }
-            RecentReadingFilterTab.OnlineComic -> allItems.filter { it.isOnlineComic }
+            RecentReadingFilterTab.Local -> allItems.filter { !it.isOnlineComic }
+            RecentReadingFilterTab.Online -> allItems.filter { it.isOnlineComic }
         }
         val q = searchQuery.trim()
         if (q.isEmpty()) base else base.filter {
@@ -450,8 +459,8 @@ fun RecentReadingFullScreenPage(
                 val pageSections = remember(allItems, tabFilter, searchQuery) {
                     val base = when (tabFilter) {
                         RecentReadingFilterTab.All -> allItems
-                        RecentReadingFilterTab.Shelf -> allItems.filter { it.isOnShelf }
-                        RecentReadingFilterTab.OnlineComic -> allItems.filter { it.isOnlineComic }
+                        RecentReadingFilterTab.Local -> allItems.filter { !it.isOnlineComic }
+                        RecentReadingFilterTab.Online -> allItems.filter { it.isOnlineComic }
                     }
                     val q = searchQuery.trim()
                     val filtered = if (q.isEmpty()) base else base.filter {
@@ -532,8 +541,8 @@ fun RecentReadingFullScreenPage(
                                             text = when {
                                                 searchQuery.isNotBlank() -> "没有匹配的阅读记录"
                                                 tabFilter == RecentReadingFilterTab.All -> "还没有最近阅读记录"
-                                                tabFilter == RecentReadingFilterTab.Shelf -> "书架上还没有读过的书籍"
-                                                else -> "还没有在线漫画阅读记录"
+                                                tabFilter == RecentReadingFilterTab.Local -> "还没有本地书籍阅读记录"
+                                                else -> "还没有在线阅读记录"
                                             },
                                             color = palette.muted,
                                             fontSize = 14.sp,
@@ -698,64 +707,111 @@ fun RecentReadingFullScreenPage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                RecentMorphingGlassCapsule(
-                    selectionMode = selectionChromeVisible,
-                    palette = palette,
-                    backdrop = isolatedHeaderBackdrop,
-                    height = 44.dp,
-                    onNormalClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBack()
+                val titlePillReveal by animateFloatAsState(
+                    targetValue = if (selectionChromeVisible) 0f else 1f,
+                    animationSpec = if (powerSave) {
+                        tween(1)
+                    } else if (selectionChromeVisible) {
+                        tween(150, easing = FastOutSlowInEasing)
+                    } else {
+                        tween(200, easing = FastOutSlowInEasing)
                     },
-                    normalContent = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                    label = "recentTitlePillReveal",
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RecentMorphingGlassCapsule(
+                        selectionMode = selectionChromeVisible,
+                        palette = palette,
+                        backdrop = isolatedHeaderBackdrop,
+                        height = 44.dp,
+                        onNormalClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBack()
+                        },
+                        normalContent = {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronLeft,
+                                    contentDescription = "返回",
+                                    tint = palette.text,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        },
+                        selectionContent = {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                ShelfUnifiedActionPillButton(
+                                    icon = Icons.Rounded.Close,
+                                    contentDescription = "退出选择",
+                                    tint = palette.text,
+                                    isLight = isLight,
+                                    onClick = {
+                                        if (!isSelectionMode) return@ShelfUnifiedActionPillButton
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        exitSelection()
+                                    },
+                                )
+                            }
+                        },
+                        modifier = Modifier.drawBehind {
+                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
+                        },
+                    )
+
+                    if (titlePillReveal > 0.005f) {
+                        val clampedTitleReveal = titlePillReveal.coerceIn(0f, 1f)
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .padding(start = 12.dp, end = 15.5.dp),
+                                .height(44.dp)
+                                .graphicsLayer {
+                                    val s = 0.90f + 0.10f * clampedTitleReveal
+                                    alpha = clampedTitleReveal
+                                    scaleX = s
+                                    scaleY = s
+                                    compositingStrategy =
+                                        androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                }
+                                .drawBehind {
+                                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
+                                }
+                                .vitroInteractiveCard(
+                                    shape = CircleShape,
+                                    variant = Ios27GlassVariant.Chrome,
+                                    palette = palette,
+                                    style = readingStyle,
+                                    backdrop = isolatedHeaderBackdrop,
+                                    disableVitroBackdrop = isolatedHeaderBackdrop == null,
+                                    verticalOnly = false,
+                                    maxPullDp = 24.dp,
+                                    useLayoutOffset = true,
+                                    pressScaleTarget = 1.06f,
+                                    showFingerHighlight = true,
+                                    onClick = null,
+                                )
+                                .padding(horizontal = 16.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "返回",
-                                tint = palette.text,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "最近阅读",
                                 color = palette.text,
-                                fontSize = 19.5.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.4).sp,
+                                letterSpacing = (-0.3).sp,
                                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = 1,
                             )
                         }
-                    },
-                    selectionContent = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .padding(horizontal = 2.dp),
-                        ) {
-                            ShelfUnifiedActionPillButton(
-                                icon = Icons.Rounded.Close,
-                                contentDescription = "退出选择",
-                                tint = palette.text,
-                                isLight = isLight,
-                                onClick = {
-                                    if (!isSelectionMode) return@ShelfUnifiedActionPillButton
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    exitSelection()
-                                },
-                            )
-                        }
-                    },
-                    modifier = Modifier.drawBehind {
-                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
-                    },
-                )
+                    }
+                }
 
                 val actionItems = listOf(
                     ShelfActionPillItem(

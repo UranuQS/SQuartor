@@ -314,14 +314,18 @@ internal fun OnlineComicMultiShelfSheet(
 ) {
     val isDark = !palette.isLight
     val haptics = LocalHapticFeedback.current
-    val accent = if (palette.isLight) palette.primary else palette.primarySoft
+    val accent = if (palette.isLight) lerpColor(palette.accentText, palette.text, 0.28f) else palette.primarySoft
     val primarySolidBg = if (palette.isLight) palette.primary else lerpColor(palette.primary, Color.White, 0.10f)
     val dividerColor = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
-    val closeBtnBg = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
-    val unselectedChipBg = if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.052f)
-    val unselectedChipBorder = if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.09f)
-    val selectedChipBg = accent.copy(alpha = if (isDark) 0.22f else 0.14f)
-    val selectedChipBorder = accent.copy(alpha = if (isDark) 0.54f else 0.40f)
+    val closeBtnBg = if (isDark) Color(0xFF26272E).copy(alpha = 0.88f) else Color.White
+    val unselectedChipBg = if (isDark) Color(0xFF1F2026).copy(alpha = 0.90f) else Color.White
+    val unselectedChipBorder = if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.08f)
+    val selectedChipBg = if (isDark) {
+        lerpColor(Color(0xFF1F2026), palette.primary, 0.28f).copy(alpha = 0.92f)
+    } else {
+        Color.White
+    }
+    val selectedChipBorder = accent.copy(alpha = if (isDark) 0.62f else 0.72f)
 
     var includeDefaultShelf by remember { mutableStateOf(true) }
     var selectedCustomShelves by remember { mutableStateOf<Set<String>>(emptySet()) }

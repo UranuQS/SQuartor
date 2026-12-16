@@ -486,6 +486,11 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     touchEnabled: Boolean = true,
     trailingLabel: String? = null,
     trailingSlotWidth: Dp = 58.dp,
+    selectedInkOverride: Color = Color.Unspecified,
+    inactiveInkOverride: Color = Color.Unspecified,
+    glassTintOverride: Color = Color.Unspecified,
+    restPillFillOverride: Color = Color.Unspecified,
+    dividerColorOverride: Color = Color.Unspecified,
 ) {
     if (labels.isEmpty()) return
     val density = LocalDensity.current
@@ -607,19 +612,35 @@ internal fun StandaloneFloatingSegmentedMiniDock(
         }
     }
 
-    val selectedInk = remember(palette, isLight) {
-        if (isLight) {
+    val selectedInk = remember(palette, isLight, selectedInkOverride) {
+        if (selectedInkOverride != Color.Unspecified) {
+            selectedInkOverride
+        } else if (isLight) {
             buildAdaptiveGlassPalette(palette, isLightSurface = true).accentText
         } else {
             lerpColor(palette.primarySoft, Color.White, 0.26f)
         }
     }
-    val inactiveInk = if (isLight) MINI_DOCK_LIGHT_INACTIVE_INK else MINI_DOCK_DARK_INACTIVE_INK
-    val dotColor = if (isLight) palette.primary else palette.primarySoft
-    val restPillFill = remember(palette.primary, palette.primarySoft, blurLevel, isLight) {
-        ios27DockRestingPillColorFor(palette = palette, blurLevel = blurLevel, isDark = !isLight, isPhotoWall = false)
+    val inactiveInk = if (inactiveInkOverride != Color.Unspecified) {
+        inactiveInkOverride
+    } else if (isLight) {
+        MINI_DOCK_LIGHT_INACTIVE_INK
+    } else {
+        MINI_DOCK_DARK_INACTIVE_INK
     }
-    val glassTint = ios27DockMilkyTintColor(palette = palette, style = style)
+    val dotColor = if (isLight) palette.primary else palette.primarySoft
+    val restPillFill = remember(palette.primary, palette.primarySoft, blurLevel, isLight, restPillFillOverride) {
+        if (restPillFillOverride != Color.Unspecified) {
+            restPillFillOverride
+        } else {
+            ios27DockRestingPillColorFor(palette = palette, blurLevel = blurLevel, isDark = !isLight, isPhotoWall = false)
+        }
+    }
+    val glassTint = if (glassTintOverride != Color.Unspecified) {
+        glassTintOverride
+    } else {
+        ios27DockMilkyTintColor(palette = palette, style = style)
+    }
     val selectedLabelStyle = remember {
         TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, platformStyle = PlatformTextStyle(includeFontPadding = false))
     }
@@ -634,8 +655,16 @@ internal fun StandaloneFloatingSegmentedMiniDock(
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
     }
-    val dividerColor = inactiveInk.copy(alpha = if (isLight) 0.18f else 0.22f)
-    val trailingInk = inactiveInk.copy(alpha = if (isLight) 0.80f else 0.82f)
+    val dividerColor = if (dividerColorOverride != Color.Unspecified) {
+        dividerColorOverride
+    } else {
+        inactiveInk.copy(alpha = if (isLight) 0.18f else 0.22f)
+    }
+    val trailingInk = if (inactiveInkOverride != Color.Unspecified) {
+        inactiveInkOverride
+    } else {
+        inactiveInk.copy(alpha = if (isLight) 0.80f else 0.82f)
+    }
 
     val hasTrailing = !trailingLabel.isNullOrEmpty()
     val trailingGapDp = if (hasTrailing) 5.dp else 0.dp

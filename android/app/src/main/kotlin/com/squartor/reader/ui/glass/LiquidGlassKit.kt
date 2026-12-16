@@ -268,6 +268,25 @@ internal fun computeOptimizedVitroBlurDp(
     return (maxBlurDp * curve).dp
 }
 
+/**
+ * iOS 26 size-adaptive thick-sheet hardware Gaussian scattering for large Liquid Glass sheets
+ * (`InWindowVitroBottomSheet` / `ReaderSheet`) running on the Single-Pass AGSL path.
+ * - Small capsules/pills/cards stay at `0f` (preserving crystal-clear shared pre-blur refraction).
+ * - Large sheets chain `14..24.dp` hardware Gaussian scattering (0% slider stays crystal clear),
+ *   preventing busy covers behind modal sheets from bleeding through text and controls.
+ */
+internal fun computeSheetThickGlassExtraBlurDp(
+    blurLevel: Float,
+    variant: Ios27GlassVariant,
+): Float {
+    if (variant != Ios27GlassVariant.ReaderSheet) return 0f
+    val blur = blurLevel.coerceIn(0f, 1f)
+    if (blur <= 0.001f) return 0f
+    // Calibrated optical scattering (9..13.dp): dissolves underlying cover grid edges behind large
+    // sheets while preserving luminous color bands for crisp iOS 26 edge bevel refraction.
+    return 9f + blur * 4f
+}
+
 private fun optimizeIos27GlassForRuntime(
     glass: Glass,
     blurLevel: Float,
@@ -439,23 +458,23 @@ private fun rememberRawIos27Glass(
         // 12.dp perimeter bevel, 26.dp refraction depth, 1.0f zero-warp resting magnification
         // (slightly deeper 14.dp / 28.dp on large ReaderSheet panes).
         val refractionHeightDp = when (variant) {
-            Ios27GlassVariant.ReaderSheet -> 16.dp
+            Ios27GlassVariant.ReaderSheet -> 18.dp
             else -> 12.dp
         }
         val refractionAmountDp = when (variant) {
-            Ios27GlassVariant.ReaderSheet -> 32.dp
+            Ios27GlassVariant.ReaderSheet -> 36.dp
             else -> 26.dp
         }
         val magnification = 1.0f
         val highlight = when (variant) {
-            Ios27GlassVariant.ReaderSheet -> (baseHighlight * 1.10f).coerceAtMost(1.10f)
+            Ios27GlassVariant.ReaderSheet -> (baseHighlight * 1.25f).coerceAtMost(1.25f)
             else -> baseHighlight
         }
         val brightness = when (variant) {
             Ios27GlassVariant.ReaderSheet -> if (isDark) {
-                (baseBrightness + 0.06f).coerceAtMost(0.70f)
+                (baseBrightness * 0.82f).coerceIn(0.28f, 0.52f)
             } else {
-                (baseBrightness + 0.08f).coerceAtMost(0.68f)
+                (baseBrightness * 0.88f).coerceIn(0.18f, 0.44f)
             }
             Ios27GlassVariant.AccentPill -> if (isDark) {
                 (baseBrightness * 0.94f).coerceIn(0.36f, 0.60f)
@@ -491,7 +510,7 @@ private fun rememberRawIos27Glass(
             Ios27GlassVariant.FusibleCard,
             Ios27GlassVariant.SubtlePill,
             Ios27GlassVariant.AccentPill -> 0.dp
-            Ios27GlassVariant.ReaderSheet -> 12.dp
+            Ios27GlassVariant.ReaderSheet -> if (isDark) 12.dp else 14.dp
             else -> if (isDark) 0.dp else AppleFloatingGlassShadowSpec.lightBlurRadiusDp
         }
         val shadowOffsetDp = when (variant) {
@@ -507,7 +526,7 @@ private fun rememberRawIos27Glass(
             Ios27GlassVariant.FusibleCard,
             Ios27GlassVariant.SubtlePill,
             Ios27GlassVariant.AccentPill -> 0f
-            Ios27GlassVariant.ReaderSheet -> if (isDark) 0.22f else 0.07f
+            Ios27GlassVariant.ReaderSheet -> if (isDark) 0.22f else 0.12f
             else -> if (isDark) 0f else AppleFloatingGlassShadowSpec.lightOpacity
         }
 
@@ -977,6 +996,7 @@ fun Modifier.ios27GlassSurface(
     visibleWidthPxProvider: (() -> Float)? = null,
     alignVisibleWidthRight: Boolean = false,
     backdropSampleRectProvider: ((LayoutCoordinates) -> Rect)? = null,
+    extraBlurDpOverride: Float = Float.NaN,
 ): Modifier {
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
     val powerSave = LocalPowerSaveMode.current
@@ -1268,6 +1288,11 @@ fun Modifier.ios27GlassSurface(
         (preBlurredHolder != null || useDirectSharpAgsl) &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     if (useSinglePassAgslLiquid) {
+        val sheetExtraBlurDp = when {
+            powerSave -> 0f
+            !extraBlurDpOverride.isNaN() -> extraBlurDpOverride.coerceAtLeast(0f)
+            else -> computeSheetThickGlassExtraBlurDp(blur, variant)
+        }
         return this
             .trueRefractionAgslLiquidGlass(
                 shape = shape,
@@ -1281,6 +1306,7 @@ fun Modifier.ios27GlassSurface(
                 alignVisibleWidthRight = alignVisibleWidthRight,
                 suspended = suspendVitroBlur,
                 hidden = isHidden,
+                extraBlurDp = sheetExtraBlurDp,
                 backdropSampleRectProvider = backdropSampleRectProvider,
             )
             .then(spotlightModifier)

@@ -613,6 +613,7 @@ internal fun ReaderDockActionOrb(
                     val ls = landScaleProvider() * (1f + 0.06f * lift.coerceIn(0f, 1f))
                     scaleX = ls
                     scaleY = ls
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
                 .semantics(mergeDescendants = true) {
                     contentDescription = semanticLabel
@@ -869,6 +870,7 @@ internal fun ReaderAppleMusicBookCapsule(
                     val s = landScaleProvider() * (1f + 0.02f * lift)
                     scaleX = s
                     scaleY = s
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
                 .semantics(mergeDescendants = true) {
                     contentDescription = "$bookTitle，阅读进度 $percent%，点击打开书籍信息"

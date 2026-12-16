@@ -391,20 +391,16 @@ internal fun OnlineComicCategoryMorphPanelContent(
     activeCategory: ActiveTagCategoryState?,
     palette: AppPalette,
     accentTint: Color,
+    onDismiss: () -> Unit,
     onSelectDefaultExplore: () -> Unit,
     onSelectRankingWithOptions: (rankingItem: VeneraCategoryItem?, isDedicated: Boolean, selectedOptions: List<String>) -> Unit,
     onSelectCategoryItem: (item: VeneraCategoryItem, selectedOptions: List<String>?) -> Unit,
 ) {
-    val isDark = !palette.isLight
     val powerSave = LocalPowerSaveMode.current
     val haptics = LocalHapticFeedback.current
-    val dividerColor = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
-    // Open borderless translucent pills (NO "大框套小框" solid white boxes inside glass panel!)
-    val chipFillIdle = if (isDark) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.055f)
-    val chipFillActive = accentTint.copy(alpha = if (isDark) 0.24f else 0.15f)
-    val chipBorderActive = accentTint.copy(alpha = if (isDark) 0.50f else 0.40f)
-    val chipTextIdle = if (isDark) Color(0xFFEEF1F8) else Color(0xFF1F222A)
-    val chipShape = remember { RoundedCornerShape(11.dp) }
+    val t2sEnabled = LocalReadingStyle.current.convertAppTraditionalToSimplified
+    val colors = rememberAppleCategorySheetColors(palette = palette, accentTint = accentTint)
+    val shimmerShape = remember { RoundedCornerShape(14.dp) }
 
     val promotedRankingItem = remember(schema) {
         schema?.parts?.firstNotNullOfOrNull { part ->
@@ -439,7 +435,6 @@ internal fun OnlineComicCategoryMorphPanelContent(
         )
     val activeThemeCat = activeCategory?.takeIf { !isRankingActive && it.sourceKey == source.key }
 
-    // Initial tab: show 主题 if currently in a Theme; otherwise 排行 (when available) or 主题
     var selectedTab by remember(source.key, hasRankingEntry, hasThemeParts) {
         mutableIntStateOf(
             when {
@@ -465,153 +460,26 @@ internal fun OnlineComicCategoryMorphPanelContent(
         }
     }
 
-    val catTabBounds = remember(hasRankingEntry, hasThemeParts) { mutableStateMapOf<Int, Pair<Float, Float>>() }
-    val catIndLeft = remember { Animatable(0f) }
-    val catIndWidth = remember { Animatable(0f) }
-    var catIndInit by remember { mutableStateOf(false) }
-    LaunchedEffect(selectedTab, hasRankingEntry, hasThemeParts, powerSave) {
-        if (!hasRankingEntry || !hasThemeParts) return@LaunchedEffect
-        snapshotFlow { catTabBounds[selectedTab] }.collectLatest { bounds ->
-            if (bounds == null || bounds.second <= 0f) return@collectLatest
-            val (tLeft, tW) = bounds
-            val barW = (tW * 0.72f).coerceIn(20f, tW)
-            val barLeft = tLeft + (tW - barW) * 0.5f
-            if (!catIndInit || powerSave) {
-                catIndLeft.snapTo(barLeft)
-                catIndWidth.snapTo(barW)
-                catIndInit = true
-            } else {
-                kotlinx.coroutines.coroutineScope {
-                    launch { catIndLeft.animateTo(barLeft, spring(dampingRatio = 0.76f, stiffness = 440f)) }
-                    launch { catIndWidth.animateTo(barW, spring(dampingRatio = 0.76f, stiffness = 440f)) }
-                }
-            }
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-    ) {
-        // Scheme B2: Borderless open-canvas underline Tab bar (1:1 OnlineComicDetailPage style — ZERO box-in-box!)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = dividerColor,
-                        start = androidx.compose.ui.geometry.Offset(0f, size.height - 0.5.dp.toPx()),
-                        end = androidx.compose.ui.geometry.Offset(size.width, size.height - 0.5.dp.toPx()),
-                        strokeWidth = 0.7.dp.toPx(),
-                    )
-                    if (hasRankingEntry && hasThemeParts && catIndInit && catIndWidth.value > 1f) {
-                        val hPx = 2.4.dp.toPx()
-                        drawRoundRect(
-                            color = accentTint,
-                            topLeft = androidx.compose.ui.geometry.Offset(catIndLeft.value, size.height - hPx),
-                            size = androidx.compose.ui.geometry.Size(catIndWidth.value, hPx),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(hPx * 0.5f, hPx * 0.5f),
-                        )
-                    }
-                },
-        ) {
-            if (hasRankingEntry && hasThemeParts) {
-                listOf("排行", "主题").forEachIndexed { tabIdx, tabLabel ->
-                    if (tabIdx > 0) Spacer(modifier = Modifier.width(20.dp))
-                    val isSel = selectedTab == tabIdx
-                    val tabColor by animateColorAsState(
-                        targetValue = if (isSel) palette.text else palette.muted,
-                        animationSpec = tween(durationMillis = 160),
-                        label = "catPanelTabText",
-                    )
-                    Text(
-                        text = tabLabel,
-                        color = tabColor,
-                        fontSize = 14.5.sp,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        maxLines = 1,
-                        modifier = Modifier
-                            .onPlaced { coords ->
-                                catTabBounds[tabIdx] = coords.positionInParent().x to coords.size.width.toFloat()
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) {
-                                if (selectedTab != tabIdx) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedTab = tabIdx
-                                }
-                            }
-                            .padding(top = 4.dp, bottom = 11.dp),
-                    )
-                }
-            } else {
-                Text(
-                    text = "${source.name.displayAppZh()} · ${if (hasRankingEntry) "排行" else "分类"}",
-                    color = chipTextIdle,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(top = 4.dp, bottom = 11.dp),
-                )
-            }
-
-            if (hasRankingEntry && hasThemeParts) {
-                Spacer(modifier = Modifier.weight(1f))
-            }
-
-            // Borderless lightweight text reset action (ZERO nested capsule!)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onSelectDefaultExplore,
-                    )
-                    .padding(top = 4.dp, bottom = 11.dp, start = 8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = if (isDefaultActive) accentTint else accentTint.copy(alpha = 0.85f),
-                    modifier = Modifier.size(13.dp),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (isDefaultActive) "发现中" else "恢复发现",
-                    color = if (isDefaultActive) accentTint else accentTint.copy(alpha = 0.88f),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    maxLines = 1,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
+    Box(modifier = Modifier.fillMaxWidth()) {
         if (isLoadingSchema) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                repeat(3) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP, bottom = 16.dp),
+            ) {
+                repeat(4) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        repeat(4) {
+                        repeat(2) {
                             OnlineComicShimmerBlock(
                                 palette = palette,
-                                shape = chipShape,
+                                shape = shimmerShape,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp),
+                                    .height(42.dp),
                             )
                         }
                     }
@@ -626,343 +494,255 @@ internal fun OnlineComicCategoryMorphPanelContent(
             AnimatedContent(
                 targetState = effectiveTab,
                 transitionSpec = {
-                    val dir = if (targetState >= initialState) 1 else -1
-                    (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { (it * 0.14f * dir).roundToInt() } +
-                        fadeIn(tween(170))) togetherWith
-                        (slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { (-it * 0.10f * dir).roundToInt() } +
-                            fadeOut(tween(130)))
+                    (fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                        .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ ->
+                            tween(200, easing = FastOutSlowInEasing)
+                        })
                 },
                 label = "catPanelTabContent",
             ) { tab ->
                 val tabScrollState = rememberScrollState()
                 val tabOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
-                // Unified with Shelf Series (`ScrollEdgeTokens.SheetTop`): whenever content can
-                // still scroll past an edge (even by a few dp), that edge stays at full 1.0f
-                // strength so the 6dp inset reaches pure alpha=0 with zero hard clip; keep the
-                // AGSL effect mounted and ease 0f <-> 1f smoothly when reaching the exact ends.
-                val topEdgeStrength by animateFloatAsState(
-                    targetValue = if (tabScrollState.canScrollBackward) 1f else 0f,
-                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                    label = "catPanelTopEdgeStrength",
-                )
-                val bottomEdgeStrength by animateFloatAsState(
-                    targetValue = if (tabScrollState.canScrollForward) 1f else 0f,
-                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                    label = "catPanelBottomEdgeStrength",
-                )
-                Box(modifier = Modifier.fillMaxWidth()) {
-                CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 264.dp)
-                        .clipToBounds()
-                        .unifiedScrollEdgeBlurFade(
-                            enableTop = true,
-                            topFadeStart = ScrollEdgeTokens.SheetTop.topFadeStart,
-                            topFadeEnd = 30.dp,
-                            enableBottom = true,
-                            bottomFadeSpan = ScrollEdgeTokens.SheetTop.bottomFadeSpan,
-                            bottomFadeInset = ScrollEdgeTokens.SheetTop.bottomFadeInset,
-                            maxBlur = ScrollEdgeTokens.SheetTop.maxBlur,
-                            enabled = true,
-                            topStrengthProvider = { topEdgeStrength },
-                            bottomStrengthProvider = { bottomEdgeStrength },
-                            keepEffectMounted = true,
-                        )
-                        .then(tabOverscrollMod)
-                        .verticalScroll(tabScrollState)
-                        .padding(top = 6.dp, bottom = 12.dp),
+                        .heightIn(max = 452.dp)
+                        .clipToBounds(),
                 ) {
-                    if (tab == 0 && hasRankingEntry) {
-                        if (rankingOptionGroups.isNotEmpty()) {
-                            Text(
-                                text = "${source.name.displayAppZh()} · 选择榜单维度",
-                                color = palette.muted,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(bottom = 10.dp),
-                            )
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                rankingOptionGroups.forEachIndexed { groupIdx, group ->
-                                    if (group.options.isEmpty()) return@forEachIndexed
-                                    val selectedVal = currentRankingSelectedOpts.getOrNull(groupIdx)
-                                    val perRow = when {
-                                        group.options.size <= 2 -> group.options.size
-                                        group.options.size <= 4 -> group.options.size
-                                        else -> 4
-                                    }.coerceAtLeast(1)
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        group.options.chunked(perRow).forEach { rowOpts ->
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                rowOpts.forEach { opt ->
-                                                    val isOptActive = isRankingActive && opt.value == selectedVal
-                                                    val isDraftSelected = !isRankingActive && opt.value == selectedVal
-                                                    Box(
-                                                        contentAlignment = Alignment.Center,
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(38.dp)
-                                                            .clip(chipShape)
-                                                            .background(if (isOptActive) chipFillActive else chipFillIdle)
-                                                            .then(
-                                                                if (isOptActive) {
-                                                                    Modifier.border(0.9.dp, chipBorderActive, chipShape)
-                                                                } else if (isDraftSelected) {
-                                                                    Modifier.border(0.6.dp, accentTint.copy(alpha = 0.24f), chipShape)
-                                                                } else {
-                                                                    Modifier
-                                                                },
-                                                            )
-                                                            .glassPressable(
-                                                                onClick = {
-                                                                    val nextOpts = currentRankingSelectedOpts.toMutableList()
-                                                                    if (groupIdx in nextOpts.indices) {
-                                                                        nextOpts[groupIdx] = opt.value
-                                                                    }
-                                                                    onSelectRankingWithOptions(
-                                                                        promotedRankingItem,
-                                                                        isDedicatedRanking,
-                                                                        nextOpts,
-                                                                    )
-                                                                },
-                                                                shape = chipShape,
-                                                                tier = GlassPressTier.CapsuleItem,
-                                                                isDarkSurface = isDark,
-                                                            )
-                                                            .padding(horizontal = 8.dp),
-                                                    ) {
-                                                        Text(
-                                                            text = opt.text.displayAppZh(),
-                                                            color = if (isOptActive) accentTint else chipTextIdle,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = if (isOptActive) FontWeight.Bold else FontWeight.SemiBold,
-                                                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
-                                                }
-                                                repeat(perRow - rowOpts.size) {
-                                                    Spacer(modifier = Modifier.weight(1f))
-                                                }
-                                            }
+                    CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (tabScrollState.maxValue > 0) tabOverscrollMod else Modifier)
+                                .verticalScroll(tabScrollState)
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP,
+                                    bottom = 16.dp,
+                                ),
+                        ) {
+                            if (tab == 0 && hasRankingEntry) {
+                                if (rankingOptionGroups.isNotEmpty()) {
+                                    rankingOptionGroups.forEachIndexed { groupIdx, group ->
+                                        if (group.options.isEmpty()) return@forEachIndexed
+                                        val selectedVal = currentRankingSelectedOpts.getOrNull(groupIdx)
+                                        val sectionLabel = when {
+                                            rankingOptionGroups.size == 1 -> "榜单维度"
+                                            group.options.size == 2 && group.options.any { it.text.contains("男") || it.text.contains("女") } -> "频道"
+                                            groupIdx == 0 && group.options.size <= 3 -> "频道"
+                                            else -> "榜单维度"
                                         }
-                                    }
-                                }
-                            }
-                        } else {
-                            // Source has a ranking category with no optionList: single direct launch card
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp)
-                                    .clip(chipShape)
-                                    .background(if (isRankingActive) chipFillActive else chipFillIdle)
-                                    .then(
-                                        if (isRankingActive) {
-                                            Modifier.border(0.9.dp, chipBorderActive, chipShape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .glassPressable(
-                                        onClick = {
-                                            onSelectRankingWithOptions(
-                                                promotedRankingItem,
-                                                isDedicatedRanking,
-                                                emptyList(),
-                                            )
-                                        },
-                                        shape = chipShape,
-                                        tier = GlassPressTier.CapsuleItem,
-                                        isDarkSurface = isDark,
-                                    ),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = null,
-                                    tint = accentTint,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "进入${promotedRankingItem?.displayLabel?.displayAppZh() ?: "排行榜"}",
-                                    color = if (isRankingActive) accentTint else chipTextIdle,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                    } else if (hasThemeParts) {
-                        // If a theme is active and has sort/status optionGroups, show compact sort pills at top
-                        if (activeThemeCat != null && activeThemeCat.optionGroups.isNotEmpty()) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 12.dp),
-                            ) {
-                                Text(
-                                    text = "当前「${activeThemeCat.displayLabel.displayAppZh()}」筛选",
-                                    color = palette.muted,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                activeThemeCat.optionGroups.forEachIndexed { gIdx, grp ->
-                                    val curVal = activeThemeCat.selectedOptions.getOrNull(gIdx)
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                    ) {
-                                        grp.options.forEach { opt ->
-                                            val sel = opt.value == curVal
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .height(30.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (sel) chipFillActive else chipFillIdle)
-                                                    .then(
-                                                        if (sel) {
-                                                            Modifier.border(0.9.dp, chipBorderActive, CircleShape)
-                                                        } else {
-                                                            Modifier
-                                                        },
-                                                    )
-                                                    .glassPressable(
-                                                        onClick = {
-                                                            val nextOpts = activeThemeCat.selectedOptions.toMutableList()
-                                                            if (gIdx in nextOpts.indices) nextOpts[gIdx] = opt.value
-                                                            onSelectCategoryItem(
-                                                                VeneraCategoryItem(
-                                                                    label = activeThemeCat.category,
-                                                                    displayLabel = activeThemeCat.displayLabel,
-                                                                    param = activeThemeCat.param,
-                                                                ),
-                                                                nextOpts,
-                                                            )
-                                                        },
-                                                        shape = CircleShape,
-                                                        tier = GlassPressTier.CapsuleItem,
-                                                        isDarkSurface = isDark,
-                                                    )
-                                                    .padding(horizontal = 12.dp),
-                                            ) {
-                                                Text(
-                                                    text = opt.text.displayAppZh(),
-                                                    color = if (sel) accentTint else chipTextIdle,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                                    maxLines = 1,
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            AppleSheetSectionLabel(text = sectionLabel, colors = colors)
+                                            if (group.options.size == 2) {
+                                                AppleBinarySegmentedRow(
+                                                    options = group.options,
+                                                    selectedPredicate = { it.value == selectedVal },
+                                                    labelOf = { it.text.displayAppZh(t2sEnabled) },
+                                                    colors = colors,
+                                                    onSelect = { opt ->
+                                                        val nextOpts = currentRankingSelectedOpts.toMutableList()
+                                                        if (groupIdx in nextOpts.indices) {
+                                                            nextOpts[groupIdx] = opt.value
+                                                        }
+                                                        onSelectRankingWithOptions(
+                                                            promotedRankingItem,
+                                                            isDedicatedRanking,
+                                                            nextOpts,
+                                                        )
+                                                    },
+                                                )
+                                            } else {
+                                                AppleInsetGroupedTwoColList(
+                                                    items = group.options,
+                                                    isSelected = { opt -> isRankingActive && opt.value == selectedVal },
+                                                    labelOf = { it.text.displayAppZh(t2sEnabled) },
+                                                    colors = colors,
+                                                    onClick = { opt ->
+                                                        val nextOpts = currentRankingSelectedOpts.toMutableList()
+                                                        if (groupIdx in nextOpts.indices) {
+                                                            nextOpts[groupIdx] = opt.value
+                                                        }
+                                                        onSelectRankingWithOptions(
+                                                            promotedRankingItem,
+                                                            isDedicatedRanking,
+                                                            nextOpts,
+                                                        )
+                                                    },
                                                 )
                                             }
                                         }
                                     }
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 10.dp)
-                                    .height(0.6.dp)
-                                    .background(dividerColor),
-                            )
-                        }
-
-                        remainingParts.forEachIndexed { partIdx, part ->
-                            if (partIdx > 0) {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(0.6.dp)
-                                        .background(dividerColor),
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                            }
-                            if (part.name.isNotBlank() && (remainingParts.size > 1 || part.name.displayAppZh() != "主题")) {
-                                Text(
-                                    text = part.name.displayAppZh(),
-                                    color = palette.muted,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(bottom = 8.dp),
-                                )
-                            }
-                            // Adaptive FlowRow pure-typography grid: short labels pack ~5/row while
-                            // longer labels (e.g. 「每周必看」「禁漫汉化」) expand naturally with zero ellipsis truncation.
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                part.items.forEach { item ->
-                                    val selected = activeThemeCat != null && activeThemeCat.category == item.label
-                                    Box(
-                                        contentAlignment = Alignment.Center,
+                                } else {
+                                    val launchShape = remember { RoundedCornerShape(16.dp) }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
                                         modifier = Modifier
-                                            .defaultMinSize(minWidth = 54.dp)
-                                            .height(34.dp)
-                                            .clip(CircleShape)
-                                            .then(
-                                                if (selected) {
-                                                    Modifier
-                                                        .background(chipFillActive, CircleShape)
-                                                        .border(0.9.dp, chipBorderActive, CircleShape)
-                                                } else {
-                                                    Modifier
-                                                },
-                                            )
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .clip(launchShape)
+                                            .background(colors.cardBg, launchShape)
+                                            .border(0.6.dp, colors.cardBorder, launchShape)
                                             .glassPressable(
-                                                onClick = { onSelectCategoryItem(item, null) },
-                                                shape = CircleShape,
+                                                onClick = {
+                                                    onSelectRankingWithOptions(
+                                                        promotedRankingItem,
+                                                        isDedicatedRanking,
+                                                        emptyList(),
+                                                    )
+                                                },
+                                                shape = launchShape,
                                                 tier = GlassPressTier.CapsuleItem,
-                                                isDarkSurface = isDark,
-                                            )
-                                            .padding(horizontal = 11.dp),
+                                                isDarkSurface = colors.isDark,
+                                            ),
                                     ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = colors.accentTint,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = item.displayLabel.displayAppZh(),
-                                            color = if (selected) accentTint else chipTextIdle.copy(alpha = 0.88f),
-                                            fontSize = 13.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                            maxLines = 1,
-                                            softWrap = false,
+                                            text = "进入${promotedRankingItem?.displayLabel?.displayAppZh() ?: "排行榜"}",
+                                            color = if (isRankingActive) colors.accentTint else colors.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                         )
                                     }
                                 }
+                            } else if (hasThemeParts) {
+                                if (activeThemeCat != null && activeThemeCat.optionGroups.isNotEmpty()) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        AppleSheetSectionLabel(
+                                            text = "当前「${activeThemeCat.displayLabel.displayAppZh()}」筛选",
+                                            colors = colors,
+                                        )
+                                        activeThemeCat.optionGroups.forEachIndexed { gIdx, grp ->
+                                            val curVal = activeThemeCat.selectedOptions.getOrNull(gIdx)
+                                            AppleCompactFilterPillRow(
+                                                options = grp.options,
+                                                isSelected = { it.value == curVal },
+                                                labelOf = { it.text.displayAppZh(t2sEnabled) },
+                                                colors = colors,
+                                                onSelect = { opt ->
+                                                    val nextOpts = activeThemeCat.selectedOptions.toMutableList()
+                                                    if (gIdx in nextOpts.indices) nextOpts[gIdx] = opt.value
+                                                    onSelectCategoryItem(
+                                                        VeneraCategoryItem(
+                                                            label = activeThemeCat.category,
+                                                            displayLabel = activeThemeCat.displayLabel,
+                                                            param = activeThemeCat.param,
+                                                        ),
+                                                        nextOpts,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+
+                                remainingParts.forEach { part ->
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        if (part.name.isNotBlank() && (remainingParts.size > 1 || part.name.displayAppZh() != "主题")) {
+                                            AppleSheetSectionLabel(
+                                                text = part.name.displayAppZh(),
+                                                colors = colors,
+                                            )
+                                        }
+                                        AppleInsetGroupedTwoColList(
+                                            items = part.items,
+                                            isSelected = { item -> activeThemeCat != null && activeThemeCat.category == item.label },
+                                            labelOf = { it.displayLabel.displayAppZh(t2sEnabled) },
+                                            colors = colors,
+                                            onClick = { item -> onSelectCategoryItem(item, null) },
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "当前书源未提供分类目录",
+                                    color = colors.textMuted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 18.dp),
+                                )
                             }
                         }
-                    } else {
+                    }
+                }
+            }
+        }
+
+        // Floating Apple iOS 26 Header Overlay: scrolled rows glide right underneath & dissolve softly
+        AppleSheetFloatingHeaderOverlay(
+            isLight = palette.isLight,
+            colors = colors,
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (!isDefaultActive) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .height(30.dp)
+                            .clip(CircleShape)
+                            .background(colors.closeBg, CircleShape)
+                            .border(0.6.dp, colors.closeBorder, CircleShape)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectDefaultExplore()
+                            }
+                            .padding(horizontal = 10.dp),
+                    ) {
                         Text(
-                            text = "当前书源未提供分类目录",
-                            color = palette.muted,
-                            fontSize = 12.5.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 14.dp),
+                            text = "恢复发现",
+                            color = colors.accentTint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            maxLines = 1,
                         )
                     }
                 }
+
+                if (hasRankingEntry && hasThemeParts) {
+                    AppleSheetSegmentedControl(
+                        labels = listOf("排行", "主题"),
+                        selectedIndex = selectedTab,
+                        colors = colors,
+                        onSelect = { selectedTab = it },
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                } else {
+                    Text(
+                        text = source.name.displayAppZh(),
+                        color = colors.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = if (!isDefaultActive) 76.dp else 4.dp, end = 42.dp),
+                    )
                 }
-                }
+
+                AppleSheetCloseButton(
+                    colors = colors,
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
             }
         }
     }

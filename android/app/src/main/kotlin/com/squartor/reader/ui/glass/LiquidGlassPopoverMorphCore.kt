@@ -18,6 +18,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,6 +99,14 @@ internal fun VitroPopoverGlassPane(
 ) {
     val isMorphingBounds = isMorphingBoundsState.value
     val isPaneHidden = isPaneHiddenState.value
+    val popoverExtraBlurDp = if (powerSave) {
+        0f
+    } else {
+        computePopoverThickGlassExtraBlurDp(
+            blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f),
+            expandT = 1f,
+        )
+    }
     Box(
         modifier = modifier
             .then(
@@ -151,6 +160,7 @@ internal fun VitroPopoverGlassPane(
                 fingerPressedOverride = fingerPressed,
                 externalFingerControlled = true,
                 fingerPointerProvider = fingerPointerProvider,
+                extraBlurDpOverride = popoverExtraBlurDp,
             )
             .ios27FeatheredCenterVeil(
                 isLight = !isDark,
@@ -212,6 +222,7 @@ internal fun VitroGlassMorphingPanelCore(
 
     val anchorRectRef = remember { arrayOfNulls<Rect>(1) }
     val targetRectRef = remember { arrayOfNulls<Rect>(1) }
+    val targetRectTick = remember { mutableIntStateOf(0) }
     val driverPanelCornerPx = with(density) { panelCornerDp.toPx() }
     val driver = rememberLiquidGlassPopupDriver(
         visible = visible,
@@ -386,6 +397,8 @@ internal fun VitroGlassMorphingPanelCore(
         val fallbackAnchorPx = with(density) { 44.dp.toPx() }
 
         fun evaluateSnapshot(): LiquidPopupFrameSnapshot? {
+            @Suppress("UNUSED_EXPRESSION")
+            targetRectTick.intValue
             val a = anchorRectRef[0] ?: return null
             val t = targetRectRef[0] ?: return null
             val neckLocalX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x }
@@ -803,8 +816,12 @@ internal fun VitroGlassMorphingPanelCore(
                 opening = opening,
                 anchorGapPx = anchorGapPx,
             )
+            val prevTarget = targetRectRef[0]
             anchorRectRef[0] = targetGeo.anchorRect
             targetRectRef[0] = targetGeo.targetRect
+            if (prevTarget != targetGeo.targetRect) {
+                targetRectTick.intValue = targetRectTick.intValue + 1
+            }
 
             val fallbackSnap = if (!useSinglePassAgsl) evaluateSnapshot() else null
             val fallbackRect = if (fallbackSnap != null && fallbackSnap.hasAnchorBody && fallbackSnap.openProgress < 0.08f) {

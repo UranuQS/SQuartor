@@ -125,6 +125,12 @@ SQuartor 的全站统一视觉语言由 **「一个视觉主角 + 一种克制�
    - 设置主目录、所有二级设置子页（含书源设置、书源账号登录、WebView 登录、WebDAV 云同步、下拉选项菜单）及业务页的所有 `InWindowVitroBottomSheet`、`InWindowVitroModal`、`VitroGlassPopoverMenu`、`VitroGlassMorphingPanel`，**严禁**写死 `backdrop = null` 或 `preferOpaqueIosSheet = true`（仅省电/无实时材质模式回退）；
    - 所在页面必须在外层同级内容区挂载 `.glassBackdrop(sheetPageBackdrop)` 并将该 `backdrop` 传给同级外部的弹窗层（保持严格同级隔离、杜绝自引用环），确保弹窗背景呈现真实模糊与边缘折射，绝不允许底层锐利文字无模糊直接透出；
    - 当悬浮形变面板（如在线漫画「分类与排行」）覆盖在彩色高饱和封面网格上方时，必须采用**高磨砂柔光液态玻璃底色**（浅色约 `86%~88%` 乳白微透 + 实体微浮白胶囊、深色约 `86%` 深墨微透 + 柔光玻璃胶囊）与适度压暗幕布，兼顾液态玻璃折射质感与清晰易读性；且严禁在 3×3 漫画网格上方额外插入挤占高度的第 3 行筛选栏破坏底栏对齐。
+7. **顶栏液态玻璃胶囊与独立悬浮球标准交互及防投影裁切规范（严禁自造非标控件）**：
+   - **强制复用标准顶栏交互修饰符**：`SharedTopChromeBar` 内的所有顶栏液态玻璃胶囊与独立圆形悬浮球（左侧标题胶囊、单源搜索钻取独立 `[ ‹ ]` 返回球、右侧功能胶囊），**严禁**私自用 `.glassPressable(...)` 或普通 `.clickable(...)` 替代；必须统一挂载 `Modifier.sharedTopRightCapsuleInteractive(maxPullDp = 24.dp, pressScaleTarget = 1.06f, ...)` 且严格置于 `.ios27GlassSurface(...)` **之前**，保证全站顶栏控件具备 100% 一致的 2D 橡皮筋阻尼拖拽（`24.dp`）、弹簧回弹、按压微放大（`1.06f`）与手指高光（`vitroFingerSpotlight`）。
+   - **纯展示态胶囊必须保留拖拽手感（`enabled = true` + `clickEnabled = false`）**：当顶栏标题胶囊处于不可点击的纯展示态（如设置页、全源搜索页、单源搜索详情页）时，**严禁**传入 `enabled = false`（会把 2D 橡皮筋拖拽与手指高光一并禁掉）；必须保持 `enabled = true` 并设 `clickEnabled = false`，仅关闭点击回调、震动反馈与无障碍按钮语义，完整保留果冻拖拽物理手感。
+   - **严禁对带外投影的液态玻璃胶囊/圆球使用 `AnimatedVisibility(fadeIn/fadeOut)` 或矩形 `clip = true`**：`AnimatedVisibility` 的 `expand*`/`shrink*` 默认 `clip = true` 会裁切外投影，更隐蔽的是其内置 `fadeIn`/`fadeOut` 使用默认 **`CompositingStrategy.Auto`** 的 `graphicsLayer(alpha < 1f)`，在 Android HWUI 下会为子树分配严格按布局框裁切的矩形离屏 FBO，导致动画全程出现灰色直角方块阴影、最后一帧 `alpha == 1f` 时突然弹回正常；凡带外投影的液态玻璃胶囊/圆球显隐过渡，必须改用 `animateFloatAsState` 驱动占位宽度与 `wrapContentSize(unbounded = true)`，并在 `graphicsLayer` 上**显式指定 `compositingStrategy = CompositingStrategy.ModulateAlpha`**（配合同步过渡 `shadowScale`）。
+   - **二级全屏页顶栏左上角「返回球与标题胶囊分离」统一规范**：凡带返回的二级全屏页与单源钻取页（单源搜索详情、最近阅读、追更等），顶栏左上角**严禁**把返回箭头与页面标题塞进同一颗长胶囊（如 `[ ← 追更 ]`）；统一拆分为 **左侧 `44×44.dp` 独立正圆液态玻璃返回球 `[ ‹ ]`（`Icons.Rounded.ChevronLeft`，`22.dp`）+ `8.dp` 间距 + 右侧独立标题胶囊 `[ 标题 ]`**（`padding(horizontal = 16.dp)`、`18.sp` Bold、纯展示不可点击但保留 `24.dp` 2D 橡皮筋拖拽与手指高光）。
+   - **底部双胶囊小 Dock 整体严格水平居中红线**：当 `StandaloneFloatingSegmentedMiniDock`（内置 `MINI_DOCK_OVERFLOW_PAD = 18.dp` 液滴溢出留白）与其他液态玻璃胶囊并排组成底部悬浮组时，**严禁**直接放进居中 `Row`（会导致左侧多出 `18.dp` 隐形留白、整体右偏且中间间距虚胖）；必须用 `Box(Modifier.width(visualPillWidth).height(MINI_DOCK_HEIGHT))` 包裹并给 `StandaloneFloatingSegmentedMiniDock` 传入 `Modifier.wrapContentSize(unbounded = true)`，确保组合体距屏幕左右边距严格相等、间距精准为 `8.dp`。
 
 ---
 

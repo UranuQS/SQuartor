@@ -241,7 +241,7 @@ internal fun SharedTopRightActionCapsule(
         // 1:1 mirror of Shelf's pure-icon Liquid Glass action capsule: [ 追更 | WebDAV | 昼夜 ] (132dp) / [ WebDAV | 昼夜 ] (90dp)
         (tab0FrontIconCount * 40 + (tab0FrontIconCount - 1) * 2 + 8).dp.coerceAtLeast(topPillHeight)
     }
-    val tab0SearchIconCount = if (homeSingleSearchDrillForWidth || bothOnlineExtensionsEnabled) 3 else 2
+    val tab0SearchIconCount = if (!homeSingleSearchDrillForWidth && bothOnlineExtensionsEnabled) 3 else 2
     val tab0SearchRightWidthDp = remember(tab0SearchIconCount, topPillHeight) {
         // 3 icons when both comic & novel enabled or in single-source drill-down; 2 icons [ 🔍  ··· ] otherwise
         (tab0SearchIconCount * 40 + (tab0SearchIconCount - 1) * 2 + 8).dp.coerceAtLeast(topPillHeight)
@@ -1267,8 +1267,6 @@ internal fun SharedTopRightActionCapsule(
             val homeRightMenuHidden = homeSearchFlipHost != null && (
                 homeSearchFlipHost.showModeMenuState.value ||
                     homeSearchFlipHost.showMoreMenuState.value ||
-                    homeSearchFlipHost.showSearchSortMenuState.value ||
-                    homeSearchFlipHost.showSearchFilterMenuState.value ||
                     homeSearchFlipHost.rightActionMenuPresentingState.value
                 )
             val homeRightMenuOrbVis = homeSearchFlipHost?.rightActionMenuOrbVisState?.floatValue ?: 1f
@@ -1312,24 +1310,7 @@ internal fun SharedTopRightActionCapsule(
                             },
                         ),
                     )
-                    if (homeSingleSearchDrill) {
-                        add(
-                            ShelfActionPillItem(
-                                key = "home_mode",
-                                icon = Icons.Rounded.SwapVert,
-                                contentDescription = "搜索结果排序",
-                                tint = if (homeSearchSortMenuOpen || homeSearchSortActive) homeAccentOnGlass else palette.text,
-                                animateIconChange = true,
-                                onClick = {
-                                    if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        publishRightAnchorsIfReady()
-                                        homeSearchFlipHost.openSearchSortMenu()
-                                    }
-                                },
-                            ),
-                        )
-                    } else if (bothOnlineExtensionsEnabled) {
+                    if (!homeSingleSearchDrill && bothOnlineExtensionsEnabled) {
                         add(
                             ShelfActionPillItem(
                                 key = "home_mode",
@@ -1347,22 +1328,6 @@ internal fun SharedTopRightActionCapsule(
                         )
                     }
                     add(
-                        if (homeSingleSearchDrill) {
-                        ShelfActionPillItem(
-                            key = "home_more",
-                            icon = Icons.Rounded.Tune,
-                            contentDescription = "筛选分类与标签",
-                            tint = if (homeSearchFilterMenuOpen || homeSearchFilterActive) homeAccentOnGlass else palette.text,
-                            animateIconChange = true,
-                            onClick = {
-                                if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    publishRightAnchorsIfReady()
-                                    homeSearchFlipHost.openSearchFilterMenu()
-                                }
-                            },
-                        )
-                    } else {
                         ShelfActionPillItem(
                             key = "home_more",
                             icon = Icons.Rounded.MoreHoriz,
@@ -1376,8 +1341,7 @@ internal fun SharedTopRightActionCapsule(
                                     homeSearchFlipHost?.openMoreMenu()
                                 }
                             },
-                        )
-                    },
+                        ),
                     )
                 }
             }
