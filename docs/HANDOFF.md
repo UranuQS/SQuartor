@@ -4,11 +4,14 @@
 
 ## 1. 当前基线与分支状态
 - 仓库：`/home/Uranu_QS/workspace/squartor`（WSL2 Ubuntu），Android 工程根在 `android/`。
-- 主开发分支：`main`（已完成 12 月 16 日全四轮 iOS 26 液态玻璃浮层、Apple Books 目录、注释/标注微气泡、书籍系列弹窗改版与追更/最近阅读精修，全部真机实测验收通过并完成 R8 正式包验签）。
-- 沙盒分支：`ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
+- 主开发分支：`main`（已完成 12 月 16 日 Rounds 1–4 视觉与动效精修、主线收敛 `minSdk = 33` / 纯 `arm64-v8a` 与 Phase B2 三轮代码瘦身，累计净删 **3,141** 行并完成完整 R8 正式包验签）。
+- 沙盒与归档分支：
+  - `ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。
+  - `legacy/minsdk-26` + Tag `archive/minsdk-26-v1.1.2`（基于 `d6c65b6` 冻结的 Android 8–12 兼容版本快照）。
+  - 早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
 - 单测基线：**49 套件 / 490 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`）。
-- 正式包验签：`:app:assembleRelease`（全量 R8 + `lintVitalRelease` 通过，20 MB），`apksigner` V2 SHA-256 指纹与正式密钥 100% 匹配（`40:29:8F:...:8E:47:CF`）。
-- 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 26`）。
+- 正式包验签：`:app:assembleRelease`（全量 R8 + `lintVitalRelease` 通过，22 MB，仅 `arm64-v8a`），`apksigner` V2 SHA-256 指纹与正式密钥 100% 匹配（`40:29:8F:...:8E:47:CF`）。
+- 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 33`，ABI 仅 `arm64-v8a`）。
 - 目标真机：魅族 20（`MEIZU_20`，序列号 `381QYFER225QE`，Android 16 / API 36，144Hz）。
 - 真机最新包：已静默覆装最新完整 R8 正式签名包（`app-release.apk`）。
 
@@ -31,6 +34,11 @@
    - `docs/UI_DESIGN_SPEC.md`：同步沉淀上述全部视觉与动效铁律。
 5. **本地 iOS 26 实机视觉参考素材库存档**
    - 新增 `docs/design-references/ios26/`（11 张已核验 iOS 26 原生高清 `.webp` + 2 张 Squartor 实机基准 `.webp`，总计 724 KB）及纯文本优先索引 `docs/design-references/ios26/INDEX.md`，并在 `docs/UI_DESIGN_SPEC.md` 顶部关联入口。
+6. **主线收敛 Android 13+（`minSdk = 33` / `arm64-v8a`）与 Phase B2 代码瘦身（累计净删 3,141 行）**
+   - `513518e` / `a890c40` / `c07670f`：冻结 `legacy/minsdk-26` + `archive/minsdk-26-v1.1.2` 后，将主线提升至 `minSdk = 33`、纯 `arm64-v8a`，移除全部 71 处 API 26–32 分支并拍平 91 处 `TIRAMISU` 运行时检查与 `@RequiresApi(TIRAMISU)`（净删 448 行）。
+   - `7531c95`（B2-1）：清理已废弃的 Pre-Vitro 屏幕双纹理 AGSL 背景引擎（`Modifier.liquidGlassCard`、`LocalLiquidGlassBackdrop`、`AmbientShaderAndAuroraLayers` 屏幕缓存等）及无引用孤儿组件（净删 1,465 行）。
+   - `817a6b9`（B2-2）：固化 6 项已定稿的 `RenderPerfLabState` 实验开关（保留 FPS 浮窗、预模糊分辨率、点按抬泡、瀑布流模式、大卡分级），移除废弃的 Dock `+` 离屏合批链（`useCompositeAddBackdrop` / `dockCaptureLayer`）与预 Kyant0 水滴着色器（`AGSL_LIQUID_DOCK_LENS_CONTENT_SHADER` / `AGSL_DOCK_LIFTED_DROPLET_SHADER`）（净删 822 行）。
+   - B2-3：在 `FloatingBottomMiniDockStandalone.kt` 中抽离共享的 `MiniDockBubblePhysics`、`MiniDockLiftedPrismDropletOverlay`、`miniDockSegmentedScrubGesture` 并复用 `MiniDockSegmentedInnerTrack`，与 `FloatingBottomMiniDock.kt` 合并重复的 144Hz 弹簧、7 波段棱镜水滴与拖动手势实现（净删 406 行，保持 `ShelfMiniDockInkPet.kt` 原封不动）。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **非玻璃触发源（实体圆钮 / 无底框文字或图标）展开 `VitroGlassPopoverMenu` 统一复用 `SettingsPickerRow` 模板**：传入与静止态完全一致的 `anchorContent`、完整按钮外框 `anchorBoundsInRoot`、`anchorCornerDp = 16.dp`、`tintOverride = Color.Unspecified`，并用 `onOrbVisibilityChanged` 直接隐藏/回切整块静止触发 `Box`，且确保上下文提供 `SharedPreBlurredVitroBackdrop`。
@@ -40,9 +48,12 @@
 - **`GlasmioLiquidMenuMorph.kt` 的 `largeSheetMode` 收起需保持低惯性克制阻尼**，且阅读器 HUD 顶底栏在卡片切换期间保持常驻（严禁中段 `AnimatedVisibility` 卸载重挂载）。
 
 ## 4. 活跃待办
-### A. 近期对齐与工程治理
-1. **Android 版本兼容策略与代码瘦身**：与主人对齐是否将主线收敛至 `minSdk = 33`（冻结 `<33` 兼容分支、剥离 API <33 / 旧 Vitro 双轨冗余代码）。
-2. **素材库持续补充**：后续如补充未裁切高清 Apple Books iOS 26 阅读目录 / `Aa` 主题面板实机图，按 `docs/design-references/ios26/INDEX.md` §3 规范转码归档即可。
+### A. 下一阶段：Phase B3「液态玻璃架构大统一 + 废弃分支清理」
+1. **Step B3-1**：彻底拔除 `LocalPowerSaveMode` 系统省电降级与已废除的 `SurfaceMaterialMode` 多档材质分支（保留内部快速硬件贴图工具与 Robolectric 兼容兜底）。
+2. **Step B3-2**：封装「光学 + 交互」原子绑定的 `LiquidGlassOrb` 与 `LiquidGlassCapsule`，统一阅读器顶/底栏跟手 2D 阻尼拖拽与光学一致。
+3. **Step B3-3**：全站收口为 1 条底层主链 + 5 个唯一对外原语，并评估 Vitro 收缩为纯背景采集层或纯 `GraphicsLayer` 替代方案。
+4. **Step B3-4**：在 `AGENTS.md` 与 `docs/UI_DESIGN_SPEC.md` 固化防乱写门禁。
+5. **素材库持续补充**：后续如补充未裁切高清 Apple Books iOS 26 阅读目录 / `Aa` 主题面板实机图，按 `docs/design-references/ios26/INDEX.md` §3 规范转码归档即可。
 
 ### B. 性能收尾（严格遵守「像素与时序 100% 等价 + 数据与画面双验收」）
 1. **冷启动首帧交互预热**：降低冷启动首次点击大卡片/切页与热态运行之间的首帧差距。

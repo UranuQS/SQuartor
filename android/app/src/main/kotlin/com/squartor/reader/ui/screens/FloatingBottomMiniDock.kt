@@ -1,7 +1,5 @@
 package com.squartor.reader.ui.screens
 
-import android.view.Choreographer
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -10,16 +8,11 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -27,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,23 +46,14 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorProducer
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -82,65 +65,34 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.runtimeShaderEffect
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.SurfaceMaterialMode
-import com.squartor.reader.ui.glass.AGSL_KYANT_DOCK_PRISM_DISPERSION_SHADER
-import com.squartor.reader.ui.glass.DockActiveIconsBackdrop
 import com.squartor.reader.ui.glass.DockBatchedGlassGeometry
 import com.squartor.reader.ui.glass.DockSpring
-import com.squartor.reader.ui.glass.DockSpringLoopState
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.JELLY_BRAKE
-import com.squartor.reader.ui.glass.JELLY_SPEED
-import com.squartor.reader.ui.glass.JELLY_SQUASH
-import com.squartor.reader.ui.glass.JELLY_STRETCH
-import com.squartor.reader.ui.glass.LIFT_RELEASE
-import com.squartor.reader.ui.glass.LIFT_SNAP
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import com.squartor.reader.ui.glass.PULL_LIMIT
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
-import com.squartor.reader.ui.glass.followSpring
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
 import com.squartor.reader.ui.glass.ios27DockMilkyTintColor
 import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
 import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.jellySpring
-import com.squartor.reader.ui.glass.liftDownSpring
-import com.squartor.reader.ui.glass.liftUpSpring
-import com.squartor.reader.ui.glass.pressSpring
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
-import com.squartor.reader.ui.glass.rubberBand
-import com.squartor.reader.ui.glass.saturate
-import com.squartor.reader.ui.glass.trackSpring
-import com.squartor.reader.ui.glass.travelSpring
 import com.squartor.reader.ui.glass.trueRefractionFusedDockGlass
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -896,158 +848,50 @@ internal fun UnifiedFloatingBottomMiniDock(
     val shelfLens = remember { DockSpring(shelfIdx.toFloat()) }
     val posterLens = remember { DockSpring(posterIdx.toFloat()) }
     val annotLens = remember { DockSpring(annotIdx.toFloat()) }
-
-    val liftSpringVal = remember { DockSpring(0f) }
-    val swellSpringVal = remember { DockSpring(0f) }
-    val buoyancySpringVal = remember { DockSpring(0f) }
-    val stretchSpringVal = remember { DockSpring(0f) }
-    val jellySpringVal = remember { DockSpring(0f) }
-    val bubbleTouchState = remember {
-        object {
-            var pointerActive: Boolean = false
-            var dropping: Boolean = false
-            var activeMode: UnifiedMiniDockMode? = null
-        }
+    val allModeLenses = remember(shelfLens, posterLens, annotLens) {
+        listOf(shelfLens, posterLens, annotLens)
     }
-
-    val choreographer = remember { Choreographer.getInstance() }
-    val loopState = remember { DockSpringLoopState() }
-    val frameCallback = remember {
-        object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                val dt = if (loopState.lastFrameNanos == 0L) {
-                    0.008f
-                } else {
-                    ((frameTimeNanos - loopState.lastFrameNanos) / 1_000_000_000.0).toFloat()
-                }
-                loopState.lastFrameNanos = frameTimeNanos
-
-                shelfLens.step(dt)
-                posterLens.step(dt)
-                annotLens.step(dt)
-                liftSpringVal.step(dt)
-                swellSpringVal.step(dt)
-                buoyancySpringVal.step(dt)
-                stretchSpringVal.step(dt)
-                jellySpringVal.step(dt)
-
-                val drivingLens = when (bubbleTouchState.activeMode) {
-                    UnifiedMiniDockMode.Shelf -> shelfLens
-                    UnifiedMiniDockMode.StatsPoster -> posterLens
-                    UnifiedMiniDockMode.StatsAnnotations -> annotLens
-                    else -> when {
-                        shelfLens.isActive -> shelfLens
-                        posterLens.isActive -> posterLens
-                        annotLens.isActive -> annotLens
-                        else -> null
-                    }
-                }
-                if (drivingLens != null && (drivingLens.isActive || jellySpringVal.isActive)) {
-                    val v = drivingLens.velocity
-                    val braking = max(0f, -drivingLens.acceleration * sign(v))
-                    val jellyTarget = JELLY_STRETCH * saturate(abs(v) / JELLY_SPEED) -
-                        JELLY_SQUASH * saturate(braking / JELLY_BRAKE)
-                    if (abs(jellyTarget - jellySpringVal.target) > 0.001f) {
-                        jellySpringVal.springTo(jellyTarget, jellySpring)
-                    }
-                } else if (abs(jellySpringVal.target) > 0.001f) {
-                    jellySpringVal.springTo(0f, jellySpring)
-                }
-
-                if (bubbleTouchState.dropping && !bubbleTouchState.pointerActive && liftSpringVal.value >= LIFT_SNAP) {
-                    val arrived = drivingLens == null || abs(drivingLens.target - drivingLens.value) <= LIFT_RELEASE
-                    if (arrived) {
-                        bubbleTouchState.dropping = false
-                        liftSpringVal.springTo(0f, liftDownSpring)
-                    }
-                }
-
-                val anyActive = shelfLens.isActive ||
-                    posterLens.isActive ||
-                    annotLens.isActive ||
-                    liftSpringVal.isActive ||
-                    swellSpringVal.isActive ||
-                    buoyancySpringVal.isActive ||
-                    stretchSpringVal.isActive ||
-                    jellySpringVal.isActive ||
-                    (bubbleTouchState.dropping && liftSpringVal.value > 0.001f)
-                if (anyActive) {
-                    choreographer.postFrameCallback(this)
-                } else {
-                    loopState.running = false
-                    loopState.lastFrameNanos = 0L
+    val activeTouchModeRef = remember { arrayOfNulls<UnifiedMiniDockMode>(1) }
+    val physics = rememberMiniDockBubblePhysics(
+        extraLensSprings = allModeLenses,
+        resolveDrivingLens = {
+            when (activeTouchModeRef[0]) {
+                UnifiedMiniDockMode.Shelf -> shelfLens
+                UnifiedMiniDockMode.StatsPoster -> posterLens
+                UnifiedMiniDockMode.StatsAnnotations -> annotLens
+                else -> when {
+                    shelfLens.isActive -> shelfLens
+                    posterLens.isActive -> posterLens
+                    annotLens.isActive -> annotLens
+                    else -> null
                 }
             }
-        }
-    }
-    val ensureSpringLoop: () -> Unit = remember {
-        {
-            if (!loopState.running) {
-                loopState.running = true
-                loopState.lastFrameNanos = 0L
-                choreographer.postFrameCallback(frameCallback)
-            }
-        }
-    }
-    DisposableEffect(frameCallback) {
-        shelfLens.onActive = ensureSpringLoop
-        posterLens.onActive = ensureSpringLoop
-        annotLens.onActive = ensureSpringLoop
-        liftSpringVal.onActive = ensureSpringLoop
-        swellSpringVal.onActive = ensureSpringLoop
-        buoyancySpringVal.onActive = ensureSpringLoop
-        stretchSpringVal.onActive = ensureSpringLoop
-        jellySpringVal.onActive = ensureSpringLoop
-        onDispose {
-            choreographer.removeFrameCallback(frameCallback)
-            loopState.running = false
-            loopState.lastFrameNanos = 0L
-            shelfLens.onActive = null
-            posterLens.onActive = null
-            annotLens.onActive = null
-            liftSpringVal.onActive = null
-            swellSpringVal.onActive = null
-            buoyancySpringVal.onActive = null
-            stretchSpringVal.onActive = null
-            jellySpringVal.onActive = null
-        }
-    }
+        },
+    )
 
     LaunchedEffect(shelfIdx, powerSave) {
-        if (!bubbleTouchState.pointerActive && abs(shelfLens.target - shelfIdx.toFloat()) > 0.01f) {
-            if (powerSave || settledModeState.value != UnifiedMiniDockMode.Shelf) {
-                shelfLens.jumpTo(shelfIdx.toFloat())
-            } else {
-                bubbleTouchState.activeMode = UnifiedMiniDockMode.Shelf
-                bubbleTouchState.dropping = true
-                liftSpringVal.springTo(1f, liftUpSpring)
-                shelfLens.springTo(shelfIdx.toFloat(), travelSpring)
-            }
-        }
+        physics.syncSelectionToLens(
+            lens = shelfLens,
+            targetIdx = shelfIdx,
+            instant = powerSave || settledModeState.value != UnifiedMiniDockMode.Shelf,
+            onStartTravel = { activeTouchModeRef[0] = UnifiedMiniDockMode.Shelf },
+        )
     }
     LaunchedEffect(posterIdx, powerSave) {
-        if (!bubbleTouchState.pointerActive && abs(posterLens.target - posterIdx.toFloat()) > 0.01f) {
-            if (powerSave || settledModeState.value != UnifiedMiniDockMode.StatsPoster) {
-                posterLens.jumpTo(posterIdx.toFloat())
-            } else {
-                bubbleTouchState.activeMode = UnifiedMiniDockMode.StatsPoster
-                bubbleTouchState.dropping = true
-                liftSpringVal.springTo(1f, liftUpSpring)
-                posterLens.springTo(posterIdx.toFloat(), travelSpring)
-            }
-        }
+        physics.syncSelectionToLens(
+            lens = posterLens,
+            targetIdx = posterIdx,
+            instant = powerSave || settledModeState.value != UnifiedMiniDockMode.StatsPoster,
+            onStartTravel = { activeTouchModeRef[0] = UnifiedMiniDockMode.StatsPoster },
+        )
     }
     LaunchedEffect(annotIdx, powerSave) {
-        if (!bubbleTouchState.pointerActive && abs(annotLens.target - annotIdx.toFloat()) > 0.01f) {
-            if (powerSave || settledModeState.value != UnifiedMiniDockMode.StatsAnnotations) {
-                annotLens.jumpTo(annotIdx.toFloat())
-            } else {
-                bubbleTouchState.activeMode = UnifiedMiniDockMode.StatsAnnotations
-                bubbleTouchState.dropping = true
-                liftSpringVal.springTo(1f, liftUpSpring)
-                annotLens.springTo(annotIdx.toFloat(), travelSpring)
-            }
-        }
+        physics.syncSelectionToLens(
+            lens = annotLens,
+            targetIdx = annotIdx,
+            instant = powerSave || settledModeState.value != UnifiedMiniDockMode.StatsAnnotations,
+            onStartTravel = { activeTouchModeRef[0] = UnifiedMiniDockMode.StatsAnnotations },
+        )
     }
 
     // Unified Main-Dock palette tokens (calm slate grey `#4A4D57` in Light Mode — zero dirty black clash!)
@@ -1180,54 +1024,24 @@ internal fun UnifiedFloatingBottomMiniDock(
         miniDockGlassGeo.zeroLayoutOrbGapPxProvider = { with(density) { MINI_DOCK_NEXT_ORB_GAP.toPx() } }
         miniDockGlassGeo.orbScaleProvider = { nextOrbPressScale }
         miniDockGlassGeo.zeroLayoutPillWidthPxProvider = { with(density) { evalLiveWidthDp().dp.toPx() } }
-        miniDockGlassGeo.zeroLayoutStretchPxProvider = { stretchSpringVal.value + evalDiscoveryPillShiftXPx() }
+        miniDockGlassGeo.zeroLayoutStretchPxProvider = { physics.stretchSpring.value + evalDiscoveryPillShiftXPx() }
     }
 
     val useKyantDroplet = !powerSave &&
         surfaceMaterial.usesDynamicDropletShaders
     // Match LiquidNavigationDock 1:1: always record miniDockKyantBackdrop with Auto compositing so HWUI never
     // wipes the RenderNode across width transitions, and composite active labels into the SAME 7-band prism pass!
-    val miniDockKyantBackdrop = rememberLayerBackdrop {
-        drawContent()
-    }
-    val miniDockActiveLabelsLayer = rememberGraphicsLayer()
-    val miniDockActiveLabelsCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val miniDockActiveLabelsBackdrop = remember(miniDockActiveLabelsLayer, miniDockActiveLabelsCoordsState) {
-        DockActiveIconsBackdrop(
-            layer = miniDockActiveLabelsLayer,
-            layerCoordsState = miniDockActiveLabelsCoordsState,
-        )
-    }
-    val activeLabelsCache = remember {
-        object {
-            var recorded = false
-            var size = IntSize.Zero
-            var mode: UnifiedMiniDockMode? = null
-            var lightBucket = -1
-            var isLightApp = false
-        }
-    }
-    val cachedBridgeLayerPaint = remember { Paint() }
-    val staticDropletHighlight = remember(appPalette.isLight) {
-        Highlight.Default.copy(alpha = if (appPalette.isLight) 0.56f else 0.72f)
-    }
+    val dropletScratch = rememberMiniDockDropletScratch()
 
     LaunchedEffect(isTabPagerTransitioningState.value) {
         if (isTabPagerTransitioningState.value) {
-            bubbleTouchState.pointerActive = false
-            bubbleTouchState.dropping = false
-            bubbleTouchState.activeMode = null
-            liftSpringVal.jumpTo(0f)
-            swellSpringVal.jumpTo(0f)
-            buoyancySpringVal.jumpTo(0f)
-            stretchSpringVal.jumpTo(0f)
-            jellySpringVal.jumpTo(0f)
+            activeTouchModeRef[0] = null
+            physics.resetAll()
         }
     }
 
     val padPx = with(density) { MINI_DOCK_PAD.toPx() }
     val barHeightPx = with(density) { MINI_DOCK_HEIGHT.toPx() }
-    val overflowPadPx = with(density) { MINI_DOCK_OVERFLOW_PAD.toPx() }
     val growthPx = with(density) { 6.5.dp.toPx() }
     val riseOffsetPx = with(density) { 66.dp.toPx() }
     val dockTopRimOffsetFromBoxBottomPx = with(density) { 3.dp.toPx() }
@@ -1265,21 +1079,6 @@ internal fun UnifiedFloatingBottomMiniDock(
     val latestActiveSegMode by rememberUpdatedState(activeSegmentedMode)
     val latestActiveSegIdx by rememberUpdatedState(activeSegSelectedIdx)
     val activeSegSlotWidthPx = with(density) { activeSegSlotWidthDp.toPx() }
-
-    fun rubberBandOverdrag(over: Float, limit: Float): Float {
-        val a = abs(over)
-        val s = if (over >= 0f) 1f else -1f
-        return s * (limit * a) / (a + limit * 1.4f)
-    }
-
-    fun posToIndex(xPx: Float, slotWPx: Float, lastIdx: Int): Float {
-        val raw = ((xPx - padPx) / slotWPx) - 0.5f
-        return when {
-            raw < 0f -> rubberBandOverdrag(raw, 0.36f)
-            raw > lastIdx -> lastIdx + rubberBandOverdrag(raw - lastIdx, 0.36f)
-            else -> raw
-        }
-    }
 
     fun evalEffectiveDarkFrac(): Float {
         val cleanDark = if (appPalette.isLight) 0f else 1f
@@ -1440,11 +1239,11 @@ internal fun UnifiedFloatingBottomMiniDock(
                         if (useKyantDroplet) {
                             Modifier
                                 .drawBehind {
-                                    if (liftSpringVal.value > 0.008f) {
+                                    if (physics.liftSpring.value > 0.008f) {
                                         activeSegLens.value
                                     }
                                 }
-                                .layerBackdrop(miniDockKyantBackdrop)
+                                .layerBackdrop(dropletScratch.kyantBackdrop)
                         } else {
                             Modifier
                         },
@@ -1474,7 +1273,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     appIsLight = appPalette.isLight,
                                     blurLevel = blurLevel,
                                     darkSurfaceFracProvider = { evalEffectiveDarkFrac() },
-                                    buoyancyProvider = { buoyancySpringVal.value - swellSpringVal.value * 0.6f },
+                                    buoyancyProvider = { physics.buoyancySpring.value - physics.swellSpring.value * 0.6f },
                                     adaptiveVeilProvider = {
                                         val photoW = evalPhotoWallWeight()
                                         val cleanW = 1f - photoW
@@ -1529,12 +1328,12 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 .width(fallbackWidthDp)
                                 .height(MINI_DOCK_HEIGHT)
                                 .graphicsLayer {
-                                    val s = swellSpringVal.value
-                                    val b = buoyancySpringVal.value
+                                    val s = physics.swellSpring.value
+                                    val b = physics.buoyancySpring.value
                                     val zScale = 1f - b * 0.028f + s * 0.018f
                                     scaleX = zScale
                                     scaleY = zScale
-                                    translationX = stretchSpringVal.value + evalDiscoveryPillShiftXPx()
+                                    translationX = physics.stretchSpring.value + evalDiscoveryPillShiftXPx()
                                     alpha = evalDiscoveryPopoverVis()
                                 }
                                 .ios27GlassSurface(
@@ -1586,12 +1385,12 @@ internal fun UnifiedFloatingBottomMiniDock(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawWithContent {
-                                val s = swellSpringVal.value
-                                val b = buoyancySpringVal.value
+                                val s = physics.swellSpring.value
+                                val b = physics.buoyancySpring.value
                                 val zScale = 1f - b * 0.028f + s * 0.018f
                                 val curW = (evalLiveWidthDp().dp.toPx() * zScale).coerceIn(2f, size.width)
                                 val curH = (size.height * zScale).coerceIn(2f, size.height)
-                                val cx = size.width * 0.5f + stretchSpringVal.value + evalDiscoveryPillShiftXPx()
+                                val cx = size.width * 0.5f + physics.stretchSpring.value + evalDiscoveryPillShiftXPx()
                                 val cy = size.height * 0.5f
                                 capsuleClipPath.rewind()
                                 capsuleClipPath.addRoundRect(
@@ -1661,117 +1460,95 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 )
                             }
 
-                            if (UnifiedMiniDockMode.Shelf in mounted) {
-                                val isPrimary = primaryMode == UnifiedMiniDockMode.Shelf && !isTabPagerTransitioningState.value
+                            @Composable
+                            fun MountedSegmentedTrack(
+                                mode: UnifiedMiniDockMode,
+                                labels: List<String>,
+                                selectedIndex: Int,
+                                slotWidth: Dp,
+                                lensSpring: DockSpring,
+                                photoWeightProvider: () -> Float,
+                            ) {
+                                val isPrimary = primaryMode == mode && !isTabPagerTransitioningState.value
                                 MiniDockSegmentedInnerTrack(
+                                    labels = labels,
+                                    selectedIndex = selectedIndex,
+                                    slotWidth = slotWidth,
+                                    lensSpring = lensSpring,
+                                    liftSpring = if (activeSegmentedMode == mode) physics.liftSpring else null,
+                                    jellySpring = if (activeSegmentedMode == mode) physics.jellySpring else null,
+                                    useKyantDroplet = useKyantDroplet && activeSegmentedMode == mode,
+                                    growthPx = growthPx,
+                                    barHeightPx = barHeightPx,
+                                    padPx = padPx,
+                                    selectedLabelStyle = selectedLabelStyle,
+                                    unselectedLabelStyle = unselectedLabelStyle,
+                                    restPillFillProvider = {
+                                        val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
+                                        val photoW = photoWeightProvider().coerceIn(0f, 1f)
+                                        lerpColor(
+                                            lerpColor(darkBaseRestPillFill, darkPhotoRestPillFill, photoW),
+                                            lightRestPillFill,
+                                            lf,
+                                        )
+                                    },
+                                    selectedInkProvider = {
+                                        lerpColor(darkSelectedInk, lightSelectedInk, evalEffectiveLightFrac().coerceIn(0f, 1f))
+                                    },
+                                    inactiveInkProvider = {
+                                        val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
+                                        val photoW = photoWeightProvider().coerceIn(0f, 1f)
+                                        lerpColor(
+                                            lerpColor(MINI_DOCK_DARK_INACTIVE_INK, darkPhotoInactiveInk, photoW),
+                                            MINI_DOCK_LIGHT_INACTIVE_INK,
+                                            lf,
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .then(if (!isPrimary) Modifier.clearAndSetSemantics {} else Modifier)
+                                        .graphicsLayer {
+                                            val (a, dxDp) = evalModeVisual(mode)
+                                            val s = physics.swellSpring.value
+                                            val b = physics.buoyancySpring.value
+                                            val zScale = if (isPrimary) 1f - b * 0.028f + s * 0.018f else 1f
+                                            alpha = a
+                                            translationX = dxDp.dp.toPx() + if (isPrimary) physics.stretchSpring.value else 0f
+                                            scaleX = zScale
+                                            scaleY = zScale
+                                        },
+                                )
+                            }
+
+                            if (UnifiedMiniDockMode.Shelf in mounted) {
+                                MountedSegmentedTrack(
+                                    mode = UnifiedMiniDockMode.Shelf,
                                     labels = SHELF_MINI_LABELS,
                                     selectedIndex = shelfIdx,
                                     slotWidth = 64.dp,
                                     lensSpring = shelfLens,
-                                    liftSpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) liftSpringVal else null,
-                                    jellySpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) jellySpringVal else null,
-                                    useKyantDroplet = useKyantDroplet && activeSegmentedMode == UnifiedMiniDockMode.Shelf,
-                                    growthPx = growthPx,
-                                    barHeightPx = barHeightPx,
-                                    padPx = padPx,
-                                    selectedLabelStyle = selectedLabelStyle,
-                                    unselectedLabelStyle = unselectedLabelStyle,
-                                    lightFracProvider = { evalEffectiveLightFrac() },
                                     photoWeightProvider = { 0f },
-                                    lightSelectedInk = lightSelectedInk,
-                                    darkSelectedInk = darkSelectedInk,
-                                    lightRestPillFill = lightRestPillFill,
-                                    darkBaseRestPillFill = darkBaseRestPillFill,
-                                    darkPhotoRestPillFill = darkPhotoRestPillFill,
-                                    darkPhotoInactiveInk = darkPhotoInactiveInk,
-                                    modifier = Modifier
-                                        .then(if (!isPrimary) Modifier.clearAndSetSemantics {} else Modifier)
-                                        .graphicsLayer {
-                                            val (a, dxDp) = evalModeVisual(UnifiedMiniDockMode.Shelf)
-                                            val s = swellSpringVal.value
-                                            val b = buoyancySpringVal.value
-                                            val zScale = if (isPrimary) 1f - b * 0.028f + s * 0.018f else 1f
-                                            alpha = a
-                                            translationX = dxDp.dp.toPx() + if (isPrimary) stretchSpringVal.value else 0f
-                                            scaleX = zScale
-                                            scaleY = zScale
-                                        },
                                 )
                             }
 
                             if (UnifiedMiniDockMode.StatsPoster in mounted) {
-                                val isPrimary = primaryMode == UnifiedMiniDockMode.StatsPoster && !isTabPagerTransitioningState.value
-                                MiniDockSegmentedInnerTrack(
+                                MountedSegmentedTrack(
+                                    mode = UnifiedMiniDockMode.StatsPoster,
                                     labels = POSTER_MINI_LABELS,
                                     selectedIndex = posterIdx,
                                     slotWidth = 54.dp,
                                     lensSpring = posterLens,
-                                    liftSpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsPoster) liftSpringVal else null,
-                                    jellySpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsPoster) jellySpringVal else null,
-                                    useKyantDroplet = useKyantDroplet && activeSegmentedMode == UnifiedMiniDockMode.StatsPoster,
-                                    growthPx = growthPx,
-                                    barHeightPx = barHeightPx,
-                                    padPx = padPx,
-                                    selectedLabelStyle = selectedLabelStyle,
-                                    unselectedLabelStyle = unselectedLabelStyle,
-                                    lightFracProvider = { evalEffectiveLightFrac() },
                                     photoWeightProvider = { evalPhotoWallWeight() },
-                                    lightSelectedInk = lightSelectedInk,
-                                    darkSelectedInk = darkSelectedInk,
-                                    lightRestPillFill = lightRestPillFill,
-                                    darkBaseRestPillFill = darkBaseRestPillFill,
-                                    darkPhotoRestPillFill = darkPhotoRestPillFill,
-                                    darkPhotoInactiveInk = darkPhotoInactiveInk,
-                                    modifier = Modifier
-                                        .then(if (!isPrimary) Modifier.clearAndSetSemantics {} else Modifier)
-                                        .graphicsLayer {
-                                            val (a, dxDp) = evalModeVisual(UnifiedMiniDockMode.StatsPoster)
-                                            val s = swellSpringVal.value
-                                            val b = buoyancySpringVal.value
-                                            val zScale = if (isPrimary) 1f - b * 0.028f + s * 0.018f else 1f
-                                            alpha = a
-                                            translationX = dxDp.dp.toPx() + if (isPrimary) stretchSpringVal.value else 0f
-                                            scaleX = zScale
-                                            scaleY = zScale
-                                        },
                                 )
                             }
 
                             if (UnifiedMiniDockMode.StatsAnnotations in mounted) {
-                                val isPrimary = primaryMode == UnifiedMiniDockMode.StatsAnnotations && !isTabPagerTransitioningState.value
-                                MiniDockSegmentedInnerTrack(
+                                MountedSegmentedTrack(
+                                    mode = UnifiedMiniDockMode.StatsAnnotations,
                                     labels = ANNOT_MINI_LABELS,
                                     selectedIndex = annotIdx,
                                     slotWidth = 64.dp,
                                     lensSpring = annotLens,
-                                    liftSpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsAnnotations) liftSpringVal else null,
-                                    jellySpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsAnnotations) jellySpringVal else null,
-                                    useKyantDroplet = useKyantDroplet && activeSegmentedMode == UnifiedMiniDockMode.StatsAnnotations,
-                                    growthPx = growthPx,
-                                    barHeightPx = barHeightPx,
-                                    padPx = padPx,
-                                    selectedLabelStyle = selectedLabelStyle,
-                                    unselectedLabelStyle = unselectedLabelStyle,
-                                    lightFracProvider = { evalEffectiveLightFrac() },
                                     photoWeightProvider = { 0f },
-                                    lightSelectedInk = lightSelectedInk,
-                                    darkSelectedInk = darkSelectedInk,
-                                    lightRestPillFill = lightRestPillFill,
-                                    darkBaseRestPillFill = darkBaseRestPillFill,
-                                    darkPhotoRestPillFill = darkPhotoRestPillFill,
-                                    darkPhotoInactiveInk = darkPhotoInactiveInk,
-                                    modifier = Modifier
-                                        .then(if (!isPrimary) Modifier.clearAndSetSemantics {} else Modifier)
-                                        .graphicsLayer {
-                                            val (a, dxDp) = evalModeVisual(UnifiedMiniDockMode.StatsAnnotations)
-                                            val s = swellSpringVal.value
-                                            val b = buoyancySpringVal.value
-                                            val zScale = if (isPrimary) 1f - b * 0.028f + s * 0.018f else 1f
-                                            alpha = a
-                                            translationX = dxDp.dp.toPx() + if (isPrimary) stretchSpringVal.value else 0f
-                                            scaleX = zScale
-                                            scaleY = zScale
-                                        },
                                 )
                             }
                         }
@@ -1804,244 +1581,32 @@ internal fun UnifiedFloatingBottomMiniDock(
             // Layer B: 1:1 Main-Dock-Parity Lifted 7-Band Prism Chromatic Droplet + Live Active Labels Pass
             if (useKyantDroplet && activeSegmentedMode != null && activeSegLabels.isNotEmpty()) {
                 key(activeSegmentedMode) {
-                val segPillWidthDp = activeSegSlotWidthDp * activeSegLabels.size + MINI_DOCK_PAD * 2
-                val segBoxLeftOffsetPx = with(density) {
-                    ((MINI_DOCK_STAGE_WIDTH + MINI_DOCK_OVERFLOW_PAD * 2 - segPillWidthDp) * 0.5f).toPx()
-                }
-                val baseInnerH = (barHeightPx - padPx * 2f).coerceAtLeast(1f)
-                val staticBaseW = (activeSegSlotWidthPx + growthPx * 2f).roundToInt().coerceAtLeast(1)
-                val staticBaseH = (baseInnerH + growthPx * 2f).roundToInt().coerceAtLeast(1)
-                val dropletClipPath = remember { Path() }
-                val latestAppIsLight = appPalette.isLight
-
-                // Record active-colored segment labels into `miniDockActiveLabelsLayer` (Auto compositing)
-                // so the prism shader optically refracts, curves, and disperses live characters identically to Main Dock!
-                Row(
-                    modifier = Modifier
-                        .clearAndSetSemantics {}
-                        .width(segPillWidthDp)
-                        .height(MINI_DOCK_HEIGHT)
-                        .graphicsLayer {
-                            val s = swellSpringVal.value
-                            val b = buoyancySpringVal.value
-                            val zScale = 1f - b * 0.028f + s * 0.018f
-                            translationX = stretchSpringVal.value
-                            scaleX = zScale
-                            scaleY = zScale
-                        }
-                        .onGloballyPositioned { coords ->
-                            miniDockActiveLabelsCoordsState.value = coords
-                        }
-                        .drawWithContent {
-                            val t = liftSpringVal.value.coerceIn(0f, 1f)
-                            if (t <= 0.008f) {
-                                activeLabelsCache.recorded = false
-                                return@drawWithContent
-                            }
-                            val wPx = size.width.roundToInt()
-                            val hPx = size.height.roundToInt()
-                            if (wPx > 0 && hPx > 0) {
-                                val sz = IntSize(wPx, hPx)
-                                val lightBucket = (evalEffectiveLightFrac() * 20f).roundToInt()
-                                val needRecord = !activeLabelsCache.recorded ||
-                                    activeLabelsCache.size != sz ||
-                                    activeLabelsCache.mode != activeSegmentedMode ||
-                                    activeLabelsCache.lightBucket != lightBucket ||
-                                    activeLabelsCache.isLightApp != latestAppIsLight
-                                if (needRecord) {
-                                    miniDockActiveLabelsLayer.record(size = sz) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    activeLabelsCache.recorded = true
-                                    activeLabelsCache.size = sz
-                                    activeLabelsCache.mode = activeSegmentedMode
-                                    activeLabelsCache.lightBucket = lightBucket
-                                    activeLabelsCache.isLightApp = latestAppIsLight
-                                }
-                                // Seamless in-place unrefracted bridge while droplet alpha ramps 0->1 / 1->0 (0 blink!)
-                                if (t < 0.985f) {
-                                    val bridgeAlpha = ((1f - t) / 0.28f).coerceIn(0f, 1f)
-                                    if (bridgeAlpha > 0.005f) {
-                                        val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                                        val curW = (activeSegSlotWidthPx + growthPx * 2f * t) * (1f + j)
-                                        val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                                        val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                                        val cx = padPx + (activeSegLens.value + 0.5f) * activeSegSlotWidthPx
-                                        val cy = barHeightPx * 0.5f
-                                        val bridgeRect = Rect(
-                                            left = cx - curW * 0.5f,
-                                            top = cy - curH * 0.5f,
-                                            right = cx + curW * 0.5f,
-                                            bottom = cy + curH * 0.5f,
-                                        )
-                                        dropletClipPath.rewind()
-                                        dropletClipPath.addRoundRect(
-                                            RoundRect(bridgeRect, CornerRadius(curH * 0.5f, curH * 0.5f)),
-                                        )
-                                        clipPath(dropletClipPath, clipOp = ClipOp.Intersect) {
-                                            if (bridgeAlpha >= 0.99f) {
-                                                drawLayer(miniDockActiveLabelsLayer)
-                                            } else {
-                                                cachedBridgeLayerPaint.alpha = bridgeAlpha
-                                                drawContext.canvas.saveLayer(bridgeRect, cachedBridgeLayerPaint)
-                                                drawLayer(miniDockActiveLabelsLayer)
-                                                drawContext.canvas.restore()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .padding(MINI_DOCK_PAD),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    activeSegLabels.forEach { label ->
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(activeSegSlotWidthDp)
-                                .fillMaxHeight(),
-                        ) {
-                            BasicText(
-                                text = label,
-                                style = selectedLabelStyle,
-                                color = ColorProducer {
-                                    val lf = evalEffectiveLightFrac()
-                                    lerpColor(darkSelectedInk, lightSelectedInk, lf)
-                                },
-                                maxLines = 1,
-                            )
-                        }
+                    val segPillWidthDp = activeSegSlotWidthDp * activeSegLabels.size + MINI_DOCK_PAD * 2
+                    val segBoxLeftOffsetPx = with(density) {
+                        ((MINI_DOCK_STAGE_WIDTH + MINI_DOCK_OVERFLOW_PAD * 2 - segPillWidthDp) * 0.5f).toPx()
                     }
-                }
-
-                // Soft lifted outer drop shadow beneath the hovering prism droplet (1:1 Main Dock depth!)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val t = liftSpringVal.value.coerceIn(0f, 1f)
-                    if (t <= 0.01f || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
-                    val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                    val curW = (activeSegSlotWidthPx + growthPx * 2f * t) * (1f + j)
-                    val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                    val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                    val centerX = segBoxLeftOffsetPx + padPx + (activeSegLens.value + 0.5f) * activeSegSlotWidthPx + stretchSpringVal.value
-                    val centerY = overflowPadPx + barHeightPx * 0.5f
-                    val darkFrac = evalEffectiveDarkFrac()
-                    PrebakedOuterShadow.draw(
-                        scope = this,
-                        left = centerX - curW * 0.5f,
-                        top = centerY - curH * 0.5f,
-                        width = curW,
-                        height = curH,
-                        spreadPx = 11.dp.toPx() * t.coerceAtLeast(0.30f),
-                        tint = Color.Black,
-                        alpha = (0.09f + 0.13f * darkFrac) * t,
-                        cornerRadiusPx = curH * 0.5f,
+                    MiniDockLiftedPrismDropletOverlay(
+                        labels = activeSegLabels,
+                        slotWidthDp = activeSegSlotWidthDp,
+                        activeRowWidthDp = segPillWidthDp,
+                        leftOriginPx = segBoxLeftOffsetPx,
+                        lensSpring = activeSegLens,
+                        physics = physics,
+                        scratch = dropletScratch,
+                        selectedLabelStyle = selectedLabelStyle,
+                        selectedInkProvider = {
+                            lerpColor(darkSelectedInk, lightSelectedInk, evalEffectiveLightFrac())
+                        },
+                        isLightApp = appPalette.isLight,
+                        darkFracProvider = { evalEffectiveDarkFrac() },
+                        recordKeyProvider = {
+                            val lightBucket = (evalEffectiveLightFrac() * 20f).roundToInt().toLong()
+                            (activeSegmentedMode.ordinal.toLong() shl 16) or
+                                ((lightBucket and 0xFFL) shl 1) or
+                                (if (appPalette.isLight) 1L else 0L)
+                        },
+                        shadowSpreadDp = 11.dp,
                     )
-                }
-
-                // Single-pass Kyant0 7-band chromatic prism dispersion droplet (exact Main Dock shader + optics!)
-                val effectiveMiniDockKyantBackdrop = remember(miniDockKyantBackdrop, miniDockActiveLabelsBackdrop, liftSpringVal) {
-                    object : Backdrop {
-                        override val isCoordinatesDependent: Boolean = true
-                        override fun DrawScope.drawBackdrop(
-                            density: Density,
-                            coordinates: LayoutCoordinates?,
-                            layerBlock: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)?,
-                        ) {
-                            val t = liftSpringVal.value.coerceIn(0f, 1f)
-                            if (t <= 0.008f) return
-                            // Proportionally calibrated for Mini-Dock's 44dp height (vs Main Dock's 62dp)
-                            // so the capsule's specular rims sit crisply along the outer bevel without bloated quadrant blobs.
-                            scale(scaleX = 1f - 0.025f * t, scaleY = 1f - 0.055f * t) {
-                                with(miniDockKyantBackdrop) {
-                                    drawBackdrop(density, coordinates, layerBlock)
-                                }
-                            }
-                            with(miniDockActiveLabelsBackdrop) {
-                                drawBackdrop(density, coordinates, layerBlock)
-                            }
-                        }
-                    }
-                }
-                val miniDropletEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(latestAppIsLight) {
-                    {
-                        if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
-                            vibrancy()
-                            val refractionHeightPx = 6.5.dp.toPx().coerceAtMost(size.minDimension * 0.28f)
-                            val refractionAmountPx = (if (latestAppIsLight) 9.5.dp else 9.dp).toPx()
-                            if (padding > 0f) {
-                                padding = (padding - refractionHeightPx).coerceAtLeast(0f)
-                            }
-                            runtimeShaderEffect(
-                                key = "SQuartorDockPrismLensV5",
-                                shaderString = AGSL_KYANT_DOCK_PRISM_DISPERSION_SHADER,
-                                uniformShaderName = "content",
-                            ) {
-                                setFloatUniform("size", size.width, size.height)
-                                setFloatUniform("offset", -padding, -padding)
-                                setFloatUniform("refractionHeight", refractionHeightPx)
-                                setFloatUniform("refractionAmount", -refractionAmountPx)
-                                setFloatUniform("depthEffect", if (latestAppIsLight) 0.72f else 0.70f)
-                                setFloatUniform("chromaticAberration", if (latestAppIsLight) 0.86f else 0.92f)
-                            }
-                        }
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .layout { measurable, _ ->
-                            val placeable = measurable.measure(Constraints.fixed(staticBaseW, staticBaseH))
-                            layout(staticBaseW, staticBaseH) { placeable.placeRelative(0, 0) }
-                        }
-                        .drawWithContent {
-                            if (liftSpringVal.value > 0.008f) {
-                                drawContent()
-                            }
-                        }
-                        .drawBackdrop(
-                            backdrop = effectiveMiniDockKyantBackdrop,
-                            shape = { CircleShape },
-                            effects = miniDropletEffects,
-                            highlight = { staticDropletHighlight },
-                            shadow = null,
-                            innerShadow = null,
-                            layerBlock = {
-                                val t = liftSpringVal.value.coerceIn(0f, 1f)
-                                clip = true
-                                shape = CircleShape
-                                if (t <= 0.008f) {
-                                    alpha = 0f
-                                } else {
-                                    val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                                    val curW = (activeSegSlotWidthPx + growthPx * 2f * t) * (1f + j)
-                                    val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                                    val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                                    val centerX = segBoxLeftOffsetPx + padPx + (activeSegLens.value + 0.5f) * activeSegSlotWidthPx + stretchSpringVal.value
-                                    val centerY = overflowPadPx + barHeightPx * 0.5f
-                                    transformOrigin = TransformOrigin(0f, 0f)
-                                    translationX = centerX - curW * 0.5f
-                                    translationY = centerY - curH * 0.5f
-                                    scaleX = (curW / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.24f)
-                                    scaleY = (curH / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.18f)
-                                    alpha = t
-                                }
-                            },
-                            onDrawBackdrop = { drawBg -> drawBg() },
-                            onDrawSurface = {
-                                val t = liftSpringVal.value.coerceIn(0f, 1f)
-                                if (t > 0.008f) {
-                                    val darkFrac = evalEffectiveDarkFrac()
-                                    val surfAlpha = (0.028f + (0.018f - 0.028f) * darkFrac) * t
-                                    val r = size.minDimension * 0.5f
-                                    drawRoundRect(
-                                        color = Color.White.copy(alpha = surfAlpha),
-                                        cornerRadius = CornerRadius(r, r),
-                                    )
-                                }
-                            },
-                        ),
-                )
                 }
             }
 
@@ -2054,143 +1619,46 @@ internal fun UnifiedFloatingBottomMiniDock(
                     modifier = Modifier
                         .width(segPillWidthDp)
                         .height(MINI_DOCK_HEIGHT)
-                        .pointerInput(activeSegmentedMode, activeSegSlotWidthPx, segPillWidthPx, lastIdx) {
-                            val touchSlop = viewConfiguration.touchSlop * 0.5f
-                            val maxPullPx = barHeightPx * PULL_LIMIT
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                if (evalLiveRise() < 0.5f) return@awaitEachGesture
-                                val modeAtDown = latestActiveSegMode ?: return@awaitEachGesture
-                                val activeLens = when (modeAtDown) {
+                        .miniDockSegmentedScrubGesture(
+                            key = activeSegmentedMode,
+                            slotWidthPx = activeSegSlotWidthPx,
+                            trackWidthPx = segPillWidthPx,
+                            lastIdx = lastIdx,
+                            padPx = padPx,
+                            barHeightPx = barHeightPx,
+                            physics = physics,
+                            view = view,
+                            canStartProvider = { evalLiveRise() >= 0.5f },
+                            selectedIndexProvider = { latestActiveSegIdx },
+                            resolveSessionOnDown = {
+                                val modeAtDown = latestActiveSegMode
+                                val lens = when (modeAtDown) {
                                     UnifiedMiniDockMode.Shelf -> shelfLens
                                     UnifiedMiniDockMode.StatsPoster -> posterLens
                                     UnifiedMiniDockMode.StatsAnnotations -> annotLens
-                                    UnifiedMiniDockMode.None, UnifiedMiniDockMode.Discovery -> return@awaitEachGesture
+                                    else -> null
                                 }
-                                fun commitSelect(idx: Int) {
-                                    when (modeAtDown) {
-                                        UnifiedMiniDockMode.Shelf -> latestOnShelfSelect(idx)
-                                        UnifiedMiniDockMode.StatsPoster -> {
-                                            StatsGranularity.entries.getOrNull(idx)?.let { latestOnPosterSelect(it) }
-                                        }
-                                        UnifiedMiniDockMode.StatsAnnotations -> latestOnAnnotSelect(idx)
-                                        UnifiedMiniDockMode.None, UnifiedMiniDockMode.Discovery -> Unit
-                                    }
-                                }
-
-                                val tracker = VelocityTracker()
-                                tracker.addPosition(down.uptimeMillis, down.position)
-                                bubbleTouchState.pointerActive = true
-                                bubbleTouchState.dropping = false
-                                bubbleTouchState.activeMode = modeAtDown
-
-                                val startX = down.position.x
-                                val startY = down.position.y
-                                var lastX = startX
-                                var dragged = false
-                                var yieldedVertical = false
-                                val initialIdx = posToIndex(startX, activeSegSlotWidthPx, lastIdx).roundToInt().coerceIn(0, lastIdx)
-                                var pressedIdx = initialIdx
-
-                                liftSpringVal.springTo(1f, liftUpSpring)
-                                buoyancySpringVal.springTo(1f, pressSpring)
-                                activeLens.springTo(initialIdx.toFloat(), travelSpring)
-
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    val curX = change.position.x
-                                    val curY = change.position.y
-                                    lastX = curX
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-
-                                    if (!change.pressed) {
-                                        break
-                                    }
-
-                                    if (!dragged) {
-                                        val totalDx = abs(curX - startX)
-                                        val totalDy = abs(curY - startY)
-                                        if (totalDy > touchSlop && totalDy > totalDx * 1.25f) {
-                                            yieldedVertical = true
-                                            break
-                                        }
-                                        if (totalDx > touchSlop) {
-                                            dragged = true
-                                            swellSpringVal.springTo(1f, pressSpring)
-                                            buoyancySpringVal.springTo(0f, pressSpring)
+                                if (modeAtDown != null && lens != null) {
+                                    activeTouchModeRef[0] = modeAtDown
+                                    MiniDockScrubSession(lens) { idx ->
+                                        when (modeAtDown) {
+                                            UnifiedMiniDockMode.Shelf -> latestOnShelfSelect(idx)
+                                            UnifiedMiniDockMode.StatsPoster -> {
+                                                StatsGranularity.entries.getOrNull(idx)?.let { latestOnPosterSelect(it) }
+                                            }
+                                            UnifiedMiniDockMode.StatsAnnotations -> latestOnAnnotSelect(idx)
+                                            UnifiedMiniDockMode.None, UnifiedMiniDockMode.Discovery -> Unit
                                         }
                                     }
-
-                                    if (dragged) {
-                                        change.consume()
-                                        val overshoot = curX - curX.coerceIn(0f, segPillWidthPx)
-                                        stretchSpringVal.springTo(rubberBand(overshoot, maxPullPx), trackSpring)
-
-                                        val livePos = posToIndex(curX, activeSegSlotWidthPx, lastIdx)
-                                        activeLens.springTo(livePos, followSpring)
-                                        val hoveredIdx = livePos.roundToInt().coerceIn(0, lastIdx)
-                                        if (hoveredIdx != pressedIdx) {
-                                            pressedIdx = hoveredIdx
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            commitSelect(hoveredIdx)
-                                        }
-                                    }
-                                }
-
-                                bubbleTouchState.pointerActive = false
-                                stretchSpringVal.springTo(0f, pressSpring)
-                                swellSpringVal.springTo(0f, pressSpring)
-                                buoyancySpringVal.springTo(0f, pressSpring)
-
-                                if (yieldedVertical) {
-                                    bubbleTouchState.dropping = true
-                                    activeLens.springTo(latestActiveSegIdx.toFloat(), travelSpring)
-                                    liftSpringVal.springTo(0f, liftDownSpring)
-                                    return@awaitEachGesture
-                                }
-
-                                var releaseVelocityOverride: Float? = null
-                                var finalIdx = pressedIdx
-                                if (dragged) {
-                                    val vx = tracker.calculateVelocity().x
-                                    val velSlots = (vx / activeSegSlotWidthPx).coerceIn(-12f, 12f)
-                                    val endPos = posToIndex(lastX, activeSegSlotWidthPx, lastIdx)
-                                    val deltaFromStart = endPos - initialIdx.toFloat()
-                                    val lead = (velSlots * 0.16f).coerceIn(-1.25f, 1.25f)
-                                    var flingIdx = (endPos + lead).roundToInt().coerceIn(0, lastIdx)
-                                    if (flingIdx == initialIdx) {
-                                        if (abs(deltaFromStart) >= 0.22f && velSlots * deltaFromStart >= -0.4f) {
-                                            flingIdx = (initialIdx + sign(deltaFromStart).toInt()).coerceIn(0, lastIdx)
-                                        } else if (abs(velSlots) >= 1.35f && velSlots * deltaFromStart >= -0.05f) {
-                                            flingIdx = (initialIdx + sign(velSlots).toInt()).coerceIn(0, lastIdx)
-                                        }
-                                    }
-                                    finalIdx = flingIdx
-                                    releaseVelocityOverride = (velSlots * 0.65f + activeLens.velocity * 0.35f).coerceIn(-10f, 10f)
                                 } else {
-                                    finalIdx = posToIndex(lastX, activeSegSlotWidthPx, lastIdx).roundToInt().coerceIn(0, lastIdx)
+                                    null
                                 }
-
-                                if (finalIdx != latestActiveSegIdx) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    commitSelect(finalIdx)
-                                } else if (!dragged) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                }
-
-                                bubbleTouchState.dropping = true
-                                activeLens.springTo(
-                                    finalIdx.toFloat(),
-                                    travelSpring,
-                                    velocityOverride = releaseVelocityOverride,
-                                )
-                                if (liftSpringVal.value >= LIFT_SNAP && abs(activeLens.target - activeLens.value) <= LIFT_RELEASE) {
-                                    bubbleTouchState.dropping = false
-                                    liftSpringVal.springTo(0f, liftDownSpring)
-                                }
-                            }
-                        },
+                            },
+                            allowIndexOverdrag = true,
+                            commitOnHover = true,
+                            swellOnDown = false,
+                            verticalYieldMultiplier = 1.0f,
+                        ),
                 )
             }
         }

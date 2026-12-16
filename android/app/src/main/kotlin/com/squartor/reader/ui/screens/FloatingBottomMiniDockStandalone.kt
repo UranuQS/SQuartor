@@ -11,12 +11,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,12 +32,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -123,6 +122,611 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
+internal class MiniDockBubblePhysics(
+    val liftSpring: DockSpring = DockSpring(0f),
+    val swellSpring: DockSpring = DockSpring(0f),
+    val buoyancySpring: DockSpring = DockSpring(0f),
+    val stretchSpring: DockSpring = DockSpring(0f),
+    val jellySpring: DockSpring = DockSpring(0f),
+) {
+    var pointerActive: Boolean = false
+    var dropping: Boolean = false
+
+    fun resetAll() {
+        pointerActive = false
+        dropping = false
+        liftSpring.jumpTo(0f)
+        swellSpring.jumpTo(0f)
+        buoyancySpring.jumpTo(0f)
+        stretchSpring.jumpTo(0f)
+        jellySpring.jumpTo(0f)
+    }
+
+    fun syncSelectionToLens(
+        lens: DockSpring,
+        targetIdx: Int,
+        instant: Boolean,
+        onStartTravel: () -> Unit = {},
+    ) {
+        if (!pointerActive && abs(lens.target - targetIdx.toFloat()) > 0.01f) {
+            if (instant) {
+                lens.jumpTo(targetIdx.toFloat())
+            } else {
+                onStartTravel()
+                dropping = true
+                liftSpring.springTo(1f, liftUpSpring)
+                lens.springTo(targetIdx.toFloat(), travelSpring)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberMiniDockBubblePhysics(
+    extraLensSprings: List<DockSpring>,
+    resolveDrivingLens: () -> DockSpring?,
+): MiniDockBubblePhysics {
+    val physics = remember { MiniDockBubblePhysics() }
+    val latestExtraLenses = rememberUpdatedState(extraLensSprings)
+    val latestResolveDriving = rememberUpdatedState(resolveDrivingLens)
+    val choreographer = remember { Choreographer.getInstance() }
+    val loopState = remember { DockSpringLoopState() }
+    val frameCallback = remember(physics) {
+        object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                val dt = if (loopState.lastFrameNanos == 0L) {
+                    0.008f
+                } else {
+                    ((frameTimeNanos - loopState.lastFrameNanos) / 1_000_000_000.0).toFloat()
+                }
+                loopState.lastFrameNanos = frameTimeNanos
+
+                val lenses = latestExtraLenses.value
+                var anyLensActive = false
+                for (i in lenses.indices) {
+                    lenses[i].step(dt)
+                    if (lenses[i].isActive) anyLensActive = true
+                }
+                physics.liftSpring.step(dt)
+                physics.swellSpring.step(dt)
+                physics.buoyancySpring.step(dt)
+                physics.stretchSpring.step(dt)
+                physics.jellySpring.step(dt)
+
+                val drivingLens = latestResolveDriving.value()
+                if (drivingLens != null && (drivingLens.isActive || physics.jellySpring.isActive)) {
+                    val v = drivingLens.velocity
+                    val braking = max(0f, -drivingLens.acceleration * sign(v))
+                    val jellyTarget = JELLY_STRETCH * saturate(abs(v) / JELLY_SPEED) -
+                        JELLY_SQUASH * saturate(braking / JELLY_BRAKE)
+                    if (abs(jellyTarget - physics.jellySpring.target) > 0.001f) {
+                        physics.jellySpring.springTo(jellyTarget, jellySpring)
+                    }
+                } else if (abs(physics.jellySpring.target) > 0.001f) {
+                    physics.jellySpring.springTo(0f, jellySpring)
+                }
+
+                if (physics.dropping && !physics.pointerActive && physics.liftSpring.value >= LIFT_SNAP) {
+                    val arrived = drivingLens == null || abs(drivingLens.target - drivingLens.value) <= LIFT_RELEASE
+                    if (arrived) {
+                        physics.dropping = false
+                        physics.liftSpring.springTo(0f, liftDownSpring)
+                    }
+                }
+
+                val anyActive = anyLensActive ||
+                    physics.liftSpring.isActive ||
+                    physics.swellSpring.isActive ||
+                    physics.buoyancySpring.isActive ||
+                    physics.stretchSpring.isActive ||
+                    physics.jellySpring.isActive ||
+                    (physics.dropping && physics.liftSpring.value > 0.001f)
+                if (anyActive) {
+                    choreographer.postFrameCallback(this)
+                } else {
+                    loopState.running = false
+                    loopState.lastFrameNanos = 0L
+                }
+            }
+        }
+    }
+    val ensureLoop: () -> Unit = remember(frameCallback) {
+        {
+            if (!loopState.running) {
+                loopState.running = true
+                loopState.lastFrameNanos = 0L
+                choreographer.postFrameCallback(frameCallback)
+            }
+        }
+    }
+    DisposableEffect(frameCallback, extraLensSprings) {
+        for (i in extraLensSprings.indices) {
+            extraLensSprings[i].onActive = ensureLoop
+        }
+        physics.liftSpring.onActive = ensureLoop
+        physics.swellSpring.onActive = ensureLoop
+        physics.buoyancySpring.onActive = ensureLoop
+        physics.stretchSpring.onActive = ensureLoop
+        physics.jellySpring.onActive = ensureLoop
+        onDispose {
+            choreographer.removeFrameCallback(frameCallback)
+            loopState.running = false
+            loopState.lastFrameNanos = 0L
+            for (i in extraLensSprings.indices) {
+                extraLensSprings[i].onActive = null
+            }
+            physics.liftSpring.onActive = null
+            physics.swellSpring.onActive = null
+            physics.buoyancySpring.onActive = null
+            physics.stretchSpring.onActive = null
+            physics.jellySpring.onActive = null
+        }
+    }
+    return physics
+}
+
+internal class MiniDockDropletScratch(
+    val kyantBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
+    val activeLabelsLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    val activeLabelsCoordsState: MutableState<LayoutCoordinates?>,
+    val activeLabelsBackdrop: Backdrop,
+    val bridgeLayerPaint: Paint,
+    val dropletClipPath: Path,
+) {
+    var recorded: Boolean = false
+    var recordedSize: IntSize = IntSize.Zero
+    var recordedKey: Long = Long.MIN_VALUE
+}
+
+@Composable
+internal fun rememberMiniDockDropletScratch(): MiniDockDropletScratch {
+    val kyantBackdrop = rememberLayerBackdrop { drawContent() }
+    val activeLabelsLayer = rememberGraphicsLayer()
+    val activeLabelsCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val activeLabelsBackdrop = remember(activeLabelsLayer, activeLabelsCoordsState) {
+        DockActiveIconsBackdrop(layer = activeLabelsLayer, layerCoordsState = activeLabelsCoordsState)
+    }
+    return remember(kyantBackdrop, activeLabelsLayer, activeLabelsCoordsState, activeLabelsBackdrop) {
+        MiniDockDropletScratch(
+            kyantBackdrop = kyantBackdrop,
+            activeLabelsLayer = activeLabelsLayer,
+            activeLabelsCoordsState = activeLabelsCoordsState,
+            activeLabelsBackdrop = activeLabelsBackdrop,
+            bridgeLayerPaint = Paint(),
+            dropletClipPath = Path(),
+        )
+    }
+}
+
+@Composable
+internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
+    labels: List<String>,
+    slotWidthDp: Dp,
+    activeRowWidthDp: Dp,
+    leftOriginPx: Float,
+    lensSpring: DockSpring,
+    physics: MiniDockBubblePhysics,
+    scratch: MiniDockDropletScratch,
+    selectedLabelStyle: TextStyle,
+    selectedInkProvider: () -> Color,
+    isLightApp: Boolean,
+    darkFracProvider: () -> Float,
+    recordKeyProvider: () -> Long,
+    dotIndices: Set<Int> = emptySet(),
+    dotColor: Color = Color.Transparent,
+    shadowSpreadDp: Dp = 11.dp,
+) {
+    val density = LocalDensity.current
+    val slotWidthPx = with(density) { slotWidthDp.toPx() }
+    val padPx = with(density) { MINI_DOCK_PAD.toPx() }
+    val barHeightPx = with(density) { MINI_DOCK_HEIGHT.toPx() }
+    val overflowPadPx = with(density) { MINI_DOCK_OVERFLOW_PAD.toPx() }
+    val growthPx = with(density) { 6.5.dp.toPx() }
+    val baseInnerH = (barHeightPx - padPx * 2f).coerceAtLeast(1f)
+    val staticBaseW = remember(density, slotWidthDp, growthPx) {
+        (slotWidthPx + growthPx * 2f).roundToInt().coerceAtLeast(1)
+    }
+    val staticBaseH = remember(density, baseInnerH, growthPx) {
+        (baseInnerH + growthPx * 2f).roundToInt().coerceAtLeast(1)
+    }
+    val staticDropletHighlight = remember(isLightApp) {
+        Highlight.Default.copy(alpha = if (isLightApp) 0.56f else 0.72f)
+    }
+    val latestIsLight by rememberUpdatedState(isLightApp)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clearAndSetSemantics {}
+            .width(activeRowWidthDp)
+            .height(MINI_DOCK_HEIGHT)
+            .onGloballyPositioned { coords -> scratch.activeLabelsCoordsState.value = coords }
+            .graphicsLayer {
+                val s = physics.swellSpring.value
+                val b = physics.buoyancySpring.value
+                val zScale = 1f - b * 0.028f + s * 0.018f
+                scaleX = zScale
+                scaleY = zScale
+                translationX = physics.stretchSpring.value
+            }
+            .drawWithContent {
+                val t = physics.liftSpring.value.coerceIn(0f, 1f)
+                if (t <= 0.008f) {
+                    scratch.recorded = false
+                    return@drawWithContent
+                }
+                val wPx = size.width.roundToInt()
+                val hPx = size.height.roundToInt()
+                if (wPx > 0 && hPx > 0) {
+                    val sz = IntSize(wPx, hPx)
+                    val recKey = recordKeyProvider()
+                    if (!scratch.recorded || scratch.recordedSize != sz || scratch.recordedKey != recKey) {
+                        scratch.activeLabelsLayer.compositingStrategy =
+                            androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+                        scratch.activeLabelsLayer.record(size = sz) {
+                            this@drawWithContent.drawContent()
+                        }
+                        scratch.recorded = true
+                        scratch.recordedSize = sz
+                        scratch.recordedKey = recKey
+                    }
+                    // Seamless in-place unrefracted bridge while droplet alpha ramps 0->1 / 1->0 (0 blink!)
+                    if (t < 0.985f) {
+                        val bridgeAlpha = ((1f - t) / 0.28f).coerceIn(0f, 1f)
+                        if (bridgeAlpha > 0.005f) {
+                            val j = physics.jellySpring.value.coerceIn(-0.18f, 0.22f)
+                            val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
+                            val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
+                            val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
+                            val cx = padPx + (lensSpring.value + 0.5f) * slotWidthPx
+                            val cy = barHeightPx * 0.5f
+                            val bridgeRect = Rect(
+                                left = cx - curW * 0.5f,
+                                top = cy - curH * 0.5f,
+                                right = cx + curW * 0.5f,
+                                bottom = cy + curH * 0.5f,
+                            )
+                            scratch.dropletClipPath.rewind()
+                            scratch.dropletClipPath.addRoundRect(
+                                RoundRect(bridgeRect, CornerRadius(curH * 0.5f, curH * 0.5f)),
+                            )
+                            clipPath(scratch.dropletClipPath, clipOp = ClipOp.Intersect) {
+                                if (bridgeAlpha >= 0.99f) {
+                                    drawLayer(scratch.activeLabelsLayer)
+                                } else {
+                                    scratch.bridgeLayerPaint.alpha = bridgeAlpha
+                                    drawContext.canvas.saveLayer(bridgeRect, scratch.bridgeLayerPaint)
+                                    drawLayer(scratch.activeLabelsLayer)
+                                    drawContext.canvas.restore()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(MINI_DOCK_PAD),
+    ) {
+        labels.forEachIndexed { idx, label ->
+            val hasDot = idx in dotIndices
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .width(slotWidthDp)
+                    .fillMaxHeight(),
+            ) {
+                BasicText(
+                    text = label,
+                    style = selectedLabelStyle,
+                    color = ColorProducer { selectedInkProvider() },
+                    maxLines = 1,
+                )
+                if (hasDot) {
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(4.5.dp)
+                            .background(dotColor, CircleShape),
+                    )
+                }
+            }
+        }
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val t = physics.liftSpring.value.coerceIn(0f, 1f)
+        if (t <= 0.01f || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
+        val j = physics.jellySpring.value.coerceIn(-0.18f, 0.22f)
+        val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
+        val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
+        val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
+        val cx = leftOriginPx + padPx + (lensSpring.value + 0.5f) * slotWidthPx + physics.stretchSpring.value
+        val cy = overflowPadPx + barHeightPx * 0.5f
+        val darkFrac = darkFracProvider()
+        PrebakedOuterShadow.draw(
+            scope = this,
+            left = cx - curW * 0.5f,
+            top = cy - curH * 0.5f,
+            width = curW,
+            height = curH,
+            spreadPx = shadowSpreadDp.toPx() * t.coerceAtLeast(0.30f),
+            tint = Color.Black,
+            alpha = (0.09f + 0.13f * darkFrac) * t,
+            cornerRadiusPx = curH * 0.5f,
+        )
+    }
+
+    val effectiveKyantBackdrop = remember(scratch.kyantBackdrop, scratch.activeLabelsBackdrop, physics) {
+        object : Backdrop {
+            override val isCoordinatesDependent: Boolean = true
+            override fun DrawScope.drawBackdrop(
+                density: Density,
+                coordinates: LayoutCoordinates?,
+                layerBlock: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)?,
+            ) {
+                val t = physics.liftSpring.value.coerceIn(0f, 1f)
+                if (t <= 0.008f) return
+                // Proportionally calibrated for Mini-Dock's 44dp height (vs Main Dock's 62dp)
+                // so the capsule's specular rims sit crisply along the outer bevel without bloated quadrant blobs.
+                scale(scaleX = 1f - 0.025f * t, scaleY = 1f - 0.055f * t) {
+                    with(scratch.kyantBackdrop) {
+                        drawBackdrop(density, coordinates, layerBlock)
+                    }
+                }
+                with(scratch.activeLabelsBackdrop) {
+                    drawBackdrop(density, coordinates, layerBlock)
+                }
+            }
+        }
+    }
+    val dropletEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(latestIsLight) {
+        {
+            if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
+                vibrancy()
+                val refractionHeightPx = 6.5.dp.toPx().coerceAtMost(size.minDimension * 0.28f)
+                val refractionAmountPx = (if (latestIsLight) 9.5.dp else 9.dp).toPx()
+                if (padding > 0f) {
+                    padding = (padding - refractionHeightPx).coerceAtLeast(0f)
+                }
+                runtimeShaderEffect(
+                    key = "SQuartorDockPrismLensV5",
+                    shaderString = AGSL_KYANT_DOCK_PRISM_DISPERSION_SHADER,
+                    uniformShaderName = "content",
+                ) {
+                    setFloatUniform("size", size.width, size.height)
+                    setFloatUniform("offset", -padding, -padding)
+                    setFloatUniform("refractionHeight", refractionHeightPx)
+                    setFloatUniform("refractionAmount", -refractionAmountPx)
+                    setFloatUniform("depthEffect", if (latestIsLight) 0.72f else 0.70f)
+                    setFloatUniform("chromaticAberration", if (latestIsLight) 0.86f else 0.92f)
+                }
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .layout { measurable, _ ->
+                val placeable = measurable.measure(Constraints.fixed(staticBaseW, staticBaseH))
+                layout(staticBaseW, staticBaseH) { placeable.placeRelative(0, 0) }
+            }
+            .drawWithContent {
+                if (physics.liftSpring.value > 0.008f) {
+                    drawContent()
+                }
+            }
+            .drawBackdrop(
+                backdrop = effectiveKyantBackdrop,
+                shape = { CircleShape },
+                effects = dropletEffects,
+                highlight = { staticDropletHighlight },
+                shadow = null,
+                innerShadow = null,
+                layerBlock = {
+                    val t = physics.liftSpring.value.coerceIn(0f, 1f)
+                    clip = true
+                    shape = CircleShape
+                    if (t <= 0.008f) {
+                        alpha = 0f
+                    } else {
+                        val j = physics.jellySpring.value.coerceIn(-0.18f, 0.22f)
+                        val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
+                        val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
+                        val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
+                        val cx = leftOriginPx + padPx + (lensSpring.value + 0.5f) * slotWidthPx + physics.stretchSpring.value
+                        val cy = overflowPadPx + barHeightPx * 0.5f
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = cx - curW * 0.5f
+                        translationY = cy - curH * 0.5f
+                        scaleX = (curW / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.24f)
+                        scaleY = (curH / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.18f)
+                        alpha = t
+                    }
+                },
+                onDrawBackdrop = { drawBg -> drawBg() },
+                onDrawSurface = {
+                    val t = physics.liftSpring.value.coerceIn(0f, 1f)
+                    if (t > 0.008f) {
+                        val darkFrac = darkFracProvider()
+                        val surfAlpha = (0.028f + (0.018f - 0.028f) * darkFrac) * t
+                        val r = size.minDimension * 0.5f
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = surfAlpha),
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                    }
+                },
+            ),
+    )
+}
+
+internal class MiniDockScrubSession(
+    val lens: DockSpring,
+    val onSelect: (Int) -> Unit,
+)
+
+private fun miniDockRubberBandOverdrag(over: Float, limit: Float): Float {
+    val a = abs(over)
+    val s = if (over >= 0f) 1f else -1f
+    return s * (limit * a) / (a + limit * 1.4f)
+}
+
+internal fun Modifier.miniDockSegmentedScrubGesture(
+    key: Any?,
+    slotWidthPx: Float,
+    trackWidthPx: Float,
+    lastIdx: Int,
+    padPx: Float,
+    barHeightPx: Float,
+    physics: MiniDockBubblePhysics,
+    view: android.view.View,
+    canStartProvider: () -> Boolean,
+    selectedIndexProvider: () -> Int,
+    resolveSessionOnDown: () -> MiniDockScrubSession?,
+    allowIndexOverdrag: Boolean,
+    commitOnHover: Boolean,
+    swellOnDown: Boolean,
+    verticalYieldMultiplier: Float,
+): Modifier = this.pointerInput(key, slotWidthPx, trackWidthPx, lastIdx) {
+    val touchSlop = viewConfiguration.touchSlop * 0.5f
+    val maxPullPx = barHeightPx * PULL_LIMIT
+    fun posToIndex(px: Float): Float {
+        val raw = ((px - padPx) / slotWidthPx) - 0.5f
+        return if (allowIndexOverdrag) {
+            when {
+                raw < 0f -> miniDockRubberBandOverdrag(raw, 0.36f)
+                raw > lastIdx -> lastIdx + miniDockRubberBandOverdrag(raw - lastIdx, 0.36f)
+                else -> raw
+            }
+        } else {
+            raw.coerceIn(0f, lastIdx.toFloat())
+        }
+    }
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        if (!canStartProvider()) return@awaitEachGesture
+        val session = resolveSessionOnDown() ?: return@awaitEachGesture
+        val activeLens = session.lens
+
+        val startX = down.position.x
+        val startY = down.position.y
+        val pressedAtDown = posToIndex(startX).roundToInt().coerceIn(0, lastIdx)
+        val initialIdx = if (swellOnDown) selectedIndexProvider() else pressedAtDown
+        val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+        physics.pointerActive = true
+        physics.dropping = false
+        physics.liftSpring.springTo(1f, liftUpSpring)
+        if (swellOnDown) {
+            physics.swellSpring.springTo(1f, pressSpring)
+        }
+        physics.buoyancySpring.springTo(1f, pressSpring)
+        activeLens.springTo(
+            pressedAtDown.toFloat(),
+            if (swellOnDown) pressSpring else travelSpring,
+        )
+
+        var lastX = startX
+        var lastHapticIdx = pressedAtDown
+        var dragged = false
+        var yieldedVertical = false
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id }
+                ?: event.changes.firstOrNull()
+                ?: break
+            if (!change.pressed) {
+                if (swellOnDown) change.consume()
+                break
+            }
+            val curX = change.position.x
+            val curY = change.position.y
+            val dx = curX - startX
+            val dy = curY - startY
+            if (!dragged) {
+                if (abs(dy) > touchSlop * verticalYieldMultiplier && abs(dy) > abs(dx) * 1.25f) {
+                    yieldedVertical = true
+                    break
+                }
+                if (abs(dx) > touchSlop) {
+                    dragged = true
+                    if (!swellOnDown) {
+                        physics.swellSpring.springTo(1f, pressSpring)
+                        physics.buoyancySpring.springTo(0f, pressSpring)
+                    }
+                }
+            }
+            if (dragged) {
+                change.consume()
+                tracker.addPosition(change.uptimeMillis, change.position)
+                lastX = curX
+                val livePos = posToIndex(lastX)
+                activeLens.springTo(livePos, followSpring)
+                val hoveredIdx = livePos.roundToInt().coerceIn(0, lastIdx)
+                if (hoveredIdx != lastHapticIdx) {
+                    lastHapticIdx = hoveredIdx
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    if (commitOnHover) {
+                        session.onSelect(hoveredIdx)
+                    }
+                }
+                val overshoot = curX - curX.coerceIn(0f, trackWidthPx)
+                val pullTarget = if (overshoot == 0f) 0f else rubberBand(overshoot, maxPullPx)
+                physics.stretchSpring.springTo(pullTarget, trackSpring)
+            } else if (!swellOnDown) {
+                lastX = curX
+                tracker.addPosition(change.uptimeMillis, change.position)
+            }
+        }
+
+        physics.pointerActive = false
+        physics.stretchSpring.springTo(0f, pressSpring)
+        physics.swellSpring.springTo(0f, pressSpring)
+        physics.buoyancySpring.springTo(0f, pressSpring)
+
+        if (yieldedVertical) {
+            physics.dropping = true
+            activeLens.springTo(selectedIndexProvider().toFloat(), travelSpring)
+            physics.liftSpring.springTo(0f, liftDownSpring)
+            return@awaitEachGesture
+        }
+
+        var releaseVelocityOverride: Float? = null
+        val finalIdx = if (dragged) {
+            val vx = tracker.calculateVelocity().x
+            val velSlots = (vx / slotWidthPx).coerceIn(-12f, 12f)
+            val endPos = posToIndex(lastX)
+            val deltaFromStart = endPos - initialIdx.toFloat()
+            val lead = (velSlots * 0.16f).coerceIn(-1.25f, 1.25f)
+            var flingIdx = (endPos + lead).roundToInt().coerceIn(0, lastIdx)
+            if (flingIdx == initialIdx) {
+                if (abs(deltaFromStart) >= 0.22f && velSlots * deltaFromStart >= -0.4f) {
+                    flingIdx = (initialIdx + sign(deltaFromStart).toInt()).coerceIn(0, lastIdx)
+                } else if (abs(velSlots) >= 1.35f && velSlots * deltaFromStart >= -0.05f) {
+                    flingIdx = (initialIdx + sign(velSlots).toInt()).coerceIn(0, lastIdx)
+                }
+            }
+            releaseVelocityOverride = (velSlots * 0.65f + activeLens.velocity * 0.35f).coerceIn(-10f, 10f)
+            flingIdx
+        } else {
+            posToIndex(lastX).roundToInt().coerceIn(0, lastIdx)
+        }
+
+        if (finalIdx != selectedIndexProvider()) {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            session.onSelect(finalIdx)
+        } else if (!dragged) {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+
+        physics.dropping = true
+        activeLens.springTo(finalIdx.toFloat(), travelSpring, velocityOverride = releaseVelocityOverride)
+        if (physics.liftSpring.value >= LIFT_SNAP && abs(activeLens.target - activeLens.value) <= LIFT_RELEASE) {
+            physics.dropping = false
+            physics.liftSpring.springTo(0f, liftDownSpring)
+        }
+    }
+}
+
 @Composable
 internal fun MiniDockSegmentedInnerTrack(
     labels: List<String>,
@@ -137,27 +741,32 @@ internal fun MiniDockSegmentedInnerTrack(
     padPx: Float,
     selectedLabelStyle: TextStyle,
     unselectedLabelStyle: TextStyle,
-    lightFracProvider: () -> Float,
-    photoWeightProvider: () -> Float,
-    lightSelectedInk: Color,
-    darkSelectedInk: Color,
-    lightRestPillFill: Color,
-    darkBaseRestPillFill: Color,
-    darkPhotoRestPillFill: Color,
-    darkPhotoInactiveInk: Color,
+    restPillFillProvider: () -> Color,
+    selectedInkProvider: () -> Color,
+    inactiveInkProvider: () -> Color,
     modifier: Modifier = Modifier,
+    dotIndices: Set<Int> = emptySet(),
+    dotColor: Color = Color.Transparent,
+    includeOuterPadding: Boolean = true,
 ) {
     val density = LocalDensity.current
     val slotWidthPx = with(density) { slotWidth.toPx() }
-    val pillWidth = slotWidth * labels.size + MINI_DOCK_PAD * 2
+    val trackWidth = if (includeOuterPadding) slotWidth * labels.size + MINI_DOCK_PAD * 2 else slotWidth * labels.size
     val safeSelectedIdx = selectedIndex.coerceIn(0, labels.lastIndex.coerceAtLeast(0))
     val baseLabelPunchPath = remember { Path() }
 
     Box(
         modifier = modifier
-            .width(pillWidth)
-            .height(MINI_DOCK_HEIGHT)
-            .padding(MINI_DOCK_PAD),
+            .width(trackWidth)
+            .then(
+                if (includeOuterPadding) {
+                    Modifier
+                        .height(MINI_DOCK_HEIGHT)
+                        .padding(MINI_DOCK_PAD)
+                } else {
+                    Modifier.fillMaxHeight()
+                },
+            ),
     ) {
         // Resting translucent selection capsule (1:1 Main Dock resting pill + real jelly squash/stretch)
         Box(
@@ -173,12 +782,9 @@ internal fun MiniDockSegmentedInnerTrack(
                 .width(slotWidth)
                 .fillMaxHeight()
                 .drawBehind {
-                    val lf = lightFracProvider().coerceIn(0f, 1f)
-                    val photoW = photoWeightProvider().coerceIn(0f, 1f)
-                    val darkFill = lerpColor(darkBaseRestPillFill, darkPhotoRestPillFill, photoW)
                     val r = size.height * 0.5f
                     drawRoundRect(
-                        color = lerpColor(darkFill, lightRestPillFill, lf),
+                        color = restPillFillProvider(),
                         cornerRadius = CornerRadius(r, r),
                     )
                 },
@@ -217,8 +823,10 @@ internal fun MiniDockSegmentedInnerTrack(
         ) {
             labels.forEachIndexed { idx, label ->
                 val selected = idx == safeSelectedIdx
-                Box(
-                    contentAlignment = Alignment.Center,
+                val hasDot = idx in dotIndices
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .width(slotWidth)
                         .fillMaxHeight(),
@@ -227,17 +835,18 @@ internal fun MiniDockSegmentedInnerTrack(
                         text = label,
                         style = if (selected) selectedLabelStyle else unselectedLabelStyle,
                         color = ColorProducer {
-                            val lf = lightFracProvider().coerceIn(0f, 1f)
-                            val photoW = photoWeightProvider().coerceIn(0f, 1f)
-                            val darkInactive = lerpColor(MINI_DOCK_DARK_INACTIVE_INK, darkPhotoInactiveInk, photoW)
-                            if (selected) {
-                                lerpColor(darkSelectedInk, lightSelectedInk, lf)
-                            } else {
-                                lerpColor(darkInactive, MINI_DOCK_LIGHT_INACTIVE_INK, lf)
-                            }
+                            if (selected) selectedInkProvider() else inactiveInkProvider()
                         },
                         maxLines = 1,
                     )
+                    if (hasDot) {
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(4.5.dp)
+                                .background(dotColor, CircleShape),
+                        )
+                    }
                 }
             }
         }
@@ -505,110 +1114,17 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     val latestTouchEnabled by rememberUpdatedState(touchEnabled)
 
     val lensSpring = remember { DockSpring(safeSelectedIdx.toFloat()) }
-    val liftSpringVal = remember { DockSpring(0f) }
-    val swellSpringVal = remember { DockSpring(0f) }
-    val buoyancySpringVal = remember { DockSpring(0f) }
-    val stretchSpringVal = remember { DockSpring(0f) }
-    val jellySpringVal = remember { DockSpring(0f) }
-    val touchState = remember {
-        object {
-            var pointerActive: Boolean = false
-            var dropping: Boolean = false
-        }
-    }
-
-    val choreographer = remember { Choreographer.getInstance() }
-    val loopState = remember { DockSpringLoopState() }
-    val frameCallback = remember {
-        object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                val dt = if (loopState.lastFrameNanos == 0L) {
-                    0.008f
-                } else {
-                    ((frameTimeNanos - loopState.lastFrameNanos) / 1_000_000_000.0).toFloat()
-                }
-                loopState.lastFrameNanos = frameTimeNanos
-
-                lensSpring.step(dt)
-                liftSpringVal.step(dt)
-                swellSpringVal.step(dt)
-                buoyancySpringVal.step(dt)
-                stretchSpringVal.step(dt)
-                jellySpringVal.step(dt)
-
-                if (lensSpring.isActive || jellySpringVal.isActive) {
-                    val v = lensSpring.velocity
-                    val braking = max(0f, -lensSpring.acceleration * sign(v))
-                    val jellyTarget = JELLY_STRETCH * saturate(abs(v) / JELLY_SPEED) -
-                        JELLY_SQUASH * saturate(braking / JELLY_BRAKE)
-                    if (abs(jellyTarget - jellySpringVal.target) > 0.001f) {
-                        jellySpringVal.springTo(jellyTarget, jellySpring)
-                    }
-                } else if (abs(jellySpringVal.target) > 0.001f) {
-                    jellySpringVal.springTo(0f, jellySpring)
-                }
-
-                if (touchState.dropping && !touchState.pointerActive && liftSpringVal.value >= LIFT_SNAP) {
-                    if (abs(lensSpring.target - lensSpring.value) <= LIFT_RELEASE) {
-                        touchState.dropping = false
-                        liftSpringVal.springTo(0f, liftDownSpring)
-                    }
-                }
-
-                val anyActive = lensSpring.isActive ||
-                    liftSpringVal.isActive ||
-                    swellSpringVal.isActive ||
-                    buoyancySpringVal.isActive ||
-                    stretchSpringVal.isActive ||
-                    jellySpringVal.isActive ||
-                    (touchState.dropping && liftSpringVal.value > 0.001f)
-                if (anyActive) {
-                    choreographer.postFrameCallback(this)
-                } else {
-                    loopState.running = false
-                    loopState.lastFrameNanos = 0L
-                }
-            }
-        }
-    }
-    val ensureLoop: () -> Unit = remember {
-        {
-            if (!loopState.running) {
-                loopState.running = true
-                loopState.lastFrameNanos = 0L
-                choreographer.postFrameCallback(frameCallback)
-            }
-        }
-    }
-    DisposableEffect(frameCallback) {
-        lensSpring.onActive = ensureLoop
-        liftSpringVal.onActive = ensureLoop
-        swellSpringVal.onActive = ensureLoop
-        buoyancySpringVal.onActive = ensureLoop
-        stretchSpringVal.onActive = ensureLoop
-        jellySpringVal.onActive = ensureLoop
-        onDispose {
-            choreographer.removeFrameCallback(frameCallback)
-            loopState.running = false
-            loopState.lastFrameNanos = 0L
-            lensSpring.onActive = null
-            liftSpringVal.onActive = null
-            swellSpringVal.onActive = null
-            buoyancySpringVal.onActive = null
-            stretchSpringVal.onActive = null
-            jellySpringVal.onActive = null
-        }
-    }
+    val extraLenses = remember(lensSpring) { listOf(lensSpring) }
+    val physics = rememberMiniDockBubblePhysics(
+        extraLensSprings = extraLenses,
+        resolveDrivingLens = { lensSpring },
+    )
     LaunchedEffect(safeSelectedIdx, powerSave) {
-        if (!touchState.pointerActive && abs(lensSpring.target - safeSelectedIdx.toFloat()) > 0.01f) {
-            if (powerSave) {
-                lensSpring.jumpTo(safeSelectedIdx.toFloat())
-            } else {
-                touchState.dropping = true
-                liftSpringVal.springTo(1f, liftUpSpring)
-                lensSpring.springTo(safeSelectedIdx.toFloat(), travelSpring)
-            }
-        }
+        physics.syncSelectionToLens(
+            lens = lensSpring,
+            targetIdx = safeSelectedIdx,
+            instant = powerSave,
+        )
     }
 
     val selectedInk = remember(palette, isLight, selectedInkOverride) {
@@ -677,39 +1193,10 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     val barHeightPx = with(density) { MINI_DOCK_HEIGHT.toPx() }
     val overflowPadPx = with(density) { MINI_DOCK_OVERFLOW_PAD.toPx() }
     val growthPx = with(density) { 6.5.dp.toPx() }
-    val baseInnerH = (barHeightPx - padPx * 2f).coerceAtLeast(1f)
 
     val useKyantDroplet = !powerSave &&
         surfaceMaterial.usesDynamicDropletShaders
-    val kyantBackdrop = rememberLayerBackdrop { drawContent() }
-    val activeLabelsLayer = rememberGraphicsLayer()
-    val activeLabelsCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val activeLabelsBackdrop = remember(activeLabelsLayer, activeLabelsCoordsState) {
-        DockActiveIconsBackdrop(layer = activeLabelsLayer, layerCoordsState = activeLabelsCoordsState)
-    }
-    val activeLabelsCache = remember {
-        object {
-            var recorded = false
-            var size = IntSize.Zero
-            var dots: Set<Int> = emptySet()
-            var isLightApp = false
-            var inkArgb: Int = 0
-            var dotArgb: Int = 0
-        }
-    }
-    val bridgeLayerPaint = remember { Paint() }
-    val dropletClipPath = remember { Path() }
-    val basePunchPath = remember { Path() }
-    val staticDropletHighlight = remember(isLight) {
-        Highlight.Default.copy(alpha = if (isLight) 0.56f else 0.72f)
-    }
-
-    val staticBaseW = remember(density, slotWidth, growthPx) {
-        (slotWidthPx + growthPx * 2f).roundToInt().coerceAtLeast(1)
-    }
-    val staticBaseH = remember(density, baseInnerH, growthPx) {
-        (baseInnerH + growthPx * 2f).roundToInt().coerceAtLeast(1)
-    }
+    val dropletScratch = rememberMiniDockDropletScratch()
 
     val outerW = pillWidthDp + MINI_DOCK_OVERFLOW_PAD * 2
     val outerH = MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2
@@ -729,11 +1216,11 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                     if (useKyantDroplet) {
                         Modifier
                             .drawBehind {
-                                if (liftSpringVal.value > 0.008f) {
+                                if (physics.liftSpring.value > 0.008f) {
                                     lensSpring.value
                                 }
                             }
-                            .layerBackdrop(kyantBackdrop)
+                            .layerBackdrop(dropletScratch.kyantBackdrop)
                     } else {
                         Modifier
                     },
@@ -744,12 +1231,12 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                     .width(pillWidthDp)
                     .height(MINI_DOCK_HEIGHT)
                     .graphicsLayer {
-                        val s = swellSpringVal.value
-                        val b = buoyancySpringVal.value
+                        val s = physics.swellSpring.value
+                        val b = physics.buoyancySpring.value
                         val zScale = 1f - b * 0.028f + s * 0.018f
                         scaleX = zScale
                         scaleY = zScale
-                        translationX = stretchSpringVal.value
+                        translationX = physics.stretchSpring.value
                     }
                     .ios27GlassSurface(
                         shape = CircleShape,
@@ -766,86 +1253,30 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                     )
                     .padding(MINI_DOCK_PAD),
             ) {
-                Box(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            val t = liftSpringVal.value.coerceIn(0f, 1f)
-                            val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                            translationX = lensSpring.value * slotWidthPx
-                            scaleX = 1f + j
-                            scaleY = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                            alpha = if (useKyantDroplet) (1f - t * 1.25f).coerceIn(0f, 1f) else 1f
-                        }
-                        .width(slotWidth)
-                        .fillMaxHeight()
-                        .drawBehind {
-                            val r = size.height * 0.5f
-                            drawRoundRect(color = restPillFill, cornerRadius = CornerRadius(r, r))
-                        },
-                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .width(slotWidth * labels.size)
-                            .fillMaxHeight()
-                            .drawWithContent {
-                                val t = if (useKyantDroplet) liftSpringVal.value.coerceIn(0f, 1f) else 0f
-                                if (t > 0.008f) {
-                                    val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                                    val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
-                                    val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                                    val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                                    val cx = (lensSpring.value + 0.5f) * slotWidthPx
-                                    val cy = size.height * 0.5f
-                                    basePunchPath.rewind()
-                                    basePunchPath.addRoundRect(
-                                        RoundRect(
-                                            left = cx - curW * 0.5f,
-                                            top = cy - curH * 0.5f,
-                                            right = cx + curW * 0.5f,
-                                            bottom = cy + curH * 0.5f,
-                                            cornerRadius = CornerRadius(curH * 0.5f, curH * 0.5f),
-                                        ),
-                                    )
-                                    clipPath(basePunchPath, clipOp = ClipOp.Difference) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                } else {
-                                    drawContent()
-                                }
-                            },
-                    ) {
-                        labels.forEachIndexed { idx, label ->
-                            val isSel = idx == safeSelectedIdx
-                            val hasDot = idx in dotIndices
-                            Row(
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .width(slotWidth)
-                                    .fillMaxHeight(),
-                            ) {
-                                BasicText(
-                                    text = label,
-                                    style = if (isSel) selectedLabelStyle else unselectedLabelStyle,
-                                    color = ColorProducer { if (isSel) selectedInk else inactiveInk },
-                                    maxLines = 1,
-                                )
-                                if (hasDot) {
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(4.5.dp)
-                                            .background(dotColor, CircleShape),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    MiniDockSegmentedInnerTrack(
+                        labels = labels,
+                        selectedIndex = safeSelectedIdx,
+                        slotWidth = slotWidth,
+                        lensSpring = lensSpring,
+                        liftSpring = physics.liftSpring,
+                        jellySpring = physics.jellySpring,
+                        useKyantDroplet = useKyantDroplet,
+                        growthPx = growthPx,
+                        barHeightPx = barHeightPx,
+                        padPx = padPx,
+                        selectedLabelStyle = selectedLabelStyle,
+                        unselectedLabelStyle = unselectedLabelStyle,
+                        restPillFillProvider = { restPillFill },
+                        selectedInkProvider = { selectedInk },
+                        inactiveInkProvider = { inactiveInk },
+                        dotIndices = dotIndices,
+                        dotColor = dotColor,
+                        includeOuterPadding = false,
+                    )
                     if (hasTrailing) {
                         Spacer(modifier = Modifier.width(trailingGapDp))
                         Box(
@@ -876,361 +1307,56 @@ internal fun StandaloneFloatingSegmentedMiniDock(
 
         // Layer B: Calibrated 44dp Kyant0 7-band chromatic prism dispersion droplet
         if (useKyantDroplet) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clearAndSetSemantics {}
-                    .width(pillWidthDp)
-                    .height(MINI_DOCK_HEIGHT)
-                    .onGloballyPositioned { coords -> activeLabelsCoordsState.value = coords }
-                    .graphicsLayer {
-                        val s = swellSpringVal.value
-                        val b = buoyancySpringVal.value
-                        val zScale = 1f - b * 0.028f + s * 0.018f
-                        scaleX = zScale
-                        scaleY = zScale
-                        translationX = stretchSpringVal.value
-                    }
-                    .drawWithContent {
-                        val t = liftSpringVal.value.coerceIn(0f, 1f)
-                        if (t <= 0.008f) {
-                            activeLabelsCache.recorded = false
-                            return@drawWithContent
-                        }
-                        val wPx = size.width.roundToInt()
-                        val hPx = size.height.roundToInt()
-                        if (wPx > 0 && hPx > 0) {
-                            val sz = IntSize(wPx, hPx)
-                            val selectedInkArgb = selectedInk.toArgb()
-                            val dotColorArgb = dotColor.toArgb()
-                            val needRecord = !activeLabelsCache.recorded ||
-                                activeLabelsCache.size != sz ||
-                                activeLabelsCache.dots != dotIndices ||
-                                activeLabelsCache.isLightApp != isLight ||
-                                activeLabelsCache.inkArgb != selectedInkArgb ||
-                                activeLabelsCache.dotArgb != dotColorArgb
-                            if (needRecord) {
-                                activeLabelsLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-                                activeLabelsLayer.record(size = sz) {
-                                    this@drawWithContent.drawContent()
-                                }
-                                activeLabelsCache.recorded = true
-                                activeLabelsCache.size = sz
-                                activeLabelsCache.dots = dotIndices
-                                activeLabelsCache.isLightApp = isLight
-                                activeLabelsCache.inkArgb = selectedInkArgb
-                                activeLabelsCache.dotArgb = dotColorArgb
-                            }
-                            // 1:1 with MainStatsMiniDock: keep unrefracted bridge at 100% while droplet
-                            // ramps 0->0.72, then hand off smoothly 0.72->1.0 so text NEVER blinks or dips!
-                            if (t < 0.985f) {
-                                val bridgeAlpha = ((1f - t) / 0.28f).coerceIn(0f, 1f)
-                                if (bridgeAlpha > 0.005f) {
-                                    val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                                    val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
-                                    val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                                    val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                                    val cx = padPx + (lensSpring.value + 0.5f) * slotWidthPx
-                                    val cy = barHeightPx * 0.5f
-                                    val bridgeRect = Rect(
-                                        left = cx - curW * 0.5f,
-                                        top = cy - curH * 0.5f,
-                                        right = cx + curW * 0.5f,
-                                        bottom = cy + curH * 0.5f,
-                                    )
-                                    dropletClipPath.rewind()
-                                    dropletClipPath.addRoundRect(
-                                        RoundRect(bridgeRect, CornerRadius(curH * 0.5f, curH * 0.5f)),
-                                    )
-                                    clipPath(dropletClipPath, clipOp = ClipOp.Intersect) {
-                                        if (bridgeAlpha >= 0.99f) {
-                                            drawLayer(activeLabelsLayer)
-                                        } else {
-                                            bridgeLayerPaint.alpha = bridgeAlpha
-                                            drawContext.canvas.saveLayer(bridgeRect, bridgeLayerPaint)
-                                            drawLayer(activeLabelsLayer)
-                                            drawContext.canvas.restore()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(MINI_DOCK_PAD),
-            ) {
-                labels.forEachIndexed { idx, label ->
-                    val hasDot = idx in dotIndices
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .width(slotWidth)
-                            .fillMaxHeight(),
-                    ) {
-                        BasicText(
-                            text = label,
-                            style = selectedLabelStyle,
-                            color = ColorProducer { selectedInk },
-                            maxLines = 1,
-                        )
-                        if (hasDot) {
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(4.5.dp)
-                                    .background(dotColor, CircleShape),
-                            )
-                        }
-                    }
-                }
-            }
-
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val t = liftSpringVal.value.coerceIn(0f, 1f)
-                if (t <= 0.01f || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
-                val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
-                val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                val cx = overflowPadPx + padPx + (lensSpring.value + 0.5f) * slotWidthPx + stretchSpringVal.value
-                val cy = overflowPadPx + barHeightPx * 0.5f
-                PrebakedOuterShadow.draw(
-                    scope = this,
-                    left = cx - curW * 0.5f,
-                    top = cy - curH * 0.5f,
-                    width = curW,
-                    height = curH,
-                    spreadPx = 10.dp.toPx() * t.coerceAtLeast(0.30f),
-                    tint = Color.Black,
-                    alpha = (if (latestIsLight) 0.09f else 0.22f) * t,
-                    cornerRadiusPx = curH * 0.5f,
-                )
-            }
-
-            val effectiveStandaloneBackdrop = remember(kyantBackdrop, activeLabelsBackdrop, liftSpringVal) {
-                object : Backdrop {
-                    override val isCoordinatesDependent: Boolean = true
-                    override fun DrawScope.drawBackdrop(
-                        density: Density,
-                        coordinates: LayoutCoordinates?,
-                        layerBlock: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)?,
-                    ) {
-                        val t = liftSpringVal.value.coerceIn(0f, 1f)
-                        if (t <= 0.008f) return
-                        scale(scaleX = 1f - 0.025f * t, scaleY = 1f - 0.055f * t) {
-                            with(kyantBackdrop) {
-                                drawBackdrop(density, coordinates, layerBlock)
-                            }
-                        }
-                        with(activeLabelsBackdrop) {
-                            drawBackdrop(density, coordinates, layerBlock)
-                        }
-                    }
-                }
-            }
-            val dropletEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(latestIsLight) {
-                {
-                    if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
-                        vibrancy()
-                        val refractionHeightPx = 6.5.dp.toPx().coerceAtMost(size.minDimension * 0.28f)
-                        val refractionAmountPx = (if (latestIsLight) 9.5.dp else 9.dp).toPx()
-                        if (padding > 0f) {
-                            padding = (padding - refractionHeightPx).coerceAtLeast(0f)
-                        }
-                        runtimeShaderEffect(
-                            key = "SQuartorDockPrismLensV5",
-                            shaderString = AGSL_KYANT_DOCK_PRISM_DISPERSION_SHADER,
-                            uniformShaderName = "content",
-                        ) {
-                            setFloatUniform("size", size.width, size.height)
-                            setFloatUniform("offset", -padding, -padding)
-                            setFloatUniform("refractionHeight", refractionHeightPx)
-                            setFloatUniform("refractionAmount", -refractionAmountPx)
-                            setFloatUniform("depthEffect", if (latestIsLight) 0.72f else 0.70f)
-                            setFloatUniform("chromaticAberration", if (latestIsLight) 0.86f else 0.92f)
-                        }
-                    }
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .layout { measurable, _ ->
-                        val placeable = measurable.measure(Constraints.fixed(staticBaseW, staticBaseH))
-                        layout(staticBaseW, staticBaseH) { placeable.placeRelative(0, 0) }
-                    }
-                    .drawWithContent {
-                        if (liftSpringVal.value > 0.008f) {
-                            drawContent()
-                        }
-                    }
-                    .drawBackdrop(
-                        backdrop = effectiveStandaloneBackdrop,
-                        shape = { CircleShape },
-                        effects = dropletEffects,
-                        highlight = { staticDropletHighlight },
-                        shadow = null,
-                        innerShadow = null,
-                        layerBlock = {
-                            val t = liftSpringVal.value.coerceIn(0f, 1f)
-                            clip = true
-                            shape = CircleShape
-                            if (t <= 0.008f) {
-                                alpha = 0f
-                            } else {
-                                val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                                val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
-                                val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                                val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                                val cx = overflowPadPx + padPx + (lensSpring.value + 0.5f) * slotWidthPx + stretchSpringVal.value
-                                val cy = overflowPadPx + barHeightPx * 0.5f
-                                transformOrigin = TransformOrigin(0f, 0f)
-                                translationX = cx - curW * 0.5f
-                                translationY = cy - curH * 0.5f
-                                scaleX = (curW / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.24f)
-                                scaleY = (curH / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.18f)
-                                alpha = t
-                            }
-                        },
-                        onDrawBackdrop = { drawBg -> drawBg() },
-                        onDrawSurface = {
-                            val t = liftSpringVal.value.coerceIn(0f, 1f)
-                            if (t > 0.008f) {
-                                val surfAlpha = (if (latestIsLight) 0.028f else 0.018f) * t
-                                val r = size.minDimension * 0.5f
-                                drawRoundRect(
-                                    color = Color.White.copy(alpha = surfAlpha),
-                                    cornerRadius = CornerRadius(r, r),
-                                )
-                            }
-                        },
-                    ),
+            MiniDockLiftedPrismDropletOverlay(
+                labels = labels,
+                slotWidthDp = slotWidth,
+                activeRowWidthDp = pillWidthDp,
+                leftOriginPx = overflowPadPx,
+                lensSpring = lensSpring,
+                physics = physics,
+                scratch = dropletScratch,
+                selectedLabelStyle = selectedLabelStyle,
+                selectedInkProvider = { selectedInk },
+                isLightApp = isLight,
+                darkFracProvider = { if (latestIsLight) 0f else 1f },
+                recordKeyProvider = {
+                    val h1 = (dotIndices.hashCode().toLong() shl 32) xor
+                        (selectedInk.toArgb().toLong() and 0xFFFF_FFFFL)
+                    h1 * 31L + (dotColor.toArgb().toLong() and 0xFFFF_FFFFL) * 2L + (if (isLight) 1L else 0L)
+                },
+                dotIndices = dotIndices,
+                dotColor = dotColor,
+                shadowSpreadDp = 10.dp,
             )
         }
 
         // Layer C: Horizontal scrub & tap gesture scoped strictly to the segmented track (never intercepts trailing readout)
         if (touchEnabled) {
-        val lastIdx = labels.lastIndex
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = MINI_DOCK_OVERFLOW_PAD)
-                .width(segTrackWidthDp)
-                .height(MINI_DOCK_HEIGHT)
-                .pointerInput(slotWidthPx, segTrackWidthPx, lastIdx) {
-                    val touchSlop = viewConfiguration.touchSlop * 0.5f
-                    val maxPullPx = barHeightPx * PULL_LIMIT
-                    fun posToIdx(px: Float): Float =
-                        ((px - padPx) / slotWidthPx - 0.5f).coerceIn(0f, lastIdx.toFloat())
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        if (!latestTouchEnabled) return@awaitEachGesture
-                        val startX = down.position.x
-                        val startY = down.position.y
-                        val initialIdx = latestSelectedIdx
-                        val pressedIdx = posToIdx(startX).roundToInt().coerceIn(0, lastIdx)
-                        val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
-                        touchState.pointerActive = true
-                        touchState.dropping = false
-                        liftSpringVal.springTo(1f, liftUpSpring)
-                        swellSpringVal.springTo(1f, pressSpring)
-                        buoyancySpringVal.springTo(1f, pressSpring)
-                        lensSpring.springTo(pressedIdx.toFloat(), pressSpring)
-
-                        var lastX = startX
-                        var lastHapticIdx = pressedIdx
-                        var dragged = false
-                        var yieldedVertical = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                            val dx = change.position.x - startX
-                            val dy = change.position.y - startY
-                            if (!dragged) {
-                                if (abs(dy) > touchSlop * 1.4f && abs(dy) > abs(dx) * 1.25f) {
-                                    yieldedVertical = true
-                                    break
-                                }
-                                if (abs(dx) > touchSlop) {
-                                    dragged = true
-                                }
-                            }
-                            if (dragged) {
-                                change.consume()
-                                tracker.addPosition(change.uptimeMillis, change.position)
-                                lastX = change.position.x
-                                val liveIdx = posToIdx(lastX)
-                                lensSpring.springTo(liveIdx, followSpring)
-                                val rounded = liveIdx.roundToInt().coerceIn(0, lastIdx)
-                                if (rounded != lastHapticIdx) {
-                                    lastHapticIdx = rounded
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                }
-                                val over = when {
-                                    lastX < 0f -> lastX
-                                    lastX > segTrackWidthPx -> lastX - segTrackWidthPx
-                                    else -> 0f
-                                }
-                                val pullTarget = if (over == 0f) 0f else rubberBand(over, maxPullPx)
-                                stretchSpringVal.springTo(pullTarget, trackSpring)
-                            }
-                        }
-
-                        touchState.pointerActive = false
-                        stretchSpringVal.springTo(0f, pressSpring)
-                        swellSpringVal.springTo(0f, pressSpring)
-                        buoyancySpringVal.springTo(0f, pressSpring)
-
-                        if (yieldedVertical) {
-                            touchState.dropping = true
-                            lensSpring.springTo(latestSelectedIdx.toFloat(), travelSpring)
-                            liftSpringVal.springTo(0f, liftDownSpring)
-                            return@awaitEachGesture
-                        }
-
-                        var releaseVelocityOverride: Float? = null
-                        val finalIdx = if (dragged) {
-                            val vx = tracker.calculateVelocity().x
-                            val velSlots = (vx / slotWidthPx).coerceIn(-12f, 12f)
-                            val endPos = posToIdx(lastX)
-                            val deltaFromStart = endPos - initialIdx.toFloat()
-                            val lead = (velSlots * 0.16f).coerceIn(-1.25f, 1.25f)
-                            var flingIdx = (endPos + lead).roundToInt().coerceIn(0, lastIdx)
-                            if (flingIdx == initialIdx) {
-                                if (abs(deltaFromStart) >= 0.22f && velSlots * deltaFromStart >= -0.4f) {
-                                    flingIdx = (initialIdx + sign(deltaFromStart).toInt()).coerceIn(0, lastIdx)
-                                } else if (abs(velSlots) >= 1.35f && velSlots * deltaFromStart >= -0.05f) {
-                                    flingIdx = (initialIdx + sign(velSlots).toInt()).coerceIn(0, lastIdx)
-                                }
-                            }
-                            releaseVelocityOverride = (velSlots * 0.65f + lensSpring.velocity * 0.35f).coerceIn(-10f, 10f)
-                            flingIdx
-                        } else {
-                            posToIdx(lastX).roundToInt().coerceIn(0, lastIdx)
-                        }
-
-                        if (finalIdx != latestSelectedIdx) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            latestOnSelect(finalIdx)
-                        } else if (!dragged) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        }
-
-                        touchState.dropping = true
-                        lensSpring.springTo(finalIdx.toFloat(), travelSpring, velocityOverride = releaseVelocityOverride)
-                        if (liftSpringVal.value >= LIFT_SNAP && abs(lensSpring.target - lensSpring.value) <= LIFT_RELEASE) {
-                            touchState.dropping = false
-                            liftSpringVal.springTo(0f, liftDownSpring)
-                        }
-                    }
-                },
-        )
+            val lastIdx = labels.lastIndex
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = MINI_DOCK_OVERFLOW_PAD)
+                    .width(segTrackWidthDp)
+                    .height(MINI_DOCK_HEIGHT)
+                    .miniDockSegmentedScrubGesture(
+                        key = Unit,
+                        slotWidthPx = slotWidthPx,
+                        trackWidthPx = segTrackWidthPx,
+                        lastIdx = lastIdx,
+                        padPx = padPx,
+                        barHeightPx = barHeightPx,
+                        physics = physics,
+                        view = view,
+                        canStartProvider = { latestTouchEnabled },
+                        selectedIndexProvider = { latestSelectedIdx },
+                        resolveSessionOnDown = { MiniDockScrubSession(lensSpring, latestOnSelect) },
+                        allowIndexOverdrag = false,
+                        commitOnHover = false,
+                        swellOnDown = true,
+                        verticalYieldMultiplier = 1.4f,
+                    ),
+            )
         }
     }
 }
