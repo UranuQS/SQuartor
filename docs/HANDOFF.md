@@ -29,6 +29,8 @@
    - `MainModalsAndHelpers.kt` / `OnlineComicUpdatesComponents.kt`：修复追更页详情点「继续阅读」误走 `LocalBookLaunchTracker` 叠开第二层详情页导致无法进阅读器且返回封面乱飞（改为 `LocalDirectBookLaunchTracker` + `HeroLandingSlotKind.ComicDetailCover`）；移除追更顶栏冗余标题胶囊；阅读返回后等待浮层退去再执行 `520ms` 主题色平滑过渡。
    - `RecentReadingFullScreenPage.kt` / `RecentReadingComponents.kt`：移除最近阅读顶栏冗余标题胶囊，网格与列表均仅保留封面与书名（去除进度条与百分比）。
    - `docs/UI_DESIGN_SPEC.md`：同步沉淀上述全部视觉与动效铁律。
+5. **本地 iOS 26 实机视觉参考素材库存档**
+   - 新增 `docs/design-references/ios26/`（11 张已核验 iOS 26 原生高清 `.webp` + 2 张 Squartor 实机基准 `.webp`，总计 724 KB）及纯文本优先索引 `docs/design-references/ios26/INDEX.md`，并在 `docs/UI_DESIGN_SPEC.md` 顶部关联入口。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **非玻璃触发源（实体圆钮 / 无底框文字或图标）展开 `VitroGlassPopoverMenu` 统一复用 `SettingsPickerRow` 模板**：传入与静止态完全一致的 `anchorContent`、完整按钮外框 `anchorBoundsInRoot`、`anchorCornerDp = 16.dp`、`tintOverride = Color.Unspecified`，并用 `onOrbVisibilityChanged` 直接隐藏/回切整块静止触发 `Box`，且确保上下文提供 `SharedPreBlurredVitroBackdrop`。
@@ -39,8 +41,8 @@
 
 ## 4. 活跃待办
 ### A. 近期对齐与工程治理
-1. **iOS 26 实机视觉参考素材库存档**：将已验证的 iOS 26 Apple Books 目录、Inset Grouped 表单与液态玻璃参考图归档至 `docs/design-references/ios26/` 并配纯文本索引 `INDEX.md`（避免长对话反复读图膨胀上下文）。
-2. **Android 版本兼容策略与代码瘦身**：与主人对齐是否将主线收敛至 `minSdk = 33`（冻结 `<33` 兼容分支、剥离 API <33 / 旧 Vitro 双轨冗余代码）。
+1. **Android 版本兼容策略与代码瘦身**：与主人对齐是否将主线收敛至 `minSdk = 33`（冻结 `<33` 兼容分支、剥离 API <33 / 旧 Vitro 双轨冗余代码）。
+2. **素材库持续补充**：后续如补充未裁切高清 Apple Books iOS 26 阅读目录 / `Aa` 主题面板实机图，按 `docs/design-references/ios26/INDEX.md` §3 规范转码归档即可。
 
 ### B. 性能收尾（严格遵守「像素与时序 100% 等价 + 数据与画面双验收」）
 1. **冷启动首帧交互预热**：降低冷启动首次点击大卡片/切页与热态运行之间的首帧差距。
