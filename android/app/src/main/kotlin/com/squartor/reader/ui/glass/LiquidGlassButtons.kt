@@ -2,13 +2,9 @@ package com.squartor.reader.ui.glass
 
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +12,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -33,7 +28,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
-import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.min
@@ -49,41 +43,26 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.hypot
@@ -96,7 +75,7 @@ import kotlin.math.roundToInt
 fun LiquidGlassDraggableCircleButton(
     palette: AppPalette,
     size: Dp,
-    backdropBook: BookEntry? = null,
+    @Suppress("UNUSED_PARAMETER") backdropBook: BookEntry? = null,
     revealProgress: Float = 1f,
     onClickWithCenterInRoot: (Offset) -> Unit,
     modifier: Modifier = Modifier,
@@ -195,64 +174,23 @@ fun LiquidGlassDraggableCircleButton(
         }
     }
 
-    val vitroModifier = if (effectiveVitroBackdrop != null || powerSave) {
-        Modifier.ios27GlassSurface(
-            shape = CircleShape,
-            palette = palette,
-            style = readingStyle,
-            variant = Ios27GlassVariant.Chrome,
-            backdrop = effectiveVitroBackdrop,
-            // Keep MotionStretch off while dragging layout .offset/.layout bounds so ThemeOrb
-            // enlarges like a smooth droplet and fuses cleanly with zero +/-14% jelly twitch.
-            isInteractive = false,
-            state = null,
-            interactionSource = dragInteractionSource,
-            showContrastBorder = powerSave,
-            showFingerHighlight = showFingerHighlight && !powerSave,
-            fingerPressedOverride = isPressed,
-            externalFingerControlled = true,
-            fingerPointerProvider = pointerInOrbProvider,
-        )
-    } else {
-        Modifier
-            .liquidGlassCard(
-                palette = palette,
-                cornerRadius = 999.dp,
-                backdropBook = backdropBook,
-                tintAlphaOverride = if (isLight) {
-                    (0.80f - 0.16f * lift.value).coerceIn(0.60f, 0.84f)
-                } else {
-                    (0.48f - 0.14f * lift.value).coerceIn(0.28f, 0.54f)
-                },
-                refractionDp = 14.dp,
-                bevelDp = 10.dp,
-                dispersion = 3.5f * lift.value,
-                originOverride = Offset(
-                    x = baseCenterInRoot.x - baseSizePx * 0.5f + offsetX.value -
-                        (baseSizePx * (pressScaleState.value - 1f)) * 0.5f,
-                    y = baseCenterInRoot.y - baseSizePx * 0.5f + offsetY.value -
-                        (baseSizePx * (pressScaleState.value - 1f)) * 0.5f,
-                ),
-                dragOffsetPx = Offset.Zero,
-                glowStrength = 0.06f * lift.value,
-            )
-            .clip(CircleShape)
-            .then(
-                if (showFingerHighlight) {
-                    Modifier.vitroFingerSpotlight(
-                        shape = CircleShape,
-                        accentColor = palette.primary,
-                        isDarkSurface = !isLight,
-                        enabled = true,
-                        pressedOverride = isPressed,
-                        externalPointer = true,
-                        pointerProvider = pointerInOrbProvider,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-    }
+    val vitroModifier = Modifier.ios27GlassSurface(
+        shape = CircleShape,
+        palette = palette,
+        style = readingStyle,
+        variant = Ios27GlassVariant.Chrome,
+        backdrop = effectiveVitroBackdrop,
+        // Keep MotionStretch off while dragging layout .offset/.layout bounds so ThemeOrb
+        // enlarges like a smooth droplet and fuses cleanly with zero +/-14% jelly twitch.
+        isInteractive = false,
+        state = null,
+        interactionSource = dragInteractionSource,
+        showContrastBorder = powerSave,
+        showFingerHighlight = showFingerHighlight && !powerSave,
+        fingerPressedOverride = isPressed,
+        externalFingerControlled = true,
+        fingerPointerProvider = pointerInOrbProvider,
+    )
 
     // Outer container keeps fixed layout footprint while inner glass node expands smoothly via .layout
     // centered on the orb and translates via .offset for clean glassEffectContainer fusion.
@@ -426,150 +364,6 @@ fun Ios27UnifiedTopStatusScrim(
         alpha = alpha,
         extraFadeDp = extraFadeDp,
     )
-}
-
-/**
- * Controls inside Liquid Glass panels (iOS 27 luminous specular control, never glass-on-glass):
- * tactile spring press scale, crisp light/dark frosted contrast, and animated active accent state.
- * Set `bare = true` when placed inside an `Ios27EmbeddedActionCapsule` group pill.
- */
-@Composable
-fun Ios27EmbeddedIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    palette: AppPalette,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: Dp = 34.dp,
-    iconSize: Dp = 18.dp,
-    tint: Color = palette.text,
-    active: Boolean = false,
-    activeAccentColor: Color = palette.accentText,
-    animateIconChange: Boolean = false,
-    bare: Boolean = false,
-) {
-    val isLight = palette.isLight
-    val haptics = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 560f),
-        label = "embeddedIconScale",
-    )
-    val targetBg = when {
-        active -> activeAccentColor.copy(
-            alpha = if (isLight) {
-                if (pressed) 0.24f else 0.16f
-            } else {
-                if (pressed) 0.34f else 0.26f
-            },
-        )
-        bare -> if (pressed) {
-            if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f)
-        } else {
-            Color.Transparent
-        }
-        isLight -> Color.White.copy(alpha = if (pressed) 0.96f else 0.84f)
-        else -> Color.White.copy(alpha = if (pressed) 0.24f else 0.14f)
-    }
-    val fillColor by animateColorAsState(
-        targetValue = targetBg,
-        animationSpec = tween(durationMillis = 120),
-        label = "embeddedIconBg",
-    )
-    val borderBrush = remember(isLight, active, activeAccentColor, bare) {
-        when {
-            active -> Brush.verticalGradient(
-                listOf(
-                    activeAccentColor.copy(alpha = 0.55f),
-                    activeAccentColor.copy(alpha = 0.26f),
-                ),
-            )
-            bare -> null
-            isLight -> Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.96f),
-                    Color.Black.copy(alpha = 0.09f),
-                ),
-            )
-            else -> Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.28f),
-                    Color.White.copy(alpha = 0.07f),
-                ),
-            )
-        }
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(size)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .then(
-                if (!bare && isLight) {
-                    Modifier.drawBehind {
-                        drawCircle(
-                            color = Color.Black.copy(alpha = 0.065f),
-                            radius = size.toPx() * 0.50f,
-                            center = Offset(this.size.width * 0.5f, this.size.height * 0.5f + 1.5.dp.toPx()),
-                        )
-                    }
-                } else {
-                    Modifier
-                },
-            )
-            .clip(CircleShape)
-            .background(fillColor)
-            .then(
-                if (borderBrush != null) {
-                    Modifier.border(width = 0.6.dp, brush = borderBrush, shape = CircleShape)
-                } else {
-                    Modifier
-                },
-            )
-            .semantics {
-                role = Role.Button
-                this.contentDescription = contentDescription
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-            ),
-    ) {
-        if (animateIconChange) {
-            AnimatedContent(
-                targetState = icon,
-                transitionSpec = {
-                    (fadeIn(tween(170)) + scaleIn(initialScale = 0.56f, animationSpec = spring(dampingRatio = 0.64f, stiffness = 460f))) togetherWith
-                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.56f, animationSpec = tween(110)))
-                },
-                label = "embeddedIconMorph",
-            ) { targetIcon ->
-                Icon(
-                    imageVector = targetIcon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(iconSize),
-                )
-            }
-        } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(iconSize),
-            )
-        }
-    }
 }
 
 /**

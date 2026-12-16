@@ -315,71 +315,9 @@ object CoverAssetCache {
         useAgslObsidianSkylight = useAgslObsidianSkylight,
     )
 
-    fun getWaterfallDynamicFrame(
-        bookIds: List<String>,
-        flowTimeSeconds: Float,
-        isLight: Boolean,
-        bgColor: Color,
-        screenAspect: Float = 0.5f,
-    ): LiquidGlassDynamicFrame = AmbientWaterfallRenderer.getWaterfallDynamicFrame(
-        bookIds = bookIds,
-        flowTimeSeconds = flowTimeSeconds,
-        isLight = isLight,
-        bgColor = bgColor,
-        screenAspect = screenAspect,
-    )
-
-    fun getWaterfallBackdropPair(
-        bookIds: List<String>,
-        flowTimeSeconds: Float,
-        isLight: Boolean,
-        bgColor: Color,
-        screenAspect: Float = 0.5f,
-    ): Pair<Bitmap, Bitmap> = AmbientWaterfallRenderer.getWaterfallBackdropPair(
-        bookIds = bookIds,
-        flowTimeSeconds = flowTimeSeconds,
-        isLight = isLight,
-        bgColor = bgColor,
-        screenAspect = screenAspect,
-    )
-
-    fun getScreenBackdropPair(
-        bookId: String?,
-        isLight: Boolean,
-        bgColor: Color,
-        ambientColor: Color,
-        coverHeightRatio: Float = 1.0f,
-        screenAspect: Float = 0.5f,
-    ): Pair<Bitmap, Bitmap> = AmbientWaterfallRenderer.getScreenBackdropPair(
-        bookId = bookId,
-        isLight = isLight,
-        bgColor = bgColor,
-        ambientColor = ambientColor,
-        coverHeightRatio = coverHeightRatio,
-        screenAspect = screenAspect,
-    )
-
-    fun getSubpageBackdropPair(
-        isLight: Boolean,
-        bgColor: Color,
-        primaryColor: Color,
-        secondaryColor: Color,
-        accentColor: Color,
-        screenAspect: Float = 0.5f,
-    ): Pair<Bitmap, Bitmap> = AmbientWaterfallRenderer.getSubpageBackdropPair(
-        isLight = isLight,
-        bgColor = bgColor,
-        primaryColor = primaryColor,
-        secondaryColor = secondaryColor,
-        accentColor = accentColor,
-        screenAspect = screenAspect,
-    )
-
     internal const val COLOR_ALGO_VERSION = "v4_oklab_saliency"
 
     fun trimMemory(level: Int) {
-        if (level < 15) return
-        AmbientWaterfallRenderer.evictScreenBackdrops()
         if (level < 20) return
         AmbientWaterfallRenderer.evictWaterfallGradientCaches()
         if (level >= 40) {

@@ -1,7 +1,6 @@
 package com.squartor.reader.ui.glass
 
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.ColorMatrix
@@ -10,7 +9,6 @@ import android.graphics.LinearGradient as AndroidLinearGradient
 import android.graphics.Paint as AndroidPaint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
-import android.graphics.Rect as AndroidRect
 import android.graphics.Shader as AndroidShader
 import android.util.LruCache
 import androidx.compose.ui.Modifier
@@ -35,7 +33,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -60,20 +57,6 @@ internal object AmbientWaterfallRenderer {
     @Volatile
     private var activeWaterfallGradientLut: WaterfallGradientLutEntry? = null
     private val gradientLutScratchPixels = ThreadLocal<IntArray?>()
-    private val screenBackdropCache = LruCache<String, Pair<Bitmap, Bitmap>>(16)
-
-    // 兼容旧式按需帧读取的轻量单缓冲（已移除 8 槽 336px 环形像素拷贝与 CPU boxBlurInPlace）
-    private val compactFrameLock = Any()
-    private var compactDynamicBitmap: Bitmap? = null
-    private var compactDynamicCanvas: AndroidCanvas? = null
-    private var lastCompactIsLight: Boolean = false
-    private var lastCompactBgArgb: Int = 0
-    private var lastCompactW: Int = -1
-    private var lastCompactH: Int = -1
-    private var lastCompactBookIdsHash: Int = 0
-    private var lastCompactVersionTick: Int = -1
-    private var lastCompactFlowTime: Float = Float.NaN
-    private var lastCompactDynamicFrame: LiquidGlassDynamicFrame? = null
 
     // 硬件主屏画布与离屏折射缓冲各自独立拥有专用 Paint 与渐变缓存，彻底杜绝跨尺寸覆写导致的每帧重建与状态竞争
     private val hwBitmapPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
@@ -773,266 +756,6 @@ internal object AmbientWaterfallRenderer {
         }
         scrimPaint.shader = gradient
         canvas.drawRect(0f, 0f, w, waterfallBottomY + 2f, scrimPaint)
-    }
-
-    /**
-     * 轻量兼容接口：Vitro 接管实时玻璃折射后不再需要每帧 CPU boxBlur 与 8 槽位 336w 环形拷贝；
-     * 仅按需复用单一 144w 紧凑位图，确保旧调用方平滑过渡且零逐帧 CPU 像素处理开销。
-     */
-    fun getWaterfallDynamicFrame(
-        bookIds: List<String>,
-        flowTimeSeconds: Float,
-        isLight: Boolean,
-        bgColor: Color,
-        screenAspect: Float = 0.5f,
-    ): LiquidGlassDynamicFrame {
-        synchronized(compactFrameLock) {
-            val safeAspect = screenAspect.coerceIn(0.38f, 0.78f)
-            val compactW = 144
-            val compactH = (compactW / safeAspect).roundToInt().coerceIn(240, 360)
-            val bgArgb = bgColor.toArgb()
-            val bookHash = bookIds.hashCode()
-            val tick = CoverAssetCache.versionTick
-            val existing = lastCompactDynamicFrame
-            if (existing != null &&
-                lastCompactIsLight == isLight &&
-                lastCompactBgArgb == bgArgb &&
-                lastCompactW == compactW &&
-                lastCompactH == compactH &&
-                lastCompactBookIdsHash == bookHash &&
-                lastCompactVersionTick == tick &&
-                abs(flowTimeSeconds - lastCompactFlowTime) < 0.0002f
-            ) {
-                return existing
-            }
-
-            var bmp = compactDynamicBitmap
-            var canvas = compactDynamicCanvas
-            if (bmp == null || canvas == null || bmp.width != compactW || bmp.height != compactH) {
-                bmp = Bitmap.createBitmap(compactW, compactH, Bitmap.Config.ARGB_8888).apply {
-                    setHasMipMap(true)
-                }
-                canvas = AndroidCanvas(bmp)
-                compactDynamicBitmap = bmp
-                compactDynamicCanvas = canvas
-            }
-
-            drawDiagonalCoverWaterfallToCanvas(
-                canvas = canvas,
-                w = compactW.toFloat(),
-                h = compactH.toFloat(),
-                bookIds = bookIds,
-                flowTimeSeconds = flowTimeSeconds,
-                isLight = isLight,
-                bgColor = bgColor,
-                useCompactTiles = true,
-                skipFullClear = false,
-            )
-            val shader = BitmapShader(bmp, AndroidShader.TileMode.CLAMP, AndroidShader.TileMode.CLAMP).apply {
-                filterMode = BitmapShader.FILTER_MODE_LINEAR
-            }
-            val dynamicFrame = LiquidGlassDynamicFrame(bmp, shader)
-            lastCompactIsLight = isLight
-            lastCompactBgArgb = bgArgb
-            lastCompactW = compactW
-            lastCompactH = compactH
-            lastCompactBookIdsHash = bookHash
-            lastCompactVersionTick = tick
-            lastCompactFlowTime = flowTimeSeconds
-            lastCompactDynamicFrame = dynamicFrame
-            return dynamicFrame
-        }
-    }
-
-    fun getWaterfallBackdropPair(
-        bookIds: List<String>,
-        flowTimeSeconds: Float,
-        isLight: Boolean,
-        bgColor: Color,
-        screenAspect: Float = 0.5f,
-    ): Pair<Bitmap, Bitmap> {
-        val frame = getWaterfallDynamicFrame(
-            bookIds = bookIds,
-            flowTimeSeconds = flowTimeSeconds,
-            isLight = isLight,
-            bgColor = bgColor,
-            screenAspect = screenAspect,
-        )
-        val staticCopy = frame.bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: frame.bitmap
-        return staticCopy to staticCopy
-    }
-
-    /**
-     * 获取与屏幕坐标 (0, 0) ~ (screenWidth, screenHeight) 1:1 严格对齐的全屏合成背景双纹理（Sharp 折射纹理 + Haze 漫射纹理）：
-     * - 100% 铺满全屏高度（彻底消除 68% 高度处的水平明暗截断线！）；
-     * - 叠加与 ReadingNowFullPageAmbient 1:1 同步的全屏平滑黑白/深浅色遮罩，使顶部、中部与底部「最近阅读」及「底部液态玻璃 Dock 栏」均处于连续统一的柔焦氛围光场中。
-     */
-    fun getScreenBackdropPair(
-        bookId: String?,
-        isLight: Boolean,
-        bgColor: Color,
-        ambientColor: Color,
-        coverHeightRatio: Float = 1.0f,
-        screenAspect: Float = 0.5f,
-    ): Pair<Bitmap, Bitmap> {
-        val coverBmp = bookId?.let { CoverAssetCache.getRawSharpOrCoverBitmap(it) }
-        val hasCover = coverBmp != null && coverBmp.width > 0 && coverBmp.height > 0
-        val aspectKey = (screenAspect * 20).roundToInt() // 量化宽高比以便后台预热命中
-        val cacheKey = "full_screen_v5:${bookId ?: "none"}:$hasCover:$isLight:${bgColor.toArgb()}:${ambientColor.toArgb()}:$aspectKey"
-        synchronized(screenBackdropCache) {
-            screenBackdropCache.get(cacheKey)?.let { return it }
-        }
-
-        val w = 216
-        val h = (w / screenAspect.coerceIn(0.38f, 0.78f)).roundToInt().coerceIn(360, 560)
-        val sharpScreen = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = AndroidCanvas(sharpScreen)
-        val bgArgb = bgColor.toArgb()
-        canvas.drawColor(bgArgb)
-
-        // 全屏 CenterCrop 绘制柔焦封面（若为无封面 TXT 则仅在下半屏叠加轻柔氛围光场），杜绝上半屏杂光
-        if (coverBmp != null && coverBmp.width > 0 && coverBmp.height > 0) {
-            val srcW = coverBmp.width
-            val srcH = coverBmp.height
-            val targetAspect = w.toFloat() / h.toFloat()
-            val srcAspect = srcW.toFloat() / srcH.toFloat()
-            val srcRect = if (srcAspect > targetAspect) {
-                val cropW = (srcH * targetAspect).roundToInt()
-                val left = (srcW - cropW) / 2
-                AndroidRect(left, 0, left + cropW, srcH)
-            } else {
-                val cropH = (srcW / targetAspect).roundToInt()
-                val top = (srcH - cropH) / 2
-                AndroidRect(0, top, srcW, top + cropH)
-            }
-            val dstRect = AndroidRect(0, 0, w, h)
-            val coverPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG).apply {
-                alpha = if (isLight) 232 else 220
-            }
-            canvas.drawBitmap(coverBmp, srcRect, dstRect, coverPaint)
-        } else {
-            val saveCount = canvas.save()
-            canvas.clipRect(0f, h * 0.50f, w.toFloat(), h.toFloat())
-            val bottomRadius = min(w * 0.65f, h * 0.28f).coerceAtLeast(12f)
-            val radialPaintBottom = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                shader = android.graphics.RadialGradient(
-                    w * 0.54f,
-                    h * 0.80f,
-                    bottomRadius,
-                    intArrayOf(
-                        ambientColor.copy(alpha = if (isLight) 0.22f else 0.28f).toArgb(),
-                        ambientColor.copy(alpha = if (isLight) 0.09f else 0.12f).toArgb(),
-                        android.graphics.Color.TRANSPARENT,
-                    ),
-                    floatArrayOf(0f, 0.58f, 1f),
-                    AndroidShader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRect(0f, h * 0.50f, w.toFloat(), h.toFloat(), radialPaintBottom)
-            canvas.restoreToCount(saveCount)
-        }
-
-        // 叠加与 ReadingNowFullPageAmbient 1:1 严格一致的全屏平滑对比度遮罩（从顶到底丝滑过渡，绝不出现断层）
-        val gradPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            shader = AndroidLinearGradient(
-                0f,
-                0f,
-                0f,
-                h.toFloat(),
-                intArrayOf(
-                    bgColor.copy(alpha = if (isLight) 0.16f else 0.20f).toArgb(),
-                    bgColor.copy(alpha = if (isLight) 0.22f else 0.26f).toArgb(),
-                    bgColor.copy(alpha = if (isLight) 0.42f else 0.48f).toArgb(),
-                    bgColor.copy(alpha = if (isLight) 0.60f else 0.66f).toArgb(),
-                    bgColor.copy(alpha = if (isLight) 0.72f else 0.76f).toArgb(),
-                ),
-                floatArrayOf(0.0f, 0.38f, 0.68f, 0.88f, 1.0f),
-                AndroidShader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), gradPaint)
-
-        // 多级双线性金字塔降采样生成丝滑柔焦纹理（纯原生硬件滤波，0 CPU 像素循环）
-        val hazeW = 72
-        val hazeH = (hazeW / screenAspect.coerceIn(0.38f, 0.78f)).roundToInt().coerceIn(120, 190)
-        val tiny = Bitmap.createScaledBitmap(sharpScreen, 18, 28, true)
-        val hazeScreen = Bitmap.createScaledBitmap(tiny, hazeW, hazeH, true)
-        if (tiny !== sharpScreen && tiny !== hazeScreen) tiny.recycle()
-
-        val pair = sharpScreen to hazeScreen
-        synchronized(screenBackdropCache) {
-            screenBackdropCache.put(cacheKey, pair)
-        }
-        return pair
-    }
-
-    /**
-     * 为书架、统计、设置、阅读器浮层等无单本大封面背景的页面生成 1:1 屏幕对齐的纯下半屏微氛围光双纹理：
-     * - 严格保持屏幕上半部分（0% ~ 52% 高度）零氛围光叠加，仅在下半屏叠加轻柔漫射光场供底部区域与 Dock 折射。
-     */
-    fun getSubpageBackdropPair(
-        isLight: Boolean,
-        bgColor: Color,
-        primaryColor: Color,
-        secondaryColor: Color,
-        accentColor: Color,
-        screenAspect: Float = 0.5f,
-    ): Pair<Bitmap, Bitmap> {
-        val aspectKey = (screenAspect * 20).roundToInt()
-        val cacheKey = "subpage_v3:$isLight:${bgColor.toArgb()}:${primaryColor.toArgb()}:${secondaryColor.toArgb()}:${accentColor.toArgb()}:$aspectKey"
-        synchronized(screenBackdropCache) {
-            screenBackdropCache.get(cacheKey)?.let { return it }
-        }
-
-        val w = 216
-        val h = (w / screenAspect.coerceIn(0.38f, 0.78f)).roundToInt().coerceIn(360, 560)
-        val sharpScreen = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = AndroidCanvas(sharpScreen)
-        canvas.drawColor(bgColor.toArgb())
-
-        fun drawOrb(cx: Float, cy: Float, radius: Float, color: Color, peakAlpha: Float) {
-            val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                shader = android.graphics.RadialGradient(
-                    cx,
-                    cy,
-                    radius.coerceAtLeast(10f),
-                    intArrayOf(
-                        color.copy(alpha = peakAlpha).toArgb(),
-                        color.copy(alpha = peakAlpha * 0.45f).toArgb(),
-                        android.graphics.Color.TRANSPARENT,
-                    ),
-                    floatArrayOf(0f, 0.55f, 1f),
-                    AndroidShader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRect(0f, h * 0.52f, w.toFloat(), h.toFloat(), paint)
-        }
-
-        val baseAlpha = if (isLight) 0.16f else 0.22f
-        val saveCount = canvas.save()
-        canvas.clipRect(0f, h * 0.52f, w.toFloat(), h.toFloat())
-        // 仅在屏幕下半部分叠加少量柔光色带（上半部分严格零环境光）
-        drawOrb(w * 0.28f, h * 0.74f, min(w * 0.58f, h * 0.20f), accentColor, baseAlpha * 0.78f)
-        drawOrb(w * 0.76f, h * 0.86f, min(w * 0.62f, h * 0.24f), primaryColor, baseAlpha * 0.88f)
-        canvas.restoreToCount(saveCount)
-
-        val hazeW = 72
-        val hazeH = (hazeW / screenAspect.coerceIn(0.38f, 0.78f)).roundToInt().coerceIn(120, 190)
-        val tiny = Bitmap.createScaledBitmap(sharpScreen, 18, 28, true)
-        val hazeScreen = Bitmap.createScaledBitmap(tiny, hazeW, hazeH, true)
-        if (tiny !== sharpScreen && tiny !== hazeScreen) tiny.recycle()
-
-        val pair = sharpScreen to hazeScreen
-        synchronized(screenBackdropCache) {
-            screenBackdropCache.put(cacheKey, pair)
-        }
-        return pair
-    }
-
-    internal fun evictScreenBackdrops() {
-        synchronized(screenBackdropCache) {
-            screenBackdropCache.evictAll()
-        }
     }
 
     internal fun evictWaterfallGradientCaches() {

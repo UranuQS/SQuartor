@@ -878,45 +878,6 @@ internal fun ShelfManagementDialogsAndSheets(
 }
 
 @Composable
-internal fun ShelfMoveOptionCard(
-    label: String,
-    palette: AppPalette,
-    backdrop: GlassBackdrop?,
-    onClick: () -> Unit,
-) {
-    // iOS 26 Inset Grouped Row elevated fill: high-opacity charcoal/white surface avoids milky
-    // additive wash-out over the translucent Liquid Glass sheet backdrop.
-    val optionBg = if (palette.isLight) {
-        Color.White
-    } else {
-        Color(0xFF1F2026).copy(alpha = 0.92f)
-    }
-    val shape = RoundedCornerShape(16.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .glassPressable(
-                onClick = onClick,
-                shape = shape,
-                tier = GlassPressTier.CapsuleItem,
-                isDarkSurface = !palette.isLight,
-            )
-            .clip(shape)
-            .background(optionBg, shape)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(
-            text = label,
-            color = palette.text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-}
-
-@Composable
 internal fun ShelfDialogPillButton(
     label: String,
     palette: AppPalette,

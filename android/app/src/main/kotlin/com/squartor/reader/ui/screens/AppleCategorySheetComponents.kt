@@ -169,30 +169,6 @@ internal fun AppleSheetFloatingHeaderOverlay(
     }
 }
 
-internal fun Modifier.appleSheetScrollEdgeFade(
-    isLight: Boolean,
-    topStrength: Float,
-    @Suppress("UNUSED_PARAMETER") bottomStrength: Float,
-    @Suppress("UNUSED_PARAMETER") topFadeDp: androidx.compose.ui.unit.Dp = 20.dp,
-    @Suppress("UNUSED_PARAMETER") bottomFadeDp: androidx.compose.ui.unit.Dp = 24.dp,
-): Modifier = drawWithContent {
-    drawContent()
-    val tAlpha = topStrength.coerceIn(0f, 1f)
-    if (tAlpha > 0.01f) {
-        val hairlineColor = if (isLight) {
-            Color.Black.copy(alpha = 0.09f * tAlpha)
-        } else {
-            Color.White.copy(alpha = 0.11f * tAlpha)
-        }
-        val strokePx = 0.5.dp.toPx().coerceAtLeast(1f)
-        drawRect(
-            color = hairlineColor,
-            topLeft = Offset.Zero,
-            size = Size(size.width, strokePx),
-        )
-    }
-}
-
 @Composable
 internal fun AppleSheetDragHandle(
     colors: AppleCategorySheetColors,

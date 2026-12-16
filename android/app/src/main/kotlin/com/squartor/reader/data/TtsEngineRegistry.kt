@@ -82,19 +82,6 @@ data class TtsSettings(
     }
 }
 
-/**
- * Pluggable TTS backend seam for future AI speech synthesis providers.
- *
- * Design invariant for future remote AI providers:
- * Always request synthesis at `1.0x` native speed and cache the returned audio clip per sentence
- * (`(bookId, chIdx, sentenceHash, engineId, voiceId)`), applying user speech-rate changes locally
- * via player playback-speed DSP so changing speed never re-bills API tokens.
- */
-interface TtsProviderPlugin {
-    val kind: TtsEngineKind
-    val supportsLocalSpeedControl: Boolean get() = true
-}
-
 object TtsEngineRegistry {
     val providers: List<TtsEngineKind> = TtsEngineKind.entries
 }

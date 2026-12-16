@@ -1,8 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.Shader as AndroidShader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
@@ -81,49 +78,6 @@ object LiquidGlassConfig {
     val lightCoverSolid: Float
         get() = if (ENABLE_LIGHT_MODE_FROST) LIGHT_COVER_SOLID_FROST else LIGHT_COVER_SOLID_SHARP
 }
-
-/**
- * 绘制阶段实时供应的单帧液态玻璃动态背景快照（包含预先绑定好 FILTER_MODE_LINEAR 的 BitmapShader），
- * 仅在 `drawWithContent` 绘制期按需读取，实现 0 次 Compose 重组与 120Hz/144Hz 满帧同步折射。
- */
-data class LiquidGlassDynamicFrame(
-    val bitmap: Bitmap,
-    val shader: BitmapShader,
-    // 与 bitmap 同帧生成的 1/4 分辨率大半径高斯磨砂纹理（iOS 27 式磨砂玻璃内部采样用）
-    val hazeBitmap: Bitmap? = null,
-    val hazeShader: BitmapShader? = null,
-)
-
-/**
- * 与屏幕像素坐标 (0, 0) ~ (screenWidthPx, screenHeightPx) 1:1 严格对齐的全局液态玻璃底层背景数据：
- * - `sharpScreenBitmap`：用于玻璃四周 16dp 曲面倒角做球面折射（`point - normal * depth`）与棱镜色散采样；
- * - `hazeScreenBitmap`：用于玻璃中心区域做柔和漫射采样；
- * - `dynamicFrameProvider`：可选的绘制期高刷帧纹理供应器（仅在半屏瀑布区域内的卡片 `drawWithContent` 中调用）。
- */
-data class LiquidGlassBackdropData(
-    val sharpScreenBitmap: Bitmap,
-    val hazeScreenBitmap: Bitmap,
-    val screenWidthPx: Float,
-    val screenHeightPx: Float,
-    val dynamicFrameProvider: (() -> LiquidGlassDynamicFrame)? = null,
-) {
-    val sharpShader: BitmapShader = BitmapShader(
-        sharpScreenBitmap,
-        AndroidShader.TileMode.CLAMP,
-        AndroidShader.TileMode.CLAMP,
-    ).apply {
-        filterMode = BitmapShader.FILTER_MODE_LINEAR
-    }
-    val hazeShader: BitmapShader = BitmapShader(
-        hazeScreenBitmap,
-        AndroidShader.TileMode.CLAMP,
-        AndroidShader.TileMode.CLAMP,
-    ).apply {
-        filterMode = BitmapShader.FILTER_MODE_LINEAR
-    }
-}
-
-val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropData?> { null }
 
 val LocalVitroBackdrop = compositionLocalOf<GlassBackdrop?> { null }
 

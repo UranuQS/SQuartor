@@ -388,7 +388,6 @@ private fun InWindowVitroModalCore(
         ) {
             CompositionLocalProvider(
                 LocalVitroBackdrop provides null,
-                LocalLiquidGlassBackdrop provides null,
                 LocalGlassDarkTheme provides !palette.isLight,
             ) {
                 Column(
@@ -740,7 +739,6 @@ private fun InWindowVitroBottomSheetCore(
         ) {
             CompositionLocalProvider(
                 LocalVitroBackdrop provides null,
-                LocalLiquidGlassBackdrop provides null,
                 LocalGlassDarkTheme provides !palette.isLight,
             ) {
                 Column(
