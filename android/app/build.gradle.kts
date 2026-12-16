@@ -67,7 +67,7 @@ android {
 
     defaultConfig {
         applicationId = "com.squartor.reader"
-        minSdk = 26
+        minSdk = 33
         targetSdk = 36
         versionCode = 7
         versionName = "1.1.2"
@@ -89,11 +89,7 @@ android {
             isMinifyEnabled = !fastDev
             isShrinkResources = !fastDev
             ndk {
-                if (fastDev) {
-                    abiFilters += listOf("arm64-v8a")
-                } else {
-                    abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-                }
+                abiFilters += listOf("arm64-v8a")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
