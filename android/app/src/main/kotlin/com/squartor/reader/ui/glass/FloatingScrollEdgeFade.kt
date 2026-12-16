@@ -225,11 +225,9 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
     bottomStrengthProvider: (() -> Float)? = null,
     keepEffectMounted: Boolean = false,
 ): Modifier = composed {
-    val powerSave = LocalPowerSaveMode.current
-    val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val useShader = !powerSave
-    val shader = remember(useShader) {
-        if (useShader) RuntimeShader(AGSL_UNIFIED_SCROLL_EDGE_VEIL) else null
+    val isRobolectric = remember { isRobolectricRuntime() }
+    val shader = remember(isRobolectric) {
+        if (!isRobolectric) RuntimeShader(AGSL_UNIFIED_SCROLL_EDGE_VEIL) else null
     }
     val effectCache = remember { UnifiedScrollEdgeEffectCache() }
     val topBandEffectCache = remember { UnifiedScrollEdgeEffectCache() }
@@ -559,10 +557,9 @@ internal fun Modifier.heroSeriesModalEdgeBlurFade(
     resolveModalClipRect: () -> Rect?,
     expandAverageProgressProvider: () -> Float,
 ): Modifier = composed {
-    val powerSave = LocalPowerSaveMode.current
-    val useShader = !powerSave
-    val shader = remember(useShader) {
-        if (useShader) RuntimeShader(AGSL_UNIFIED_SCROLL_EDGE_VEIL) else null
+    val isRobolectric = remember { isRobolectricRuntime() }
+    val shader = remember(isRobolectric) {
+        if (!isRobolectric) RuntimeShader(AGSL_UNIFIED_SCROLL_EDGE_VEIL) else null
     }
     val effectCache = remember { UnifiedScrollEdgeEffectCache() }
 
@@ -776,10 +773,9 @@ internal fun Modifier.horizontalScrollEdgeBlurFade(
     rightStrengthProvider: (() -> Float)? = null,
     keepEffectMounted: Boolean = false,
 ): Modifier = composed {
-    val powerSave = LocalPowerSaveMode.current
-    val useShader = !powerSave
-    val shader = remember(useShader) {
-        if (useShader) RuntimeShader(AGSL_HORIZONTAL_SCROLL_EDGE_VEIL) else null
+    val isRobolectric = remember { isRobolectricRuntime() }
+    val shader = remember(isRobolectric) {
+        if (!isRobolectric) RuntimeShader(AGSL_HORIZONTAL_SCROLL_EDGE_VEIL) else null
     }
     val effectCache = remember { HorizontalScrollEdgeEffectCache() }
 

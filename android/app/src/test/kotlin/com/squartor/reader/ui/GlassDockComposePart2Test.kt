@@ -50,7 +50,6 @@ import com.squartor.reader.model.darkAppPalettes
 import com.squartor.reader.ui.glass.DockContextualAction
 import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
@@ -85,7 +84,6 @@ class GlassDockComposePart2Test {
             val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = isLight)
             CompositionLocalProvider(
                 LocalReadingStyle provides ReadingStyle(),
-                LocalPowerSaveMode provides true,
             ) {
                 Box(modifier = Modifier.size(220.dp, 80.dp)) {
                     Box(
@@ -210,12 +208,11 @@ class GlassDockComposePart2Test {
     }
 
     @Test
-    fun sharedTopChromeBar_shelfRightIconsRemainVisibleAcrossTabAndMaterialSwitches() {
+    fun sharedTopChromeBar_shelfRightIconsRemainVisibleAcrossTabSwitches() {
         val selectedTab = mutableIntStateOf(0)
         val coordinator = TabTransitionCoordinator(initialTab = 0)
         val showStatsDetail = mutableStateOf(false)
         val showImportPage = mutableStateOf(false)
-        var materialMode by mutableStateOf(com.squartor.reader.model.SurfaceMaterialMode.liquidGlass)
         var searchClicks = 0
         var sortClicks = 0
         var moreClicks = 0
@@ -252,14 +249,13 @@ class GlassDockComposePart2Test {
 
         composeRule.setContent {
             val backdrop = rememberGlassBackdrop()
-            val style = ReadingStyle(surfaceMaterialMode = materialMode)
+            val style = ReadingStyle()
             LaunchedEffect(selectedTab, coordinator) {
                 coordinator.driveTabSelection(selectedTabState = selectedTab)
             }
             CompositionLocalProvider(
                 LocalReadingStyle provides style,
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides materialMode,
-                LocalVitroBackdrop provides if (materialMode.usesRealtimeBackdrop) backdrop else null,
+                LocalVitroBackdrop provides backdrop,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     SharedTopChromeBar(
@@ -284,7 +280,7 @@ class GlassDockComposePart2Test {
         assertEquals(1, themeToggleClicks)
         assertEquals(0, moreClicks)
 
-        // 1. Tab 0 -> Tab 1 in LiquidGlass
+        // 1. Tab 0 -> Tab 1
         composeRule.runOnIdle { selectedTab.intValue = 1 }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("搜索书架").assertIsDisplayed().performClick()
@@ -295,10 +291,8 @@ class GlassDockComposePart2Test {
         assertEquals(1, sortClicks)
         assertEquals(1, moreClicks)
 
-        // 2. Tab 1 -> Tab 3 -> switch to CleanMinimal -> Tab 1
+        // 2. Tab 1 -> Tab 3 -> Tab 1
         composeRule.runOnIdle { selectedTab.intValue = 3 }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { materialMode = com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal }
         composeRule.waitForIdle()
         composeRule.runOnIdle { selectedTab.intValue = 1 }
         composeRule.waitForIdle()
@@ -308,10 +302,8 @@ class GlassDockComposePart2Test {
         composeRule.waitForIdle()
         assertEquals(2, searchClicks)
 
-        // 3. Tab 1 -> Tab 3 -> switch to FrostedGlass -> Tab 0 -> Tab 1
+        // 3. Tab 1 -> Tab 3 -> Tab 0 -> Tab 1
         composeRule.runOnIdle { selectedTab.intValue = 3 }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { materialMode = com.squartor.reader.model.SurfaceMaterialMode.frostedGlass }
         composeRule.waitForIdle()
         composeRule.runOnIdle { selectedTab.intValue = 0 }
         composeRule.waitForIdle()
@@ -338,54 +330,17 @@ class GlassDockComposePart2Test {
     }
 
     @Test
-    fun sharedPreBlurPolicy_matchesThreeTierMaterialModes() {
-        // CleanMinimal: always bypasses pre-blur (0.0f scale, 0dp)
-        assertEquals(
-            0f,
-            com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(0.5f, com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal),
-            0.0001f,
-        )
-        assertEquals(
-            0f,
-            com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(0.5f, com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal),
-            0.0001f,
-        )
-        // LiquidGlass: bypasses pre-blur across entire 0%..100% slider for crisp full-res crystal refraction
-        assertEquals(
-            0f,
-            com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(0f, com.squartor.reader.model.SurfaceMaterialMode.liquidGlass),
-            0.0001f,
-        )
-        assertEquals(
-            0f,
-            com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(0.15f, com.squartor.reader.model.SurfaceMaterialMode.liquidGlass),
-            0.0001f,
-        )
-        assertEquals(
-            0f,
-            com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(0.5f, com.squartor.reader.model.SurfaceMaterialMode.liquidGlass),
-            0.0001f,
-        )
-        assertEquals(
-            0f,
-            com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(1.0f, com.squartor.reader.model.SurfaceMaterialMode.liquidGlass),
-            0.0001f,
-        )
-        // FrostedGlass: 1/4 res across entire slider range with lush frosted radius (2.6..7.0dp + bilinear softening)
-        assertEquals(
-            0.25f,
-            com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(0f, com.squartor.reader.model.SurfaceMaterialMode.frostedGlass),
-            0.0001f,
-        )
-        assertTrue(
-            com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(0f, com.squartor.reader.model.SurfaceMaterialMode.frostedGlass) >= 2.5f,
-        )
-        assertTrue(
-            com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(0.5f, com.squartor.reader.model.SurfaceMaterialMode.frostedGlass) >= 3.8f,
-        )
-        assertTrue(
-            com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(1f, com.squartor.reader.model.SurfaceMaterialMode.frostedGlass) >= 6.8f,
-        )
+    fun sharedPreBlurPolicy_matchesLiquidGlassSliderRange() {
+        // 0% blur slider bypasses pre-blur (0.0f scale, 0dp) for crisp full-res crystal refraction
+        assertEquals(0f, com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(0f), 0.0001f)
+        assertEquals(0f, com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(0f), 0.0001f)
+        // Above 0%, shared pre-blur activates at half-res (or custom scale) with monotonic full-res blur dp
+        assertEquals(0.5f, com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(0.15f), 0.0001f)
+        assertEquals(0.5f, com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(0.5f), 0.0001f)
+        val midDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(0.5f)
+        val fullDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(1.0f)
+        assertTrue("Mid blur dp should be positive, got $midDp", midDp > 2.0f)
+        assertTrue("Full blur dp should exceed mid blur dp, got $fullDp vs $midDp", fullDp > midDp)
     }
 
     @Test
@@ -411,7 +366,6 @@ class GlassDockComposePart2Test {
             }
             CompositionLocalProvider(
                 LocalReadingStyle provides style,
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                 LocalVitroBackdrop provides backdrop,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -471,7 +425,6 @@ class GlassDockComposePart2Test {
             }
             CompositionLocalProvider(
                 LocalReadingStyle provides style,
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                 LocalVitroBackdrop provides backdrop,
                 com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost provides statsHost,
             ) {
@@ -538,48 +491,39 @@ class GlassDockComposePart2Test {
     }
 
     @Test
-    fun cleanMinimalDockPolarity_ignoresStatsPhotoWallOverrideInLightAndDark() {
-        // Pure polarity resolver invariants: CleanMinimal locks strictly to app theme polarity
+    fun liquidGlassDockPolarity_honorsStatsPhotoWallOverrideInLightAndDark() {
         assertEquals(
             Pair(0f, 0f),
             com.squartor.reader.ui.glass.resolveDockEffectiveSurfacePolarity(
                 appIsLight = true,
-                usesRealtimeBackdrop = false,
-                adaptiveSurfaceOverride = false,
+                adaptiveSurfaceOverride = null,
                 hasAdaptiveOverrideState = true,
-                legacyPhotoOverlayMode = true,
+                legacyPhotoOverlayMode = false,
             ),
         )
         assertEquals(
-            Pair(1f, 0f),
+            Pair(0f, 0f),
             com.squartor.reader.ui.glass.resolveDockEffectiveSurfacePolarity(
                 appIsLight = false,
-                usesRealtimeBackdrop = false,
                 adaptiveSurfaceOverride = true,
                 hasAdaptiveOverrideState = true,
                 legacyPhotoOverlayMode = false,
             ),
         )
-        // Realtime LiquidGlass / FrostedGlass continues honoring Stats adaptive photo-wall override
         assertEquals(
             Pair(1f, 1f),
             com.squartor.reader.ui.glass.resolveDockEffectiveSurfacePolarity(
                 appIsLight = true,
-                usesRealtimeBackdrop = true,
                 adaptiveSurfaceOverride = false,
                 hasAdaptiveOverrideState = true,
                 legacyPhotoOverlayMode = false,
             ),
         )
 
-        val lightPalette = ReadingStyle(
-            appTheme = AppThemeId.blue,
-            surfaceMaterialMode = com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal,
-        ).resolvePalette(isLight = true)
+        val lightPalette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalReadingStyle provides ReadingStyle(surfaceMaterialMode = com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal),
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal,
+                LocalReadingStyle provides ReadingStyle(),
                 LocalVitroBackdrop provides null,
             ) {
                 Box(modifier = Modifier.width(412.dp)) {
@@ -630,7 +574,6 @@ class GlassDockComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
                 LocalReadingStyle provides ReadingStyle(),
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                 LocalVitroBackdrop provides backdrop,
                 com.squartor.reader.ui.reader.LocalAudiobookDockCompactState provides compactState,
             ) {
@@ -731,7 +674,6 @@ class GlassDockComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
                 LocalReadingStyle provides ReadingStyle(),
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                 LocalVitroBackdrop provides backdrop,
             ) {
                 Box(modifier = Modifier.size(412.dp, 880.dp)) {
@@ -857,7 +799,6 @@ class GlassDockComposePart2Test {
             val readerBackdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
                 LocalReadingStyle provides ReadingStyle(),
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
             ) {
                 Box(modifier = Modifier.size(412.dp, 880.dp)) {
                     com.squartor.reader.ui.reader.AudiobookPlayerFullScreenOverlay(
@@ -913,7 +854,6 @@ class GlassDockComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
                 LocalReadingStyle provides ReadingStyle(),
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                 LocalVitroBackdrop provides backdrop,
                 com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost provides statsHost,
             ) {
@@ -1055,7 +995,6 @@ class GlassDockComposePart2Test {
             }
             CompositionLocalProvider(
                 LocalReadingStyle provides ReadingStyle(),
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                 LocalVitroBackdrop provides backdrop,
                 com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost provides statsHost,
             ) {

@@ -86,7 +86,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import com.squartor.reader.ui.screens.SettingsHeroTheme
 
@@ -159,7 +158,6 @@ internal fun SharedTopLeftTitlePill(
     transitionToTabState: State<Int>,
     transitionProgressState: State<Float>?,
     isLight: Boolean,
-    powerSave: Boolean,
     palette: AppPalette,
     readingStyle: com.squartor.reader.model.ReadingStyle,
     chromeBackdrop: GlassBackdrop?,
@@ -240,7 +238,6 @@ internal fun SharedTopLeftTitlePill(
         host = host,
         statsAdaptiveChrome = statsAdaptiveChrome,
         isLight = isLight,
-        powerSave = powerSave,
     )
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
@@ -255,8 +252,7 @@ internal fun SharedTopLeftTitlePill(
         "轻小说"
     }
     val homeSearchSubtitle = homeSearchFlipHost?.selectedSourceLabelState?.value?.ifBlank { "全部书源" } ?: "全部书源"
-    val usesGlassSurface = LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
-    val useTab0WashInk = isLight && usesGlassSurface &&
+    val useTab0WashInk = isLight &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val hasPosterWallContent = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
@@ -264,7 +260,6 @@ internal fun SharedTopLeftTitlePill(
     // Use discrete target polarity in composition (text already crossfades cleanly via AnimatedContent);
     // drawBehind still samples tab2LightFracAnim / annotationsWallFracAnim smoothly at 144Hz with 0 recompositions!
     val tab2LightFrac = when {
-        !usesGlassSurface -> if (isLight) 1f else 0f
         isStatsCleanCanvas -> if (isLight) 1f else 0f
         else -> if (host.tab2TopIsLightState.value) 1f else 0f
     }
@@ -289,7 +284,7 @@ internal fun SharedTopLeftTitlePill(
     val useTab1WashInk = useTab0WashInk && host.tab1WaterfallTopActive
     val tab1FallbackWashFrac by animateFloatAsState(
         targetValue = if (useTab1WashInk) 1f else 0f,
-        animationSpec = if (powerSave) tween(1) else tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "tab1TopLeftWashFrac",
     )
     val tab1WashFrac = if (!useTab0WashInk) {
@@ -371,8 +366,8 @@ internal fun SharedTopLeftTitlePill(
             else -> com.squartor.reader.ui.glass.glassLegibleTextShadow(isLight = false, subtle = true)
         }
     }
-    val tab01Halo = remember(usesGlassSurface, isLight) {
-        if (!usesGlassSurface && isLight) null else com.squartor.reader.ui.glass.glassLegibleTextShadow(isLight = isLight, subtle = true)
+    val tab01Halo = remember(isLight) {
+        com.squartor.reader.ui.glass.glassLegibleTextShadow(isLight = isLight, subtle = true)
     }
     val tab0TitleStyle = remember(baseTextStyle, tab0Halo) {
         baseTextStyle.merge(
@@ -718,7 +713,7 @@ internal fun SharedTopLeftTitlePill(
     }
 
     fun isLeftPagerChromeMorph(): Boolean {
-        if (powerSave || latestIsSelectionMode.value || latestIsStatsSeriesMode.value) return false
+        if (latestIsSelectionMode.value || latestIsStatsSeriesMode.value) return false
         val fromT = transitionFromTabState.value
         val toT = transitionToTabState.value
         return isTabPagerTransitioningState.value && fromT in 0..3 && toT in 0..3 && fromT != toT
@@ -741,7 +736,7 @@ internal fun SharedTopLeftTitlePill(
             )
         }
         val curTab = activeChromeTabState.value
-        if (!powerSave && curTab == 0 && !latestIsComicDrillMode.value) {
+        if (curTab == 0 && !latestIsComicDrillMode.value) {
             val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
             val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isSearchFaceNow) 1f else 0f
             val backActive = com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)
@@ -752,7 +747,7 @@ internal fun SharedTopLeftTitlePill(
                 return if (!backActive) latestTab0FrontWidthPx.value else latestTab0SearchWidthPx.value
             }
         }
-        if (!powerSave && curTab == 2 && !latestIsStatsSeriesMode.value) {
+        if (curTab == 2 && !latestIsStatsSeriesMode.value) {
             val isAnnotFaceNow = statsAdaptiveChrome?.wallFaceState?.value ==
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
             val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: if (isAnnotFaceNow) 1f else 0f
@@ -819,7 +814,7 @@ internal fun SharedTopLeftTitlePill(
     // Grow lockedCapsuleWidthPx monotonically (never shrink on idle timer -> 0 recompositions & 0 Vitro FBO resizes!).
     // During 0 <-> 1 <-> 2 pager slides, resolveLeftWidthPx() locks 1:1 to transitionProgressState (0 Choreographer lag!);
     // springDriver only animates intra-tab morphs (Selection Mode / Series Drill-Down / shelf label change).
-    LaunchedEffect(springDriver, powerSave, isTabPagerTransitioningState, transitionFromTabState, transitionToTabState) {
+    LaunchedEffect(springDriver, isTabPagerTransitioningState, transitionFromTabState, transitionToTabState) {
         var lastHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
         var lastStatsAnnotFace = statsAdaptiveChrome?.wallFaceState?.value ==
             com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
@@ -839,11 +834,11 @@ internal fun SharedTopLeftTitlePill(
             val statsFaceChanged = isStatsAnnotNow != lastStatsAnnotFace
             lastHomeSearchFace = isHomeSearchNow
             lastStatsAnnotFace = isStatsAnnotNow
-            val isDualFaceFlipActive = !powerSave && !isTabPagerTransitioningState.value && (
+            val isDualFaceFlipActive = !isTabPagerTransitioningState.value && (
                 (curTabNow == 0 && (homeFaceChanged || homeFlipT in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH || (isHomeSearchNow && !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) || (!isHomeSearchNow && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)))) ||
                     (curTabNow == 2 && (statsFaceChanged || wallFlipT in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH || (isStatsAnnotNow && !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipT)) || (!isStatsAnnotNow && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipT))))
                 )
-            if (powerSave || isDualFaceFlipActive || isLeftPagerChromeMorph() || isLeftEnteringChromeFromSettings() || abs(startW - targetW) <= 1.5f) {
+            if (isDualFaceFlipActive || isLeftPagerChromeMorph() || isLeftEnteringChromeFromSettings() || abs(startW - targetW) <= 1.5f) {
                 springDriver.leftWidthPx.snapTo(targetW)
             } else {
                 springDriver.leftWidthPx.animateTo(
@@ -856,7 +851,7 @@ internal fun SharedTopLeftTitlePill(
     }
 
     // Keep springDriver weights silently synced on 0 <-> 1 <-> 2 slides (1:1 driven by transitionProgressState -> 0 lag!)
-    LaunchedEffect(activeChromeTabState, springDriver, powerSave) {
+    LaunchedEffect(activeChromeTabState, springDriver) {
         var lastTab = activeChromeTabState.value
         snapshotFlow { activeChromeTabState.value }.collect { curTab ->
             val changedTab = curTab != lastTab
@@ -869,7 +864,7 @@ internal fun SharedTopLeftTitlePill(
             val t2 = if (curTab == 2) 1f else 0f
             val t3 = if (curTab == 3) 1f else 0f
             springDriver.leftScaleX.snapTo(1f)
-            if (powerSave || isLeftPagerChromeMorph() || isLeftEnteringChromeFromSettings()) {
+            if (isLeftPagerChromeMorph() || isLeftEnteringChromeFromSettings()) {
                 springDriver.tab0Weight.snapTo(t0)
                 springDriver.tab1Weight.snapTo(t1)
                 springDriver.tab2Weight.snapTo(t2)
@@ -883,11 +878,9 @@ internal fun SharedTopLeftTitlePill(
         }
     }
 
-    LaunchedEffect(isSelectionMode, powerSave) {
+    LaunchedEffect(isSelectionMode) {
         val targetSel = if (isSelectionMode) 1f else 0f
-        if (powerSave) {
-            selectionMorphAnim.snapTo(targetSel)
-        } else if (abs(selectionMorphAnim.value - targetSel) > 0.005f) {
+        if (abs(selectionMorphAnim.value - targetSel) > 0.005f) {
             selectionMorphAnim.animateTo(
                 targetValue = targetSel,
                 animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
@@ -897,11 +890,9 @@ internal fun SharedTopLeftTitlePill(
         }
     }
 
-    LaunchedEffect(isStatsSeriesMode, powerSave) {
+    LaunchedEffect(isStatsSeriesMode) {
         val targetSeries = if (isStatsSeriesMode) 1f else 0f
-        if (powerSave) {
-            statsSeriesMorphAnim.snapTo(targetSeries)
-        } else if (abs(statsSeriesMorphAnim.value - targetSeries) > 0.005f) {
+        if (abs(statsSeriesMorphAnim.value - targetSeries) > 0.005f) {
             statsSeriesMorphAnim.animateTo(
                 targetValue = targetSeries,
                 animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
@@ -911,11 +902,9 @@ internal fun SharedTopLeftTitlePill(
         }
     }
 
-    LaunchedEffect(isComicDrillMode, powerSave) {
+    LaunchedEffect(isComicDrillMode) {
         val targetDrill = if (isComicDrillMode) 1f else 0f
-        if (powerSave) {
-            comicDrillMorphAnim.snapTo(targetDrill)
-        } else if (abs(comicDrillMorphAnim.value - targetDrill) > 0.005f) {
+        if (abs(comicDrillMorphAnim.value - targetDrill) > 0.005f) {
             comicDrillMorphAnim.animateTo(
                 targetValue = targetDrill,
                 animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
@@ -927,7 +916,7 @@ internal fun SharedTopLeftTitlePill(
 
     // 左侧弹窗退出回弹：完全基于 snapshotFlow 驱动，0 根部重组
     val leftLandBounceScale = remember { Animatable(1f) }
-    LaunchedEffect(activeChromeTabState, visibleState, host, homeSearchFlipHost, powerSave) {
+    LaunchedEffect(activeChromeTabState, visibleState, host, homeSearchFlipHost) {
         var leftPopoverArmed = false
         var lastBounceTab = activeChromeTabState.value
         snapshotFlow {
@@ -952,7 +941,7 @@ internal fun SharedTopLeftTitlePill(
                 leftLandBounceScale.snapTo(1f)
                 return@collectLatest
             }
-            if (!supportedAndVis || powerSave) {
+            if (!supportedAndVis) {
                 leftPopoverArmed = false
                 leftLandBounceScale.snapTo(1f)
             } else if (landed) {
@@ -1040,7 +1029,6 @@ internal fun SharedTopLeftTitlePill(
         }
     }
 
-    val latestPowerSave = rememberUpdatedState(powerSave)
     val stableLeftPillClick = remember(host, scope, activeChromeTabState, visibleState, statsAdaptiveChrome, homeSearchFlipHost) {
         {
             val curTab = activeChromeTabState.value
@@ -1063,15 +1051,13 @@ internal fun SharedTopLeftTitlePill(
                         host.tab1OnLeftPillClick?.invoke()
                     }
                     2 -> if (isSer) {
-                        if (!latestPowerSave.value) {
-                            scope.launch {
-                                leftLandBounceScale.snapTo(0.91f)
-                                leftLandBounceScale.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                                    initialVelocity = 1.1f,
-                                )
-                            }
+                        scope.launch {
+                            leftLandBounceScale.snapTo(0.91f)
+                            leftLandBounceScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+                                initialVelocity = 1.1f,
+                            )
                         }
                         host.tab2OnExitSeriesDrillDown?.invoke()
                     } else {
@@ -1147,8 +1133,7 @@ internal fun SharedTopLeftTitlePill(
     }
 
     val leftGlassClipPath = remember { Path() }
-    val preserveLeftOuterAgslShadow = !powerSave &&
-        LocalSurfaceMaterialMode.current.usesOpticalRefraction
+    val preserveLeftOuterAgslShadow = true
 
     Box(
         modifier = Modifier
@@ -1162,7 +1147,6 @@ internal fun SharedTopLeftTitlePill(
                 maxPullDp = 24.dp,
                 pressScaleTarget = 1.06f,
                 palette = palette,
-                powerSave = powerSave,
                 visibleWidthPxProvider = {
                     val maxW = lockedCapsuleWidthPx.coerceAtLeast(minPillPx)
                     resolveLeftWidthPx().coerceIn(minPillPx, maxW)
@@ -1314,7 +1298,7 @@ internal fun SharedTopLeftTitlePill(
                     val isAnnotTargetNow = statsAdaptiveChrome?.wallFaceState?.value ==
                         com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
                     val wallBackActiveNow = wallFlipTNow != null && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipTNow)
-                    val isStatsFlipPendingOrActive = !powerSave && wallFlipTNow != null && (
+                    val isStatsFlipPendingOrActive = wallFlipTNow != null && (
                         wallFlipTNow in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
                             (isAnnotTargetNow && !wallBackActiveNow) ||
                             (!isAnnotTargetNow && wallBackActiveNow)
@@ -1325,7 +1309,6 @@ internal fun SharedTopLeftTitlePill(
                         else -> annotationsWallFracAnim.value
                     }
                     val lf = when {
-                        !usesGlassSurface -> if (isLight) 1f else 0f
                         wallBackActiveNow || !hasPosterWallContent -> if (isLight) 1f else 0f
                         isStatsFlipPendingOrActive -> if (host.tab2TopIsLightState.value) 1f else 0f
                         else -> tab2LightFracAnim.value.coerceIn(0f, 1f)
@@ -1336,7 +1319,7 @@ internal fun SharedTopLeftTitlePill(
                         hasPosterWallContent = hasPosterWallContent,
                     )
                     val topLum = host.tab2TopLumState.floatValue
-                    if (usesGlassSurface && photoWallOverlayWeight > 0.008f && size.height > 2f) {
+                    if (photoWallOverlayWeight > 0.008f && size.height > 2f) {
                         val r = size.height * 0.5f
                         val baseVeil = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
                             appIsLight = isLight,

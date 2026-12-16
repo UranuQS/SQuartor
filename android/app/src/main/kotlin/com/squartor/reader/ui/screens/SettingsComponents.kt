@@ -1,15 +1,12 @@
 package com.squartor.reader.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,7 +69,6 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroModal
 import com.squartor.reader.ui.glass.Ios27GlassToggle
 import com.squartor.reader.ui.glass.Ios27PrecisionSlider
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
@@ -102,7 +98,6 @@ internal fun <T> SettingsPickerRow(
     openCanvas: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
-    val powerSave = LocalPowerSaveMode.current
     val accentPalette = rememberSettingsAccentPalette(palette)
     val selectedLabel = valueOverride
         ?: options.firstOrNull { it.first == selected }?.second
@@ -112,17 +107,6 @@ internal fun <T> SettingsPickerRow(
     var anchorVisibility by remember { mutableFloatStateOf(1f) }
 
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val fallbackPressBg by animateColorAsState(
-        targetValue = if (pressed && powerSave) {
-            if (palette.isLight) Color(0xFF131826).copy(alpha = 0.045f)
-            else Color.White.copy(alpha = 0.065f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(120),
-        label = "settingsPickerFallbackPress",
-    )
 
     val anchorPillContent: @Composable () -> Unit = {
         Row(
@@ -165,7 +149,6 @@ internal fun <T> SettingsPickerRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = if (subtitle.isNullOrBlank()) 54.dp else 64.dp)
-            .background(fallbackPressBg)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -325,26 +308,13 @@ internal fun SettingsToggleRow(
     openCanvas: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
-    val powerSave = LocalPowerSaveMode.current
     val accentPalette = rememberSettingsAccentPalette(palette)
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val fallbackPressBg by animateColorAsState(
-        targetValue = if (pressed && powerSave && enabled) {
-            if (palette.isLight) Color(0xFF131826).copy(alpha = 0.045f)
-            else Color.White.copy(alpha = 0.065f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(120),
-        label = "settingsToggleFallbackPress",
-    )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = if (subtitle.isNullOrBlank()) 54.dp else 64.dp)
-            .background(fallbackPressBg)
             .padding(horizontal = if (openCanvas) 0.dp else 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -407,26 +377,13 @@ internal fun SettingsActionRow(
     leadingContent: (@Composable () -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
-    val powerSave = LocalPowerSaveMode.current
     val accentPalette = rememberSettingsAccentPalette(palette)
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val fallbackPressBg by animateColorAsState(
-        targetValue = if (pressed && powerSave && enabled) {
-            if (palette.isLight) Color(0xFF131826).copy(alpha = 0.045f)
-            else Color.White.copy(alpha = 0.065f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(120),
-        label = "settingsActionFallbackPress",
-    )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = if (subtitle.isNullOrBlank()) 54.dp else 64.dp)
-            .background(fallbackPressBg)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,

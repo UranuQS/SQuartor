@@ -310,7 +310,6 @@ internal fun OnlineDetailChapterFilterControls(
     accent: Color,
     accentOnGlass: Color,
     isDark: Boolean,
-    powerSave: Boolean,
     interactive: Boolean = true,
     onSelectGroup: (Int) -> Unit = {},
     onSelectRange: (Int) -> Unit = {},
@@ -324,8 +323,8 @@ internal fun OnlineDetailChapterFilterControls(
         if (interactive) {
             AnimatedVisibility(
                 visible = hasGroups,
-                enter = squartorDirectoryExpandEnter(powerSave),
-                exit = squartorDirectoryExpandExit(powerSave),
+                enter = squartorDirectoryExpandEnter(),
+                exit = squartorDirectoryExpandExit(),
                 modifier = Modifier.clipToBounds(),
             ) {
                 OnlineDetailChapterGroupRow(
@@ -335,7 +334,6 @@ internal fun OnlineDetailChapterFilterControls(
                     accent = accent,
                     accentOnGlass = accentOnGlass,
                     isDark = isDark,
-                    powerSave = powerSave,
                     interactive = true,
                     onSelectGroup = { gIdx ->
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -351,7 +349,6 @@ internal fun OnlineDetailChapterFilterControls(
                 accent = accent,
                 accentOnGlass = accentOnGlass,
                 isDark = isDark,
-                powerSave = true,
                 interactive = false,
                 onSelectGroup = {},
             )
@@ -373,11 +370,7 @@ internal fun OnlineDetailChapterFilterControls(
                         val target = (bounds.first + bounds.second * 0.5f - viewport * 0.5f)
                             .roundToInt()
                             .coerceIn(0, rangeScrollState.maxValue)
-                        if (powerSave) {
-                            rangeScrollState.scrollTo(target)
-                        } else {
-                            rangeScrollState.animateScrollTo(target)
-                        }
+                        rangeScrollState.animateScrollTo(target)
                     }
                 }
             }
@@ -414,7 +407,7 @@ internal fun OnlineDetailChapterFilterControls(
                                     val rIdx = pairIdx * 2 + subIdx
                                     val isSel = rIdx == safeRangeIdx
                                     val targetColor = if (isSel) accentOnGlass else palette.muted
-                                    val textColor = if (powerSave || !interactive) {
+                                    val textColor = if (!interactive) {
                                         targetColor
                                     } else {
                                         animateColorAsState(
@@ -487,7 +480,6 @@ private fun OnlineDetailChapterGroupRow(
     accent: Color,
     accentOnGlass: Color,
     isDark: Boolean,
-    powerSave: Boolean,
     interactive: Boolean,
     onSelectGroup: (Int) -> Unit,
 ) {
@@ -508,7 +500,7 @@ private fun OnlineDetailChapterGroupRow(
                     if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.048f)
                 }
                 val targetFg = if (isSel) accentOnGlass else palette.muted
-                val bgColor = if (powerSave || !interactive) {
+                val bgColor = if (!interactive) {
                     targetBg
                 } else {
                     animateColorAsState(
@@ -517,7 +509,7 @@ private fun OnlineDetailChapterGroupRow(
                         label = "detailGroupBg_$gIdx",
                     ).value
                 }
-                val fgColor = if (powerSave || !interactive) {
+                val fgColor = if (!interactive) {
                     targetFg
                 } else {
                     animateColorAsState(
@@ -586,7 +578,6 @@ internal fun OnlineDetailIncomingCommentsPreview(
     accentOnGlass: Color,
     dividerInk: Color,
     isDark: Boolean,
-    powerSave: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val displayedComments = commentAnalysis.displayedComments
@@ -613,7 +604,6 @@ internal fun OnlineDetailIncomingCommentsPreview(
                 accent = accent,
                 accentOnGlass = accentOnGlass,
                 isDark = isDark,
-                powerSave = powerSave,
                 dividerColor = dividerInk,
                 onRetry = {},
             )
@@ -677,7 +667,6 @@ internal fun OnlineDetailIncomingChaptersPreview(
     tileActiveBorder: Color,
     dividerInk: Color,
     isDark: Boolean,
-    powerSave: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -697,7 +686,6 @@ internal fun OnlineDetailIncomingChaptersPreview(
                 accent = accent,
                 accentOnGlass = accentOnGlass,
                 isDark = isDark,
-                powerSave = powerSave,
                 interactive = false,
             )
         }
@@ -709,13 +697,11 @@ internal fun OnlineDetailIncomingChaptersPreview(
                             OnlineNovelDirectoryShimmerList(
                                 palette = palette,
                                 dividerColor = dividerInk,
-                                powerSave = powerSave,
                                 animateShimmer = false,
                             )
                         } else {
                             OnlineComicChapterShimmerGrid(
                                 isDark = isDark,
-                                powerSave = powerSave,
                                 animateShimmer = false,
                             )
                         }
@@ -925,7 +911,6 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
     tileActiveBorder: Color,
     dividerInk: Color,
     isDark: Boolean,
-    powerSave: Boolean,
     onSelectGroup: (Int) -> Unit,
     onSelectRange: (Int) -> Unit,
     onRetryDetail: () -> Unit,
@@ -960,7 +945,6 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         accent = accent,
                         accentOnGlass = accentOnGlass,
                         isDark = isDark,
-                        powerSave = powerSave,
                         dividerColor = dividerInk,
                         onRetry = onRetryComments,
                     )
@@ -1047,7 +1031,6 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                     accent = accent,
                     accentOnGlass = accentOnGlass,
                     isDark = isDark,
-                    powerSave = powerSave,
                     interactive = true,
                     onSelectGroup = onSelectGroup,
                     onSelectRange = onSelectRange,
@@ -1074,14 +1057,12 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                             OnlineNovelDirectoryShimmerList(
                                 palette = palette,
                                 dividerColor = dividerInk,
-                                powerSave = powerSave,
-                                animateShimmer = heroOpenSettled && !powerSave,
+                                animateShimmer = heroOpenSettled,
                             )
                         } else {
                             OnlineComicChapterShimmerGrid(
                                 isDark = isDark,
-                                powerSave = powerSave,
-                                animateShimmer = heroOpenSettled && !powerSave,
+                                animateShimmer = heroOpenSettled,
                             )
                         }
                     }
@@ -1178,17 +1159,13 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
             item(key = "ln_sec_hdr_${section.id}") {
                 val haptics = LocalHapticFeedback.current
                 val chevronRotAnim = remember(section.id) { Animatable(if (isExpanded && !hasInteracted) 180f else 0f) }
-                LaunchedEffect(isExpanded, powerSave) {
+                LaunchedEffect(isExpanded) {
                     val target = if (isExpanded) 180f else 0f
                     if (chevronRotAnim.value != target) {
-                        if (powerSave) {
-                            chevronRotAnim.snapTo(target)
-                        } else {
-                            chevronRotAnim.animateTo(
-                                targetValue = target,
-                                animationSpec = squartorDirectoryChevronSpring(powerSave = false),
-                            )
-                        }
+                        chevronRotAnim.animateTo(
+                            targetValue = target,
+                            animationSpec = squartorDirectoryChevronSpring(),
+                        )
                     }
                 }
                 val chevronRotation = chevronRotAnim.value
@@ -1270,8 +1247,8 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                     curtainVisibleState.targetState = isExpanded
                     AnimatedVisibility(
                         visibleState = curtainVisibleState,
-                        enter = squartorDirectoryExpandEnter(powerSave),
-                        exit = squartorDirectoryExpandExit(powerSave),
+                        enter = squartorDirectoryExpandEnter(),
+                        exit = squartorDirectoryExpandExit(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clipToBounds()
@@ -1321,8 +1298,8 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         onClick = { onStartReading(readableIdx, null, null) },
                         modifier = Modifier
                             .animateItem(
-                                fadeInSpec = if (powerSave) null else tween(200),
-                                fadeOutSpec = if (powerSave) null else tween(160),
+                                fadeInSpec = tween(200),
+                                fadeOutSpec = tween(160),
                                 placementSpec = null,
                             )
                             .graphicsLayer {

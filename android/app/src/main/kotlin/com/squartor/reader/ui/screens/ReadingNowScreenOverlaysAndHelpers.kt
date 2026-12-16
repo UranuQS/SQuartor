@@ -41,7 +41,6 @@ import com.squartor.reader.ui.glass.DualFaceFlipCacheController
 import com.squartor.reader.ui.glass.DualFaceFlipCoordContext
 import com.squartor.reader.ui.glass.DualFaceFlipVisuals
 import com.squartor.reader.ui.glass.LocalDualFaceFlipCoordContext
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.applyDualFace3DFlipFlatClip
@@ -64,8 +63,6 @@ internal fun ReadingNowStylePopoverMenu(
     showStyleSheet: Boolean,
     onDismissStyleSheet: () -> Unit,
     isLightTheme: Boolean,
-    surfaceMaterial: SurfaceMaterialMode,
-    powerSave: Boolean,
     rootVitroBackdrop: GlassBackdrop?,
     effectiveHomeBackdrop: GlassBackdrop?,
     readingStyle: ReadingStyle,
@@ -80,12 +77,8 @@ internal fun ReadingNowStylePopoverMenu(
     leftSheetCommittedOrbVisState: MutableFloatState,
 ) {
     // Layer 6: Root-level iOS 27 VitroGlassPopoverMenu list (matching Shelf top-right drill-in menus 1:1)
-    val useWashPopoverInk = isLightTheme && surfaceMaterial.usesRealtimeBackdrop && !powerSave
-    val styleMenuBackdrop = if (!surfaceMaterial.usesRealtimeBackdrop || powerSave) {
-        null
-    } else {
-        rootVitroBackdrop ?: effectiveHomeBackdrop
-    }
+    val useWashPopoverInk = isLightTheme
+    val styleMenuBackdrop = rootVitroBackdrop ?: effectiveHomeBackdrop
     val styleHaptics = LocalHapticFeedback.current
     val activeFilter = readingStyle.activeWaterfallFilter(isLightTheme)
     val activeTransition = readingStyle.activeWaterfallTransitionStyle(isLightTheme)
@@ -303,7 +296,6 @@ internal fun HomeFlipAnimationDriver(
     homeSearchFlipHost: HomeSearchFlipHost?,
     homeFlipProgressState: MutableFloatState,
     resolvedIsActiveState: State<Boolean>,
-    powerSave: Boolean,
     anyOnlineExtEnabled: Boolean,
     onEnsureBackFaceMounted: () -> Unit,
     onDismissStyleSheet: () -> Unit,
@@ -328,7 +320,7 @@ internal fun HomeFlipAnimationDriver(
     }
     val snapFlipToSearchFace = homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true && isSearchFace
     val homeFlipAnim = remember { FloatAnimatable(homeFlipProgressState.floatValue) }
-    LaunchedEffect(isSearchFace, snapFlipToSearchFace, powerSave) {
+    LaunchedEffect(isSearchFace, snapFlipToSearchFace) {
         val target = if (isSearchFace) 1f else 0f
         if (snapFlipToSearchFace) {
             homeFlipAnim.snapTo(target)
@@ -346,7 +338,7 @@ internal fun HomeFlipAnimationDriver(
         }
         homeFlipAnim.animateTo(
             targetValue = target,
-            animationSpec = dualFace3DFlipAnimationSpec(powerSave = powerSave),
+            animationSpec = dualFace3DFlipAnimationSpec(),
         ) {
             homeFlipProgressState.floatValue = value
         }

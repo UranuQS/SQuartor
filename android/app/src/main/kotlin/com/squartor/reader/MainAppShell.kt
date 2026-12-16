@@ -66,7 +66,6 @@ import com.squartor.reader.ui.glass.LocalDockOffscreenHiddenState
 import com.squartor.reader.ui.glass.LocalHeroAnnotationSlotAlpha
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalReadingNowRecentCoverBoundsPxState
@@ -76,7 +75,6 @@ import com.squartor.reader.ui.glass.LocalRootHandlesStatusBarScrim
 import com.squartor.reader.ui.glass.LocalRootHandlesTopWaterfall
 import com.squartor.reader.ui.glass.LocalRootModalHost
 import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
 import com.squartor.reader.ui.glass.RootModalOverlayHost
@@ -118,7 +116,6 @@ import kotlin.math.roundToInt
 @Composable
 internal fun SQuartorRootApp(
     viewModel: AppViewModel,
-    isPowerSave: Boolean,
     onPickBookFiles: () -> Unit,
     onPickBookFolder: () -> Unit,
     onConfirmFolderImport: (List<FolderScanCandidate>) -> Unit = {},
@@ -344,7 +341,6 @@ internal fun SQuartorRootApp(
         style = style,
         ttsSettings = ttsSettings,
         storageFeedbackMessage = storageFeedbackMessage,
-        isPowerSave = isPowerSave,
         isRobolectric = isRobolectric,
         activeReaderBookIdState = heroState.activeReaderBookIdState,
         retainedReaderBookIdState = heroState.retainedReaderBookIdState,
@@ -397,41 +393,31 @@ internal fun SQuartorRootApp(
     val statsTabBackdrop = rememberGlassBackdrop()
     val settingsTabBackdrop = rememberGlassBackdrop()
 
-    val effectiveSurfaceMaterial = style.surfaceMaterialMode.resolvedForRuntime(
-        sdkInt = Build.VERSION.SDK_INT,
-        systemPowerSave = isPowerSave,
-    )
     LaunchedEffect(context) {
         com.squartor.reader.ui.glass.RenderPerfLabState.init(context)
     }
     val labPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
-    val useRealtimeBackdrop = !isPowerSave && effectiveSurfaceMaterial.usesRealtimeBackdrop
     val sharedPreBlurDownsampleScale = resolvePreBlurDownsampleScale(
         blurLevel = glassReadingStyle.glassBlurLevel,
-        material = effectiveSurfaceMaterial,
-        enableLiquidPreBlur = true,
         liquidPreBlurScale = labPreBlurScale,
     )
     val sharedPreBlurFullResDp = computeSharedPreBlurFullResDp(
         blurLevel = glassReadingStyle.glassBlurLevel,
-        material = effectiveSurfaceMaterial,
-        enableLiquidPreBlur = true,
     )
-    val useSharedPreBlur = useRealtimeBackdrop &&
-        !isRobolectric &&
+    val useSharedPreBlur = !isRobolectric &&
         sharedPreBlurDownsampleScale > 0f &&
         sharedPreBlurFullResDp > 0.01f
     val rootPreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = useSharedPreBlur)
     val waterfallPreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = useSharedPreBlur)
-    val activeRootGlassBackdrop = when {
-        !useRealtimeBackdrop -> null
-        useSharedPreBlur && rootPreBlur.backdrop != null -> rootPreBlur.backdrop
-        else -> rootBackdrop
+    val activeRootGlassBackdrop = if (useSharedPreBlur && rootPreBlur.backdrop != null) {
+        rootPreBlur.backdrop
+    } else {
+        rootBackdrop
     }
-    val activeWaterfallGlassBackdrop = when {
-        !useRealtimeBackdrop -> null
-        useSharedPreBlur && waterfallPreBlur.backdrop != null -> waterfallPreBlur.backdrop
-        else -> sharedWaterfallVitroBackdrop
+    val activeWaterfallGlassBackdrop = if (useSharedPreBlur && waterfallPreBlur.backdrop != null) {
+        waterfallPreBlur.backdrop
+    } else {
+        sharedWaterfallVitroBackdrop
     }
     val preBlurredVitroLayers = remember(useSharedPreBlur, rootPreBlur, waterfallPreBlur) {
         if (useSharedPreBlur) {
@@ -519,8 +505,6 @@ internal fun SQuartorRootApp(
         palette = palette,
         style = style,
         isLight = isLight,
-        isPowerSave = isPowerSave,
-        useRealtimeBackdrop = useRealtimeBackdrop,
         overlayCoveringRootState = overlayCoveringRootState,
         retainedReaderBookIdState = heroState.retainedReaderBookIdState,
         readerFullyOpaqueState = readerFullyOpaqueState,
@@ -881,8 +865,7 @@ internal fun SQuartorRootApp(
         chromeState.homeSearchFlipHost.sharpWaterfallLayerProvider = {
             @Suppress("UNUSED_EXPRESSION")
             waterfallSlideCache.sharedRecordTick.intValue
-            if (useRealtimeBackdrop &&
-                waterfallSlideCache.sharedRecorded &&
+            if (waterfallSlideCache.sharedRecorded &&
                 waterfallSlideCache.sharedLight == isLight &&
                 waterfallSlideCache.sharedWashSeedArgb == expectedWaterfallWashArgb &&
                 waterfallSlideCache.sharedFilterOrd == expectedWaterfallFilterOrd
@@ -903,13 +886,7 @@ internal fun SQuartorRootApp(
         LocalVitroBackdrop provides activeRootGlassBackdrop,
         LocalPreBlurredVitroLayers provides preBlurredVitroLayers,
         LocalPreBlurredVitroBackdrops provides preBlurredVitroHolders,
-        LocalKyantBackdrop provides (
-            if (useRealtimeBackdrop && effectiveSurfaceMaterial.usesDynamicDropletShaders) {
-                rootKyantBackdrop
-            } else {
-                null
-            }
-        ),
+        LocalKyantBackdrop provides rootKyantBackdrop,
         LocalRootHandlesTopWaterfall provides true,
         LocalRootHandlesStatusBarScrim provides true,
         LocalSharedWaterfallVitroBackdrop provides activeWaterfallGlassBackdrop,
@@ -931,8 +908,6 @@ internal fun SQuartorRootApp(
         LocalHeroBookSlotAlpha provides heroState.heroSlotAlphaProvider,
         LocalHeroAnnotationSlotAlpha provides heroState.heroAnnotationSlotAlphaProvider,
         LocalAnnotationHeroSpecRegistrar provides heroState.registerPendingAnnotationHeroSpec,
-        LocalPowerSaveMode provides isPowerSave,
-        LocalSurfaceMaterialMode provides effectiveSurfaceMaterial,
         LocalScreenPointerGazeState provides remember { ScreenPointerGazeState() },
     ) {
         val screenPointerGazeState = LocalScreenPointerGazeState.current
@@ -1181,7 +1156,6 @@ internal fun SQuartorRootApp(
 
                         MainTabLayerPrewarmEffects(
                             isLight = isLight,
-                            surfaceMaterialMode = effectiveSurfaceMaterial,
                             glassBlurLevel = glassReadingStyle.glassBlurLevel,
                             pageLayers = pageLayers,
                             tabLayerCaches = tabLayerCaches,
@@ -1218,7 +1192,7 @@ internal fun SQuartorRootApp(
                             isWaterfallPreBlurBaked = { !useSharedPreBlur || waterfallPreBlur.hasBaked },
                         )
 
-                        val needRootBackdrop = useRealtimeBackdrop
+                        val needRootBackdrop = true
                         val activeDockBackdrop = activeRootGlassBackdrop
                         chromeState.homeSearchFlipHost.shelfSlotRestingAlphaResolver =
                             heroState.shelfSlotRestingAlphaResolverState.value
@@ -1256,20 +1230,17 @@ internal fun SQuartorRootApp(
                             isLight,
                             tab3HeroPrimary.toArgb(),
                             tab3TopGlowHeightPx,
-                            effectiveSurfaceMaterial.ordinal,
                             (sharedPreBlurFullResDp * 100f).roundToInt(),
                         ) {
                             settingsAtmosphereGlowSignature(
                                 isLight = isLight,
                                 accentColor = tab3HeroPrimary,
                                 topGlowHeightPx = tab3TopGlowHeightPx,
-                                surfaceMaterial = effectiveSurfaceMaterial,
                                 glassBlurLevel = glassReadingStyle.glassBlurLevel,
                             )
                         }
-                        val commonRootPreBlurSig = (((((if (isLight) 1L else 0L) * 31L +
+                        val commonRootPreBlurSig = ((((if (isLight) 1L else 0L) * 31L +
                             palette.primary.toArgb().toLong()) * 31L +
-                            effectiveSurfaceMaterial.ordinal.toLong()) * 31L +
                             (sharedPreBlurFullResDp * 100f).roundToInt().toLong()) * 31L +
                             System.identityHashCode(displayTabBooks).toLong()) * 31L +
                             startupPreload.homeCoverBurstGen.toLong()
@@ -1440,7 +1411,6 @@ internal fun SQuartorRootApp(
                                 chromeState = chromeState,
                                 palette = palette,
                                 isLight = isLight,
-                                isPowerSave = isPowerSave,
                                 rootDensity = rootDensity,
                                 displayTabBooks = displayTabBooks,
                                 readerFullyOpaque = false,
@@ -1842,8 +1812,6 @@ internal fun SQuartorRootApp(
                                                 displayTabBooks = displayTabBooks,
                                                 palette = palette,
                                                 style = style,
-                                                effectiveSurfaceMaterial = effectiveSurfaceMaterial,
-                                                useRealtimeBackdrop = useRealtimeBackdrop,
                                                 useSharedPreBlur = useSharedPreBlur,
                                                 sharedPreBlurFullResDp = sharedPreBlurFullResDp,
                                                 sharedPreBlurDownsampleScale = sharedPreBlurDownsampleScale,
@@ -2012,7 +1980,6 @@ internal fun SQuartorRootApp(
                                         style = style,
                                         palette = palette,
                                         isLight = isLight,
-                                        isPowerSave = isPowerSave,
                                         needRootBackdrop = needRootBackdrop,
                                         rootBackdrop = rootBackdrop,
                                         activeDockBackdrop = activeDockBackdrop,
@@ -2088,7 +2055,6 @@ internal fun SQuartorRootApp(
                                 style = style,
                                 palette = palette,
                                 isLight = isLight,
-                                isPowerSave = isPowerSave,
                                 needRootBackdrop = needRootBackdrop,
                                 rootBackdrop = rootBackdrop,
                                 activeDockBackdrop = activeDockBackdrop,

@@ -379,7 +379,6 @@ internal fun OnlineBrowseFeedGridView(
     canvasBg: Color,
     accent: Color,
     accentOnGlass: Color,
-    powerSave: Boolean,
     sharedShimmerClock: OnlineComicShimmerClock,
     isSlideTransitioningProvider: () -> Boolean,
     isFeedSlideTransitioningState: MutableState<Boolean>,
@@ -844,7 +843,7 @@ internal fun OnlineBrowseFeedGridView(
             }
         },
     )
-    val feedOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+    val feedOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
     SideEffect {
         val slidingNow = isSlideTransitioningProvider()
         if (isFeedSlideTransitioningState.value != slidingNow) {
@@ -853,7 +852,7 @@ internal fun OnlineBrowseFeedGridView(
     }
     // Reuse the single feed-level on-demand shimmer clock for all 27 skeleton blocks
     // and all loading covers (ZERO rememberInfiniteTransition allocations per page!).
-    val skeletonShimmerActive = activeLoading && activeComics.isEmpty() && !powerSave
+    val skeletonShimmerActive = activeLoading && activeComics.isEmpty()
     DisposableEffect(sharedShimmerClock, skeletonShimmerActive) {
         if (skeletonShimmerActive) {
             sharedShimmerClock.acquire()

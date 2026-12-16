@@ -72,14 +72,12 @@ import android.view.HapticFeedbackConstants
 import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.isRobolectricRuntime
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import java.util.Locale
 import kotlin.math.PI
@@ -664,7 +662,8 @@ internal fun ReaderTtsMiniFloatingCapsule(
     val accent = remember(isPaperDark, palette.primarySoft, palette.accentText) {
         if (isPaperDark) lerpColor(palette.primarySoft, Color.White, 0.24f) else palette.accentText
     }
-    val wavePhase = if (ttsState.isPlaying) {
+    val isRobolectric = remember { isRobolectricRuntime() }
+    val wavePhase = if (ttsState.isPlaying && !isRobolectric) {
         val t = rememberInfiniteTransition(label = "ttsMiniWave")
         val p by t.animateFloat(
             initialValue = 0f,
@@ -682,15 +681,11 @@ internal fun ReaderTtsMiniFloatingCapsule(
         label = "ttsMiniCapsuleWidth",
     )
     val inkColor = if (isPaperDark) Color.White.copy(alpha = 0.88f) else Color(0xFF1F1E24)
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val powerSave = LocalPowerSaveMode.current
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val miniGlassTint = rememberReaderDockGlassTint(isLight = !isPaperDark, blurLevel = style.glassBlurLevel)
     val useAgslLiquidMini = backdrop != null &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        !powerSave &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
-    val useLiveVitroMini = backdrop != null && surfaceMaterial.usesOpticalRefraction && !powerSave && !useAgslLiquidMini
+    val useLiveVitroMini = backdrop != null && !useAgslLiquidMini
 
     Box(
         contentAlignment = Alignment.Center,
@@ -711,7 +706,7 @@ internal fun ReaderTtsMiniFloatingCapsule(
             )
             .readerDockOpticalSpecularRim(
                 isLight = !isPaperDark,
-                enabled = !useLiveVitroMini && !useAgslLiquidMini && surfaceMaterial.usesRealtimeBackdrop && !powerSave,
+                enabled = !useLiveVitroMini && !useAgslLiquidMini,
             )
             .clip(CircleShape)
             .combinedClickable(

@@ -102,10 +102,7 @@ import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassToggle
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
-import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
@@ -583,17 +580,14 @@ internal fun ComicSourcesSubPage(
         }
     }
 
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val powerSave = LocalPowerSaveMode.current
-    val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
     val sheetPageBackdrop = rememberGlassBackdrop()
-    val resolvedSheetBackdrop = if (useRealtimeBackdrop) sheetPageBackdrop else null
+    val resolvedSheetBackdrop = sheetPageBackdrop
 
     Box(modifier = Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(sheetPageBackdrop) else Modifier),
+            .glassBackdrop(sheetPageBackdrop),
     ) {
         Box(
             modifier = Modifier
@@ -857,7 +851,7 @@ internal fun ComicSourcesSubPage(
                 var reorderMode by remember { mutableStateOf(false) }
                 var removingComicKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
                 val activeMenuOwnerKey = (menuTargetSource ?: menuLastSource)?.key
-                val activeBackdrop = resolvedSheetBackdrop ?: LocalVitroBackdrop.current
+                val activeBackdrop = resolvedSheetBackdrop
                 val canReorderCurrentTab = when (selectedSourceTab) {
                     SettingsSourceKindTab.Comic -> style.onlineComicExtensionEnabled && sources.size >= 2
                     SettingsSourceKindTab.LightNovel -> style.onlineNovelExtensionEnabled && novelSources.size >= 2
@@ -979,7 +973,7 @@ internal fun ComicSourcesSubPage(
                                                 LaunchedEffect(idx) {
                                                     val delta = prevRowIndex - idx
                                                     prevRowIndex = idx
-                                                    if (delta != 0 && rowHeightPx > 1f && !powerSave) {
+                                                    if (delta != 0 && rowHeightPx > 1f) {
                                                         swapOffsetY.snapTo(delta * rowHeightPx)
                                                         swapOffsetY.animateTo(
                                                             targetValue = 0f,
@@ -1078,7 +1072,7 @@ internal fun ComicSourcesSubPage(
                                                     val isMenuOwner = activeMenuOwnerKey == src.key
                                                     val rowOrbVisibility by rememberUpdatedState(if (isMenuOwner) menuOrbVisibility else 1f)
                                                     val rowOrbLandScale = remember(src.key) { Animatable(1f) }
-                                                    LaunchedEffect(src.key, powerSave) {
+                                                    LaunchedEffect(src.key) {
                                                         var armed = false
                                                         snapshotFlow { rowOrbVisibility < 0.15f }
                                                             .distinctUntilChanged()

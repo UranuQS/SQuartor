@@ -85,9 +85,7 @@ import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LocalAnnotationHeroSpecRegistrar
 import com.squartor.reader.ui.glass.LocalHeroAnnotationSlotAlpha
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
@@ -138,12 +136,9 @@ internal fun StatsAnnotationsWallContent(
     onExternalFilterKindChange: ((StatsAnnotationFilterKind) -> Unit)? = null,
 ) {
     val isDark = !palette.isLight
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val sharedTopChromeHost = LocalSharedTopChromeHost.current
     val localContentBackdrop = rememberGlassBackdrop()
-    val useLivePopoverBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
-    val effectiveBackdrop = if (useLivePopoverBackdrop) (backdrop ?: localContentBackdrop) else null
+    val effectiveBackdrop = backdrop ?: localContentBackdrop
     val context = LocalContext.current
     val clipboardManager = remember(context) {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -192,8 +187,8 @@ internal fun StatsAnnotationsWallContent(
         }
     }
 
-    LaunchedEffect(searchExpanded, powerSave) {
-        if (searchExpanded && !powerSave) {
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) {
             runCatching { searchFocusRequester.requestFocus() }
         }
     }
@@ -478,8 +473,7 @@ internal fun StatsAnnotationsWallContent(
         }
     }
 
-    val recordLocalBackdrop = useLivePopoverBackdrop &&
-        backdrop == null &&
+    val recordLocalBackdrop = backdrop == null &&
         (sortMenuExpanded || sortPopoverPresenting || bookMenuExpanded || bookPopoverPresenting || actionTargetItem != null || cardPopoverPresenting)
     val showColorDotsNow = filterKind != StatsAnnotationFilterKind.Bookmark && when (filterKind) {
         StatsAnnotationFilterKind.Note -> aggregation.summary.noteCount > 0
@@ -525,11 +519,11 @@ internal fun StatsAnnotationsWallContent(
                 enter = expandVertically(
                     animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                     expandFrom = Alignment.Top,
-                ) + fadeIn(tween(durationMillis = if (powerSave) 0 else 200, easing = FastOutSlowInEasing)),
+                ) + fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)),
                 exit = shrinkVertically(
                     animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
                     shrinkTowards = Alignment.Top,
-                ) + fadeOut(tween(durationMillis = if (powerSave) 0 else 150, easing = FastOutSlowInEasing)),
+                ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)),
             ) {
                 StatsAnnotationsSearchBar(
                     query = searchQuery,
@@ -544,7 +538,6 @@ internal fun StatsAnnotationsWallContent(
                     palette = palette,
                     readingStyle = readingStyle,
                     accentColor = accentInk,
-                    powerSave = powerSave,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
                 )
             }
@@ -555,11 +548,11 @@ internal fun StatsAnnotationsWallContent(
                 enter = expandVertically(
                     animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                     expandFrom = Alignment.Top,
-                ) + fadeIn(tween(durationMillis = if (powerSave) 0 else 200, easing = FastOutSlowInEasing)),
+                ) + fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)),
                 exit = shrinkVertically(
                     animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
                     shrinkTowards = Alignment.Top,
-                ) + fadeOut(tween(durationMillis = if (powerSave) 0 else 150, easing = FastOutSlowInEasing)),
+                ) + fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)),
             ) {
                 Box(
                     modifier = Modifier
@@ -584,13 +577,9 @@ internal fun StatsAnnotationsWallContent(
                 targetState = filterKind,
                 contentKey = { it.ordinal },
                 transitionSpec = {
-                    if (powerSave) {
-                        fadeIn(tween(1)) togetherWith fadeOut(tween(1))
-                    } else {
-                        (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
-                            scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))) togetherWith
-                            fadeOut(tween(130, easing = FastOutSlowInEasing))
-                    }
+                    (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))) togetherWith
+                        fadeOut(tween(130, easing = FastOutSlowInEasing))
                 },
                 label = "statsAnnotationsFilterKindFade",
                 modifier = Modifier
@@ -633,10 +622,8 @@ internal fun StatsAnnotationsWallContent(
                 AnimatedContent(
                     targetState = tabAggregation.items.isEmpty(),
                     transitionSpec = {
-                        val durIn = if (powerSave) 0 else 200
-                        val durOut = if (powerSave) 0 else 150
-                        fadeIn(tween(durationMillis = durIn, easing = FastOutSlowInEasing))
-                            .togetherWith(fadeOut(tween(durationMillis = durOut, easing = FastOutSlowInEasing)))
+                        fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing))
+                            .togetherWith(fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)))
                     },
                     label = "statsAnnotationsEmptyVsGrid_${tabKind.name}",
                     modifier = Modifier.fillMaxSize(),

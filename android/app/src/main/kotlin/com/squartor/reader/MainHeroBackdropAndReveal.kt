@@ -261,7 +261,6 @@ internal class ThemeCircularRevealState(
 @Composable
 internal fun rememberThemeCircularRevealState(
     isRobolectric: Boolean,
-    isPowerSave: Boolean,
 ): ThemeCircularRevealState {
     val oldSnapshotLayer = rememberGraphicsLayer()
     val revealClipPath = remember { Path() }
@@ -312,9 +311,8 @@ internal fun rememberThemeCircularRevealState(
             revealShaderMatrix = revealShaderMatrix,
         )
     }
-    LaunchedEffect(isRobolectric, isPowerSave, state) {
+    LaunchedEffect(isRobolectric, state) {
         if (!isRobolectric &&
-            !isPowerSave &&
             !state.revealShaderPrewarmed
         ) {
             delay(2_400L)

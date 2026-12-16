@@ -43,7 +43,6 @@ import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
 import com.squartor.reader.ui.glass.LocalAppBrightnessMode
 import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.screens.ReadingNowScreen
@@ -848,7 +847,6 @@ class ReadingNowComposeTest {
             val backdrop = rememberGlassBackdrop()
             val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides ReadingStyle(),
                 LocalVitroBackdrop provides backdrop,
             ) {

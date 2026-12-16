@@ -52,7 +52,6 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookStorageMode
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.state.AppViewModel
 import java.time.Instant
 import java.time.ZoneId
@@ -156,7 +155,6 @@ internal fun StorageSubPage(
         }
         managedCopyEntries = scanned
     }
-    val powerSave = LocalPowerSaveMode.current
     var selectedBucketIndex by remember { mutableStateOf<Int?>(null) }
     var cylinderReplayToken by remember { mutableIntStateOf(0) }
 
@@ -254,7 +252,6 @@ internal fun StorageSubPage(
                     selectedBucketIndex = selectedBucketIndex,
                     replayToken = cylinderReplayToken,
                     palette = palette,
-                    powerSave = powerSave,
                     onSelectBucket = { idx ->
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         selectedBucketIndex = if (selectedBucketIndex == idx) null else idx
@@ -459,7 +456,6 @@ internal fun HyperOs3DStorageCylinder(
     selectedBucketIndex: Int?,
     replayToken: Int,
     palette: AppPalette,
-    powerSave: Boolean,
     onSelectBucket: (Int) -> Unit,
     onReplay: () -> Unit,
     modifier: Modifier = Modifier,
@@ -469,15 +465,10 @@ internal fun HyperOs3DStorageCylinder(
         activeBuckets.joinToString("|") { "${it.index}:${it.bytes}" }
     }
     val transitionSettled = LocalSettingsSubPageTransitionSettled.current
-    var animTimeSec by remember { mutableFloatStateOf(if (powerSave) 2.5f else 0f) }
-    var hasStartedIntroForToken by remember(replayToken, bucketSignature) { mutableStateOf(powerSave) }
+    var animTimeSec by remember { mutableFloatStateOf(0f) }
+    var hasStartedIntroForToken by remember(replayToken, bucketSignature) { mutableStateOf(false) }
 
-    LaunchedEffect(replayToken, bucketSignature, powerSave, transitionSettled) {
-        if (powerSave) {
-            hasStartedIntroForToken = true
-            animTimeSec = 2.5f
-            return@LaunchedEffect
-        }
+    LaunchedEffect(replayToken, bucketSignature, transitionSettled) {
         if (!transitionSettled) {
             // Only hold at 0f BEFORE the open morph settles; when closing (transitionSettled: true -> false),
             // preserve the filled colored blocks so the exiting cylinder snapshot never flashes hollow.

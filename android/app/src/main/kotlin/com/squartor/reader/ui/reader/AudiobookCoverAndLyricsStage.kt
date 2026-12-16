@@ -95,14 +95,13 @@ import com.squartor.reader.data.AudiobookPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.toSoftwareReadableOrSelf
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.isRobolectricRuntime
 import com.squartor.reader.ui.screens.TabularNumStyle
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.PI
@@ -158,7 +157,6 @@ private fun calibrateAmbientOrbColor(raw: Color, fallback: Color): Color {
 internal fun buildAudioPlayerThemeColors(
     coverPrimary: Color,
     coverSecondary: Color,
-    surfaceMaterial: SurfaceMaterialMode,
 ): AudioPlayerThemeColors {
     val orbPrimary = calibrateAmbientOrbColor(coverPrimary, Color(0xFF3B4F7A))
     val orbSecondary = calibrateAmbientOrbColor(coverSecondary, Color(0xFF5A3F73))
@@ -178,7 +176,7 @@ internal fun buildAudioPlayerThemeColors(
         activeSquareIconTint = deepInvertedTint,
         activeChipBg = Color.White.copy(alpha = 0.94f),
         inactiveChipBg = Color.White.copy(alpha = 0.12f),
-        popoverTint = Color(0xFF181B26).copy(alpha = if (surfaceMaterial.usesRealtimeBackdrop) 0.56f else 0.94f),
+        popoverTint = Color(0xFF181B26).copy(alpha = 0.56f),
         trackInactive = Color.White.copy(alpha = 0.22f),
         trackActive = Color.White.copy(alpha = 0.92f),
     )
@@ -188,12 +186,10 @@ internal fun buildAudioPlayerThemeColors(
 internal fun rememberAudioPlayerThemeColors(
     coverPrimary: Color,
     coverSecondary: Color,
-    surfaceMaterial: SurfaceMaterialMode,
-): AudioPlayerThemeColors = remember(coverPrimary, coverSecondary, surfaceMaterial) {
+): AudioPlayerThemeColors = remember(coverPrimary, coverSecondary) {
     buildAudioPlayerThemeColors(
         coverPrimary = coverPrimary,
         coverSecondary = coverSecondary,
-        surfaceMaterial = surfaceMaterial,
     )
 }
 
@@ -304,8 +300,6 @@ internal fun rememberAudiobookCoverAmbientState(
     book: BookEntry?,
     isPlaying: Boolean,
     palette: AppPalette,
-    surfaceMaterial: SurfaceMaterialMode,
-    powerSave: Boolean,
     isTransitioning: Boolean = false,
 ): AudiobookCoverAmbientState {
     val coverTick = CoverAssetCache.versionTick
@@ -361,11 +355,11 @@ internal fun rememberAudiobookCoverAmbientState(
     val playerColors = rememberAudioPlayerThemeColors(
         coverPrimary = coverPrimary,
         coverSecondary = coverSecondary,
-        surfaceMaterial = surfaceMaterial,
     )
 
-    // Slow breathing ambient aura phase (paused cleanly during expand/close transition, pause, CleanMinimal, or PowerSave)
-    val shouldBreathe = isPlaying && !isTransitioning && !powerSave && surfaceMaterial != SurfaceMaterialMode.cleanMinimal
+    val isRobolectric = remember { isRobolectricRuntime() }
+    // Slow breathing ambient aura phase (paused cleanly during expand/close transition, pause, or Robolectric tests)
+    val shouldBreathe = isPlaying && !isTransitioning && !isRobolectric
     val breathPhase = if (shouldBreathe) {
         val infinite = rememberInfiniteTransition(label = "audiobookAmbientBreath")
         val p by infinite.animateFloat(
@@ -396,16 +390,11 @@ internal fun AudiobookBreathingAmbientCanvas(
     colors: AudioPlayerThemeColors,
     coverBitmap: ImageBitmap?,
     phase: Float,
-    surfaceMaterial: SurfaceMaterialMode,
-    powerSave: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val isMinimal = surfaceMaterial == SurfaceMaterialMode.cleanMinimal
-    val glowScale = if (isMinimal) 0.52f else 1.0f
-
     Box(modifier = modifier.background(colors.baseBg)) {
         // Pre-baked 96x128 blurred cover stretched via hardware bilinear filtering (0ms GPU blur cost!)
-        if (coverBitmap != null && !isMinimal && !powerSave) {
+        if (coverBitmap != null) {
             Image(
                 bitmap = coverBitmap,
                 contentDescription = null,
@@ -439,7 +428,7 @@ internal fun AudiobookBreathingAmbientCanvas(
                 y = h * (0.20f + 0.07f * cx),
             )
             val r1 = maxOf(w, h) * 0.76f
-            val a1 = 0.44f * glowScale
+            val a1 = 0.44f
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -458,7 +447,7 @@ internal fun AudiobookBreathingAmbientCanvas(
                 y = h * (0.46f + 0.09f * sx),
             )
             val r2 = maxOf(w, h) * 0.68f
-            val a2 = 0.36f * glowScale
+            val a2 = 0.36f
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -493,8 +482,8 @@ internal fun AudiobookFramelessTopChrome(
     onStopAndClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val powerSave = LocalPowerSaveMode.current
-    val wavePhase = if (state.isPlaying && !powerSave) {
+    val isRobolectric = remember { isRobolectricRuntime() }
+    val wavePhase = if (state.isPlaying && !isRobolectric) {
         val t = rememberInfiniteTransition(label = "audioTopWave")
         val p by t.animateFloat(
             initialValue = 0f,

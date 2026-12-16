@@ -83,9 +83,7 @@ import com.squartor.reader.data.ChapterTextProvider
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.screens.TabularNumStyle
@@ -669,8 +667,6 @@ private fun AudiobookLiquidGlassCard(
     content: @Composable () -> Unit,
 ) {
     val style = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val powerSave = LocalPowerSaveMode.current
     val cardShape = RoundedCornerShape(cornerRadius)
     // Always translucent dark glass optical rim over the immersive dark fluid backdrop
     val rimBrush = remember {
@@ -697,7 +693,7 @@ private fun AudiobookLiquidGlassCard(
             )
             .drawWithContent {
                 drawContent()
-                if (surfaceMaterial.usesRealtimeBackdrop && !powerSave && size.width > 2f && size.height > 2f) {
+                if (size.width > 2f && size.height > 2f) {
                     val strokePx = 0.75.dp.toPx()
                     val half = strokePx * 0.5f
                     val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) * 0.5f)

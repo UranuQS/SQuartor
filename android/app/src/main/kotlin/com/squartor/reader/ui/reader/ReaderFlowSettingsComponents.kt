@@ -73,7 +73,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassToggle
 import com.squartor.reader.ui.glass.Ios27PrecisionSlider
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.glassPressable
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -584,7 +583,6 @@ private fun ReaderStepperGlassBead(
     onRepeatStep: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val powerSave = LocalPowerSaveMode.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val latestEnabled by rememberUpdatedState(enabled)
     val latestOnTap by rememberUpdatedState(onTap)
@@ -606,8 +604,8 @@ private fun ReaderStepperGlassBead(
         }
     }
 
-    LaunchedEffect(popPulseSeq, powerSave) {
-        if (popPulseSeq > 0 && !powerSave) {
+    LaunchedEffect(popPulseSeq) {
+        if (popPulseSeq > 0) {
             popActive = true
             delay(110L)
             popActive = false
@@ -646,7 +644,7 @@ private fun ReaderStepperGlassBead(
                     true
                 }
             }
-            .pointerInput(enabled, touchSlop, powerSave) {
+            .pointerInput(enabled, touchSlop) {
                 if (!enabled) return@pointerInput
                 val cancelSlop = maxOf(touchSlop * 1.15f, 12.dp.toPx())
                 var repeatJob: Job? = null
@@ -665,11 +663,7 @@ private fun ReaderStepperGlassBead(
                     latestOnPressChanged(true)
                     haloJob?.cancel()
                     haloJob = scope.launch {
-                        if (powerSave) {
-                            haloAlpha.snapTo(1f)
-                        } else {
-                            haloAlpha.animateTo(1f, tween(durationMillis = 40))
-                        }
+                        haloAlpha.animateTo(1f, tween(durationMillis = 40))
                     }
 
                     repeatJob?.cancel()
@@ -717,11 +711,7 @@ private fun ReaderStepperGlassBead(
                         latestOnPressChanged(false)
                         haloJob?.cancel()
                         haloJob = scope.launch {
-                            if (powerSave) {
-                                haloAlpha.snapTo(0f)
-                            } else {
-                                haloAlpha.animateTo(0f, tween(durationMillis = 160))
-                            }
+                            haloAlpha.animateTo(0f, tween(durationMillis = 160))
                         }
                     }
 

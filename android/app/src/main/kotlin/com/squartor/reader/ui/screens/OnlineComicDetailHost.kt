@@ -42,10 +42,8 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.novel.OnlineNovelDetails
 import com.squartor.reader.novel.OnlineNovelSummary
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootModalHost
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import kotlin.math.roundToInt
 
 /**
@@ -164,8 +162,6 @@ internal fun OnlineComicDetailFullScreenHost(
 ) {
     val fallbackModalHost = LocalRootModalHost.current
     val readingStyle = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val powerSave = LocalPowerSaveMode.current
     val glassDarkTheme = !palette.isLight
     val token = remember { Any() }
 
@@ -287,8 +283,6 @@ internal fun OnlineComicDetailFullScreenHost(
                     token = token,
                     zIndex = 84f,
                     readingStyle = readingStyle,
-                    surfaceMaterial = surfaceMaterial,
-                    powerSave = powerSave,
                     glassDarkTheme = glassDarkTheme,
                     content = stableOverlayContent,
                 )
@@ -312,7 +306,6 @@ internal fun OnlineComicDetailCloseFreezeStage(
     originContainer: Rect?,
     suppressCloseHeroFlight: Boolean,
     isClosing: Boolean,
-    powerSave: Boolean,
     isOrbContainerMorph: Boolean,
     isCoverlessRowContainerMorph: Boolean,
     closeEntryReveal: Float,
@@ -644,7 +637,6 @@ internal fun OnlineComicDetailCloseFreezeStage(
                         !isClosing &&
                         originContainer != null &&
                         !suppressCloseHeroFlight &&
-                        !powerSave &&
                         pNow >= 0.995f &&
                         wPx > 1 &&
                         hPx > 1 &&

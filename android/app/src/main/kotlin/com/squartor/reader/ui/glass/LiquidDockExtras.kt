@@ -151,9 +151,8 @@ internal fun BoxScope.LiquidDockDropletOverlay(
     computeLensRectPx: (Float) -> Rect,
     appIsLight: Boolean,
     darkSurfaceFracState: State<Float>,
-    powerSave: Boolean,
 ) {
-    if (useVitroDroplet && dockKyantBackdrop != null && !powerSave) {
+    if (useVitroDroplet && dockKyantBackdrop != null) {
         Box(modifier = Modifier.matchParentSize()) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val batchFade = (1f - batchProgressState.value.coerceIn(0f, 1f))

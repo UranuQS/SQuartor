@@ -9,7 +9,6 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Immutable
-import com.squartor.reader.model.SurfaceMaterialMode
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
@@ -482,8 +481,6 @@ internal fun buildDiagnosticReport(
     context: Context,
     versionName: String,
     versionCode: Long,
-    surfaceMaterial: SurfaceMaterialMode,
-    powerSave: Boolean,
     isLight: Boolean,
     bookCount: Int,
 ): String {
@@ -508,7 +505,7 @@ internal fun buildDiagnosticReport(
         appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
         appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         appendLine("Screen: ${dm.widthPixels}x${dm.heightPixels} @ density=${dm.density} (${dm.densityDpi}dpi)")
-        appendLine("Appearance: ${if (isLight) "Light" else "Dark"} | Material=${surfaceMaterial.name} | PowerSave=$powerSave")
+        appendLine("Appearance: ${if (isLight) "Light" else "Dark"} | Material=LiquidGlass")
         appendLine("Library Books: $bookCount")
         appendLine()
         appendLine("---------- Recent Process Logcat (PID ${Process.myPid()}) ----------")

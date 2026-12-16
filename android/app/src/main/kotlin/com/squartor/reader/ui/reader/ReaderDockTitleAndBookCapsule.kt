@@ -97,11 +97,9 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
@@ -493,7 +491,6 @@ internal fun ReaderChapterTitleStrip(
     backdrop: GlassBackdrop,
     effectiveGlassPalette: AppPalette,
     lightDockTintOverride: Color,
-    dockPowerSave: Boolean,
     dockInteractive: Boolean,
     siblingAlphaProvider: () -> Float = DefaultDockOneProvider,
     landScaleProvider: () -> Float = DefaultDockOneProvider,
@@ -512,7 +509,6 @@ internal fun ReaderChapterTitleStrip(
     val view = LocalView.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val stripShape = RoundedCornerShape(27.dp)
     val stripInteraction = remember { MutableInteractionSource() }
     val latestSourceCapsuleAlphaProvider = rememberUpdatedState(audiobookSourceCapsuleAlphaProvider)
@@ -527,10 +523,8 @@ internal fun ReaderChapterTitleStrip(
         }
     }
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        !dockPowerSave &&
-        findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
-    val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid
+    val useAgslLiquid = findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
+    val useLiveVitro = !useAgslLiquid
     val stripInteractiveNow = dockInteractive && !audiobookPlayerExpanded && handoffAllowInput
     val stripHiddenNow = audiobookPlayerExpanded || handoffHidden
     val stripGlassState = rememberSafeGlassEffectState(
@@ -598,7 +592,7 @@ internal fun ReaderChapterTitleStrip(
                     val handoffAlpha = audiobookSourceCapsuleAlphaProvider().coerceIn(0f, 1f)
                     val alphaClamped = siblingClamped * handoffAlpha
                     val landS = landScaleProvider()
-                    if (!useLiveVitro && !useAgslLiquid && alphaClamped > 0.004f && isLight && !dockPowerSave) {
+                    if (!useLiveVitro && !useAgslLiquid && alphaClamped > 0.004f && isLight) {
                         val s = (0.94f + 0.06f * siblingClamped) * liftScale * landS
                         val scaledW = size.width * s
                         val scaledH = size.height * s
@@ -645,11 +639,11 @@ internal fun ReaderChapterTitleStrip(
                 .ios27FeatheredCenterVeil(
                     isLight = isLight,
                     peakAlpha = 0.24f,
-                    enabled = !useLiveVitro && !useAgslLiquid && isLight && surfaceMaterial.usesRealtimeBackdrop,
+                    enabled = !useLiveVitro && !useAgslLiquid && isLight,
                 )
                 .readerDockOpticalSpecularRim(
                     isLight = isLight,
-                    enabled = !useLiveVitro && !useAgslLiquid && surfaceMaterial.usesRealtimeBackdrop && !dockPowerSave,
+                    enabled = !useLiveVitro && !useAgslLiquid,
                 )
                 .then(
                     if (useLiveVitro) {

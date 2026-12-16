@@ -396,7 +396,6 @@ internal fun VitroPopoverParentMenuContent(
     val parentMaxCornerPx = with(parentClipDensity) { 24.dp.toPx() }
     val parentLiveClipPath = remember { Path() }
     val parentChildCutoutPath = remember { Path() }
-    val powerSave = LocalPowerSaveMode.current
     val contentBlurCache = remember { PopoverBlurEffectCache() }
     Box(
         modifier = Modifier
@@ -520,7 +519,7 @@ internal fun VitroPopoverParentMenuContent(
                     renderEffect = contentBlurCache.resolveBlurEffect(
                         blurDp = snap.contentBlurDp,
                         densityVal = this.density,
-                        enabled = !powerSave,
+                        enabled = true,
                     )
                 } else if (snap != null && snap.opening == LiquidGlassPopupOpening.Grow) {
                     transformOrigin = TransformOrigin(snap.contentOriginX, snap.contentOriginY)
@@ -532,7 +531,7 @@ internal fun VitroPopoverParentMenuContent(
                     renderEffect = contentBlurCache.resolveBlurEffect(
                         blurDp = snap.contentBlurDp,
                         densityVal = this.density,
-                        enabled = !powerSave,
+                        enabled = true,
                     )
                 } else if (snap != null) {
                     transformOrigin = TransformOrigin.Center
@@ -734,7 +733,6 @@ internal fun VitroPopoverChildSubmenuGlassPane(
     isDirectExitingFromChild: Boolean,
     isDark: Boolean,
     hasLightInk: Boolean,
-    powerSave: Boolean,
     usingFallback: Boolean,
     childDockShadowCache: Ios27DockElevationRenderCache,
     childDockRimCache: Ios27DockElevationRenderCache,
@@ -802,7 +800,7 @@ internal fun VitroPopoverChildSubmenuGlassPane(
         modifier = Modifier
             .drawBehind {
                 val a = childChromeRimAlphaProvider()
-                if (a > 0.01f && !powerSave && size.width > 1f && size.height > 1f) {
+                if (a > 0.01f && size.width > 1f && size.height > 1f) {
                     drawIos27DockOuterShadows(
                         cache = childDockShadowCache,
                         shape = activeChildShape,
@@ -827,7 +825,6 @@ internal fun VitroPopoverChildSubmenuGlassPane(
             isMorphingBoundsState = childMorphingState,
             isPaneHiddenState = childHiddenState,
             isDark = isDark,
-            powerSave = powerSave,
             isFromLargeOrb = false,
             usingFallback = usingFallback,
             dockShadowCache = childDockShadowCache,
@@ -1157,7 +1154,6 @@ internal fun VitroPopoverAnchorContentOverlay(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val powerSave = LocalPowerSaveMode.current
     val anchorBlurCache = remember { PopoverBlurEffectCache() }
     val unionClipPath = remember { Path() }
     Box(
@@ -1230,7 +1226,7 @@ internal fun VitroPopoverAnchorContentOverlay(
                     renderEffect = anchorBlurCache.resolveBlurEffect(
                         blurDp = snap.anchorLabelBlurDp,
                         densityVal = this.density,
-                        enabled = !powerSave,
+                        enabled = true,
                     )
                 } else if (snap != null) {
                     translationX = 0f
@@ -1241,7 +1237,7 @@ internal fun VitroPopoverAnchorContentOverlay(
                     renderEffect = anchorBlurCache.resolveBlurEffect(
                         blurDp = snap.anchorLabelBlurDp,
                         densityVal = this.density,
-                        enabled = !powerSave,
+                        enabled = true,
                     )
                 } else {
                     alpha = 0f
@@ -1265,7 +1261,6 @@ internal fun VitroPopoverAnchorPortalOverlay(
     surfaceAlphaProvider: () -> Float,
     hasBorderlessAnchor: Boolean = false,
 ) {
-    val powerSave = LocalPowerSaveMode.current
     val sourceContents = rememberGraphicsLayer()
     val blurCache = remember { PopoverBlurEffectCache() }
     val unionClipPath = remember { Path() }
@@ -1313,7 +1308,7 @@ internal fun VitroPopoverAnchorPortalOverlay(
                 sourceContents.renderEffect = blurCache.resolveBlurEffect(
                     blurDp = snap.anchorLabelBlurDp,
                     densityVal = this.density,
-                    enabled = !powerSave,
+                    enabled = true,
                 )
 
                 val sx = if (snap.opening == LiquidGlassPopupOpening.Stretch) {

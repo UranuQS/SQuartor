@@ -654,7 +654,6 @@ internal fun ShelfListContinuousScroll(
         prevListIndexByKey.clear()
         currentListKeys.forEachIndexed { idx, key -> prevListIndexByKey[key] = idx }
     }
-    val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val density = LocalDensity.current
     val spacerHeightPx = with(density) { headerSpacerHeightDp.toPx().coerceAtLeast(1f) }
@@ -705,7 +704,7 @@ internal fun ShelfListContinuousScroll(
             headerScrollState?.stickyTuckRequestedState?.value = tucked
         },
     )
-    val listOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+    val listOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalOverscrollFactory provides null,
     ) {
@@ -969,7 +968,6 @@ internal fun ShelfGridContinuousScroll(
         prevGridIndexByKey.clear()
         currentGridKeys.forEachIndexed { idx, key -> prevGridIndexByKey[key] = idx }
     }
-    val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val density = LocalDensity.current
     val gridSpacerHeightDp = (effectiveGridHeaderSpacerDp - continuousRowGapDp).coerceAtLeast(1.dp)
@@ -1020,7 +1018,7 @@ internal fun ShelfGridContinuousScroll(
             headerScrollState?.stickyTuckRequestedState?.value = tucked
         },
     )
-    val gridOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+    val gridOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalOverscrollFactory provides null,
     ) {

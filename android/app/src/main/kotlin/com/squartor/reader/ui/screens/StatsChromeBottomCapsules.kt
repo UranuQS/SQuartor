@@ -47,8 +47,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
@@ -58,14 +56,12 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -95,9 +91,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
@@ -131,7 +125,6 @@ internal fun StatsBottomPeriodCapsule(
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
-    val powerSave = LocalPowerSaveMode.current
     val scope = rememberCoroutineScope()
 
     val count = StatsGranularity.entries.size
@@ -175,11 +168,9 @@ internal fun StatsBottomPeriodCapsule(
     // 0f = empty PosterWall OR AnnotationsWall clean app canvas (exact 1:1 shadow & crystal glass parity with LiquidNavigationDock!)
     val miniDockAdaptiveEasing = remember { CubicBezierEasing(0.32f, 0.0f, 0.20f, 1.0f) }
     val photoWallOverlayAnim = remember { Animatable(if (usePhotoWallOverlay) 1f else 0f) }
-    LaunchedEffect(usePhotoWallOverlay, powerSave) {
+    LaunchedEffect(usePhotoWallOverlay) {
         val target = if (usePhotoWallOverlay) 1f else 0f
-        if (powerSave) {
-            photoWallOverlayAnim.snapTo(target)
-        } else if (abs(photoWallOverlayAnim.value - target) > 0.001f) {
+        if (abs(photoWallOverlayAnim.value - target) > 0.001f) {
             photoWallOverlayAnim.animateTo(
                 targetValue = target,
                 animationSpec = tween(durationMillis = 340, easing = miniDockAdaptiveEasing),
@@ -193,15 +184,11 @@ internal fun StatsBottomPeriodCapsule(
     val pureAllDropPx = with(density) { (normalPillBottom - pureAllPillBottom).coerceAtLeast(0.dp).toPx() }
     val pureAllProgressState = animateFloatAsState(
         targetValue = if (isPureAllShowcase) 1f else 0f,
-        animationSpec = if (powerSave) {
-            tween(durationMillis = 1)
-        } else {
-            spring(
-                dampingRatio = 0.84f,
-                stiffness = if (isPureAllShowcase) 400f else 540f,
-                visibilityThreshold = 0.002f,
-            )
-        },
+        animationSpec = spring(
+            dampingRatio = 0.84f,
+            stiffness = if (isPureAllShowcase) 400f else 540f,
+            visibilityThreshold = 0.002f,
+        ),
         label = "statsMiniDockPureAllDrop",
     )
     val dockTopRimOffsetFromBoxBottomPx = with(density) { 3.dp.toPx() }
@@ -250,25 +237,17 @@ internal fun StatsBottomPeriodCapsule(
     // Continuous draw-phase lightFrac (0f = dark smoked glass + white ink, 1f = light frosted glass + dark ink)
     // Driven via State<Boolean> + snapshotFlow so tab2BotIsLight flips trigger 0 recompositions.
     val latestBotIsLight = rememberUpdatedState(botIsLight)
-    val usesGlassMiniDock = !powerSave && com.squartor.reader.ui.glass.LocalSurfaceMaterialMode.current.usesRealtimeBackdrop
-    val initialBotIsLight = remember(usesGlassMiniDock, appPalette.isLight) {
-        if (!usesGlassMiniDock) appPalette.isLight
-        else Snapshot.withoutReadObservation { botIsLightState?.value } ?: botIsLight
+    val initialBotIsLight = remember {
+        Snapshot.withoutReadObservation { botIsLightState?.value } ?: botIsLight
     }
     val lightFracAnim = remember { Animatable(if (initialBotIsLight) 1f else 0f) }
-    LaunchedEffect(botIsLightState, if (botIsLightState == null) botIsLight else false, powerSave, usesGlassMiniDock, appPalette.isLight) {
-        if (!usesGlassMiniDock) {
-            lightFracAnim.snapTo(if (appPalette.isLight) 1f else 0f)
-            return@LaunchedEffect
-        }
+    LaunchedEffect(botIsLightState, if (botIsLightState == null) botIsLight else false) {
         if (botIsLightState != null) {
             snapshotFlow { botIsLightState.value }
                 .distinctUntilChanged()
                 .collectLatest { isLight ->
                     val target = if (isLight) 1f else 0f
-                    if (powerSave) {
-                        lightFracAnim.snapTo(target)
-                    } else if (abs(lightFracAnim.value - target) > 0.001f) {
+                    if (abs(lightFracAnim.value - target) > 0.001f) {
                         lightFracAnim.animateTo(
                             targetValue = target,
                             animationSpec = tween(durationMillis = 340, easing = miniDockAdaptiveEasing),
@@ -277,9 +256,7 @@ internal fun StatsBottomPeriodCapsule(
                 }
         } else {
             val target = if (latestBotIsLight.value) 1f else 0f
-            if (powerSave) {
-                lightFracAnim.snapTo(target)
-            } else if (abs(lightFracAnim.value - target) > 0.001f) {
+            if (abs(lightFracAnim.value - target) > 0.001f) {
                 lightFracAnim.animateTo(
                     targetValue = target,
                     animationSpec = tween(durationMillis = 340, easing = miniDockAdaptiveEasing),
@@ -304,36 +281,6 @@ internal fun StatsBottomPeriodCapsule(
     }
     val lightInactiveInk = Color(0xFF3A3D4A)
     val darkInactiveInk = Color.White.copy(alpha = 0.84f)
-    val lightOpticalRimBrush = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.80f),
-            0.38f to Color.Black.copy(alpha = 0.06f),
-            1f to Color.Black.copy(alpha = 0.11f),
-        )
-    }
-    val darkOpticalRimBrush = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.30f),
-            0.38f to Color.White.copy(alpha = 0.10f),
-            1f to Color.White.copy(alpha = 0.18f),
-        )
-    }
-    // Luminous clean-canvas Liquid Glass rims matching LiquidNavigationDock 1:1 on AnnotationsWall
-    // (zero heavy dark-bottom emboss stroke!)
-    val lightCleanGlassRimBrush = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.56f),
-            0.36f to Color.Transparent,
-            1f to Color.Black.copy(alpha = 0.032f),
-        )
-    }
-    val darkCleanGlassRimBrush = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.28f),
-            0.38f to Color.White.copy(alpha = 0.07f),
-            1f to Color.White.copy(alpha = 0.14f),
-        )
-    }
     val cleanDockTint = remember(appPalette.isLight, blurLevel) {
         val ease = 0.25f * blurLevel + 0.75f * blurLevel * blurLevel
         if (!appPalette.isLight) {
@@ -359,12 +306,6 @@ internal fun StatsBottomPeriodCapsule(
 
     if (riseProgressState == null && effectiveRevealState.value <= 0.005f) return
 
-    if (!powerSave) {
-        remember { com.squartor.reader.PrebakedOuterShadow.getBitmap() }
-    }
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val useKyantDroplet = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders
     val miniDockFreezeLayer = rememberGraphicsLayer()
     val miniDockRecordTracker = remember {
         object {
@@ -382,17 +323,9 @@ internal fun StatsBottomPeriodCapsule(
             drawContent()
         }
     }
-    LaunchedEffect(miniDockKyantBackdrop, useKyantDroplet, miniDockFreezeLayer, powerSave) {
-        miniDockKyantBackdrop.graphicsLayer.compositingStrategy = if (useKyantDroplet) {
+    LaunchedEffect(miniDockKyantBackdrop, miniDockFreezeLayer) {
+        miniDockKyantBackdrop.graphicsLayer.compositingStrategy =
             androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-        } else {
-            androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-        }
-        if (powerSave) {
-            miniDockFreezeLayer.compositingStrategy =
-                androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-            miniDockRecordTracker.freezeValid = false
-        }
     }
     DisposableEffect(miniDockKyantBackdrop, miniDockFreezeLayer) {
         onDispose {
@@ -486,14 +419,13 @@ internal fun StatsBottomPeriodCapsule(
                 val inFlight = riseProgressState != null && p < 0.995f && liftAnim.value <= 0.008f
                 val wPx = size.width.roundToInt()
                 val hPx = size.height.roundToInt()
-                val baseSig = (((granularity.ordinal * 31 + appPalette.primary.hashCode()) * 31 +
+                val baseSig = ((granularity.ordinal * 31 + appPalette.primary.hashCode()) * 31 +
                     (if (appPalette.isLight) 1 else 0)) * 31 +
-                    (blurLevel * 1000f).roundToInt()) * 31 +
-                    surfaceMaterial.ordinal
+                    (blurLevel * 1000f).roundToInt()
                 val fullSig = ((baseSig * 31 + (if (lightFracAnim.value >= 0.5f) 1 else 0)) * 31 +
                     (if (pureAllP >= 0.5f) 1 else 0)) * 31 +
                     (if (photoWallOverlayAnim.value >= 0.5f) 1 else 0)
-                if (!powerSave && riseProgressState != null && wPx > 1 && hPx > 1) {
+                if (riseProgressState != null && wPx > 1 && hPx > 1) {
                     if (inFlight) {
                         // Reuse already-captured settled pill texture (0.02ms blit, 0 Vitro blur, 0 mid-flight recording!)
                         if (miniDockRecordTracker.freezeValid &&
@@ -546,68 +478,17 @@ internal fun StatsBottomPeriodCapsule(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (useKyantDroplet) {
-                        Modifier
-                            .drawBehind {
-                                if (liftAnim.value > 0.008f) {
-                                    lensPosAnim.value
-                                }
-                            }
-                            .layerBackdrop(miniDockKyantBackdrop)
-                    } else {
-                        Modifier
-                    },
-                ),
+                .drawBehind {
+                    if (liftAnim.value > 0.008f) {
+                        lensPosAnim.value
+                    }
+                }
+                .layerBackdrop(miniDockKyantBackdrop),
         ) {
-            val useLiveVitroMini = usesGlassMiniDock &&
-                surfaceMaterial.usesOpticalRefraction &&
-                !powerSave
             Box(
                 modifier = Modifier
                     .width(pillWidth)
                     .height(barHeight)
-                    .drawBehind {
-                        if (!useLiveVitroMini &&
-                            !powerSave &&
-                            size.width > 1f &&
-                            size.height > 1f &&
-                            drawContext.canvas.nativeCanvas.isHardwareAccelerated
-                        ) {
-                            val s = swellAnim.value
-                            val b = buoyancyAnim.value
-                            val zScale = 1f - b * 0.028f + s * 0.018f
-                            val scaledW = size.width * zScale
-                            val scaledH = size.height * zScale
-                            val tx = stretchAnim.value
-                            val lf = lightFracAnim.value.coerceIn(0f, 1f)
-                            val photoW = photoWallOverlayAnim.value.coerceIn(0f, 1f)
-                            val lum = botLuminanceState?.value ?: (if (lf > 0.5f) 0.84f else 0.28f)
-                            val lightShadowAlpha = Ios26AdaptiveGlassPhysics.computeLightPillShadowAlpha(
-                                baseAlpha = 0.082f,
-                                luminance = lum,
-                            )
-                            val photoAlpha = lerp(0.24f, lightShadowAlpha, lf)
-                            val photoSpreadPx = lerp(12.dp.toPx(), 10.5.dp.toPx(), lf)
-                            // Clean-canvas shadow matching LiquidDockPillBase 1:1 (whisper halo in Light, 0 in Dark)
-                            val cleanAlpha = 0.072f * lf
-                            val cleanSpreadPx = 10.5.dp.toPx()
-                            val finalShadowAlpha = lerp(cleanAlpha, photoAlpha, photoW)
-                            if (finalShadowAlpha > 0.004f) {
-                                com.squartor.reader.PrebakedOuterShadow.draw(
-                                    scope = this,
-                                    left = (size.width - scaledW) * 0.5f + tx,
-                                    top = (size.height - scaledH) * 0.5f,
-                                    width = scaledW,
-                                    height = scaledH,
-                                    spreadPx = lerp(cleanSpreadPx, photoSpreadPx, photoW) * zScale,
-                                    tint = Color.Black,
-                                    alpha = finalShadowAlpha,
-                                    cornerRadiusPx = scaledH * 0.5f,
-                                )
-                            }
-                        }
-                    }
                     .graphicsLayer {
                         val s = swellAnim.value
                         val b = buoyancyAnim.value
@@ -624,108 +505,52 @@ internal fun StatsBottomPeriodCapsule(
                         backdrop = backdrop,
                         tintOverride = Color.Transparent,
                         showContrastBorder = false,
-                        shadowScale = if (useLiveVitroMini) 1f else 0f,
+                        shadowScale = 1f,
                         showFingerHighlight = false,
                     )
                     .drawWithContent {
-                        val lf = if (usesGlassMiniDock) lightFracAnim.value.coerceIn(0f, 1f) else if (appPalette.isLight) 1f else 0f
+                        val lf = lightFracAnim.value.coerceIn(0f, 1f)
                         val photoW = photoWallOverlayAnim.value.coerceIn(0f, 1f)
                         val annotW = 1f - photoW
                         val lum = botLuminanceState?.value ?: (if (lf > 0.5f) 0.84f else 0.28f)
                         val r = size.height * 0.5f
                         // Always draw the adaptive smoked contrast veil over PosterWall (including Live Liquid Glass
                         // and Single-Pass AGSL!) so white `周/月/年/全部` labels stay razor-sharp over bright Manga B&W.
-                        if (usesGlassMiniDock) {
-                            if (photoW > 0.005f) {
-                                val veilColor = Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
-                                    appIsLight = appPalette.isLight,
-                                    blurLevel = blurLevel,
-                                    lightFrac = lf,
-                                    luminance = lum,
-                                    // tintOverride is Color.Transparent, so Mini-Dock always owns its full
-                                    // adaptive smoked dark veil in BOTH Light and Dark modes over bright Manga B&W!
-                                    standaloneNeutralVitro = true,
-                                )
-                                val weightedVeilAlpha = veilColor.alpha * photoW
-                                if (weightedVeilAlpha > 0.005f) {
-                                    drawRoundRect(
-                                        color = veilColor.copy(alpha = weightedVeilAlpha),
-                                        cornerRadius = CornerRadius(r, r),
-                                    )
-                                }
-                            }
-                            if (annotW > 0.005f) {
-                                // Pure luminous Liquid Glass tint matching LiquidNavigationDock (zero milky matte haze!)
-                                val cleanTintAlpha = cleanDockTint.alpha * annotW
-                                if (cleanTintAlpha > 0.004f) {
-                                    drawRoundRect(
-                                        color = cleanDockTint.copy(alpha = cleanTintAlpha),
-                                        cornerRadius = CornerRadius(r, r),
-                                    )
-                                }
-                            }
-                        }
-                        this@drawWithContent.drawContent()
-                        if (useLiveVitroMini) {
-                            // Live Vitro / Single-Pass AGSL already renders SDF/Fresnel specular rim in one pass
-                            // (skip external rim stroke so zero double outline can ever expose).
-                            return@drawWithContent
-                        }
-                        val strokePx = lerp(0.65.dp.toPx(), 0.85.dp.toPx(), photoW)
-                        val half = strokePx * 0.5f
-                        val rimW = (size.width - strokePx).coerceAtLeast(1f)
-                        val rimH = (size.height - strokePx).coerceAtLeast(1f)
-                        val rimR = rimH * 0.5f
                         if (photoW > 0.005f) {
-                            if (lf > 0.005f) {
+                            val veilColor = Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+                                appIsLight = appPalette.isLight,
+                                blurLevel = blurLevel,
+                                lightFrac = lf,
+                                luminance = lum,
+                                // tintOverride is Color.Transparent, so Mini-Dock always owns its full
+                                // adaptive smoked dark veil in BOTH Light and Dark modes over bright Manga B&W!
+                                standaloneNeutralVitro = true,
+                            )
+                            val weightedVeilAlpha = veilColor.alpha * photoW
+                            if (weightedVeilAlpha > 0.005f) {
                                 drawRoundRect(
-                                    brush = lightOpticalRimBrush,
-                                    topLeft = Offset(half, half),
-                                    size = Size(rimW, rimH),
-                                    cornerRadius = CornerRadius(rimR, rimR),
-                                    alpha = lf * photoW,
-                                    style = Stroke(width = strokePx),
-                                )
-                            }
-                            if (1f - lf > 0.005f) {
-                                drawRoundRect(
-                                    brush = darkOpticalRimBrush,
-                                    topLeft = Offset(half, half),
-                                    size = Size(rimW, rimH),
-                                    cornerRadius = CornerRadius(rimR, rimR),
-                                    alpha = (1f - lf) * photoW,
-                                    style = Stroke(width = strokePx),
+                                    color = veilColor.copy(alpha = weightedVeilAlpha),
+                                    cornerRadius = CornerRadius(r, r),
                                 )
                             }
                         }
                         if (annotW > 0.005f) {
-                            if (lf > 0.005f) {
+                            // Pure luminous Liquid Glass tint matching LiquidNavigationDock (zero milky matte haze!)
+                            val cleanTintAlpha = cleanDockTint.alpha * annotW
+                            if (cleanTintAlpha > 0.004f) {
                                 drawRoundRect(
-                                    brush = lightCleanGlassRimBrush,
-                                    topLeft = Offset(half, half),
-                                    size = Size(rimW, rimH),
-                                    cornerRadius = CornerRadius(rimR, rimR),
-                                    alpha = lf * annotW,
-                                    style = Stroke(width = strokePx),
-                                )
-                            }
-                            if (1f - lf > 0.005f) {
-                                drawRoundRect(
-                                    brush = darkCleanGlassRimBrush,
-                                    topLeft = Offset(half, half),
-                                    size = Size(rimW, rimH),
-                                    cornerRadius = CornerRadius(rimR, rimR),
-                                    alpha = (1f - lf) * annotW,
-                                    style = Stroke(width = strokePx),
+                                    color = cleanDockTint.copy(alpha = cleanTintAlpha),
+                                    cornerRadius = CornerRadius(r, r),
                                 )
                             }
                         }
+                        this@drawWithContent.drawContent()
                     }
                     .vitroFingerSpotlight(
                         shape = pillShape,
                         accentColor = appPalette.primary,
                         isDarkSurface = !appPalette.isLight,
-                        enabled = !powerSave,
+                        enabled = true,
                         externalPointer = true,
                         pressedState = spotlightActiveState,
                         pointerProvider = { spotlightPos },
@@ -751,7 +576,7 @@ internal fun StatsBottomPeriodCapsule(
                                     translationX = lensPosAnim.value * slotWidthPx
                                     scaleX = 1f + abs(j)
                                     scaleY = 1f - abs(j) * 0.65f
-                                    alpha = if (useKyantDroplet) (1f - t * 0.85f).coerceIn(0f, 1f) else 1f
+                                    alpha = (1f - t * 0.85f).coerceIn(0f, 1f)
                                 }
                                 .width(slotWidth)
                                 .fillMaxHeight()
@@ -772,7 +597,7 @@ internal fun StatsBottomPeriodCapsule(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .drawWithContent {
-                                    val t = if (useKyantDroplet) liftAnim.value.coerceIn(0f, 1f) else 0f
+                                    val t = liftAnim.value.coerceIn(0f, 1f)
                                     if (t > 0.008f) {
                                         val j = jellyAnim.value.coerceIn(-0.14f, 0.14f)
                                         val curW = (slotWidthPx + growthPx * 2f * t) * (1f + abs(j))
@@ -830,7 +655,7 @@ internal fun StatsBottomPeriodCapsule(
         // Layer B: Real Lifted Refractive Kyant0 Liquid Glass Droplet (1:1 parity with Main Navigation Dock!)
         // Composites live poster-wall root backdrop + miniDockKyantBackdrop with zero opaque fill so rainbow
         // chromatic aberration & convex magnification glow vividly while dragging across `周 · 月 · 年 · 全部`!
-        if (useKyantDroplet) {
+        run {
             val rootKyantBackdrop = LocalKyantBackdrop.current
             val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
             val rootPreBlurredHolder = remember(backdrop, preBlurredBackdrops) {

@@ -61,7 +61,6 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
     chromeState: MainChromeAndDockState,
     palette: AppPalette,
     isLight: Boolean,
-    isPowerSave: Boolean,
     rootDensity: Density,
     displayTabBooks: List<BookEntry>,
     readerFullyOpaque: Boolean,
@@ -151,12 +150,11 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
     LaunchedEffect(
         heroUnifiedFreezeState,
         heroBlurPyramidEffects,
-        isPowerSave,
         isThemeRevealing,
         rootDensity,
         heroLayoutDirection,
     ) {
-        if (isPowerSave || isThemeRevealing) return@LaunchedEffect
+        if (isThemeRevealing) return@LaunchedEffect
         val effects = heroBlurPyramidEffects
         snapshotFlow {
             foregroundOpaqueForIdleBakeState.value to heroUnifiedFreezeState.recordedGenState.intValue
@@ -357,8 +355,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     val tAvg = maxOf(primaryDepth, retiringMaxDepth, detailBackdropDepth).coerceIn(0f, 1f)
                     // Fast double-back Series collapse: bypass per-frame full-screen sharp re-record +
                     // dual Gaussian blur re-bakes so the collapsing Series Modal & accelerating Hero run at 144fps!
-                    val bypassFreeze = isDoubleBackSeriesCollapsing ||
-                        (tAvg <= 0.004f && isPowerSave)
+                    val bypassFreeze = isDoubleBackSeriesCollapsing
                     if (wPx > 0 && hPx > 0 && !bypassFreeze) {
                         val sizeInt = IntSize(wPx, hPx)
                         val dsW = (wPx / 4).coerceAtLeast(1)
@@ -419,11 +416,6 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             heroUnifiedFreezeState.bakedL3 = false
                             heroUnifiedFreezeState.clearBitmaps()
                             heroUnifiedFreezeState.bakeGen++
-                            if (isPowerSave) {
-                                heroUnifiedBlurL1Layer.renderEffect = null
-                                heroUnifiedBlurL2Layer.renderEffect = null
-                                heroUnifiedBlurL3Layer.renderEffect = null
-                            }
                             heroUnifiedFreezeState.recorded = true
                             heroUnifiedFreezeState.bookId = activeHeroFreezeKey
                             heroUnifiedFreezeState.recordedWithRetiring = hasAnyRetiringNow
@@ -436,7 +428,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             heroUnifiedFreezeState.dsHeight = dsH
                             heroUnifiedFreezeState.recordedGenState.intValue++
                         }
-                        if (!isPowerSave && tAvg > 0.004f) {
+                        if (tAvg > 0.004f) {
                             val dsSizeNow = IntSize(heroUnifiedFreezeState.dsWidth, heroUnifiedFreezeState.dsHeight)
                             if (!heroUnifiedFreezeState.bakedQuarter) {
                                 val sxInit = dsSizeNow.width.toFloat() / wPx.toFloat()

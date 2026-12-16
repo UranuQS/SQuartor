@@ -63,7 +63,6 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.state.BookImportArrival
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -504,7 +503,6 @@ internal fun ShelfBookGridListPageContent(
     pageEndGlobalIndex: Int = (pageIdx + 1) * 3,
 ) {
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
     val rowSlotHeightPx = with(density) { rowSlotHeightDp.toPx().coerceAtLeast(1f) }
     val enterLiftPx = with(density) { 14.dp.toPx() }
     val ghostDropPx = with(density) { 26.dp.toPx() }
@@ -522,7 +520,7 @@ internal fun ShelfBookGridListPageContent(
         val prev = prevSettledListBlocks
         if (prev !== pageBlocks && prev != pageBlocks) {
             val currentKeys = pageBlocks.mapTo(HashSet()) { it.key }
-            if (!powerSave && trackCoords) {
+            if (trackCoords) {
                 val removedCount = prev.count { it.key !in currentKeys && it.key !in allBlockKeys }
                 val allowRemovedGhosts = removedCount in 1..4
                 prev.forEachIndexed { oldIdx, oldBlock ->
@@ -629,7 +627,7 @@ internal fun ShelfBookGridListPageContent(
                     val slotTracker = remember {
                         val wasOnPage = block.key in committedListState.pageKeys
                         val existedBefore = block.key in committedListState.allKeys
-                        val initPushDy = if (!powerSave && !wasOnPage && existedBefore && !isNewImportCandidate) {
+                        val initPushDy = if (!wasOnPage && existedBefore && !isNewImportCandidate) {
                             val prevGlobalIdx = committedListState.allIndexMap[block.key] ?: -1
                             if (prevGlobalIdx >= 0) {
                                 if (prevGlobalIdx < pageIdx * 3) -rowSlotHeightPx else rowSlotHeightPx
@@ -650,15 +648,15 @@ internal fun ShelfBookGridListPageContent(
                     }
                     val reorderDeltaY = remember { Animatable(slotTracker.pendingOffsetY) }
                     val pushInAlpha = remember {
-                        Animatable(if (slotTracker.pendingFadeIn && !powerSave) 0f else 1f)
+                        Animatable(if (slotTracker.pendingFadeIn) 0f else 1f)
                     }
                     if (rowIdx != slotTracker.lastRowIdx) {
                         val currentOffset = if (slotTracker.hasPending) slotTracker.pendingOffsetY else reorderDeltaY.value
                         val nextOffset = (slotTracker.lastRowIdx - rowIdx) * rowSlotHeightPx + currentOffset
                         slotTracker.lastRowIdx = rowIdx
-                        slotTracker.pendingOffsetY = if (powerSave) 0f else nextOffset
+                        slotTracker.pendingOffsetY = nextOffset
                         slotTracker.pendingFadeIn = false
-                        slotTracker.hasPending = !powerSave && abs(nextOffset) > 0.5f
+                        slotTracker.hasPending = abs(nextOffset) > 0.5f
                         slotTracker.generation++
                     }
                     LaunchedEffect(slotTracker.generation) {
@@ -666,7 +664,7 @@ internal fun ShelfBookGridListPageContent(
                         val fromOffset = slotTracker.pendingOffsetY
                         val needsFadeIn = slotTracker.pendingFadeIn
                         slotTracker.pendingFadeIn = false
-                        if (trackCoords && !powerSave && (abs(fromOffset) > 0.5f || needsFadeIn)) {
+                        if (trackCoords && (abs(fromOffset) > 0.5f || needsFadeIn)) {
                             activeReorderCounter.intValue += 1
                             try {
                                 reorderDeltaY.snapTo(fromOffset)
@@ -709,16 +707,11 @@ internal fun ShelfBookGridListPageContent(
                         recentImportArrival.seq > 0L &&
                         block.books.any { it.id in recentImportArrival.bookIds }
                     val enterAnim = remember {
-                        Animatable(if (isNewFullBlock && !powerSave) 0f else 1f)
+                        Animatable(if (isNewFullBlock) 0f else 1f)
                     }
                     val pulseScaleAnim = remember { Animatable(1f) }
                     var lastPulsedSeq by remember { mutableLongStateOf(0L) }
-                    LaunchedEffect(recentImportArrival.seq, powerSave) {
-                        if (powerSave) {
-                            if (enterAnim.value < 0.999f) enterAnim.snapTo(1f)
-                            if (pulseScaleAnim.value != 1f) pulseScaleAnim.snapTo(1f)
-                            return@LaunchedEffect
-                        }
+                    LaunchedEffect(recentImportArrival.seq) {
                         if (isNewFullBlock && enterAnim.value < 0.999f) {
                             val newRank = pageBlocks.take(rowIdx).count { b ->
                                 b.books.isNotEmpty() && b.books.all { it.id in recentImportArrival.bookIds }
@@ -881,7 +874,6 @@ internal fun ShelfBookGridPage(
     pageEndGlobalIndex: Int = (pageIdx + 1) * 9,
 ) {
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
     val enterLiftPx = with(density) { 14.dp.toPx() }
     val ghostDropPx = with(density) { 26.dp.toPx() }
 
@@ -914,7 +906,7 @@ internal fun ShelfBookGridPage(
             val prev = prevSettledGridBlocks
             if (prev !== visibleBlocks && prev != visibleBlocks) {
                 val currentKeys = visibleBlocks.mapTo(HashSet()) { it.key }
-                if (!powerSave && trackCoords) {
+                if (trackCoords) {
                     val removedCount = prev.count { it.key !in currentKeys && it.key !in allBlockKeys }
                     val allowRemovedGhosts = removedCount in 1..4
                     prev.forEachIndexed { oldIdx, oldBlock ->
@@ -1005,7 +997,7 @@ internal fun ShelfBookGridPage(
                 val gridSlotTracker = remember {
                     val wasOnPage = block.key in committedGridState.pageKeys
                     val existedBefore = block.key in committedGridState.allKeys
-                    val initPushDy = if (!powerSave && !wasOnPage && existedBefore && !isNewImportCandidate) {
+                    val initPushDy = if (!wasOnPage && existedBefore && !isNewImportCandidate) {
                         val prevGlobalIdx = committedGridState.allIndexMap[block.key] ?: -1
                         if (prevGlobalIdx >= 0) {
                             if (prevGlobalIdx < pageIdx * 9) -stepYPx else stepYPx
@@ -1028,7 +1020,7 @@ internal fun ShelfBookGridPage(
                 val deltaX = remember { Animatable(gridSlotTracker.pendingDx) }
                 val deltaY = remember { Animatable(gridSlotTracker.pendingDy) }
                 val pushInAlpha = remember {
-                    Animatable(if (gridSlotTracker.pendingFadeIn && !powerSave) 0f else 1f)
+                    Animatable(if (gridSlotTracker.pendingFadeIn) 0f else 1f)
                 }
 
                 if (idx != gridSlotTracker.lastSlotIdx) {
@@ -1039,10 +1031,10 @@ internal fun ShelfBookGridPage(
                     val startDx = (prevCol - col) * stepXPx + curDx
                     val startDy = (prevRow - row) * stepYPx + curDy
                     gridSlotTracker.lastSlotIdx = idx
-                    gridSlotTracker.pendingDx = if (powerSave) 0f else startDx
-                    gridSlotTracker.pendingDy = if (powerSave) 0f else startDy
+                    gridSlotTracker.pendingDx = startDx
+                    gridSlotTracker.pendingDy = startDy
                     gridSlotTracker.pendingFadeIn = false
-                    gridSlotTracker.hasPending = !powerSave && (abs(startDx) > 0.5f || abs(startDy) > 0.5f)
+                    gridSlotTracker.hasPending = abs(startDx) > 0.5f || abs(startDy) > 0.5f
                     gridSlotTracker.generation++
                 }
 
@@ -1052,7 +1044,7 @@ internal fun ShelfBookGridPage(
                     val startDy = gridSlotTracker.pendingDy
                     val needsFadeIn = gridSlotTracker.pendingFadeIn
                     gridSlotTracker.pendingFadeIn = false
-                    if (trackCoords && !powerSave && (abs(startDx) > 0.5f || abs(startDy) > 0.5f || needsFadeIn)) {
+                    if (trackCoords && (abs(startDx) > 0.5f || abs(startDy) > 0.5f || needsFadeIn)) {
                         activeGridReorderCounter.intValue += 1
                         try {
                             deltaX.snapTo(startDx)
@@ -1090,16 +1082,11 @@ internal fun ShelfBookGridPage(
                     recentImportArrival.seq > 0L &&
                     block.books.any { it.id in recentImportArrival.bookIds }
                 val enterAnim = remember {
-                    Animatable(if (isNewFullBlock && !powerSave) 0f else 1f)
+                    Animatable(if (isNewFullBlock) 0f else 1f)
                 }
                 val pulseScaleAnim = remember { Animatable(1f) }
                 var lastPulsedSeq by remember { mutableLongStateOf(0L) }
-                LaunchedEffect(recentImportArrival.seq, powerSave) {
-                    if (powerSave) {
-                        if (enterAnim.value < 0.999f) enterAnim.snapTo(1f)
-                        if (pulseScaleAnim.value != 1f) pulseScaleAnim.snapTo(1f)
-                        return@LaunchedEffect
-                    }
+                LaunchedEffect(recentImportArrival.seq) {
                     if (isNewFullBlock && enterAnim.value < 0.999f) {
                         val newRank = visibleBlocks.take(idx).count { b ->
                             b.books.isNotEmpty() && b.books.all { it.id in recentImportArrival.bookIds }

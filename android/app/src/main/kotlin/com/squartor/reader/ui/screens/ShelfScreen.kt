@@ -103,8 +103,6 @@ import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalPagerTransitioningState
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
@@ -200,11 +198,7 @@ fun ShelfScreen(
     val focusManager = LocalFocusManager.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
-    val rawScreenBackdrop = sharedBackdrop ?: rememberGlassBackdrop()
-    val screenBackdrop = if (useRealtimeBackdrop) rawScreenBackdrop else null
+    val screenBackdrop = sharedBackdrop ?: rememberGlassBackdrop()
 
     var selectedShelf by rememberSaveable { mutableStateOf(DEFAULT_SHELF_NAME) }
     var selectedTab by rememberSaveable { mutableStateOf("在读") }
@@ -1028,7 +1022,7 @@ fun ShelfScreen(
             resolvedSuspendChromeBlurState.value
         }
     }
-    // Keep screenBackdrop permanently attached when !powerSave so transitions between tabs never
+    // Keep screenBackdrop permanently attached so transitions between tabs never
     // tear down or rebuild the 1080x2400 BackdropNode GraphicsLayer (MainTabsPagerHost already
     // gates offscreen drawWithContent when idle).
     val activeScreenBackdrop = screenBackdrop
@@ -1072,7 +1066,7 @@ fun ShelfScreen(
     // 供顶部胶囊、搜索栏、分段筛选栏、排序/更多菜单及系列弹窗全区域实时液态玻璃折射
     val rootVitroBackdrop = LocalVitroBackdrop.current
     val rootKyantBackdropForChrome = LocalKyantBackdrop.current
-    val headerBackdrop = if (!powerSave) (rootVitroBackdrop ?: screenBackdrop) else null
+    val headerBackdrop = rootVitroBackdrop ?: screenBackdrop
     val tabPillBackdrop = headerBackdrop
 
     CompositionLocalProvider(
@@ -1119,11 +1113,7 @@ fun ShelfScreen(
         }
         val animatedFilterExpandedTopState = animateDpAsState(
             targetValue = if (hasWaterfallHeader) expandedFilterPillTopDp else stickyFilterTopDp,
-            animationSpec = if (powerSave) {
-                tween(1)
-            } else {
-                spring(dampingRatio = 0.88f, stiffness = 420f)
-            },
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
             label = "shelfFilterExpandedTopDp",
         )
         // 书架瀑布流取色始终锚定当前书架「在读」列表的第一本书（不跳过无封面书：无封面时回落主题色，与在读页 1:1 一致；
@@ -1194,12 +1184,12 @@ fun ShelfScreen(
         val rawShelfSeedColor = rawShelfPalette.primary
         val shelfWaterfallSeedColor by animateColorAsState(
             targetValue = rawShelfSeedColor,
-            animationSpec = if (powerSave) tween(1) else tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
             label = "shelfWaterfallSeedColor",
         )
         val shelfPrimarySoftAnimated by animateColorAsState(
             targetValue = rawShelfPalette.primarySoft,
-            animationSpec = if (powerSave) tween(1) else tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
             label = "shelfPrimarySoftAnimated",
         )
         val shelfAccentPalette = remember(rawShelfPalette, shelfWaterfallSeedColor, shelfPrimarySoftAnimated) {
@@ -1213,7 +1203,7 @@ fun ShelfScreen(
         }
         val hasWaterfallHeaderFracState = animateFloatAsState(
             targetValue = if (hasWaterfallHeader) 1f else 0f,
-            animationSpec = if (powerSave) tween(1) else tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
             label = "shelfHasWaterfallHeaderFrac",
         )
         val readShelfWaterfallTopFrac = remember(collapseDistancePx, headerScrollState, hasWaterfallHeaderFracState) {
@@ -1250,11 +1240,7 @@ fun ShelfScreen(
                 headerScrollState.handoffOffsetAnim.snapTo(prevScroll.coerceAtMost(collapseDistancePx))
                 headerScrollState.handoffOffsetAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = if (powerSave) {
-                        androidx.compose.animation.core.tween(1)
-                    } else {
-                        spring(dampingRatio = 0.88f, stiffness = 420f)
-                    },
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
                 )
             } else if (headerScrollState.handoffOffsetAnim.value > 0.5f) {
                 headerScrollState.handoffOffsetAnim.snapTo(0f)
@@ -1338,7 +1324,6 @@ fun ShelfScreen(
                 accentOnGlass = accentOnGlass,
                 topInset = topInset,
                 bottomInset = bottomInset,
-                powerSave = powerSave,
                 onReorderSeriesBooks = mergedReorderSeriesBooks,
                 onRemoveFromSeries = onRemoveFromSeries,
                 onRestartReading = onRestartReading,
@@ -1380,7 +1365,7 @@ fun ShelfScreen(
                 customShelves = customShelves,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
-                activeScreenBackdrop = if (!useRealtimeBackdrop) null else modalBackdrop,
+                activeScreenBackdrop = modalBackdrop,
                 onUpdateBookMeta = onUpdateBookMeta,
                 onAddShelf = onAddShelf,
                 onDeleteShelf = onDeleteShelf,
@@ -1408,36 +1393,28 @@ fun ShelfScreen(
         ) {
             val shelfKyantBackdrop = rememberLayerBackdrop()
             val effectiveShelfKyantBackdrop = shelfKyantBackdrop
-            val useKyantShelfChrome = !powerSave &&
-                surfaceMaterial.usesDynamicDropletShaders
             val shelfCanvasBackground = palette.unifiedCanvasBackground
             // 1. 书架舞台级 Vitro Backdrop（CompositingStrategy.Auto 零额外 VRAM FBO）+ 顶区专属硬件预模糊：
             //    始终绑定书架自身画布与滚动封面，供页内内联分段筛选栏与搜索栏走单趟 AGSL/毛玻璃渲染
             //    （彻底消除 Vitro AppearanceFollower 切主题 450ms 浅色滞留闪变，且零瀑布流串色）。
-            val needLocalShelfKyant = useKyantShelfChrome && rootKyantBackdropForChrome == null
+            val needLocalShelfKyant = rootKyantBackdropForChrome == null
             val shelfStageVitroBackdrop = activeScreenBackdrop
             val shelfHomeMorphState = LocalHomeShelfMorphState.current
             val shelfReadingStyle = LocalReadingStyle.current
             val shelfIsRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
             val shelfPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
                 blurLevel = shelfReadingStyle.glassBlurLevel,
-                material = surfaceMaterial,
-                enableLiquidPreBlur = true,
                 liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
             )
             val shelfPreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
                 blurLevel = shelfReadingStyle.glassBlurLevel,
-                material = surfaceMaterial,
-                enableLiquidPreBlur = true,
             )
             val parentPreBlurredHolders = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
             val parentPreBlurredLayers = com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers.current
             // 注意：ShelfScreen 位于 MainAppShell rootBackdrop 子树内部，严禁把祖先 rootPreBlur 传给书架内层
             // 控件（会触发 RenderNode 循环引用导致 libhwui prepareTreeImpl 栈溢出）。保持书架局部 shelfTopPreBlur，
             // 并收紧烘焙高度到 0.22f（覆盖顶栏与筛选条）与 28ms 节流（~36Hz），零循环且显著降低滚动 GPU 开销。
-            val useShelfTopPreBlur = useRealtimeBackdrop &&
-                !shelfIsRobolectric &&
-                shelfStageVitroBackdrop != null &&
+            val useShelfTopPreBlur = !shelfIsRobolectric &&
                 shelfPreBlurScale > 0f &&
                 shelfPreBlurDp > 0.01f
             val shelfTopPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
@@ -1507,11 +1484,10 @@ fun ShelfScreen(
                                 0L
                             }
                             val filterKey = shelfReadingStyle.activeWaterfallFilter(palette.isLight).ordinal.toLong()
-                            val topSig = ((((((((((if (palette.isLight) 1L else 0L) * 31L +
+                            val topSig = ((((((((if (palette.isLight) 1L else 0L) * 31L +
                                 (if (hasWaterfallHeader) 1L else 0L)) * 31L +
                                 palette.primary.toArgb().toLong()) * 31L +
                                 shelfWaterfallSeedColor.toArgb().toLong()) * 31L +
-                                surfaceMaterial.ordinal.toLong()) * 31L) +
                                 (shelfPreBlurDp * 100f).roundToInt().toLong()) * 31L +
                                 (topRegionFraction * 100f).roundToInt().toLong()) * 31L +
                                 (if (searchBackdropActive) 1L else 0L)) * 31L +
@@ -1624,16 +1600,8 @@ fun ShelfScreen(
                 }
                 AnimatedVisibility(
                     visible = hasWaterfallHeader,
-                    enter = if (powerSave) {
-                        fadeIn(tween(1))
-                    } else {
-                        fadeIn(tween(240, easing = FastOutSlowInEasing))
-                    },
-                    exit = if (powerSave) {
-                        fadeOut(tween(1))
-                    } else {
-                        fadeOut(tween(180, easing = FastOutSlowInEasing))
-                    },
+                    enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
                     label = "shelfAdaptiveWaterfallVisibility",
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -1748,7 +1716,7 @@ fun ShelfScreen(
 
             // 1.8 骑跨式 → 瘦身吸顶液态玻璃筛选胶囊（独立 16dp 边距，实时折射上方瀑布羽化带与下方滚动书封）
             CompositionLocalProvider(
-                LocalKyantBackdrop provides (if (useKyantShelfChrome) effectiveShelfKyantBackdrop else null),
+                LocalKyantBackdrop provides effectiveShelfKyantBackdrop,
                 LocalScreenPointerGazeState provides activeScreenGazeState,
                 com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides shelfPreBlurredHolders,
                 com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides shelfPreBlurredLayers,
@@ -1785,7 +1753,7 @@ fun ShelfScreen(
 
             // 2. 悬浮在 Kyant0 Backdrop 之上的 iOS 27 Beta 1 顶部液态玻璃控制栏 + 搜索滤书条
             CompositionLocalProvider(
-                LocalKyantBackdrop provides (if (useKyantShelfChrome) effectiveShelfKyantBackdrop else null),
+                LocalKyantBackdrop provides effectiveShelfKyantBackdrop,
             ) {
             Column(
                 modifier = Modifier
@@ -1891,8 +1859,6 @@ fun ShelfScreen(
                         }
                     }
                     val useShelfWashInk = palette.isLight &&
-                        useRealtimeBackdrop &&
-                        !powerSave &&
                         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                         com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
                         isShelfWaterfallTopActive
@@ -1900,8 +1866,6 @@ fun ShelfScreen(
                         com.squartor.reader.ui.glass.computeLightColorWashPalette(shelfWaterfallSeedColor)
                     }
                     val topBarWashBlend = if (palette.isLight &&
-                        useRealtimeBackdrop &&
-                        !powerSave &&
                         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                         com.squartor.reader.ui.glass.LabWaterfallMode.Off
                     ) {
@@ -1979,7 +1943,6 @@ fun ShelfScreen(
                             showGroupSeriesDialog
                         ShelfSharedTopChromeBridgeSection(
                             sharedTopChromeHost = sharedTopChromeHost,
-                            useRealtimeBackdrop = useRealtimeBackdrop,
                             rootVitroBackdrop = rootVitroBackdrop,
                             activeScreenBackdrop = activeScreenBackdrop,
                             tabs = tabs,
@@ -1994,7 +1957,7 @@ fun ShelfScreen(
                             accentOnGlass = shelfAccentOnGlass,
                             shelfPreBlurredHolders = shelfPreBlurredHolders,
                             shelfPreBlurredLayers = shelfPreBlurredLayers,
-                            useKyantShelfChrome = useKyantShelfChrome,
+                            useKyantShelfChrome = true,
                             rootKyantBackdropForChrome = rootKyantBackdropForChrome,
                             effectiveShelfKyantBackdrop = effectiveShelfKyantBackdrop,
                             shelfEffectiveSuspendBlurState = shelfEffectiveSuspendBlurState,
@@ -2051,7 +2014,7 @@ fun ShelfScreen(
                             wholeActionPillVisibilityProvider = wholeActionPillVisibilityProvider,
                             actionPillHidden = actionPillHidden,
                             onWholeActionPillPlaced = onWholeActionPillPlaced,
-                            useKyantShelfChrome = useKyantShelfChrome,
+                            useKyantShelfChrome = true,
                             effectiveShelfKyantBackdrop = effectiveShelfKyantBackdrop,
                             useWashInk = useShelfWashInk,
                             washPalette = shelfWashPalette,
@@ -2128,10 +2091,8 @@ fun ShelfScreen(
                 onMoreOrbVisibilityChanged = { moreOrbVisibility = it },
                 accentOnGlass = shelfAccentOnGlass,
                 palette = palette,
-                activeScreenBackdrop = if (powerSave) null else (rootVitroBackdrop ?: activeScreenBackdrop),
+                activeScreenBackdrop = rootVitroBackdrop ?: activeScreenBackdrop,
                 useWashInk = palette.isLight &&
-                    useRealtimeBackdrop &&
-                    !powerSave &&
                     com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                     com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
                     isShelfWaterfallTopActive,
@@ -2140,7 +2101,7 @@ fun ShelfScreen(
         }
 
         if (sharedTopChromeHost == null) {
-            renderSeriesModal(if (powerSave) null else (rootVitroBackdrop ?: activeScreenBackdrop))
+            renderSeriesModal(rootVitroBackdrop ?: activeScreenBackdrop)
             renderShelfDialogs(null)
         }
     }

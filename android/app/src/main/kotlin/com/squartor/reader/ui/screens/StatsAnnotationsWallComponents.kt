@@ -109,7 +109,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -143,7 +142,6 @@ internal fun StatsAnnotationsFilterCapsuleTrack(
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val isDarkGlass = !palette.isLight
@@ -178,12 +176,12 @@ internal fun StatsAnnotationsFilterCapsuleTrack(
     val latestOnSelectKind by rememberUpdatedState(onSelectKind)
     val effectiveHighlightedKind = dragPreviewKind ?: effectiveSelectedKind
 
-    LaunchedEffect(effectiveSelectedKind, powerSave) {
+    LaunchedEffect(effectiveSelectedKind) {
         snapshotFlow { tabBounds[effectiveSelectedKind] }.collectLatest { bounds ->
             if (bounds == null || isDraggingThumb) return@collectLatest
             val (targetLeft, targetWidth) = bounds
             if (targetWidth <= 0f) return@collectLatest
-            if (!pillInitialized || powerSave) {
+            if (!pillInitialized) {
                 pillLeftAnim.snapTo(targetLeft)
                 pillWidthAnim.snapTo(targetWidth)
                 pillInitialized = true
@@ -243,11 +241,11 @@ internal fun StatsAnnotationsFilterCapsuleTrack(
                         palette = palette,
                         style = readingStyle,
                         variant = Ios27GlassVariant.Chrome,
-                        backdrop = if (powerSave) null else isolatedTrackBackdrop,
+                        backdrop = isolatedTrackBackdrop,
                         isInteractive = false,
                         showContrastBorder = false,
                         isHidden = false,
-                        suspendVitroBlur = powerSave || suspended,
+                        suspendVitroBlur = suspended,
                         showFingerHighlight = false,
                     ),
             )
@@ -425,7 +423,7 @@ internal fun StatsAnnotationsFilterCapsuleTrack(
                             )
                             val textColor by animateColorAsState(
                                 targetValue = if (isSelected) selectedPillTextColor else unselectedPillTextColor,
-                                animationSpec = tween(durationMillis = if (powerSave) 0 else 200),
+                                animationSpec = tween(durationMillis = 200),
                                 label = "annotTabTextColor_${kind.name}",
                             )
 
@@ -488,7 +486,6 @@ internal fun StatsAnnotationsSearchBar(
     palette: AppPalette,
     readingStyle: com.squartor.reader.model.ReadingStyle,
     accentColor: Color,
-    powerSave: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -514,7 +511,7 @@ internal fun StatsAnnotationsSearchBar(
                 isInteractive = false,
                 showContrastBorder = true,
                 shadowScale = 0.90f,
-                suspendVitroBlur = powerSave,
+                suspendVitroBlur = false,
                 showFingerHighlight = false,
             )
             .clickable(

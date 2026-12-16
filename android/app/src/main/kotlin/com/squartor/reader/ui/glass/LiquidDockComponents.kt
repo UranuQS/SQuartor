@@ -172,9 +172,7 @@ internal fun LiquidDockPillBase(
     compactProgressState: State<Float>? = null,
     slideProgressState: State<Float>,
     vitroBackdrop: GlassBackdrop?,
-    nativeFrostedHolder: SharedPreBlurredVitroBackdrop? = null,
     dockFusionGeo: DockBatchedGlassGeometry? = null,
-    nativeFrostedBaseTint: Color = Color.Transparent,
     isBackgroundGlassSuspended: Boolean,
     isDockGlassSuspended: Boolean,
     appIsLight: Boolean,
@@ -183,7 +181,6 @@ internal fun LiquidDockPillBase(
     photoOverlayFracState: State<Float>,
     adaptiveLuminanceState: State<Float>? = null,
     adaptiveLumWeightState: State<Float>? = null,
-    powerSave: Boolean,
     useVitroDroplet: Boolean,
     pillGlass: Glass,
     pillGlassState: io.github.itshedimisawi.vitro.GlassEffectState,
@@ -209,8 +206,8 @@ internal fun LiquidDockPillBase(
     cachedUnitGlowBrush: Brush,
     rimStrokeWidthPx: Float,
 ) {
-    val useLiveVitroPill = vitroBackdrop != null && nativeFrostedHolder == null && dockFusionGeo == null && !powerSave
-    val useFusedAgslPill = vitroBackdrop != null && dockFusionGeo != null && !powerSave
+    val useLiveVitroPill = vitroBackdrop != null && dockFusionGeo == null
+    val useFusedAgslPill = vitroBackdrop != null && dockFusionGeo != null
     Box(
         modifier = Modifier.layout { measurable, _ ->
             val compactT = compactProgressState?.value?.coerceIn(0f, 1f) ?: 0f
@@ -294,7 +291,6 @@ internal fun LiquidDockPillBase(
                     if (!useLiveVitroPill &&
                         !useFusedAgslPill &&
                         lightFrac > 0.01f &&
-                        !powerSave &&
                         !isDockGlassSuspended &&
                         shadowSlideVis > 0.02f &&
                         size.width > 1f &&
@@ -328,16 +324,6 @@ internal fun LiquidDockPillBase(
                         Modifier.onGloballyPositioned { coords ->
                             dockFusionGeo.updatePillCoords(coords)
                         }
-                    } else if (vitroBackdrop != null && nativeFrostedHolder != null) {
-                        Modifier.nativePreBlurredFrostedSurface(
-                            shape = pillShape,
-                            holder = nativeFrostedHolder,
-                            veilColor = nativeFrostedBaseTint,
-                            luminanceLiftColor = Color.Transparent,
-                            rimBrush = null,
-                            fallbackColor = if (appIsLight) Color(0xFFFDFDFF).copy(alpha = 0.86f) else Color(0xFF1D1F26).copy(alpha = 0.86f),
-                            suspended = isBackgroundGlassSuspended,
-                        )
                     } else if (vitroBackdrop != null) {
                         // Keep pillGlass bound continuously so GlassContainerNode never tears down
                         // and reallocates the dock GlassGroup / ShaderRenderer across modal/reader exits.
@@ -497,7 +483,6 @@ internal fun LiquidDockPillBase(
             val lensCorner = CornerRadius(lensR, lensR)
 
             if (!isDockGlassSuspended &&
-                !powerSave &&
                 lensRectPx.width > 1f &&
                 lensRectPx.height > 1f &&
                 drawContext.canvas.nativeCanvas.isHardwareAccelerated
@@ -546,7 +531,7 @@ internal fun LiquidDockPillBase(
                 )
             }
 
-            // 2) 抬升/拖拽态：非液态水滴回退分支（毛玻璃 / 纯净质感 / 省电模式使用轻量高光描边与触控流光）
+            // 2) 抬升/拖拽态：非液态水滴回退分支（轻量高光描边与触控流光）
             if (!useVitroDroplet && lifted > 0.005f && lensRectPx.width > 1f && lensRectPx.height > 1f) {
                 val specStrokePx = 1.dp.toPx()
                 val insetHalf = specStrokePx * 0.5f

@@ -1,17 +1,14 @@
 package com.squartor.reader
 
 import android.app.Activity
-import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -45,20 +42,9 @@ import com.squartor.reader.ui.state.FolderScanCandidate
 import kotlinx.coroutines.launch
 import java.io.File
 
-private val MAIN_POWER_SAVE_FILTER = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-
 class MainActivity : ComponentActivity() {
 
     private val viewModel: AppViewModel by viewModels()
-    private val powerSaveReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
-                requestHighestRefreshRate()
-            }
-        }
-    }
-    private var powerReceiverRegistered = false
-    private var isPowerSaveState by mutableStateOf(false)
 
     private data class ResolvedPickedSources(
         val sources: List<String>,
@@ -366,7 +352,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             SQuartorRootApp(
                 viewModel = viewModel,
-                isPowerSave = isPowerSaveState,
                 onPickBookFiles = ::launchBookFilePicker,
                 onPickBookFolder = ::launchBookFolderPicker,
                 onConfirmFolderImport = ::confirmFolderImportCandidates,
@@ -412,28 +397,10 @@ class MainActivity : ComponentActivity() {
         handleIncomingBookIntent(intent)
     }
 
-    override fun onStart() {
-        super.onStart()
-        if (!powerReceiverRegistered) {
-            runCatching {
-                registerReceiver(powerSaveReceiver, MAIN_POWER_SAVE_FILTER)
-                powerReceiverRegistered = true
-            }
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         resumePendingAllFilesActionsIfGranted()
         requestHighestRefreshRate()
-    }
-
-    override fun onStop() {
-        if (powerReceiverRegistered) {
-            runCatching { unregisterReceiver(powerSaveReceiver) }
-            powerReceiverRegistered = false
-        }
-        super.onStop()
     }
 
     override fun onPause() {
@@ -1172,18 +1139,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestHighestRefreshRate() {
-        val isPowerSave = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-        isPowerSaveState = isPowerSave
-        if (isPowerSave) {
-            // 低电量模式下不强行锁定高刷 Mode/DecorView 投票，配合系统 60Hz 省电稳帧避免刷新率来回跳变
-            window.attributes = window.attributes.apply {
-                if (preferredDisplayModeId != 0 || preferredRefreshRate != 0f) {
-                    preferredDisplayModeId = 0
-                    preferredRefreshRate = 0f
-                }
-            }
-            return
-        }
         val currentDisplay = display ?: return
         val currentMode = currentDisplay.mode
         val bestMode = currentDisplay.supportedModes

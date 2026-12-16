@@ -59,7 +59,6 @@ internal fun HomeShelfMorphTopCapsule(
     palette: AppPalette,
     readingStyle: com.squartor.reader.model.ReadingStyle,
     isLight: Boolean,
-    powerSave: Boolean,
     suspended: Boolean,
     fallbackBackdrop: GlassBackdrop?,
 ) {
@@ -72,7 +71,7 @@ internal fun HomeShelfMorphTopCapsule(
     val cornerPx = with(density) { 22.dp.toPx() }
     val morphShape = remember { RoundedCornerShape(22.dp) }
     val sharedWaterfallBackdrop = LocalSharedWaterfallVitroBackdrop.current
-    val morphBackdrop = if (powerSave || suspended) null else (sharedWaterfallBackdrop ?: fallbackBackdrop)
+    val morphBackdrop = if (suspended) null else (sharedWaterfallBackdrop ?: fallbackBackdrop)
 
     val startGlass = rememberIos27Glass(
         style = readingStyle,

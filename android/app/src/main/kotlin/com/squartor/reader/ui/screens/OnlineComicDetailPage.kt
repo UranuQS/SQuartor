@@ -83,9 +83,7 @@ import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.CoverAssetCache
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlin.math.roundToInt
@@ -136,8 +134,6 @@ internal fun OnlineComicDetailFullScreenContent(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val detailBackdrop = rememberGlassBackdrop()
     val isDark = !palette.isLight
     val summary = launch.summary
@@ -196,7 +192,6 @@ internal fun OnlineComicDetailFullScreenContent(
     // caused a visible mid-animation hitch on 144Hz displays.
     // Keep Vitro backdrop constant across open/close (NEVER flip on heroProgress>=0.98 or isClosing)
     // so the top-left Liquid Glass back orb has ZERO 1-frame flash on landing or close start!
-    val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
 
     // Modal bottom sheet + inline lower dual-tab (`章节目录` | `吐槽`) & tag copy toast state
     var showShelfSheet by remember(summaryKey) { mutableStateOf(false) }
@@ -356,7 +351,7 @@ internal fun OnlineComicDetailFullScreenContent(
         if (launch.originRect != Rect.Zero) {
             onHeroSlotStateChanged(summaryKey, 0f)
         }
-        if (powerSave || launch.originRect == Rect.Zero) {
+        if (launch.originRect == Rect.Zero) {
             mountDetailContent = true
             heroProgress.snapTo(1f)
             detailRevealAnim.snapTo(1f)
@@ -441,29 +436,20 @@ internal fun OnlineComicDetailFullScreenContent(
         closeAnimJob = scope.launch {
             if (useCleanFade) {
                 onHeroSlotStateChanged(null, 1f)
-                if (powerSave) {
-                    heroProgress.snapTo(0f)
-                    detailRevealAnim.snapTo(0f)
-                } else {
-                    androidx.compose.runtime.withFrameNanos { }
-                    heroProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                    )
-                    detailRevealAnim.snapTo(0f)
-                }
+                androidx.compose.runtime.withFrameNanos { }
+                heroProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                )
+                detailRevealAnim.snapTo(0f)
             } else {
                 onHeroSlotStateChanged(summaryKey, 0f)
-                if (powerSave) {
-                    heroProgress.snapTo(0f)
-                    detailRevealAnim.snapTo(0f)
-                } else {
-                    // Only wait 1 VSync before starting the close spring when Close Frame 0 still
-                    // has to record the freeze layer; warm-baked closes launch immediately on Frame 0!
-                    if (!warmReadyNow && heroProgress.value >= 0.995f) {
-                        androidx.compose.runtime.withFrameNanos { }
-                    }
-                    val startVel = minOf(heroProgress.velocity, HeroMotionSpec.CLOSE_X_INITIAL_VELOCITY)
+                // Only wait 1 VSync before starting the close spring when Close Frame 0 still
+                // has to record the freeze layer; warm-baked closes launch immediately on Frame 0!
+                if (!warmReadyNow && heroProgress.value >= 0.995f) {
+                    androidx.compose.runtime.withFrameNanos { }
+                }
+                val startVel = minOf(heroProgress.velocity, HeroMotionSpec.CLOSE_X_INITIAL_VELOCITY)
                     // Watch underlying feed scrolling during close:
                     // - Cancel ONLY the child springJob (NEVER call heroProgress.snapTo from a
                     //   parallel coroutine, which would throw MutationInterruptedException out of
@@ -570,7 +556,6 @@ internal fun OnlineComicDetailFullScreenContent(
                         heroProgress.snapTo(0f)
                     }
                     detailRevealAnim.snapTo(0f)
-                }
             }
             if (latestLaunchId.value == closingLaunchId) {
                 // Atomic single-frame handoff: clear overlay mount AND restore resting card slot in the
@@ -770,7 +755,7 @@ internal fun OnlineComicDetailFullScreenContent(
                 if (cachedCoverUrl.isBlank()) {
                     coverLoadFailed = true
                 } else {
-                    if (!launch.skipOpenHeroAnimation && !powerSave) {
+                    if (!launch.skipOpenHeroAnimation) {
                         snapshotFlow { heroProgress.value >= 0.985f || isClosing }.first { it }
                         if (isClosing) return@LaunchedEffect
                     }
@@ -794,7 +779,7 @@ internal fun OnlineComicDetailFullScreenContent(
         errorMsg = null
         // Wait until the open spring settles (>= 0.985f) so network/QuickJS deserialization and
         // full chapter-grid composition never compete with the 120/144Hz open animation.
-        if (reloadNonce == 0 && !launch.skipOpenHeroAnimation && !powerSave) {
+        if (reloadNonce == 0 && !launch.skipOpenHeroAnimation) {
             snapshotFlow { heroProgress.value >= 0.985f || isClosing }.first { it }
             if (isClosing) return@LaunchedEffect
         }
@@ -944,10 +929,10 @@ internal fun OnlineComicDetailFullScreenContent(
     }
     // Latched open-settle flag: flips false -> true ONCE when Hero lands (>= 0.985f) and NEVER
     // reverts to false during Close, eliminating the Close Frame 1 14-16ms chapter teardown spike!
-    var heroOpenSettled by remember(summaryKey, launch.skipOpenHeroAnimation, powerSave) {
-        mutableStateOf(launch.skipOpenHeroAnimation || powerSave)
+    var heroOpenSettled by remember(summaryKey, launch.skipOpenHeroAnimation) {
+        mutableStateOf(launch.skipOpenHeroAnimation)
     }
-    LaunchedEffect(summaryKey, launch.skipOpenHeroAnimation, powerSave) {
+    LaunchedEffect(summaryKey, launch.skipOpenHeroAnimation) {
         if (!heroOpenSettled) {
             snapshotFlow { heroProgress.value >= 0.985f }.first { it }
             heroOpenSettled = true
@@ -956,8 +941,6 @@ internal fun OnlineComicDetailFullScreenContent(
     // Keep Vitro detailBackdrop attached and live from Frame 0 (1:1 with SettingsAboutSubPage)
     // so the Top-Left Back Orb NEVER swaps between a flat fallback circle and live AGSL Vitro
     // glass at t=280ms (eliminating the visible brightness/rim pop on Detail entry forever!).
-    val attachDetailBackdropNow = useRealtimeBackdrop
-    val effectiveDetailBackdrop = if (useRealtimeBackdrop) detailBackdrop else null
     val suspendDetailGlass = false
     val shelfSeedCoverColor = remember(existingInShelf?.id, existingInShelf?.coverPath) {
         CoverAssetCache.getExtractedCoverColor(existingInShelf)
@@ -1522,8 +1505,8 @@ internal fun OnlineComicDetailFullScreenContent(
         latestFreezeSignature.value * 31 +
             (lazyListState.firstVisibleItemIndex * 100_000 + lazyListState.firstVisibleItemScrollOffset)
     }
-    LaunchedEffect(summaryKey, freezeContentSignature, showShelfSheet, powerSave, originContainer) {
-        if (showShelfSheet || powerSave || originContainer == null) {
+    LaunchedEffect(summaryKey, freezeContentSignature, showShelfSheet, originContainer) {
+        if (showShelfSheet || originContainer == null) {
             return@LaunchedEffect
         }
         snapshotFlow {
@@ -1573,7 +1556,7 @@ internal fun OnlineComicDetailFullScreenContent(
             )
         }
         // [0.8] Exact local-book pre-baked 9-patch GPU outer drop shadow beneath the expanding card
-        if (!powerSave && originContainer != null && !suppressCloseHeroFlight && !isCoverlessRowContainerMorph) {
+        if (originContainer != null && !suppressCloseHeroFlight && !isCoverlessRowContainerMorph) {
             val readingNowHeroPadPx = with(density) { 13.dp.toPx() }
             val readingNowHeroCardCornerPx = with(density) { 22.dp.toPx() }
             val readingNowCardMarginPx = with(density) { 20.dp.toPx() }
@@ -1901,7 +1884,6 @@ internal fun OnlineComicDetailFullScreenContent(
             originContainer = originContainer,
             suppressCloseHeroFlight = suppressCloseHeroFlight,
             isClosing = isClosing,
-            powerSave = powerSave,
             isOrbContainerMorph = isOrbContainerMorph,
             isCoverlessRowContainerMorph = isCoverlessRowContainerMorph,
             closeEntryReveal = closeEntryReveal,
@@ -1920,7 +1902,7 @@ internal fun OnlineComicDetailFullScreenContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (attachDetailBackdropNow) Modifier.glassBackdrop(detailBackdrop) else Modifier)
+                .glassBackdrop(detailBackdrop)
                 .background(canvasBg),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -1978,7 +1960,6 @@ internal fun OnlineComicDetailFullScreenContent(
                             rimCol = rimCol,
                         )
                     },
-                    powerSave = powerSave,
                     suppressCloseHeroFlight = suppressCloseHeroFlight,
                     isClosing = isClosing,
                     isReaderOpen = isReaderOpen,
@@ -2067,7 +2048,7 @@ internal fun OnlineComicDetailFullScreenContent(
             topInset = topInset,
             navBottom = navBottom,
             palette = palette,
-            effectiveDetailBackdrop = effectiveDetailBackdrop,
+            effectiveDetailBackdrop = detailBackdrop,
             suspendDetailGlass = suspendDetailGlass,
             showCollapsedBarTitle = showCollapsedBarTitle,
             isClosing = isClosing,
@@ -2123,7 +2104,7 @@ internal fun OnlineComicDetailFullScreenContent(
         coverBmp = coverBmp,
         auraPrimary = auraPrimary,
         comicPalette = comicPalette,
-        effectiveDetailBackdrop = effectiveDetailBackdrop,
+        effectiveDetailBackdrop = detailBackdrop,
         libraryBooks = libraryBooks,
         availableShelves = availableShelves,
         existingInShelf = existingInShelf,

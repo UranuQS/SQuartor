@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.GlassEffectState
 import io.github.itshedimisawi.vitro.rememberGlassEffectState
@@ -78,7 +77,6 @@ internal fun VitroPopoverGlassPane(
     isMorphingBoundsState: State<Boolean>,
     isPaneHiddenState: State<Boolean>,
     isDark: Boolean,
-    powerSave: Boolean,
     isFromLargeOrb: Boolean,
     alwaysRenderGlass: Boolean = false,
     usingFallback: Boolean,
@@ -98,14 +96,10 @@ internal fun VitroPopoverGlassPane(
 ) {
     val isMorphingBounds = isMorphingBoundsState.value
     val isPaneHidden = isPaneHiddenState.value
-    val popoverExtraBlurDp = if (powerSave) {
-        0f
-    } else {
-        computePopoverThickGlassExtraBlurDp(
-            blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f),
-            expandT = 1f,
-        )
-    }
+    val popoverExtraBlurDp = computePopoverThickGlassExtraBlurDp(
+        blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f),
+        expandT = 1f,
+    )
     Box(
         modifier = modifier
             .then(
@@ -132,7 +126,7 @@ internal fun VitroPopoverGlassPane(
                 }
                 val smoothShadowFade = ((bT - 0.55f) / 0.45f).coerceIn(0f, 1f)
                 val effectiveShadowScale = elev * smoothShadowFade
-                if (!powerSave && !isDark && isFromLargeOrb && effectiveShadowScale > 0.004f) {
+                if (!isDark && isFromLargeOrb && effectiveShadowScale > 0.004f) {
                     drawIos27DockOuterShadows(
                         cache = dockShadowCache,
                         shape = glassShape,
@@ -207,8 +201,6 @@ internal fun VitroGlassMorphingPanelCore(
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnPresentingChanged by rememberUpdatedState(onPresentingChanged)
     val currentOnOrbVisibilityChanged by rememberUpdatedState(onOrbVisibilityChanged)
@@ -227,7 +219,7 @@ internal fun VitroGlassMorphingPanelCore(
         visible = visible,
         opening = opening,
         animateOnEnter = animateOnEnter,
-        instant = powerSave,
+        instant = false,
         itemCount = 1,
         anchorRectProvider = { anchorRectRef[0] },
         targetRectProvider = { targetRectRef[0] },
@@ -251,14 +243,8 @@ internal fun VitroGlassMorphingPanelCore(
     val isAdjacentMode = isStretchMode || isDetachedMode
     val hasBorderlessAnchor = (anchorContent != null || anchorPortal != null) && !isAdjacentMode && anchorCornerDp < 20.dp
     val preBlurredBackdropsRoot = LocalPreBlurredVitroBackdrops.current
-    val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {
-        if (!powerSave &&
-            surfaceMaterial == SurfaceMaterialMode.liquidGlass
-        ) {
-            findPreBlurredBackdrop(backdrop, preBlurredBackdropsRoot)
-        } else {
-            null
-        }
+    val agslHolder = remember(backdrop, preBlurredBackdropsRoot) {
+        findPreBlurredBackdrop(backdrop, preBlurredBackdropsRoot)
     }
     val useSinglePassAgsl = agslHolder != null
     val keepRealAnchorInStretchFallback = isDetachedMode || (isStretchMode && !useSinglePassAgsl)
@@ -342,7 +328,7 @@ internal fun VitroGlassMorphingPanelCore(
         val isDark = !isLight
         val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
         val baseTintAlpha = ios27BaseTintAlpha(blurLevel, isDark)
-        val usingFallback = backdrop == null || powerSave || !surfaceMaterial.usesRealtimeBackdrop
+        val usingFallback = backdrop == null
         val glassState = if (!useSinglePassAgsl && backdrop != null) rememberGlassEffectState() else null
         val dockShadowCache = remember { Ios27DockElevationRenderCache() }
         val dockRimCache = remember { Ios27DockElevationRenderCache() }
@@ -514,7 +500,6 @@ internal fun VitroGlassMorphingPanelCore(
                         isMorphingBoundsState = morphingBoundsState,
                         isPaneHiddenState = paneHiddenState,
                         isDark = isDark,
-                        powerSave = powerSave,
                         isFromLargeOrb = false,
                         usingFallback = usingFallback,
                         dockShadowCache = dockShadowCache,
@@ -611,7 +596,7 @@ internal fun VitroGlassMorphingPanelCore(
                                     renderEffect = panelContentBlurCache.resolveBlurEffect(
                                         blurDp = snap.contentBlurDp,
                                         densityVal = this.density,
-                                        enabled = !powerSave,
+                                        enabled = true,
                                     )
                                 } else if (snap.opening == LiquidGlassPopupOpening.Grow) {
                                     transformOrigin = TransformOrigin(snap.contentOriginX, snap.contentOriginY)
@@ -623,7 +608,7 @@ internal fun VitroGlassMorphingPanelCore(
                                     renderEffect = panelContentBlurCache.resolveBlurEffect(
                                         blurDp = snap.contentBlurDp,
                                         densityVal = this.density,
-                                        enabled = !powerSave,
+                                        enabled = true,
                                     )
                                 } else {
                                     transformOrigin = TransformOrigin(snap.contentOriginX, snap.contentOriginY)

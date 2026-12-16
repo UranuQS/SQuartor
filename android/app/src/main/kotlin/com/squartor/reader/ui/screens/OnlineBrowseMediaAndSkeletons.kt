@@ -87,8 +87,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.displayAppZh
+import com.squartor.reader.ui.glass.isRobolectricRuntime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.tanh
@@ -103,10 +103,8 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun Modifier.shelfTanhVerticalOverscroll(
-    powerSave: Boolean,
     maxPullDp: Dp = 116.dp,
 ): Modifier {
-    if (powerSave) return this
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val maxPullPx = with(density) { maxPullDp.toPx().coerceAtLeast(1f) }
@@ -248,7 +246,7 @@ internal fun Modifier.shelfTanhVerticalOverscroll(
  */
 /**
  * Single on-demand VSync shimmer clock shared by ALL skeleton blocks and loading covers in the
- * comic feed. Ticks ONLY while `activeCount > 0 && !powerSave` (0 VSync wakeups when idle,
+ * comic feed. Ticks ONLY while `activeCount > 0 && !isRobolectric` (0 VSync wakeups when idle,
  * 0 recompositions when counts change), eliminating 12-27 per-card `rememberInfiniteTransition`
  * coroutines and their teardown recompositions!
  */
@@ -269,10 +267,11 @@ internal class OnlineComicShimmerClock {
 internal val LocalOnlineComicShimmerClock = compositionLocalOf<OnlineComicShimmerClock?> { null }
 
 @Composable
-internal fun rememberOnlineComicShimmerClock(powerSave: Boolean): OnlineComicShimmerClock {
+internal fun rememberOnlineComicShimmerClock(): OnlineComicShimmerClock {
     val clock = remember { OnlineComicShimmerClock() }
-    LaunchedEffect(clock, powerSave) {
-        if (powerSave) return@LaunchedEffect
+    val isRobolectric = remember { isRobolectricRuntime() }
+    LaunchedEffect(clock, isRobolectric) {
+        if (isRobolectric) return@LaunchedEffect
         snapshotFlow { clock.activeCountState.intValue > 0 }
             .distinctUntilChanged()
             .collectLatest { running ->
@@ -329,7 +328,7 @@ internal fun OnlineComicCoverImage(
     modifier: Modifier = Modifier,
 ) {
     val isDark = !palette.isLight
-    val powerSave = LocalPowerSaveMode.current
+    val isRobolectric = remember { isRobolectricRuntime() }
     val sharedClock = LocalOnlineComicShimmerClock.current
     val initialLoaded = remember(initiallyCached) {
         initiallyCached && bitmapState.value?.takeIf { !it.isRecycled } != null
@@ -362,14 +361,14 @@ internal fun OnlineComicCoverImage(
         onDispose { shimmerToken.release() }
     }
 
-    LaunchedEffect(bitmapState, imageBitmapState, initiallyCached, powerSave, shimmerToken) {
+    LaunchedEffect(bitmapState, imageBitmapState, initiallyCached, isRobolectric, shimmerToken) {
         snapshotFlow { bitmapState.value?.takeIf { !it.isRecycled } }.collectLatest { loaded ->
             if (loaded != null) {
                 val img = imageBitmapState?.value ?: loaded.asImageBitmap()
                 if (localImageBitmapState.value !== img) {
                     localImageBitmapState.value = img
                 }
-                if (initiallyCached || powerSave) {
+                if (initiallyCached) {
                     alphaAnim.snapTo(1f)
                     shimmerToken.release()
                 } else if (alphaAnim.value < 0.995f) {
@@ -388,7 +387,7 @@ internal fun OnlineComicCoverImage(
             } else {
                 localImageBitmapState.value = null
                 alphaAnim.snapTo(0f)
-                if (!powerSave) shimmerToken.acquire() else shimmerToken.release()
+                if (!isRobolectric) shimmerToken.acquire() else shimmerToken.release()
             }
         }
     }
@@ -397,7 +396,7 @@ internal fun OnlineComicCoverImage(
     val highlightColor = if (isDark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.72f)
     val shimmerColors = remember(highlightColor) { listOf(Color.Transparent, highlightColor, Color.Transparent) }
     // Fallback local clock ONLY when rendered outside ReadingNowOnlineComicSearchFace (e.g. standalone Detail)
-    val fallbackPhaseProvider: (() -> Float)? = if (sharedClock == null && !powerSave && !initialLoaded) {
+    val fallbackPhaseProvider: (() -> Float)? = if (sharedClock == null && !isRobolectric && !initialLoaded) {
         val infinite = rememberInfiniteTransition(label = "comicCoverFallbackShimmer")
         val phase = infinite.animateFloat(
             initialValue = -0.6f,
@@ -438,7 +437,7 @@ internal fun OnlineComicCoverImage(
                     // automatically unsubscribes this node from sharedClock.phaseState reads!
                     if (img == null || curAlpha < 0.995f) {
                         drawRect(baseColor)
-                        if (!powerSave) {
+                        if (!isRobolectric) {
                             val phase = sharedClock?.phaseState?.floatValue ?: fallbackPhaseProvider?.invoke()
                             if (phase != null) {
                                 val startX = span * phase - span * 0.45f
@@ -509,12 +508,12 @@ internal fun OnlineComicShimmerBlock(
     highlightColorOverride: Color? = null,
 ) {
     val isDark = !palette.isLight
-    val powerSave = LocalPowerSaveMode.current
+    val isRobolectric = remember { isRobolectricRuntime() }
     val localClock = LocalOnlineComicShimmerClock.current
     val baseColor = baseColorOverride ?: if (isDark) Color(0xFF1E222D) else Color(0xFFE8ECF4)
     val highlightColor = highlightColorOverride ?: if (isDark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.72f)
     val shimmerColors = remember(highlightColor) { listOf(Color.Transparent, highlightColor, Color.Transparent) }
-    if (powerSave || !animate) {
+    if (isRobolectric || !animate) {
         Box(
             modifier = modifier
                 .clip(shape)

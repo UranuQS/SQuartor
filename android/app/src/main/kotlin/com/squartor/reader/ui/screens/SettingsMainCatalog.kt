@@ -72,7 +72,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -103,9 +102,7 @@ import com.squartor.reader.model.CloudSyncSettings
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.ui.glass.CoverAssetCache
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.trueRefractionAgslLiquidGlass
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
 import io.github.itshedimisawi.vitro.glassBackdrop
@@ -169,9 +166,6 @@ internal fun MainSettingsCatalog(
     val density = LocalDensity.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val heroScope = rememberCoroutineScope()
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val canvasBg = iosSettingsCanvasBackground(palette)
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
     val webDavValue = when {
@@ -232,8 +226,8 @@ internal fun MainSettingsCatalog(
     val heroDragOffsetX = remember { mutableFloatStateOf(0f) }
     val heroDragOffsetY = remember { mutableFloatStateOf(0f) }
     var heroSnapBackJob by remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(powerSave, resolvedIsVisibleState.value) {
-        if (powerSave || !resolvedIsVisibleState.value) {
+    LaunchedEffect(resolvedIsVisibleState.value) {
+        if (!resolvedIsVisibleState.value) {
             heroSnapBackJob?.cancel()
             heroPressed = false
             heroDragOffsetX.floatValue = 0f
@@ -241,7 +235,7 @@ internal fun MainSettingsCatalog(
         }
     }
     val heroPressScaleState = animateFloatAsState(
-        targetValue = if (heroPressed && !powerSave) 1.024f else 1f,
+        targetValue = if (heroPressed) 1.024f else 1f,
         animationSpec = spring(dampingRatio = 0.48f, stiffness = 460f),
         label = "settingsHeroPressScale",
     )
@@ -272,8 +266,7 @@ internal fun MainSettingsCatalog(
             heroDragOffsetY.floatValue = 0f
         }
     }
-    val heroDragModifier = if (!powerSave) {
-        Modifier.pointerInput(heroMaxPullPx, touchSlop) {
+    val heroDragModifier = Modifier.pointerInput(heroMaxPullPx, touchSlop) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 heroSnapBackJob?.cancel()
@@ -330,9 +323,6 @@ internal fun MainSettingsCatalog(
                 }
             }
         }
-    } else {
-        Modifier
-    }
     val heroGlassGlintBrush = remember(palette.isLight) {
         if (palette.isLight) {
             Brush.linearGradient(
@@ -350,24 +340,6 @@ internal fun MainSettingsCatalog(
                     0.38f to Color.White.copy(alpha = 0.02f),
                     0.66f to Color.Transparent,
                     1.00f to Color.White.copy(alpha = 0.06f),
-                ),
-            )
-        }
-    }
-    val heroRimTintHero = SettingsHeroTheme.primary
-    val heroFallbackRimBrush = remember(palette.isLight, heroRimTintHero) {
-        if (palette.isLight) {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.90f),
-                    lerpColor(Color(0xFF8AA0C8), heroRimTintHero, 0.75f).copy(alpha = 0.20f),
-                ),
-            )
-        } else {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.30f),
-                    Color.White.copy(alpha = 0.08f),
                 ),
             )
         }
@@ -413,10 +385,9 @@ internal fun MainSettingsCatalog(
     val heroCrystalLayer = rememberGraphicsLayer()
     var heroCardSizePx by remember { mutableStateOf(IntSize.Zero) }
     val heroRecordedKeyRef = remember { IntArray(2) } // [0] = key, [1] = recordedPasses for this key
-    val heroTargetBakeKey = remember(heroRes, palette.isLight, surfaceMaterial.usesOpticalRefraction, heroCardSizePx) {
+    val heroTargetBakeKey = remember(heroRes, palette.isLight, heroCardSizePx) {
         var k = heroRes
         k = 31 * k + if (palette.isLight) 1 else 0
-        k = 31 * k + if (surfaceMaterial.usesOpticalRefraction) 1 else 0
         k = 31 * k + heroCardSizePx.width
         k = 31 * k + heroCardSizePx.height
         k
@@ -430,10 +401,10 @@ internal fun MainSettingsCatalog(
             },
         )
     }
-    LaunchedEffect(heroTargetBakeKey, resolvedIsVisibleState.value, isRobolectric, useRealtimeBackdrop) {
+    LaunchedEffect(heroTargetBakeKey, resolvedIsVisibleState.value, isRobolectric) {
         // Light mode keeps the Hero live: the light Vitro plate can rasterize as a near-white
         // surface during offscreen readback, which used to replace the artwork with a blank card.
-        if (isRobolectric || !useRealtimeBackdrop || !surfaceMaterial.usesOpticalRefraction || palette.isLight) {
+        if (isRobolectric || palette.isLight) {
             heroBakedBitmap = null
             return@LaunchedEffect
         }
@@ -473,9 +444,6 @@ internal fun MainSettingsCatalog(
                     val availableHeight = (maxHeight - topContentPad - bottomContentPad).coerceAtLeast(0.dp)
                     // 头图 184 + 两组 L1 分组容器（5 × 56dp 行）+ 页脚 ≈ 620dp；不足时切换紧凑头图并允许滚动。
                     val useCompactScroll = availableHeight < 640.dp
-
-                    val useHeroCrystalRefraction = useRealtimeBackdrop &&
-                        surfaceMaterial.usesOpticalRefraction
 
                     Column(
                         modifier = Modifier
@@ -532,7 +500,7 @@ internal fun MainSettingsCatalog(
                                 ,
                         ) {
                             val bakedHero = heroBakedBitmap
-                            if (bakedHero != null && useHeroCrystalRefraction && !palette.isLight) {
+                            if (bakedHero != null && !palette.isLight) {
                                 Image(
                                     bitmap = bakedHero,
                                     contentDescription = "SQuartor 主题封面",
@@ -551,8 +519,7 @@ internal fun MainSettingsCatalog(
                                             // Dark mode keeps the two-pass recorder because its baked result is
                                             // deliberately promoted to a static bitmap after the settle delay.
                                             val shouldRecordHeroLayer =
-                                                useHeroCrystalRefraction &&
-                                                    !palette.isLight &&
+                                                !palette.isLight &&
                                                     !isRobolectric &&
                                                     sizeInt.width > 0 &&
                                                     sizeInt.height > 0
@@ -577,13 +544,7 @@ internal fun MainSettingsCatalog(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .then(
-                                                if (useHeroCrystalRefraction) {
-                                                    Modifier.glassBackdrop(heroArtBackdrop)
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
+                                            .glassBackdrop(heroArtBackdrop),
                                     ) {
                                         Image(
                                             painter = heroPainter,
@@ -594,52 +555,42 @@ internal fun MainSettingsCatalog(
                                         )
                                     }
 
-                                    if (useHeroCrystalRefraction) {
-                                        if (palette.isLight) {
-                                            // Light mode uses the already-warm single-pass AGSL crystal
-                                            // refraction shader instead of Vitro's multi-loop GlassNode,
-                                            // eliminating the 22ms+17ms FillRRectOp shader_compile stall.
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .trueRefractionAgslLiquidGlass(
-                                                        shape = heroCardShape,
-                                                        holder = null,
-                                                        directBackdrop = heroArtBackdrop,
-                                                        glass = heroCrystalGlass,
-                                                        isDarkSurface = false,
-                                                        shadowScale = 0f,
-                                                        fallbackColorProvider = { Color.Transparent },
-                                                    ),
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .glassEffect(
-                                                        backdrop = heroArtBackdrop,
-                                                        glass = heroCrystalGlass,
-                                                        shape = heroCardShape,
-                                                    ),
-                                            )
-                                        }
-                                        if (palette.isLight) {
-                                            // Keep the complete Hero artwork visible above the light
-                                            // crystal plate while retaining its refracted rim/glint.
-                                            Image(
-                                                painter = heroPainter,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
-                                                alpha = 0.94f,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        }
-                                    } else if (surfaceMaterial.usesRealtimeBackdrop) {
+                                    if (palette.isLight) {
+                                        // Light mode uses the already-warm single-pass AGSL crystal
+                                        // refraction shader instead of Vitro's multi-loop GlassNode,
+                                        // eliminating the 22ms+17ms FillRRectOp shader_compile stall.
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .border(0.7.dp, heroFallbackRimBrush, heroCardShape),
+                                                .trueRefractionAgslLiquidGlass(
+                                                    shape = heroCardShape,
+                                                    holder = null,
+                                                    directBackdrop = heroArtBackdrop,
+                                                    glass = heroCrystalGlass,
+                                                    isDarkSurface = false,
+                                                    shadowScale = 0f,
+                                                    fallbackColorProvider = { Color.Transparent },
+                                                ),
+                                        )
+                                        // Keep the complete Hero artwork visible above the light
+                                        // crystal plate while retaining its refracted rim/glint.
+                                        Image(
+                                            painter = heroPainter,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
+                                            alpha = 0.94f,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .glassEffect(
+                                                    backdrop = heroArtBackdrop,
+                                                    glass = heroCrystalGlass,
+                                                    shape = heroCardShape,
+                                                ),
                                         )
                                     }
 

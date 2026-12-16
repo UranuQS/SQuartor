@@ -88,7 +88,6 @@ import kotlin.math.roundToInt
 @Composable
 internal fun ShelfSharedTopChromeBridgeSection(
     sharedTopChromeHost: SharedTopChromeHost,
-    useRealtimeBackdrop: Boolean,
     rootVitroBackdrop: GlassBackdrop?,
     activeScreenBackdrop: GlassBackdrop?,
     tabs: List<String>,
@@ -136,7 +135,7 @@ internal fun ShelfSharedTopChromeBridgeSection(
     renderShelfDialogs: @Composable (GlassBackdrop?) -> Unit,
     renderSecondaryChrome: @Composable (GlassBackdrop?, Backdrop?) -> Unit,
 ) {
-    val chromeVitro = if (!useRealtimeBackdrop) null else (rootVitroBackdrop ?: activeScreenBackdrop)
+    val chromeVitro = rootVitroBackdrop ?: activeScreenBackdrop
     val latestRenderSeriesModal = rememberUpdatedState(renderSeriesModal)
     val latestRenderShelfDialogs = rememberUpdatedState(renderShelfDialogs)
     val latestChromeVitro = rememberUpdatedState(chromeVitro)

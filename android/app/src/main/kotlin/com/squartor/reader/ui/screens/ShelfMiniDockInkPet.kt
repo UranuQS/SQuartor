@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -884,7 +883,6 @@ internal fun ShelfMiniDockInkPet(
     dockTopDpProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val powerSave = LocalPowerSaveMode.current
     val isRobolectric = remember { Build.FINGERPRINT.contains("robolectric", ignoreCase = true) }
     val view = LocalView.current
     val density = LocalDensity.current
@@ -922,13 +920,13 @@ internal fun ShelfMiniDockInkPet(
 
     // Dock flies up (few books -> no waterfall header) => slime gets flung around the capsule rim and clings
     // upside-down under the dock; dock drops back => it flops back on top. Snaps when it cannot animate.
-    LaunchedEffect(hanging, powerSave, isRobolectric, isVisible) {
-        rig.setHangTarget(hanging, snap = powerSave || isRobolectric || !isVisible)
+    LaunchedEffect(hanging, isRobolectric, isVisible) {
+        rig.setHangTarget(hanging, snap = isRobolectric || !isVisible)
         frameTick.longValue += 1L
     }
 
-    LaunchedEffect(isVisible, powerSave, isRobolectric, gazeState) {
-        if (!isVisible || powerSave || isRobolectric) return@LaunchedEffect
+    LaunchedEffect(isVisible, isRobolectric, gazeState) {
+        if (!isVisible || isRobolectric) return@LaunchedEffect
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nowNanos ->

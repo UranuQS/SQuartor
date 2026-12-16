@@ -70,7 +70,6 @@ import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.RenderPerfLabState
 import com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp
@@ -126,7 +125,6 @@ internal fun ShelfSeriesModalOverlay(
     accentOnGlass: Color,
     topInset: Dp,
     bottomInset: Dp,
-    powerSave: Boolean,
     onReorderSeriesBooks: (List<String>) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
     onRestartReading: (String) -> Unit = {},
@@ -187,23 +185,16 @@ internal fun ShelfSeriesModalOverlay(
         // SinglePassAgslPopoverGlassLayer (iOS 26 .regular chained Gaussian blur + seamless Glasmio Grow,
         // never falling back to the unblurred single-box fallback). Zero VRAM when dismissed.
         val seriesDialogBackdropActive = subModalUiState.isDialogBackdropActive()
-        val seriesSurfaceMaterial = LocalSurfaceMaterialMode.current
         val seriesPreBlurStyle = LocalReadingStyle.current
         val isRobolectric = remember { Build.FINGERPRINT.contains("robolectric", ignoreCase = true) }
         val seriesPreBlurScale = resolvePreBlurDownsampleScale(
             blurLevel = seriesPreBlurStyle.glassBlurLevel,
-            material = seriesSurfaceMaterial,
-            enableLiquidPreBlur = true,
             liquidPreBlurScale = RenderPerfLabState.preBlurResolution.scale,
         )
         val seriesPreBlurDp = computeSharedPreBlurFullResDp(
             blurLevel = seriesPreBlurStyle.glassBlurLevel,
-            material = seriesSurfaceMaterial,
-            enableLiquidPreBlur = true,
         )
-        val useSeriesPreBlur = !powerSave &&
-            seriesSurfaceMaterial.usesRealtimeBackdrop &&
-            activeScreenBackdrop != null &&
+        val useSeriesPreBlur = activeScreenBackdrop != null &&
             !isRobolectric &&
             seriesPreBlurScale > 0f &&
             seriesPreBlurDp > 0.01f
@@ -214,7 +205,7 @@ internal fun ShelfSeriesModalOverlay(
         val lastSeriesDialogBakeRevRef = remember { intArrayOf(-1) }
         val lastSeriesDialogCaptureActiveRef = remember { booleanArrayOf(false) }
         val (seriesDialogCompositeLayer, seriesDialogCompositeBackdrop) = rememberCompositeVitroBackdrop(
-            enabled = activeScreenBackdrop != null && !powerSave,
+            enabled = activeScreenBackdrop != null,
         )
         val outerShelfBackdropLayer = remember(activeScreenBackdrop) {
             activeScreenBackdrop?.let { extractVitroBackdropLayer(it) }
@@ -222,8 +213,7 @@ internal fun ShelfSeriesModalOverlay(
         SideEffect {
             val useOffscreen = seriesDialogBackdropActive &&
                 retainedSeriesBlock != null &&
-                activeScreenBackdrop != null &&
-                !powerSave
+                activeScreenBackdrop != null
             val targetStrategy = if (useOffscreen) {
                 LayerCompositingStrategy.Offscreen
             } else {
@@ -479,8 +469,7 @@ internal fun ShelfSeriesModalOverlay(
                         val captureActive = subModalUiState.isDialogBackdropActive() &&
                             activeScreenBackdrop != null &&
                             seriesDialogCompositeBackdrop != null &&
-                            outerShelfBackdropLayer != null &&
-                            !powerSave
+                            outerShelfBackdropLayer != null
                         val forceFreshBake = captureActive && (
                             !lastSeriesDialogCaptureActiveRef[0] ||
                                 lastSeriesDialogBakeRevRef[0] != bakeRev
@@ -635,7 +624,7 @@ internal fun ShelfSeriesModalOverlay(
                                     val hullState = morphState.hullState
                                     val shadowT = morphState.ensureHullUpdatedForCurrentFrame()
                                     val shadowAlpha = (if (isLightTheme) 0.10f else 0.24f) * smoothstepSeries(shadowT)
-                                    if (!powerSave && shadowAlpha > 0.002f) {
+                                    if (shadowAlpha > 0.002f) {
                                         val spreadPx = lerpSeriesFloat(0f, shadowMaxSpreadPx, shadowT)
                                         PrebakedOuterShadow.draw(
                                             scope = this,
@@ -730,7 +719,6 @@ internal fun ShelfSeriesModalOverlay(
                             palette = palette,
                             resolvedIsFromCompactList = resolvedIsFromCompactList,
                             isSeriesOpen = isSeriesOpen,
-                            powerSave = powerSave,
                             dismissedDuringReaderCloseState = dismissedDuringReaderCloseState,
                             resolvedIsReaderOverlayActiveState = resolvedIsReaderOverlayActiveState,
                         )
@@ -809,7 +797,6 @@ internal fun ShelfSeriesModalOverlay(
                                     seriesLiveState = seriesLiveState,
                                     palette = palette,
                                     accentOnGlass = accentOnGlass,
-                                    powerSave = powerSave,
                                     headerDragModifier = seriesHeaderDragModifier,
                                     onReorderSeriesBooks = onReorderSeriesBooks,
                                     onRemoveFromSeries = onRemoveFromSeries,
@@ -956,10 +943,10 @@ internal fun ShelfSeriesModalOverlay(
                 parentPreBlurredLayers
             }
         }
-        val resolvedSeriesDialogBackdrop = when {
-            powerSave -> null
-            useSeriesPreBlur && seriesDialogPreBlur.backdrop != null -> seriesDialogPreBlur.backdrop
-            else -> seriesDialogCompositeBackdrop
+        val resolvedSeriesDialogBackdrop = if (useSeriesPreBlur && seriesDialogPreBlur.backdrop != null) {
+            seriesDialogPreBlur.backdrop
+        } else {
+            seriesDialogCompositeBackdrop
         }
         CompositionLocalProvider(
             LocalPreBlurredVitroBackdrops provides seriesPreBlurredBackdrops,
@@ -979,7 +966,6 @@ internal fun ShelfSeriesModalOverlay(
                 activeScreenBackdrop = activeScreenBackdrop,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
                 palette = palette,
-                powerSave = powerSave,
                 onEditBook = onEditBook,
                 onRestartReading = onRestartReading,
                 onRemoveFromSeries = onRemoveFromSeries,
@@ -1005,7 +991,6 @@ private fun ShelfSeriesModalPanelContent(
     seriesLiveState: SeriesModalLiveHolder,
     palette: AppPalette,
     accentOnGlass: Color,
-    powerSave: Boolean,
     headerDragModifier: Modifier,
     onReorderSeriesBooks: (List<String>) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
@@ -1025,7 +1010,6 @@ private fun ShelfSeriesModalPanelContent(
             modalGridState = modalGridState,
             modalListState = modalListState,
             isGridMode = seriesDrawerGridMode,
-            powerSave = powerSave,
             onReorderSeriesBooks = onReorderSeriesBooks,
         )
         SeriesDragReorderEffects(

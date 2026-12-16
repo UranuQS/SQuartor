@@ -97,7 +97,6 @@ half4 main(float2 fragCoord) {
 @Composable
 internal fun AboutLiquidMeshOrbsCanopy(
     @Suppress("UNUSED_PARAMETER") isLight: Boolean,
-    @Suppress("UNUSED_PARAMETER") powerSave: Boolean,
     modifier: Modifier = Modifier,
 ) {
     // Pure Apple canvas: keep semantic header slot without emitting ambient orb glow.

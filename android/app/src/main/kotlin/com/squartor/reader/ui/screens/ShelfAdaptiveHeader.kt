@@ -83,7 +83,6 @@ import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LabWaterfallMode
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.OklabSpace
 import com.squartor.reader.ui.glass.RenderPerfLabState
@@ -581,7 +580,6 @@ internal fun ShelfAdaptiveHeaderBackdrop(
     modifier: Modifier = Modifier,
 ) {
     val readingStyle = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
     val isLight = palette.isLight
     val hideR18 = readingStyle.hideR18InWaterfall
     val convertT2S = readingStyle.convertAppTraditionalToSimplified
@@ -593,10 +591,9 @@ internal fun ShelfAdaptiveHeaderBackdrop(
     }
 
     val safeCollapsePx = collapseDistancePx.coerceAtLeast(1f)
-    val effectiveFlowActiveState = remember(flowActiveState, visualMode, powerSave, safeCollapsePx, headerScrollState) {
+    val effectiveFlowActiveState = remember(flowActiveState, visualMode, safeCollapsePx, headerScrollState) {
         derivedStateOf {
-            !powerSave &&
-                RenderPerfLabState.waterfallMode == LabWaterfallMode.Dynamic &&
+            RenderPerfLabState.waterfallMode == LabWaterfallMode.Dynamic &&
                 visualMode != ShelfHeaderVisualMode.Empty &&
                 flowActiveState.value &&
                 headerScrollState.readScrollYPx(safeCollapsePx) < safeCollapsePx * 0.98f
@@ -677,8 +674,7 @@ internal fun ShelfAdaptiveHeaderBackdrop(
     val featherSpanDp = 76.dp
     val maxFeatherBlurDp = 16.dp
     val featherEffectCache = remember { ShelfHeaderFeatherEffectCache() }
-    val useAgslProgressiveFeather = !powerSave &&
-        !isRobolectric
+    val useAgslProgressiveFeather = !isRobolectric
 
     Box(
         modifier = modifier
@@ -777,7 +773,6 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                             canvasBackgroundColor = canvasBackgroundColor,
                             convertToSimplified = convertT2S,
                             isRobolectric = isRobolectric,
-                            powerSave = powerSave,
                             flowTimeProvider = { shelfFlowSecondsState.floatValue },
                             onWipeFrameBucket = onFlowBucketChanged,
                         )
@@ -896,7 +891,6 @@ private fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
     canvasBackgroundColor: Color,
     convertToSimplified: Boolean,
     isRobolectric: Boolean,
-    powerSave: Boolean,
     flowTimeProvider: () -> Float,
     onWipeFrameBucket: ((Int) -> Unit)? = null,
 ) {
@@ -905,7 +899,7 @@ private fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
     val wipeProgress = remember(shelfKey) { Animatable(1f) }
     val oldClipPath = remember { Path() }
 
-    LaunchedEffect(shelfKey, washSeedColor, isGradientMapMode, filterMode, palette.isLight, powerSave) {
+    LaunchedEffect(shelfKey, washSeedColor, isGradientMapMode, filterMode, palette.isLight) {
         if (washSeedColor == displayedSeedColor) return@LaunchedEffect
         if (isGradientMapMode && coverBookIds.isNotEmpty()) {
             CoverAssetCache.prewarmWaterfallGradientTiles(
@@ -915,7 +909,7 @@ private fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
                 isLight = palette.isLight,
             )
         }
-        if (powerSave || isRobolectric) {
+        if (isRobolectric) {
             previousSeedColor = null
             displayedSeedColor = washSeedColor
             wipeProgress.snapTo(1f)

@@ -110,16 +110,13 @@ internal fun LiquidDockActionOrb(
     orbDragX: Animatable<Float, AnimationVector1D>,
     orbDragY: Animatable<Float, AnimationVector1D>,
     vitroBackdrop: GlassBackdrop?,
-    nativeFrostedHolder: SharedPreBlurredVitroBackdrop? = null,
     dockFusionGeo: DockBatchedGlassGeometry? = null,
-    nativeFrostedBaseTint: Color = Color.Transparent,
     appIsLight: Boolean,
     blurLevel: Float,
     darkSurfaceFracState: State<Float>,
     photoOverlayFracState: State<Float>,
     adaptiveLuminanceState: State<Float>? = null,
     adaptiveLumWeightState: State<Float>? = null,
-    powerSave: Boolean,
     isDockGlassSuspended: Boolean,
     isBackgroundGlassSuspended: Boolean,
     actionInteractionSource: MutableInteractionSource,
@@ -177,13 +174,11 @@ internal fun LiquidDockActionOrb(
     val statsFlipMorphAnim = remember {
         Animatable(if (Snapshot.withoutReadObservation { statsDualWallModeState?.value == true } && !batchMode) 1f else 0f)
     }
-    LaunchedEffect(statsDualWallModeState, batchMode, powerSave) {
+    LaunchedEffect(statsDualWallModeState, batchMode) {
         snapshotFlow { !batchMode && statsDualWallModeState?.value == true }
             .collectLatest { isDualWall ->
                 val target = if (isDualWall) 1f else 0f
-                if (powerSave) {
-                    statsFlipMorphAnim.snapTo(target)
-                } else if (abs(statsFlipMorphAnim.value - target) > 0.001f) {
+                if (abs(statsFlipMorphAnim.value - target) > 0.001f) {
                     statsFlipMorphAnim.animateTo(
                         targetValue = target,
                         animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
@@ -193,28 +188,26 @@ internal fun LiquidDockActionOrb(
     }
     val statsFlipImpulseRotation = remember { Animatable(0f) }
     val statsFlipImpulseScale = remember { Animatable(1f) }
-    LaunchedEffect(statsWallFlipTickState, powerSave) {
+    LaunchedEffect(statsWallFlipTickState) {
         if (statsWallFlipTickState == null) return@LaunchedEffect
         var lastTick = Snapshot.withoutReadObservation { statsWallFlipTickState.value }
         snapshotFlow { statsWallFlipTickState.value }.collect { tick ->
             if (tick != lastTick) {
                 lastTick = tick
-                if (!powerSave) {
-                    launch {
-                        val nextAngle = statsFlipImpulseRotation.targetValue + 180f
-                        statsFlipImpulseRotation.animateTo(
-                            targetValue = nextAngle,
-                            animationSpec = spring(dampingRatio = 0.64f, stiffness = 340f),
-                        )
-                    }
-                    launch {
-                        statsFlipImpulseScale.snapTo(0.84f)
-                        statsFlipImpulseScale.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                            initialVelocity = 1.4f,
-                        )
-                    }
+                launch {
+                    val nextAngle = statsFlipImpulseRotation.targetValue + 180f
+                    statsFlipImpulseRotation.animateTo(
+                        targetValue = nextAngle,
+                        animationSpec = spring(dampingRatio = 0.64f, stiffness = 340f),
+                    )
+                }
+                launch {
+                    statsFlipImpulseScale.snapTo(0.84f)
+                    statsFlipImpulseScale.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+                        initialVelocity = 1.4f,
+                    )
                 }
             }
         }
@@ -222,13 +215,11 @@ internal fun LiquidDockActionOrb(
     val homeSearchMorphAnim = remember {
         Animatable(if (Snapshot.withoutReadObservation { homeSearchModeState?.value == true } && !batchMode) 1f else 0f)
     }
-    LaunchedEffect(homeSearchModeState, batchMode, powerSave) {
+    LaunchedEffect(homeSearchModeState, batchMode) {
         snapshotFlow { !batchMode && homeSearchModeState?.value == true }
             .collectLatest { isHomeSearch ->
                 val target = if (isHomeSearch) 1f else 0f
-                if (powerSave) {
-                    homeSearchMorphAnim.snapTo(target)
-                } else if (abs(homeSearchMorphAnim.value - target) > 0.001f) {
+                if (abs(homeSearchMorphAnim.value - target) > 0.001f) {
                     homeSearchMorphAnim.animateTo(
                         targetValue = target,
                         animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
@@ -239,13 +230,11 @@ internal fun LiquidDockActionOrb(
     val homeSearchFaceBackMorphAnim = remember {
         Animatable(if (Snapshot.withoutReadObservation { homeSearchActiveFaceState?.value == true } && !batchMode) 1f else 0f)
     }
-    LaunchedEffect(homeSearchActiveFaceState, isHomeSearchModeActive, powerSave) {
+    LaunchedEffect(homeSearchActiveFaceState, isHomeSearchModeActive) {
         snapshotFlow { isHomeSearchModeActive && homeSearchActiveFaceState?.value == true }
             .collectLatest { isBackFace ->
                 val target = if (isBackFace) 1f else 0f
-                if (powerSave) {
-                    homeSearchFaceBackMorphAnim.snapTo(target)
-                } else if (abs(homeSearchFaceBackMorphAnim.value - target) > 0.001f) {
+                if (abs(homeSearchFaceBackMorphAnim.value - target) > 0.001f) {
                     homeSearchFaceBackMorphAnim.animateTo(
                         targetValue = target,
                         animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
@@ -255,28 +244,26 @@ internal fun LiquidDockActionOrb(
     }
     val homeSearchFlipImpulseRotation = remember { Animatable(0f) }
     val homeSearchFlipImpulseScale = remember { Animatable(1f) }
-    LaunchedEffect(homeSearchFlipTickState, powerSave) {
+    LaunchedEffect(homeSearchFlipTickState) {
         if (homeSearchFlipTickState == null) return@LaunchedEffect
         var lastTick = Snapshot.withoutReadObservation { homeSearchFlipTickState.value }
         snapshotFlow { homeSearchFlipTickState.value }.collect { tick ->
             if (tick != lastTick) {
                 lastTick = tick
-                if (!powerSave) {
-                    launch {
-                        homeSearchFlipImpulseRotation.snapTo(-24f)
-                        homeSearchFlipImpulseRotation.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 380f),
-                        )
-                    }
-                    launch {
-                        homeSearchFlipImpulseScale.snapTo(0.82f)
-                        homeSearchFlipImpulseScale.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                            initialVelocity = 1.5f,
-                        )
-                    }
+                launch {
+                    homeSearchFlipImpulseRotation.snapTo(-24f)
+                    homeSearchFlipImpulseRotation.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.52f, stiffness = 380f),
+                    )
+                }
+                launch {
+                    homeSearchFlipImpulseScale.snapTo(0.82f)
+                    homeSearchFlipImpulseScale.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+                        initialVelocity = 1.5f,
+                    )
                 }
             }
         }
@@ -284,11 +271,9 @@ internal fun LiquidDockActionOrb(
     val batchCloseMorphAnim = remember {
         Animatable(if (batchMode) 1f else 0f)
     }
-    LaunchedEffect(batchMode, powerSave) {
+    LaunchedEffect(batchMode) {
         val target = if (batchMode) 1f else 0f
-        if (powerSave) {
-            batchCloseMorphAnim.snapTo(target)
-        } else if (abs(batchCloseMorphAnim.value - target) > 0.001f) {
+        if (abs(batchCloseMorphAnim.value - target) > 0.001f) {
             batchCloseMorphAnim.animateTo(
                 targetValue = target,
                 animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
@@ -366,8 +351,8 @@ internal fun LiquidDockActionOrb(
         }
     }
 
-    val useLiveVitroOrb = vitroBackdrop != null && nativeFrostedHolder == null && dockFusionGeo == null && !powerSave
-    val useFusedAgslOrb = vitroBackdrop != null && dockFusionGeo != null && !powerSave
+    val useLiveVitroOrb = vitroBackdrop != null && dockFusionGeo == null
+    val useFusedAgslOrb = vitroBackdrop != null && dockFusionGeo != null
     val actionGlassState = rememberSafeGlassEffectState(
         interactionSource = actionInteractionSource,
         active = useLiveVitroOrb && actionGlassAttachedState.value && !orbGlassHiddenState.value,
@@ -607,7 +592,6 @@ internal fun LiquidDockActionOrb(
                         if (!useLiveVitroOrb &&
                             !useFusedAgslOrb &&
                             lightFrac > 0.01f &&
-                            !powerSave &&
                             !isDockGlassSuspended &&
                             shadowSlideVis > 0.02f &&
                             actionGlassVisibleState.value &&
@@ -645,18 +629,7 @@ internal fun LiquidDockActionOrb(
                                 dockFusionGeo.updateOrbCoords(coords)
                             }
                         } else if (actionGlassAttachedState.value) {
-                            if (vitroBackdrop != null && nativeFrostedHolder != null) {
-                                Modifier.nativePreBlurredFrostedSurface(
-                                    shape = CircleShape,
-                                    holder = nativeFrostedHolder,
-                                    veilColor = nativeFrostedBaseTint,
-                                    luminanceLiftColor = Color.Transparent,
-                                    rimBrush = null,
-                                    fallbackColor = if (appIsLight) Color(0xFFFDFDFF).copy(alpha = 0.86f) else Color(0xFF1D1F26).copy(alpha = 0.86f),
-                                    suspended = isBackgroundGlassSuspended,
-                                    hidden = orbGlassHiddenState.value,
-                                )
-                            } else if (vitroBackdrop != null) {
+                            if (vitroBackdrop != null) {
                                 // Use staticActionGlass (isInteractive = false) so tapping `+` / `⇄` never
                                 // triggers Vitro's internal pane-bbox expansion & full Dock FBO reallocation;
                                 // tactile press bounce is rendered via zero-allocation drawWithContent scale above.
@@ -782,7 +755,7 @@ internal fun LiquidDockActionOrb(
                                 size = arcSize,
                                 style = cachedProgressArcStroke,
                             )
-                            if (sweepAngle > 1f && !powerSave) {
+                            if (sweepAngle > 1f) {
                                 drawArc(
                                     color = palette.primary.copy(alpha = 0.24f * ringAlpha),
                                     startAngle = -90f,

@@ -39,9 +39,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.squartor.reader.model.SurfaceMaterialMode
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -218,7 +215,7 @@ internal fun computeMangaLoupeBlitPlan(
 }
 
 /**
- * Subtle peripheral Fresnel optical bevel shader for [SurfaceMaterialMode.liquidGlass] on API 33+.
+ * Subtle peripheral Fresnel optical bevel shader on API 33+.
  * Keeps the central 78% of the lens optically flat (zero text distortion on small kanji/furigana)
  * while adding delicate spherical rim refraction & micro-dispersion along the outer glass bevel.
  */
@@ -270,10 +267,8 @@ private class MangaLoupeBevelEffectCache {
 /**
  * Renders the circular optical Liquid Glass magnifier loupe tracking the active manga long-press.
  *
- * Adapts cleanly across Dark/Light paper themes and all 3 [SurfaceMaterialMode] tiers:
- * - [SurfaceMaterialMode.liquidGlass]: peripheral Fresnel edge refraction + micro-dispersion + glass rim
- * - [SurfaceMaterialMode.frostedGlass]: crisp optical zoom + frosted specular glass bezel (no AGSL shader)
- * - [SurfaceMaterialMode.cleanMinimal]: crisp optical zoom + minimalist ceramic hairline bezel + elevation shadow
+ * Adapts cleanly across Dark/Light paper themes with peripheral Fresnel edge refraction,
+ * micro-dispersion, and optical glass rim.
  */
 @Composable
 fun MangaLoupeLensOverlay(
@@ -286,17 +281,15 @@ fun MangaLoupeLensOverlay(
     fingerClearance: Dp = 44.dp,
     topSafeInset: Dp = 0.dp,
 ) {
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val density = LocalDensity.current
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
 
     val scale by animateFloatAsState(
         targetValue = if (state.isActive) 1f else 0f,
-        animationSpec = when {
-            powerSave -> tween(durationMillis = 90, easing = FastOutSlowInEasing)
-            state.isActive -> spring(dampingRatio = 0.64f, stiffness = 460f)
-            else -> spring(dampingRatio = 0.92f, stiffness = 560f)
+        animationSpec = if (state.isActive) {
+            spring(dampingRatio = 0.64f, stiffness = 460f)
+        } else {
+            spring(dampingRatio = 0.92f, stiffness = 560f)
         },
         label = "mangaLoupeScale",
     )
@@ -314,9 +307,7 @@ fun MangaLoupeLensOverlay(
         return
     }
 
-    val useLiquidBevelShader = surfaceMaterial.usesOpticalRefraction &&
-        !powerSave &&
-        !isRobolectric
+    val useLiquidBevelShader = !isRobolectric
     val bevelShader = remember(useLiquidBevelShader) {
         if (useLiquidBevelShader) {
             runCatching { RuntimeShader(AGSL_MANGA_LOUPE_BEVEL_SHADER) }.getOrNull()
@@ -445,66 +436,59 @@ fun MangaLoupeLensOverlay(
                 val r = size.minDimension * 0.5f
                 val c = Offset(size.width * 0.5f, size.height * 0.5f)
 
-                if (surfaceMaterial != SurfaceMaterialMode.cleanMinimal) {
-                    // Subtle inner Fresnel glass rim sheen (100% transparent across central 74% for sharp text)
-                    val rimSheenTint = if (isDarkSurface) {
-                        Color.White.copy(alpha = 0.14f)
-                    } else {
-                        Color.White.copy(alpha = 0.28f)
-                    }
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.0f to Color.Transparent,
-                            0.74f to Color.Transparent,
-                            0.92f to rimSheenTint.copy(alpha = rimSheenTint.alpha * 0.45f),
-                            1.0f to rimSheenTint,
-                            center = c,
-                            radius = r,
-                        ),
-                        radius = r,
-                        center = c,
-                    )
-
-                    // Delicate top specular highlight arc simulating convex optical glass curvature
-                    val arcInset = 2.4.dp.toPx()
-                    drawArc(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (isDarkSurface) 0.56f else 0.78f),
-                                Color.Transparent,
-                            ),
-                            startY = arcInset,
-                            endY = r * 0.65f,
-                        ),
-                        startAngle = 212f,
-                        sweepAngle = 116f,
-                        useCenter = false,
-                        topLeft = Offset(arcInset, arcInset),
-                        size = androidx.compose.ui.geometry.Size(
-                            (size.width - arcInset * 2f).coerceAtLeast(1f),
-                            (size.height - arcInset * 2f).coerceAtLeast(1f),
-                        ),
-                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
-                    )
+                // Subtle inner Fresnel glass rim sheen (100% transparent across central 74% for sharp text)
+                val rimSheenTint = if (isDarkSurface) {
+                    Color.White.copy(alpha = 0.14f)
+                } else {
+                    Color.White.copy(alpha = 0.28f)
                 }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color.Transparent,
+                        0.74f to Color.Transparent,
+                        0.92f to rimSheenTint.copy(alpha = rimSheenTint.alpha * 0.45f),
+                        1.0f to rimSheenTint,
+                        center = c,
+                        radius = r,
+                    ),
+                    radius = r,
+                    center = c,
+                )
+
+                // Delicate top specular highlight arc simulating convex optical glass curvature
+                val arcInset = 2.4.dp.toPx()
+                drawArc(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (isDarkSurface) 0.56f else 0.78f),
+                            Color.Transparent,
+                        ),
+                        startY = arcInset,
+                        endY = r * 0.65f,
+                    ),
+                    startAngle = 212f,
+                    sweepAngle = 116f,
+                    useCenter = false,
+                    topLeft = Offset(arcInset, arcInset),
+                    size = androidx.compose.ui.geometry.Size(
+                        (size.width - arcInset * 2f).coerceAtLeast(1f),
+                        (size.height - arcInset * 2f).coerceAtLeast(1f),
+                    ),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+                )
 
                 // Dual-tone contrast rim: stays crisp on both white comic pages and pure-black night backgrounds
-                val outerStrokePx = if (surfaceMaterial == SurfaceMaterialMode.cleanMinimal) 1.5.dp.toPx() else 1.25.dp.toPx()
-                val rimBrush = when {
-                    surfaceMaterial == SurfaceMaterialMode.cleanMinimal && isDarkSurface -> Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.14f)),
-                    )
-                    surfaceMaterial == SurfaceMaterialMode.cleanMinimal -> Brush.verticalGradient(
-                        listOf(Color(0xFF1C1C1E).copy(alpha = 0.22f), Color(0xFF1C1C1E).copy(alpha = 0.12f)),
-                    )
-                    isDarkSurface -> Brush.verticalGradient(
+                val outerStrokePx = 1.25.dp.toPx()
+                val rimBrush = if (isDarkSurface) {
+                    Brush.verticalGradient(
                         listOf(
                             Color.White.copy(alpha = 0.62f),
                             accentColor.copy(alpha = 0.28f),
                             Color.White.copy(alpha = 0.22f),
                         ),
                     )
-                    else -> Brush.verticalGradient(
+                } else {
+                    Brush.verticalGradient(
                         listOf(
                             Color.White.copy(alpha = 0.92f),
                             Color(0xFF1C1C1E).copy(alpha = 0.18f),
@@ -520,7 +504,7 @@ fun MangaLoupeLensOverlay(
                 )
 
                 // Ultra-thin outer contrast anchor ring on light paper so glass edge never blends into white margins
-                if (!isDarkSurface && surfaceMaterial != SurfaceMaterialMode.cleanMinimal) {
+                if (!isDarkSurface) {
                     val hairlinePx = 0.6.dp.toPx()
                     drawCircle(
                         color = Color(0xFF1C1C1E).copy(alpha = 0.13f),

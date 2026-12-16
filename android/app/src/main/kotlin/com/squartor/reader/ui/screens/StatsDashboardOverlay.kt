@@ -95,7 +95,6 @@ import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.horizontalScrollEdgeBlurFade
@@ -1096,14 +1095,13 @@ private fun FramelessTimelineSwitcher(
     val tabCenters = remember(granularity) { mutableStateMapOf<Int, Float>() }
     val dotCenterX = remember(granularity) { Animatable(0f) }
     var dotInitialized by remember(granularity) { mutableStateOf(false) }
-    val powerSave = LocalPowerSaveMode.current
     val selectedIdx = quickPeriodOptions.indexOfFirst { it.first == periodOffset }
 
-    LaunchedEffect(selectedIdx, granularity, powerSave) {
+    LaunchedEffect(selectedIdx, granularity) {
         if (selectedIdx !in quickPeriodOptions.indices) return@LaunchedEffect
         snapshotFlow { tabCenters[selectedIdx] }.collectLatest { targetX ->
             if (targetX == null || targetX <= 0f) return@collectLatest
-            if (!dotInitialized || powerSave) {
+            if (!dotInitialized) {
                 dotCenterX.snapTo(targetX)
                 dotInitialized = true
             } else {

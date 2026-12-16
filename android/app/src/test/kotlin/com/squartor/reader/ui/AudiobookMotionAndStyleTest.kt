@@ -3,7 +3,6 @@ package com.squartor.reader.ui
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.reader.AudiobookMorphOriginStyle
 import com.squartor.reader.ui.reader.AUDIOBOOK_SOURCE_HANDOFF_THRESHOLD
 import com.squartor.reader.ui.reader.buildAudioPlayerThemeColors
@@ -283,55 +282,48 @@ class AudiobookMotionAndStyleTest {
     }
 
     @Test
-    fun playerThemeColors_enforcesAlwaysWhiteHighContrastTypographyAcrossCoversAndMaterialTiers() {
+    fun playerThemeColors_enforcesAlwaysWhiteHighContrastTypographyAcrossCovers() {
         val testCovers = listOf(
             Color.White to Color(0xFFFFF8DC), // blinding white / cream cover
             Color(0xFFF6E7B4) to Color(0xFFFFD8E4), // bright pastel light-novel cover
             Color(0xFF8C2D3B) to Color(0xFF2F4B7C), // rich wine / indigo cover
             Color.Black to Color(0xFF0A0A0E), // pitch black cover
         )
-        for (material in SurfaceMaterialMode.entries) {
-            for ((primary, secondary) in testCovers) {
-                val colors = buildAudioPlayerThemeColors(
-                    coverPrimary = primary,
-                    coverSecondary = secondary,
-                    surfaceMaterial = material,
-                )
-                // Always-white Apple Music typography regardless of system Light/Dark mode
-                assertEquals(Color.White, colors.inkPrimary)
-                assertTrue("Secondary alpha must stay in 0.62..0.68", colors.inkSecondary.alpha in 0.62f..0.68f)
-                assertTrue("Muted alpha must stay in 0.34..0.42", colors.inkMuted.alpha in 0.34f..0.42f)
-                assertTrue("Active track alpha must stay >= 0.90", colors.trackActive.alpha >= 0.90f)
-                assertTrue("Inactive track alpha must stay in 0.18..0.25", colors.trackInactive.alpha in 0.18f..0.25f)
+        for ((primary, secondary) in testCovers) {
+            val colors = buildAudioPlayerThemeColors(
+                coverPrimary = primary,
+                coverSecondary = secondary,
+            )
+            // Always-white Apple Music typography regardless of system Light/Dark mode
+            assertEquals(Color.White, colors.inkPrimary)
+            assertTrue("Secondary alpha must stay in 0.62..0.68", colors.inkSecondary.alpha in 0.62f..0.68f)
+            assertTrue("Muted alpha must stay in 0.34..0.42", colors.inkMuted.alpha in 0.34f..0.42f)
+            assertTrue("Active track alpha must stay >= 0.90", colors.trackActive.alpha >= 0.90f)
+            assertTrue("Inactive track alpha must stay in 0.18..0.25", colors.trackInactive.alpha in 0.18f..0.25f)
 
-                // Always deep dark fluid base backdrop with >= 10:1 white text contrast
-                assertTrue(
-                    "Expected dark fluid baseBg luminance < 0.10 for $primary in $material, got ${colors.baseBg.luminance()}",
-                    colors.baseBg.luminance() < 0.10f,
-                )
-                val primaryContrast = contrastRatio(colors.inkPrimary, colors.baseBg)
-                assertTrue(
-                    "Expected WCAG contrast >= 10.0 for white text over baseBg, got $primaryContrast",
-                    primaryContrast >= 10.0,
-                )
+            // Always deep dark fluid base backdrop with >= 10:1 white text contrast
+            assertTrue(
+                "Expected dark fluid baseBg luminance < 0.10 for $primary, got ${colors.baseBg.luminance()}",
+                colors.baseBg.luminance() < 0.10f,
+            )
+            val primaryContrast = contrastRatio(colors.inkPrimary, colors.baseBg)
+            assertTrue(
+                "Expected WCAG contrast >= 10.0 for white text over baseBg, got $primaryContrast",
+                primaryContrast >= 10.0,
+            )
 
-                // Strict Apple Music white square active pill + deep inverted dark icon tint
-                assertTrue("Active square bg must be pure white >= 0.92 alpha", colors.activeSquareBg.alpha >= 0.92f)
-                assertTrue("Active square bg must be bright white", colors.activeSquareBg.luminance() >= 0.95f)
-                val activeSquareContrast = contrastRatio(colors.activeSquareIconTint, Color.White)
-                assertTrue(
-                    "Expected deep inverted icon contrast >= 9.0 on white square, got $activeSquareContrast",
-                    activeSquareContrast >= 9.0,
-                )
+            // Strict Apple Music white square active pill + deep inverted dark icon tint
+            assertTrue("Active square bg must be pure white >= 0.92 alpha", colors.activeSquareBg.alpha >= 0.92f)
+            assertTrue("Active square bg must be bright white", colors.activeSquareBg.luminance() >= 0.95f)
+            val activeSquareContrast = contrastRatio(colors.activeSquareIconTint, Color.White)
+            assertTrue(
+                "Expected deep inverted icon contrast >= 9.0 on white square, got $activeSquareContrast",
+                activeSquareContrast >= 9.0,
+            )
 
-                // Popovers stay dark translucent glass on the dark fluid canvas
-                assertTrue("Popover tint must stay dark", colors.popoverTint.luminance() < 0.10f)
-                if (material.usesRealtimeBackdrop) {
-                    assertTrue("Realtime glass popover should stay translucent", colors.popoverTint.alpha in 0.40f..0.70f)
-                } else {
-                    assertTrue("CleanMinimal popover should stay crisp opaque", colors.popoverTint.alpha >= 0.90f)
-                }
-            }
+            // Popovers stay dark translucent glass on the dark fluid canvas
+            assertTrue("Popover tint must stay dark", colors.popoverTint.luminance() < 0.10f)
+            assertTrue("Realtime glass popover should stay translucent", colors.popoverTint.alpha in 0.40f..0.70f)
         }
     }
 }

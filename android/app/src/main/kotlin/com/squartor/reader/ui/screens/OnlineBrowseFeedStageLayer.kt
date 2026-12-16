@@ -44,7 +44,6 @@ import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.novel.LegadoBookSource
 import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
@@ -158,7 +157,6 @@ internal fun OnlineBrowseFeedStageLayer(
     isFlippingNowState: State<Boolean>,
     searchExpandAnim: Animatable<Float, AnimationVector1D>,
     palette: AppPalette,
-    surfaceMaterial: SurfaceMaterialMode,
     onlinePreBlurDp: Float,
     onlinePreBlurScale: Float,
     onlineTopPreBlur: SharedPreBlurredVitroBackdrop,
@@ -188,7 +186,6 @@ internal fun OnlineBrowseFeedStageLayer(
     viewMode: OnlineComicViewMode,
     feedBrowseFlow: OnlineFeedBrowseFlow,
     isContinuousScrollFlow: Boolean,
-    powerSave: Boolean,
     searchQuery: String,
     searchHistory: List<String>,
     onClearSearchHistory: () -> Unit,
@@ -257,9 +254,8 @@ internal fun OnlineBrowseFeedStageLayer(
                 if (useOnlineTopPreBlur && !isFlippingNowState.value) {
                     val searchFrac = searchExpandAnim.value.coerceIn(0f, 1f)
                     val topRegionFraction = 0.36f
-                    val topSig = ((((if (palette.isLight) 1L else 0L) * 31L +
-                        palette.primary.toArgb().toLong()) * 31L +
-                        surfaceMaterial.ordinal.toLong()) * 31L) +
+                    val topSig = (((if (palette.isLight) 1L else 0L) * 31L +
+                        palette.primary.toArgb().toLong()) * 31L) +
                         (onlinePreBlurDp * 100f).roundToInt().toLong()
                     onlineTopPreBlur.bakeTopRegion(
                         drawScope = this,
@@ -420,7 +416,7 @@ internal fun OnlineBrowseFeedStageLayer(
                     browseFlow = feedBrowseFlow,
                 )
             }
-            val sharedShimmerClock = rememberOnlineComicShimmerClock(powerSave = powerSave)
+            val sharedShimmerClock = rememberOnlineComicShimmerClock()
             CompositionLocalProvider(LocalOnlineComicShimmerClock provides sharedShimmerClock) {
                 AnimatedContent(
                     targetState = transitionKey,
@@ -469,7 +465,6 @@ internal fun OnlineBrowseFeedStageLayer(
                             listRowDividerColor = metrics.listRowDividerColor,
                             dynamicChromeBottomDp = dynamicChromeBottomDp,
                             dockBottom = metrics.dockBottom,
-                            powerSave = powerSave,
                             repo = repo,
                             palette = palette,
                             accent = accent,
@@ -517,7 +512,6 @@ internal fun OnlineBrowseFeedStageLayer(
                             dockPillTopFromBottom = metrics.dockPillTopFromBottom,
                             canvasBg = canvasBg,
                             listRowDividerColor = metrics.listRowDividerColor,
-                            powerSave = powerSave,
                             repo = repo,
                             palette = palette,
                             heroSlotAlphaProvider = heroSlotAlphaProvider,
@@ -560,7 +554,6 @@ internal fun OnlineBrowseFeedStageLayer(
                             canvasBg = canvasBg,
                             accent = accent,
                             accentOnGlass = accentOnGlass,
-                            powerSave = powerSave,
                             sharedShimmerClock = sharedShimmerClock,
                             isSlideTransitioningProvider = { transition.currentState != transition.targetState },
                             isFeedSlideTransitioningState = isFeedSlideTransitioningState,

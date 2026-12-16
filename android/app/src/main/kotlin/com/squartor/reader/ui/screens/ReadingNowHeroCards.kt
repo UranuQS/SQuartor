@@ -67,8 +67,6 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassDraggableCircleButton
 import com.squartor.reader.ui.glass.LocalAppBrightnessMode
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
@@ -265,12 +263,11 @@ internal fun ReadingNowTopBar(
             AppBrightnessMode.dark -> ThemeOrbIconMode.Dark
             AppBrightnessMode.scheduled -> if (isLight) ThemeOrbIconMode.Light else ThemeOrbIconMode.Dark
         }
-        val isPowerSave = LocalPowerSaveMode.current
         Box(
             modifier = Modifier
                 .size(44.dp)
                 .then(
-                    if (backdrop != null && !isPowerSave) {
+                    if (backdrop != null) {
                         Modifier.glassEffectContainer(spacing = 0.dp)
                     } else {
                         Modifier
@@ -384,13 +381,10 @@ internal fun TopReadingFootprintCard(
     val labWaterfallVisible = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val labHeroTinted = com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode ==
-        com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent &&
-        LocalSurfaceMaterialMode.current == com.squartor.reader.model.SurfaceMaterialMode.liquidGlass
+        com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent
     val useWashGlassInk = isLight &&
         labWaterfallVisible &&
-        !labHeroTinted &&
-        LocalSurfaceMaterialMode.current.usesRealtimeBackdrop &&
-        !LocalPowerSaveMode.current
+        !labHeroTinted
     // 浅色「水洗色（Color Wash）」舞台：液态玻璃/毛玻璃采用通透水洗白字；纯净质感瓷白卡改用深色高对比墨色。
     val wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
     val primaryText = if (useWashGlassInk) wash.inkPrimary else palette.text

@@ -592,61 +592,6 @@ fun buildPaletteFromSeed(
     }
 }
 
-enum class SurfaceMaterialMode(
-    val displayName: String,
-    val badgeLabel: String,
-    val subtitle: String,
-) {
-    liquidGlass(
-        displayName = "液态玻璃",
-        badgeLabel = "旗舰推荐",
-        subtitle = "完整 iOS 实时折射、边缘光学曲率与动态液滴 Dock",
-    ),
-    frostedGlass(
-        displayName = "磨砂毛玻璃",
-        badgeLabel = "均衡流畅",
-        subtitle = "保留通透毛玻璃磨砂与全部弹簧动效，关闭高开销实时折射与水滴重录，GPU 负载减半",
-    ),
-    cleanMinimal(
-        displayName = "纯净质感",
-        badgeLabel = "极速省电",
-        subtitle = "零实时模糊与底图录制，高定瓷白 / 丝绒深灰微质感平面 + 精致阴影与完整形变动效",
-    );
-
-    val usesRealtimeBackdrop: Boolean
-        get() = this != cleanMinimal
-
-    val usesOpticalRefraction: Boolean
-        get() = this == liquidGlass
-
-    val usesDynamicDropletShaders: Boolean
-        get() = this == liquidGlass
-
-    fun isSupportedOnApi(sdkInt: Int): Boolean = when (this) {
-        liquidGlass -> sdkInt >= 33
-        frostedGlass -> sdkInt >= 31
-        cleanMinimal -> true
-    }
-
-    fun resolvedForRuntime(sdkInt: Int, systemPowerSave: Boolean): SurfaceMaterialMode {
-        if (systemPowerSave) return cleanMinimal
-        return when (this) {
-            liquidGlass -> when {
-                sdkInt >= 33 -> liquidGlass
-                sdkInt >= 31 -> frostedGlass
-                else -> cleanMinimal
-            }
-            frostedGlass -> if (sdkInt >= 31) frostedGlass else cleanMinimal
-            cleanMinimal -> cleanMinimal
-        }
-    }
-
-    companion object {
-        fun fromName(value: String?): SurfaceMaterialMode =
-            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: liquidGlass
-    }
-}
-
 @Immutable
 data class ReadingStyle(
     val brightnessMode: AppBrightnessMode = AppBrightnessMode.system,
@@ -681,7 +626,6 @@ data class ReadingStyle(
     val appFontPath: String? = null,
     val glassBlurLevel: Float = 0.5f,
     val glassDistortionLevel: Float = 0.5f,
-    val surfaceMaterialMode: SurfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
     val readerOverlayOpacity: Float = 0.50f,
     val lightWaterfallFilter: LightWaterfallFilter = LightWaterfallFilter.duotone,
     val lightWaterfallTransitionStyle: LightWaterfallTransitionStyle = LightWaterfallTransitionStyle.auroraWave,
@@ -879,7 +823,6 @@ data class ReadingStyle(
         put("appFontPath", appFontPath ?: JSONObject.NULL)
         put("glassBlurLevel", glassBlurLevel.toDouble())
         put("glassDistortionLevel", glassDistortionLevel.toDouble())
-        put("surfaceMaterialMode", surfaceMaterialMode.name)
         put("readerOverlayOpacity", readerOverlayOpacity.toDouble())
         put("lightWaterfallFilter", lightWaterfallFilter.name)
         put("lightWaterfallTransitionStyle", lightWaterfallTransitionStyle.name)
@@ -987,9 +930,6 @@ data class ReadingStyle(
                 glassDistortionLevel = obj.optDouble("glassDistortionLevel", 0.5).let {
                     if (it.isNaN()) 0.5f else it.toFloat().coerceIn(0f, 1f)
                 },
-                surfaceMaterialMode = SurfaceMaterialMode.fromName(
-                    obj.optString("surfaceMaterialMode").takeIf { it.isNotEmpty() && !obj.isNull("surfaceMaterialMode") },
-                ),
                 readerOverlayOpacity = obj.optDouble("readerOverlayOpacity", 0.50).let {
                     if (it.isNaN()) 0.50f else it.toFloat().coerceIn(0f, 1f)
                 },

@@ -73,10 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
@@ -111,9 +109,7 @@ internal fun HyperOsUnifiedGlassSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheetShape = RoundedCornerShape(cornerRadius)
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val style = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
     val density = LocalDensity.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val scope = rememberCoroutineScope()
@@ -126,8 +122,8 @@ internal fun HyperOsUnifiedGlassSheet(
     val dragOffsetY = remember { mutableFloatStateOf(0f) }
     var snapBackJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(isGlassHidden, powerSave) {
-        if (isGlassHidden || powerSave) {
+    LaunchedEffect(isGlassHidden) {
+        if (isGlassHidden) {
             snapBackJob?.cancel()
             fingerPressed = false
             dragOffsetX.floatValue = 0f
@@ -136,7 +132,7 @@ internal fun HyperOsUnifiedGlassSheet(
     }
 
     val pressScaleState = animateFloatAsState(
-        targetValue = if (fingerPressed && interactiveDrag && !powerSave) pressScaleTarget else 1f,
+        targetValue = if (fingerPressed && interactiveDrag) pressScaleTarget else 1f,
         animationSpec = spring(dampingRatio = 0.48f, stiffness = 460f),
         label = "unifiedSheetPressScale",
     )
@@ -188,7 +184,7 @@ internal fun HyperOsUnifiedGlassSheet(
 
     // Passive spotlight tracker in Initial pass: gives ONE seamless sheet-wide finger spotlight
     // across the entire glass card with ZERO clipping at internal hairline dividers!
-    val spotlightTrackModifier = if (showFingerHighlight && !powerSave && !isGlassHidden) {
+    val spotlightTrackModifier = if (showFingerHighlight && !isGlassHidden) {
         Modifier.pointerInput(Unit) {
             val marginPx = 28.dp.toPx()
             awaitPointerEventScope {
@@ -217,7 +213,7 @@ internal fun HyperOsUnifiedGlassSheet(
     // Before dragLocked, inspect Main AFTER child toggles get first dibs (so horizontal toggle drags
     // work untouched). Once dragLocked == true, consume ALL subsequent moves AND the final UP in
     // PointerEventPass.Initial (top-down BEFORE child clickable's Main pass), guaranteeing 0 false clicks!
-    val sheetDragModifier = if (interactiveDrag && !powerSave && !isGlassHidden) {
+    val sheetDragModifier = if (interactiveDrag && !isGlassHidden) {
         Modifier.pointerInput(maxPullPx, touchSlop) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -295,7 +291,7 @@ internal fun HyperOsUnifiedGlassSheet(
         Modifier
     }
 
-    val motionModifier = if (interactiveDrag && !powerSave) {
+    val motionModifier = if (interactiveDrag) {
         Modifier.graphicsLayer {
             val s = pressScaleState.value
             scaleX = s
@@ -334,7 +330,7 @@ internal fun HyperOsUnifiedGlassSheet(
             .then(surfaceModifier)
             .clip(sheetShape)
             .then(
-                if (showFingerHighlight && !powerSave) {
+                if (showFingerHighlight) {
                     Modifier.vitroFingerSpotlight(
                         shape = sheetShape,
                         accentColor = heroAccentColor,
@@ -374,8 +370,6 @@ internal fun SubPageScaffold(
     val density = LocalDensity.current
     val topGlowHeightPx = with(density) { (topInset + 166.dp).toPx().roundToInt() }
     val style = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val canvasBg = iosSettingsCanvasBackground(palette)
     val scrollState = rememberScrollState()
     val headerScrollThresholdPx = with(density) { 42.dp.toPx().roundToInt() }
@@ -391,7 +385,7 @@ internal fun SubPageScaffold(
     )
 
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
-    val useTopChromeLiveBackdrop = !powerSave && !isRobolectric && surfaceMaterial.usesRealtimeBackdrop
+    val useTopChromeLiveBackdrop = !isRobolectric
     val subPageContentBackdrop = rememberGlassBackdrop()
     val canScroll by remember {
         derivedStateOf {

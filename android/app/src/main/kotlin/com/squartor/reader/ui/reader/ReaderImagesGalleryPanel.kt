@@ -107,11 +107,11 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.isRobolectricRuntime
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
@@ -481,7 +481,7 @@ private fun GalleryWaterfallCard(
     onJump: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val powerSave = LocalPowerSaveMode.current
+    val isRobolectric = remember { isRobolectricRuntime() }
     val initialCached = remember(item.imageSrc) { ReaderGalleryThumbCache.get(item.imageSrc) }
     var bitmap by remember(item.imageSrc) { mutableStateOf(initialCached) }
     var aspect by remember(item.imageSrc) {
@@ -501,21 +501,17 @@ private fun GalleryWaterfallCard(
             }
         }
     }
-    LaunchedEffect(item.imageSrc, bitmap != null, powerSave) {
+    LaunchedEffect(item.imageSrc, bitmap != null) {
         if (bitmap != null && revealProgress.value < 0.999f) {
-            if (powerSave) {
-                revealProgress.snapTo(1f)
-            } else {
-                revealProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                )
-            }
+            revealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            )
         }
     }
     val smoothAspect by animateFloatAsState(
         targetValue = aspect,
-        animationSpec = if (powerSave) tween(0) else spring(dampingRatio = 0.90f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 420f),
         label = "galleryCardAspect",
     )
 
@@ -549,7 +545,7 @@ private fun GalleryWaterfallCard(
         ) {
             val img = bitmap
             if (img == null || revealProgress.value < 0.999f) {
-                val shimmerPhase = if (!powerSave && img == null) {
+                val shimmerPhase = if (!isRobolectric && img == null) {
                     val inf = rememberInfiniteTransition(label = "galleryThumbShimmer")
                     inf.animateFloat(
                         initialValue = -0.5f,
@@ -921,7 +917,6 @@ internal fun ReaderWebComicChaptersSheet(
         }
 
         // Real-title 50-item range strip (`01–49`, `50–98`, ...) with spring-gliding shared underline indicator!
-        val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
         val haptics = LocalHapticFeedback.current
         if (chunks.size > 1) {
             val rangeScrollState = rememberScrollState()
@@ -932,13 +927,13 @@ internal fun ReaderWebComicChaptersSheet(
             val indWidthAnim = remember(bookTitle, safeGroupIdx, reverseOrder) { Animatable(0f) }
             var indInitialized by remember(bookTitle, safeGroupIdx, reverseOrder) { mutableStateOf(false) }
 
-            LaunchedEffect(safeChunkIdx, safeGroupIdx, chunks.size, reverseOrder, powerSave) {
+            LaunchedEffect(safeChunkIdx, safeGroupIdx, chunks.size, reverseOrder) {
                 snapshotFlow { rangeTabBounds[safeChunkIdx] }.collectLatest { bounds ->
                     if (bounds == null || bounds.second <= 0f) return@collectLatest
                     val (targetLeft, targetW) = bounds
                     val barW = (targetW * 0.56f).coerceIn(18f, targetW)
                     val barLeft = targetLeft + (targetW - barW) * 0.5f
-                    if (!indInitialized || powerSave) {
+                    if (!indInitialized) {
                         indLeftAnim.snapTo(barLeft)
                         indWidthAnim.snapTo(barW)
                         indInitialized = true

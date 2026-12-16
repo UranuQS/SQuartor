@@ -98,7 +98,6 @@ import com.squartor.reader.novel.LegadoBookSource
 import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
@@ -126,7 +125,6 @@ internal fun LegadoSourceLoginDialog(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val powerSave = LocalPowerSaveMode.current
     val isDark = !palette.isLight
     val isLight = palette.isLight
     val accent = if (isLight) palette.primary else palette.primarySoft
@@ -632,7 +630,7 @@ internal fun LegadoSourceLoginDialog(
         }
 
         val sheetScrollState = rememberScrollState()
-        val sheetOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+        val sheetOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
 
         val isWebTab = activeTab == LegadoLoginTab.WebView
         CompositionLocalProvider(LocalOverscrollFactory provides null) {

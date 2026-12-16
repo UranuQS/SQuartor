@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.DEFAULT_SHELF_LABEL
 import com.squartor.reader.model.DEFAULT_SHELF_NAME
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
@@ -134,7 +133,6 @@ internal fun ShelfStraddlingStickyFilterPill(
 
     val density = LocalDensity.current
     val readingStyle = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
 
     val expandedTopPx = with(density) { expandedTopDp.toPx() }
     val stickyTopPx = with(density) { stickyTopDp.toPx() }
@@ -147,11 +145,7 @@ internal fun ShelfStraddlingStickyFilterPill(
 
     val pillVisibleAlpha by animateFloatAsState(
         targetValue = if (isHidden) 0f else 1f,
-        animationSpec = if (powerSave) {
-            tween(durationMillis = 1)
-        } else {
-            tween(durationMillis = 180, easing = FastOutSlowInEasing)
-        },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "shelfFilterPillVisibility",
     )
     val scrollAlphaState = remember(headerScrollState, collapseSpanPx, fadeSpanPx) {

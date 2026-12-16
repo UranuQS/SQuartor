@@ -256,17 +256,16 @@ fun Modifier.scrollEdgeVeil(
     bottomFadeSpanOverride: Dp = Dp.Unspecified,
     enabled: Boolean = true,
 ): Modifier = composed {
-    val powerSave = LocalPowerSaveMode.current
     val resolvedTopEnd = if (topFadeEndOverride != Dp.Unspecified) topFadeEndOverride else spec.topFadeEnd
     val resolvedBottomSpan = if (bottomFadeSpanOverride != Dp.Unspecified) bottomFadeSpanOverride else spec.bottomFadeSpan
     val topStrength by animateFloatAsState(
         targetValue = if (enabled && enableTop) 1f else 0f,
-        animationSpec = tween(durationMillis = if (powerSave) 0 else 160, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "scrollEdgeVeilTopStrength",
     )
     val bottomStrength by animateFloatAsState(
         targetValue = if (enabled && enableBottom) 1f else 0f,
-        animationSpec = tween(durationMillis = if (powerSave) 0 else 160, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "scrollEdgeVeilBottomStrength",
     )
     val shouldMount = enabled || topStrength > 0.01f || bottomStrength > 0.01f

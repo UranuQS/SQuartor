@@ -85,8 +85,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.cleanBookTitle
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.screens.TabularNumStyle
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.glassBackdrop
@@ -595,12 +593,8 @@ fun AudiobookPlayerFullScreenOverlay(
     val book = activeState.book ?: activeFallbackBook
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
 
-    if (!powerSave) {
-        remember { PrebakedOuterShadow.getBitmap() }
-    }
+    remember { PrebakedOuterShadow.getBitmap() }
 
     var lyricsMode by remember { mutableStateOf(false) }
     var activeTray by remember { mutableStateOf(AudiobookPlayerTray.None) }
@@ -622,8 +616,6 @@ fun AudiobookPlayerFullScreenOverlay(
         book = book,
         isPlaying = activeState.isPlaying,
         palette = palette,
-        surfaceMaterial = surfaceMaterial,
-        powerSave = powerSave,
         isTransitioning = isTransitioning,
     )
     val thumbBitmap = coverAmbient.thumbBitmap
@@ -633,15 +625,9 @@ fun AudiobookPlayerFullScreenOverlay(
     val breathPhase = coverAmbient.breathPhase
 
     // Internal Vitro backdrop attached ONLY when a tray popover is actively open (0 fullscreen FBOs during flight/idle!)
-    val attachPlayerBackdrop = !powerSave &&
-        surfaceMaterial.usesRealtimeBackdrop &&
-        !isTransitioning &&
+    val attachPlayerBackdrop = !isTransitioning &&
         activeTray != AudiobookPlayerTray.None
-    val playerBackdrop = if (!powerSave && surfaceMaterial.usesRealtimeBackdrop) {
-        rememberGlassBackdrop()
-    } else {
-        null
-    }
+    val playerBackdrop = rememberGlassBackdrop()
 
     // Translucent Liquid Glass morph shell base tint (matches ReaderDock / HomeMiniBar crystal look
     // instead of a 97% solid dark brick crushing the underlying ReaderDock!)
@@ -840,7 +826,6 @@ fun AudiobookPlayerFullScreenOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    if (powerSave) return@drawBehind
                     val p = currentEffectiveP()
                     val shellAlpha = (1f - currentSourceAlpha()).coerceIn(0f, 1f)
                     val flightArc = sin(p * PI.toFloat()).coerceIn(0f, 1f)
@@ -939,7 +924,7 @@ fun AudiobookPlayerFullScreenOverlay(
                         alpha = currentPhases().ambientBgAlpha
                     }
                     .then(
-                        if (attachPlayerBackdrop && playerBackdrop != null) {
+                        if (attachPlayerBackdrop) {
                             Modifier.glassBackdrop(playerBackdrop)
                         } else {
                             Modifier
@@ -950,8 +935,6 @@ fun AudiobookPlayerFullScreenOverlay(
                     colors = playerColors,
                     coverBitmap = ambientCoverBitmap,
                     phase = breathPhase,
-                    surfaceMaterial = surfaceMaterial,
-                    powerSave = powerSave,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1050,7 +1033,6 @@ fun AudiobookPlayerFullScreenOverlay(
                 colors = playerColors,
                 startCoverRect = startCoverRect,
                 targetCoverRect = targetCoverRect,
-                powerSave = powerSave,
                 progressProvider = { currentEffectiveP() },
                 sourceAlphaProvider = { currentSourceAlpha() },
                 modifier = Modifier.fillMaxSize(),
@@ -1066,7 +1048,6 @@ private fun AudiobookFlyingCoverLayer(
     colors: AudioPlayerThemeColors,
     startCoverRect: Rect,
     targetCoverRect: Rect,
-    powerSave: Boolean,
     progressProvider: () -> Float,
     sourceAlphaProvider: () -> Float,
     modifier: Modifier = Modifier,
@@ -1086,7 +1067,6 @@ private fun AudiobookFlyingCoverLayer(
     Box(
         modifier = modifier
             .drawBehind {
-                if (powerSave) return@drawBehind
                 val p = progressProvider().coerceIn(0f, 1f)
                 val shellVis = (1f - sourceAlphaProvider()).coerceIn(0f, 1f)
                 if (p >= 0.995f || shellVis <= 0.004f) return@drawBehind

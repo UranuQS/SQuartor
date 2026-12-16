@@ -92,7 +92,6 @@ import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.resolveHeroSlotShadowConfig
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import kotlin.math.roundToInt
@@ -308,7 +307,6 @@ internal fun ShelfListRowItem(
     onEditMeta: ((BookEntry) -> Unit)? = null,
 ) {
     val isLight = palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     val leadBook = block.books.first()
     val hasIllustratedCover = !leadBook.coverPath.isNullOrBlank()
     val coverColorBook = remember(block.books) {
@@ -459,18 +457,16 @@ internal fun ShelfListRowItem(
                         )
                     }
                     // 3. 主封面预烘焙纯外缘柔影（与 ShelfSeriesModal / Hero [0.8] 100% 同源，彻底消除开合阴影跳变）
-                    if (!powerSave) {
-                        drawShelfLeadCoverRestingShadow(
-                            left = 0f,
-                            top = 0f,
-                            width = size.width,
-                            height = size.height,
-                            cornerRadiusPx = coverCorner.toPx(),
-                            isCompactList = true,
-                            isLight = isLight,
-                            alpha = slotAlpha,
-                        )
-                    }
+                    drawShelfLeadCoverRestingShadow(
+                        left = 0f,
+                        top = 0f,
+                        width = size.width,
+                        height = size.height,
+                        cornerRadiusPx = coverCorner.toPx(),
+                        isCompactList = true,
+                        isLight = isLight,
+                        alpha = slotAlpha,
+                    )
                 },
         ) {
             Box(

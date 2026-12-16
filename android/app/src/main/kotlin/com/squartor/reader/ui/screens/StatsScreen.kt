@@ -83,8 +83,6 @@ import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
@@ -125,8 +123,6 @@ fun StatsScreen(
     }
     val isDark = !palette.isLight
     val style = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val launchTracker = LocalBookLaunchTracker.current
     val adaptiveChromeHost = LocalStatsAdaptiveChromeHost.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
@@ -606,7 +602,7 @@ fun StatsScreen(
     // Whenever full-bleed PosterWall covers are displayed, lock Top Chrome, Mini-Dock, Main Dock, Status Bar &
     // Dashboard sheet to refined Dark Smoked Liquid Glass (100% legible over bright anime artwork).
     // Empty PosterWall AND AnnotationsWall follow system Light/Dark polarity cleanly across all 3 material tiers.
-    LaunchedEffect(adaptiveChromeHost, activeUnits.isEmpty(), isCameraFocused, surfaceMaterial.usesRealtimeBackdrop, style.statsEchoCoverFilter) {
+    LaunchedEffect(adaptiveChromeHost, activeUnits.isEmpty(), isCameraFocused, style.statsEchoCoverFilter) {
         val defaultWallLum = if (style.statsEchoCoverFilter == com.squartor.reader.model.StatsEchoCoverFilter.mangaBw) 0.46f else 0.34f
         snapshotFlow {
             val vis = resolvedIsVisibleState.value
@@ -616,7 +612,7 @@ fun StatsScreen(
             Triple(vis, statusBackFace, dockBackFace)
         }.distinctUntilChanged().collect { (vis, statusBackFace, dockBackFace) ->
             if (adaptiveChromeHost != null) {
-                val posterWallActive = vis && activeUnits.isNotEmpty() && surfaceMaterial.usesRealtimeBackdrop
+                val posterWallActive = vis && activeUnits.isNotEmpty()
                 adaptiveChromeHost.statusBarIsLightOverrideState.value =
                     if (posterWallActive && !statusBackFace) false else null
                 if (posterWallActive && !dockBackFace) {
@@ -659,17 +655,15 @@ fun StatsScreen(
     val activeMiniDockTopClearanceDp = activeMiniDockBottomDp + miniDockHeightDp + dockGapDp
 
     val vitroBackdrop = sharedBackdrop ?: rememberGlassBackdrop()
-    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else vitroBackdrop
+    val effectiveBackdrop = vitroBackdrop
     val statsBackdropLayer = remember(effectiveBackdrop) {
-        effectiveBackdrop?.let { com.squartor.reader.extractVitroBackdropLayer(it) }
+        com.squartor.reader.extractVitroBackdropLayer(effectiveBackdrop)
     }
-    val statsOverlayBackdropActive = (
-        showActivitySheet ||
-            showAnnotFilterMenu ||
-            leftSheetRawPresentingState.value ||
-            showExportMenu ||
-            exportRawPresentingState.value
-        ) && effectiveBackdrop != null && !powerSave
+    val statsOverlayBackdropActive = showActivitySheet ||
+        showAnnotFilterMenu ||
+        leftSheetRawPresentingState.value ||
+        showExportMenu ||
+        exportRawPresentingState.value
     // Promote Stats poster-wall backdrop to Offscreen strictly while the full-height Dashboard or Export
     // Vitro overlay is open/animating so 144Hz morph frames sample ONE cached GPU texture instead of
     // replaying 30-50 book covers per Vitro pass; reset immediately to Auto on dismiss/dispose.
@@ -827,9 +821,9 @@ fun StatsScreen(
             },
         )
     }
-    LaunchedEffect(wallFlipProgressState, isAnnotationsWall, powerSave) {
+    LaunchedEffect(wallFlipProgressState, isAnnotationsWall) {
         val target = if (isAnnotationsWall) 1f else 0f
-        if (powerSave || abs(wallFlipAnim.value - target) <= 0.0005f) {
+        if (abs(wallFlipAnim.value - target) <= 0.0005f) {
             wallFlipAnim.snapTo(target)
             if (wallFlipProgressState.floatValue != target) {
                 wallFlipProgressState.floatValue = target
@@ -838,7 +832,7 @@ fun StatsScreen(
         }
         wallFlipAnim.animateTo(
             targetValue = target,
-            animationSpec = dualFace3DFlipAnimationSpec(powerSave = false),
+            animationSpec = dualFace3DFlipAnimationSpec(),
         ) {
             wallFlipProgressState.floatValue = value
         }
@@ -850,13 +844,13 @@ fun StatsScreen(
         }
     }
 
-    val effectiveTopIsLight = if (isStatsBackVisualActive || activeUnits.isEmpty() || !surfaceMaterial.usesRealtimeBackdrop) {
+    val effectiveTopIsLight = if (isStatsBackVisualActive || activeUnits.isEmpty()) {
         palette.isLight
     } else {
         false
     }
     // Keep Mini-Dock poster polarity steady throughout the flip while `evalPhotoWallWeight()` smoothly crossfades 1 -> 0.
-    val effectiveMiniDockIsLight = if (activeUnits.isEmpty() || !surfaceMaterial.usesRealtimeBackdrop) {
+    val effectiveMiniDockIsLight = if (activeUnits.isEmpty()) {
         palette.isLight
     } else {
         false
@@ -866,13 +860,7 @@ fun StatsScreen(
     }
     val miniDockGlassPalette = topGlassPalette
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
-    val targetPanelGlassTint = if (!surfaceMaterial.usesRealtimeBackdrop) {
-        if (effectiveTopIsLight) {
-            Color(0xFFF7F8FC).copy(alpha = 0.96f)
-        } else {
-            Color(0xFF1A1C24).copy(alpha = 0.96f)
-        }
-    } else if (!effectiveTopIsLight) {
+    val targetPanelGlassTint = if (!effectiveTopIsLight) {
         Color(0xFF141722).copy(alpha = (0.56f + blurLevel * 0.24f).coerceIn(0.56f, 0.80f))
     } else {
         val lightEase = 0.12f * blurLevel + 0.28f * blurLevel * blurLevel + 0.60f * blurLevel * blurLevel * blurLevel
@@ -1685,7 +1673,6 @@ fun StatsScreen(
             miniDockGlassPalette = miniDockGlassPalette,
             miniDockOuterBottomPad = miniDockOuterBottomPad,
             miniDockZoneLumState = miniDockZoneLumState,
-            surfaceMaterial = surfaceMaterial,
             posterFeedbackToast = posterFeedbackToast,
             isDark = isDark,
             showExportMenu = showExportMenu,

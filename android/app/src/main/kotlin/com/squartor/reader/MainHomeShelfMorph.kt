@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.screens.StageContourShadowCache
 import com.squartor.reader.ui.screens.StageContourStrokeBrushCache
 import com.squartor.reader.ui.screens.UpperArchGeometryCache
@@ -77,7 +76,6 @@ internal fun HomeShelfMorphArchContour(
 ) {
     val density = LocalDensity.current
     val isLightTheme = palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     val stageCornerRadiusPx = with(density) { 36.dp.toPx() }
     val geomCache = remember { UpperArchGeometryCache() }
     val clipPathObj = remember { Path() }
@@ -114,7 +112,7 @@ internal fun HomeShelfMorphArchContour(
         if (!morphState.isActiveState.value || size.width <= 1f || size.height <= 1f) return@Canvas
         val plateauY = morphState.currentPlateauYPx(fallbackTab0PlateauYPx, fallbackTab1PlateauYPx)
         geomCache.ensureUpdated(width = size.width, plateauY = plateauY, cornerR = stageCornerRadiusPx)
-        if (!powerSave) {
+        run {
             val safeW = size.width.coerceAtLeast(2f)
             val safeY = geomCache.plateauPx
             val safeH = size.height.coerceAtLeast(safeY + 2f)

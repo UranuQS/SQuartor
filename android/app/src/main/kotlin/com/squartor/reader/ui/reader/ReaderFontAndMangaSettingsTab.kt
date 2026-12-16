@@ -213,7 +213,6 @@ internal fun ReaderSettingsBookOverrideBanner(
 @Composable
 internal fun ReaderSettingsHomePage(
     isMangaMode: Boolean,
-    powerSave: Boolean,
     globalStyle: ReadingStyle,
     effectiveStyle: ReadingStyle,
     displayStyle: ReadingStyle,
@@ -338,7 +337,6 @@ internal fun ReaderSettingsHomePage(
                 accentTint = accentTint,
                 glass = glass,
                 enabled = isInteractive,
-                powerSave = powerSave,
                 cardHeight = 72.dp,
                 onSelectFlow = { mode ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -444,7 +442,6 @@ internal fun ReaderSettingsHomePage(
                     accentTint = accentTint,
                     glass = glass,
                     enabled = isInteractive,
-                    powerSave = powerSave,
                     cardHeight = 72.dp,
                     onSelectFlow = { mode ->
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

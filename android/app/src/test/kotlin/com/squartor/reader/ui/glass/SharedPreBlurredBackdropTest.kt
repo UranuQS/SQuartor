@@ -3,7 +3,6 @@ package com.squartor.reader.ui.glass
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import com.squartor.reader.WATERFALL_MIN_BAKE_INTERVAL_MS
-import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
@@ -16,26 +15,26 @@ import org.junit.Test
 class SharedPreBlurredBackdropTest {
 
     @Test
-    fun resolvePreBlurDownsampleScale_bypassesLiquidGlassAndUsesQuarterResForFrosted() {
-        assertEquals(0f, resolvePreBlurDownsampleScale(0f, SurfaceMaterialMode.liquidGlass), 0.0001f)
-        assertEquals(0f, resolvePreBlurDownsampleScale(0.001f, SurfaceMaterialMode.liquidGlass), 0.0001f)
+    fun resolvePreBlurDownsampleScale_bypassesAtZeroAndHonorsScaleAboveZero() {
+        assertEquals(0f, resolvePreBlurDownsampleScale(0f), 0.0001f)
+        assertEquals(0f, resolvePreBlurDownsampleScale(0.001f), 0.0001f)
         for (blur in listOf(0.05f, 0.25f, 0.28f, 0.50f, 0.75f, 1.0f)) {
             assertEquals(
-                "LiquidGlass must bypass shared pre-blur (0f) for crystal-clear full-res refraction at blur=$blur",
-                0f,
-                resolvePreBlurDownsampleScale(blur, SurfaceMaterialMode.liquidGlass),
+                "LiquidGlass must default to 0.5f shared pre-blur scale at blur=$blur",
+                0.5f,
+                resolvePreBlurDownsampleScale(blur),
                 0.0001f,
             )
             assertEquals(
-                "FrostedGlass must use 0.25f (driven by 2x cascade pyramid) for blur=$blur",
+                "LiquidGlass must honor custom 0.35f scale at blur=$blur",
+                0.35f,
+                resolvePreBlurDownsampleScale(blur, liquidPreBlurScale = 0.35f),
+                0.0001f,
+            )
+            assertEquals(
+                "LiquidGlass must clamp scale into [0.25f, 0.5f] at blur=$blur",
                 0.25f,
-                resolvePreBlurDownsampleScale(blur, SurfaceMaterialMode.frostedGlass),
-                0.0001f,
-            )
-            assertEquals(
-                "CleanMinimal must bypass shared pre-blur for blur=$blur",
-                0f,
-                resolvePreBlurDownsampleScale(blur, SurfaceMaterialMode.cleanMinimal),
+                resolvePreBlurDownsampleScale(blur, liquidPreBlurScale = 0.10f),
                 0.0001f,
             )
         }
@@ -54,13 +53,13 @@ class SharedPreBlurredBackdropTest {
     @Test
     fun blurRadiusScaling_preservesOpticalDensityAcrossHalfAndQuarterRes() {
         val density = 3.0f
-        assertEquals(0f, computeSharedPreBlurFullResDp(0.50f, SurfaceMaterialMode.liquidGlass), 0.0001f)
-        assertEquals(0f, computeSharedPreBlurFullResDp(1.0f, SurfaceMaterialMode.liquidGlass), 0.0001f)
+        assertEquals(0f, computeSharedPreBlurFullResDp(0f), 0.0001f)
+        assertEquals(0f, computeSharedPreBlurFullResDp(0.001f), 0.0001f)
 
-        val frostedMinDp = computeSharedPreBlurFullResDp(0f, SurfaceMaterialMode.frostedGlass)
-        val frostedMaxDp = computeSharedPreBlurFullResDp(1.0f, SurfaceMaterialMode.frostedGlass)
-        assertTrue("FrostedGlass blur dp must stay positive and monotonic", frostedMaxDp > frostedMinDp && frostedMinDp >= 2.5f)
-        assertEquals(0f, computeSharedPreBlurFullResDp(0.5f, SurfaceMaterialMode.cleanMinimal), 0.0001f)
+        val midDp = computeSharedPreBlurFullResDp(0.50f)
+        val maxDp = computeSharedPreBlurFullResDp(1.0f)
+        assertTrue("Shared pre-blur dp must stay positive and monotonic: mid=$midDp max=$maxDp", maxDp > midDp && midDp > 2.0f)
+        assertEquals(5.6f, maxDp, 0.01f)
 
         // Proportional optical blur radius across 0.5f and 0.25f downsampling tiers
         val fullResPx = 16.0f * density

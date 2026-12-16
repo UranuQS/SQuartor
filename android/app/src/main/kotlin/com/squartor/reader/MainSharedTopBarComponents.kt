@@ -95,10 +95,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -174,10 +172,9 @@ internal fun BoxScope.SharedTopChromeBar(
     if (!hasEverMountedBar) return
 
     val isLight = palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     // 顶栏胶囊统一采样 rootVitro（同时包含在读页书封瀑布流、书架页、统计页封面墙与设置页全出血窗景），切页零 Backdrop 重建。
     val rootVitro = LocalVitroBackdrop.current
-    val chromeBackdrop: GlassBackdrop? = if (powerSave || suspended) {
+    val chromeBackdrop: GlassBackdrop? = if (suspended) {
         null
     } else {
         rootVitro
@@ -243,13 +240,11 @@ internal fun BoxScope.SharedTopChromeBar(
         activeChromeTabState.value,
         isLight,
         palette.primary.toArgb(),
-        readingStyle.surfaceMaterialMode.ordinal,
         readingStyle.glassBlurLevel,
     ) {
         var h = activeChromeTabState.value
         h = 31 * h + if (isLight) 1 else 0
         h = 31 * h + palette.primary.toArgb()
-        h = 31 * h + readingStyle.surfaceMaterialMode.ordinal
         h = 31 * h + (readingStyle.glassBlurLevel * 100f).roundToInt()
         h
     }
@@ -259,7 +254,7 @@ internal fun BoxScope.SharedTopChromeBar(
     val topBarRootHeightPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
 
     fun resolveActiveDualFaceFlipProgress(): Float {
-        if (powerSave || isTabPagerTransitioningState.value) return 0f
+        if (isTabPagerTransitioningState.value) return 0f
         return when (activeChromeTabState.value) {
             0 -> (homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f).coerceIn(0f, 1f)
             2 -> (statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f).coerceIn(0f, 1f)
@@ -268,7 +263,6 @@ internal fun BoxScope.SharedTopChromeBar(
     }
 
     val isTopBar3DFlipState = remember(
-        powerSave,
         isTabPagerTransitioningState,
         activeChromeTabState,
         homeSearchFlipHost,
@@ -283,7 +277,7 @@ internal fun BoxScope.SharedTopChromeBar(
     // face (`scale 1.0 -> 0.95`, `translationY = -12dp * t`) with zero bitmap snapshot swap and
     // zero 3D rotationY; `liveOffsetInvalidationProvider` keeps AGSL/Vitro glass sampling locked
     // 1:1 to the receding Front face waterfall on every 144Hz frame!
-    val topBarFlipCoordCtx = remember(activeChromeTabState, homeSearchFlipHost, statsAdaptiveChrome, powerSave, isTabPagerTransitioningState) {
+    val topBarFlipCoordCtx = remember(activeChromeTabState, homeSearchFlipHost, statsAdaptiveChrome, isTabPagerTransitioningState) {
         com.squartor.reader.ui.glass.DualFaceFlipCoordContext(
             isRotatedProvider = { false },
             faceKeyProvider = {
@@ -302,10 +296,10 @@ internal fun BoxScope.SharedTopChromeBar(
         )
     }
 
-    val isTopBarFadeFrozenState = remember(isRobolectricTopBar, powerSave, isTopBar3DFlipState) {
+    val isTopBarFadeFrozenState = remember(isRobolectricTopBar, isTopBar3DFlipState) {
         derivedStateOf {
             val a = barAlphaState.value
-            !isRobolectricTopBar && !powerSave && !isTopBar3DFlipState.value && a > 0.005f && a < 0.995f
+            !isRobolectricTopBar && !isTopBar3DFlipState.value && a > 0.005f && a < 0.995f
         }
     }
 
@@ -507,9 +501,7 @@ internal fun BoxScope.SharedTopChromeBar(
                         }
                         val drillBackOrbReveal by animateFloatAsState(
                             targetValue = if (showSeparateDrillBackOrb) 1f else 0f,
-                            animationSpec = if (powerSave) {
-                                tween(1)
-                            } else if (showSeparateDrillBackOrb) {
+                            animationSpec = if (showSeparateDrillBackOrb) {
                                 tween(220, easing = FastOutSlowInEasing)
                             } else {
                                 tween(160, easing = FastOutSlowInEasing)
@@ -541,7 +533,6 @@ internal fun BoxScope.SharedTopChromeBar(
                                             maxPullDp = 24.dp,
                                             pressScaleTarget = 1.06f,
                                             palette = palette,
-                                            powerSave = powerSave,
                                             visibleWidthPxProvider = { topPillHeightPx },
                                             isDarkSurfaceProvider = { !isLight },
                                             alignRight = false,
@@ -580,7 +571,6 @@ internal fun BoxScope.SharedTopChromeBar(
                             transitionToTabState = transitionToTabState,
                             transitionProgressState = transitionProgressState,
                             isLight = isLight,
-                            powerSave = powerSave,
                             palette = palette,
                             readingStyle = readingStyle,
                             chromeBackdrop = chromeBackdrop,
@@ -603,7 +593,6 @@ internal fun BoxScope.SharedTopChromeBar(
                         transitionToTabState = transitionToTabState,
                         transitionProgressState = transitionProgressState,
                         isLight = isLight,
-                        powerSave = powerSave,
                         palette = palette,
                         readingStyle = readingStyle,
                         chromeBackdrop = chromeBackdrop,
@@ -629,7 +618,6 @@ internal fun BoxScope.SharedTopChromeBar(
                 palette = palette,
                 readingStyle = readingStyle,
                 isLight = isLight,
-                powerSave = powerSave,
                 suspended = suspended,
                 fallbackBackdrop = chromeBackdrop,
             )
@@ -738,12 +726,8 @@ internal fun DualFaceBackSheetTransitTopBar(
     modifier: Modifier = Modifier,
 ) {
     val isLight = palette.isLight
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val isRobolectric = remember { "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true) }
-    val useRealtimeBackGlass = !powerSave &&
-        !isRobolectric &&
-        surfaceMaterial.usesRealtimeBackdrop
+    val isRobolectric = remember { com.squartor.reader.ui.glass.isRobolectricRuntime() }
+    val useRealtimeBackGlass = !isRobolectric
     val backTopPreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = useRealtimeBackGlass)
     val parentPreBlurredHolders = LocalPreBlurredVitroBackdrops.current
     val combinedPreBlurredHolders = remember(parentPreBlurredHolders, backTopPreBlur, useRealtimeBackGlass) {
@@ -756,14 +740,10 @@ internal fun DualFaceBackSheetTransitTopBar(
     val labPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
     val blurDownsampleScale = resolvePreBlurDownsampleScale(
         blurLevel = readingStyle.glassBlurLevel,
-        material = surfaceMaterial,
-        enableLiquidPreBlur = true,
         liquidPreBlurScale = labPreBlurScale,
     )
     val blurFullResDp = computeSharedPreBlurFullResDp(
         blurLevel = readingStyle.glassBlurLevel,
-        material = surfaceMaterial,
-        enableLiquidPreBlur = true,
     )
 
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -1153,7 +1133,6 @@ internal fun rememberTab2AdaptiveGlassFractions(
     host: SharedTopChromeHost,
     statsAdaptiveChrome: com.squartor.reader.ui.screens.StatsAdaptiveChromeHost?,
     isLight: Boolean,
-    powerSave: Boolean,
 ): Pair<Animatable<Float, AnimationVector1D>, Animatable<Float, AnimationVector1D>> {
     val tab2LightFracAnim = remember {
         val initIsLight = Snapshot.withoutReadObservation {
@@ -1173,7 +1152,7 @@ internal fun rememberTab2AdaptiveGlassFractions(
         }
         Animatable(if (initClean) 1f else 0f)
     }
-    LaunchedEffect(host, statsAdaptiveChrome, isLight, powerSave) {
+    LaunchedEffect(host, statsAdaptiveChrome, isLight) {
         var wasMidFlip = false
         snapshotFlow {
             val isAnnotTarget = statsAdaptiveChrome?.wallFaceState?.value ==
@@ -1196,7 +1175,7 @@ internal fun rememberTab2AdaptiveGlassFractions(
         }.collectLatest { (isLightNow, isCleanCanvasNow, isMidFlip) ->
             val targetLight = if (isLightNow) 1f else 0f
             val targetAnnot = if (isCleanCanvasNow) 1f else 0f
-            val shouldSnap = powerSave || isMidFlip || wasMidFlip
+            val shouldSnap = isMidFlip || wasMidFlip
             wasMidFlip = isMidFlip
             if (shouldSnap) {
                 tab2LightFracAnim.snapTo(targetLight)

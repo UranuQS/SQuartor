@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import kotlin.math.roundToInt
 
 /**
@@ -55,19 +54,17 @@ data class MangaUpscaleParams(
  */
 internal fun supportsMangaRealtimeShader(
     sdkInt: Int = Build.VERSION.SDK_INT,
-    isPowerSave: Boolean = false,
     isRobolectric: Boolean = false,
-): Boolean = sdkInt >= Build.VERSION_CODES.TIRAMISU && !isPowerSave && !isRobolectric
+): Boolean = sdkInt >= Build.VERSION_CODES.TIRAMISU && !isRobolectric
 
 /**
  * Pure JVM-testable resolver mapping user toggle + strength into clamped AGSL shader uniforms.
- * Gracefully disables enhancement below API 33, under power-save mode, or at near-zero strength.
+ * Gracefully disables enhancement below API 33 or at near-zero strength.
  */
 internal fun resolveMangaUpscaleParams(
     enabled: Boolean,
     strength: Float,
     density: Float = 3f,
-    isPowerSave: Boolean = false,
     sdkInt: Int = Build.VERSION_CODES.TIRAMISU,
     isRobolectric: Boolean = false,
 ): MangaUpscaleParams {
@@ -76,7 +73,6 @@ internal fun resolveMangaUpscaleParams(
         safeStrength > 0.01f &&
         supportsMangaRealtimeShader(
             sdkInt = sdkInt,
-            isPowerSave = isPowerSave,
             isRobolectric = isRobolectric,
         )
     if (!canRun) {
@@ -255,24 +251,22 @@ internal val LocalSuspendMangaEnhanceShader = compositionLocalOf { false }
 
 /**
  * Applies real-time AGSL Anime4K-inspired manga line sharpening & edge-directed anti-aliasing on
- * Android 13+ (API 33+). Gracefully degrades to a zero-overhead no-op below API 33, in power-save
- * mode, in Robolectric tests, during Hero transitions, or when [enabled] is false.
+ * Android 13+ (API 33+). Gracefully degrades to a zero-overhead no-op below API 33, in Robolectric
+ * tests, during Hero transitions, or when [enabled] is false.
  */
 fun Modifier.mangaRealtimeEnhance(
     enabled: Boolean,
     strength: Float = MangaEnhancePreset.Standard.strength,
 ): Modifier = composed {
-    val powerSave = LocalPowerSaveMode.current
     val suspendForTransition = LocalSuspendMangaEnhanceShader.current
     val density = LocalDensity.current.density
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
     val effectiveEnabled = enabled && !suspendForTransition
-    val params = remember(effectiveEnabled, strength, density, powerSave, isRobolectric) {
+    val params = remember(effectiveEnabled, strength, density, isRobolectric) {
         resolveMangaUpscaleParams(
             enabled = effectiveEnabled,
             strength = strength,
             density = density,
-            isPowerSave = powerSave,
             sdkInt = Build.VERSION.SDK_INT,
             isRobolectric = isRobolectric,
         )

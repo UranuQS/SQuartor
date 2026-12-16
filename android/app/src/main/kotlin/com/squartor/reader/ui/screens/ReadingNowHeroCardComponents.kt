@@ -77,8 +77,6 @@ import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.OklabSpace
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
@@ -111,13 +109,10 @@ internal fun ContinueHeroCard(
     val labWaterfallVisible = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val labHeroTinted = com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode ==
-        com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent &&
-        LocalSurfaceMaterialMode.current == com.squartor.reader.model.SurfaceMaterialMode.liquidGlass
+        com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent
     val useWashGlassInk = isLight &&
         labWaterfallVisible &&
-        !labHeroTinted &&
-        LocalSurfaceMaterialMode.current.usesRealtimeBackdrop &&
-        !LocalPowerSaveMode.current
+        !labHeroTinted
     val tick = coverVersionTick
     val wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
     val primaryText = if (useWashGlassInk) wash.inkPrimary else palette.text
@@ -255,10 +250,7 @@ internal fun ContinueHeroCard(
                     readingNowAmbientColor = ambientColor,
                 )
             }
-            val heroCoverPowerSave = LocalPowerSaveMode.current
-            if (!heroCoverPowerSave) {
-                remember { PrebakedOuterShadow.getBitmap() }
-            }
+            remember { PrebakedOuterShadow.getBitmap() }
 
             DisposableEffect(displayBook.id) {
                 onDispose {
@@ -313,19 +305,17 @@ internal fun ContinueHeroCard(
                                 alpha = heroSlotAlpha(displayBook.id)
                             }
                             .drawBehind {
-                                if (!heroCoverPowerSave) {
-                                    drawHeroSlotPrebakedShadow(
-                                        scope = this,
-                                        left = 0f,
-                                        top = 0f,
-                                        width = size.width,
-                                        height = size.height,
-                                        elevationPx = heroCoverShadowConfig.elevationDp.dp.toPx(),
-                                        tint = heroCoverShadowConfig.tint,
-                                        alpha = 1f,
-                                        cornerRadiusPx = coverCorner.toPx(),
-                                    )
-                                }
+                                drawHeroSlotPrebakedShadow(
+                                    scope = this,
+                                    left = 0f,
+                                    top = 0f,
+                                    width = size.width,
+                                    height = size.height,
+                                    elevationPx = heroCoverShadowConfig.elevationDp.dp.toPx(),
+                                    tint = heroCoverShadowConfig.tint,
+                                    alpha = 1f,
+                                    cornerRadiusPx = coverCorner.toPx(),
+                                )
                             }
                             .onPlaced { coords ->
                                 coverCoordsMap[displayBook.id] = coords
@@ -505,9 +495,7 @@ internal fun EmptyStageCard(
     val readingStyle = LocalReadingStyle.current
     val effectiveOnColorWash = onColorWash &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
-        com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
-        LocalSurfaceMaterialMode.current.usesRealtimeBackdrop &&
-        !LocalPowerSaveMode.current
+        com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
     val emptyCardShape = RoundedCornerShape((20f * scale).dp)
     val titleColor = if (effectiveOnColorWash) wash.inkPrimary else palette.text

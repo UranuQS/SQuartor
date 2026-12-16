@@ -215,11 +215,10 @@ class TraditionalSimplifiedConverterTest {
     }
 
     @Test
-    fun mangaUpscaleShader_gatesBelowApi33PowerSaveAndResolvesClampedUniforms() {
-        assertFalse(supportsMangaRealtimeShader(sdkInt = 32, isPowerSave = false, isRobolectric = false))
-        assertTrue(supportsMangaRealtimeShader(sdkInt = 33, isPowerSave = false, isRobolectric = false))
-        assertFalse(supportsMangaRealtimeShader(sdkInt = 34, isPowerSave = true, isRobolectric = false))
-        assertFalse(supportsMangaRealtimeShader(sdkInt = 34, isPowerSave = false, isRobolectric = true))
+    fun mangaUpscaleShader_gatesBelowApi33AndRobolectricAndResolvesClampedUniforms() {
+        assertFalse(supportsMangaRealtimeShader(sdkInt = 32, isRobolectric = false))
+        assertTrue(supportsMangaRealtimeShader(sdkInt = 33, isRobolectric = false))
+        assertFalse(supportsMangaRealtimeShader(sdkInt = 34, isRobolectric = true))
 
         val disabled = resolveMangaUpscaleParams(enabled = false, strength = 0.72f, sdkInt = 34)
         assertFalse(disabled.active)

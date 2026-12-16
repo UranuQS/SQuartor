@@ -9,7 +9,6 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -75,14 +74,11 @@ import com.squartor.reader.model.DictionaryLookupResult
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassPopupOpening
 import com.squartor.reader.ui.glass.LiquidPopupFrameSnapshot
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.PopoverBlurEffectCache
 import com.squartor.reader.ui.glass.SinglePassAgslPopoverGlassLayer
@@ -223,8 +219,6 @@ internal fun ReaderSelectionToolbarOverlay(
     val clipboardManager = remember(context) {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     }
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val latestOnDismissed by rememberUpdatedState(onDismissed)
     val latestOnDismissRequest by rememberUpdatedState(onDismissRequest)
     val latestSelectionRects by rememberUpdatedState(selectionRects)
@@ -289,7 +283,7 @@ internal fun ReaderSelectionToolbarOverlay(
         visible = targetVisible,
         opening = LiquidGlassPopupOpening.Grow,
         animateOnEnter = true,
-        instant = powerSave,
+        instant = false,
         itemCount = 1,
         anchorRectProvider = { anchorRectRef[0] },
         targetRectProvider = { targetRectRef[0] },
@@ -312,14 +306,8 @@ internal fun ReaderSelectionToolbarOverlay(
     }
 
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val agslHolder = remember(backdrop, preBlurredBackdrops, powerSave, surfaceMaterial) {
-        if (!powerSave &&
-            surfaceMaterial == SurfaceMaterialMode.liquidGlass
-        ) {
-            findPreBlurredBackdrop(backdrop, preBlurredBackdrops)
-        } else {
-            null
-        }
+    val agslHolder = remember(backdrop, preBlurredBackdrops) {
+        findPreBlurredBackdrop(backdrop, preBlurredBackdrops)
     }
     val useSinglePassAgsl = agslHolder != null
 
@@ -481,11 +469,7 @@ internal fun ReaderSelectionToolbarOverlay(
                     flipOffsetYAnim.snapTo(delta)
                     flipOffsetYAnim.animateTo(
                         targetValue = 0f,
-                        animationSpec = if (powerSave) {
-                            tween(durationMillis = 110, easing = FastOutSlowInEasing)
-                        } else {
-                            spring(dampingRatio = 0.82f, stiffness = 460f, visibilityThreshold = 0.5f)
-                        },
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f, visibilityThreshold = 0.5f),
                     )
                 } else {
                     flipOffsetYAnim.snapTo(0f)
@@ -626,7 +610,7 @@ internal fun ReaderSelectionToolbarOverlay(
                                 palette = palette,
                                 style = style,
                                 variant = Ios27GlassVariant.Chrome,
-                                backdrop = if (powerSave) null else backdrop,
+                                backdrop = backdrop,
                                 tintOverride = fallbackSheetTint,
                                 showContrastBorder = false,
                                 darkPaperOverride = glass.dark,
@@ -687,7 +671,7 @@ internal fun ReaderSelectionToolbarOverlay(
                                 renderEffect = contentBlurCache.resolveBlurEffect(
                                     blurDp = snap.contentBlurDp,
                                     densityVal = this.density,
-                                    enabled = !powerSave,
+                                    enabled = true,
                                 )
                             } else {
                                 alpha = 0f
@@ -707,11 +691,7 @@ internal fun ReaderSelectionToolbarOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateContentSize(
-                                animationSpec = if (powerSave) {
-                                    tween(110)
-                                } else {
-                                    spring(dampingRatio = 0.80f, stiffness = 460f)
-                                },
+                                animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
                             )
                             .graphicsLayer {
                                 if (!targetVisible && closeFreezeReady.value) {

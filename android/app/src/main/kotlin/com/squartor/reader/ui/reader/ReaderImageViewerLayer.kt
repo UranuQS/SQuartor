@@ -87,14 +87,10 @@ import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookImageItem
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
@@ -323,10 +319,7 @@ internal fun FullscreenReaderImageViewer(
         }
     }
 
-    val powerSaveViewer = LocalPowerSaveMode.current
-    val surfaceMaterialViewer = LocalSurfaceMaterialMode.current
-    val rawViewerBackdrop = rememberGlassBackdrop()
-    val viewerBackdrop = if (powerSaveViewer || !surfaceMaterialViewer.usesRealtimeBackdrop) null else rawViewerBackdrop
+    val viewerBackdrop = rememberGlassBackdrop()
 
     CompositionLocalProvider(
         LocalGlassDarkTheme provides true,
@@ -441,13 +434,7 @@ internal fun FullscreenReaderImageViewer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (viewerBackdrop != null) {
-                            Modifier.glassBackdrop(viewerBackdrop)
-                        } else {
-                            Modifier
-                        },
-                    )
+                    .glassBackdrop(viewerBackdrop)
                     .drawBehind {
                         val rawP = expandProgress.value
                         val clampedP = rawP.coerceIn(0f, 1f)
@@ -916,16 +903,15 @@ internal fun FullscreenReaderImageViewer(
             }
 
             if (controlsVisible && (loadedBmp != null || isGalleryMode)) {
-                val useLiveVitroViewer = LocalSurfaceMaterialMode.current.usesOpticalRefraction && !LocalPowerSaveMode.current
                 val saveInteraction = remember { MutableInteractionSource() }
                 val saveGlassState = rememberSafeGlassEffectState(
                     interactionSource = saveInteraction,
-                    active = useLiveVitroViewer && controlsInteractive,
+                    active = controlsInteractive,
                 )
                 val locateInteraction = remember { MutableInteractionSource() }
                 val locateGlassState = rememberSafeGlassEffectState(
                     interactionSource = locateInteraction,
-                    active = useLiveVitroViewer && controlsInteractive,
+                    active = controlsInteractive,
                 )
                 val canLocateInText = latestOnLocateInText != null && currentGalleryItem != null
                 Box(
@@ -933,13 +919,7 @@ internal fun FullscreenReaderImageViewer(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = (safeBottom - 6.dp).coerceAtLeast(0.dp))
                         .graphicsLayer { alpha = computeControlsAlpha() }
-                        .then(
-                            if (!LocalPowerSaveMode.current) {
-                                Modifier.glassEffectContainer(spacing = 8.dp)
-                            } else {
-                                Modifier
-                            },
-                        )
+                        .glassEffectContainer(spacing = 8.dp)
                         .padding(16.dp),
                 ) {
                     Row(
@@ -949,50 +929,27 @@ internal fun FullscreenReaderImageViewer(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .then(
-                                    if (!useLiveVitroViewer) {
-                                        Modifier.glassPressable(
-                                            onClick = {
-                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                scopeSaveImage(scope, activeImageSrc, loadImageBytes, onSaveToGallery)
-                                            },
-                                            shape = RoundedCornerShape(24.dp),
-                                            tier = GlassPressTier.CapsuleItem,
-                                            enabled = controlsInteractive,
-                                            haptic = null,
-                                            isDarkSurface = true,
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                )
                                 .ios27GlassSurface(
                                     shape = RoundedCornerShape(24.dp),
                                     palette = palette,
                                     style = style,
                                     variant = Ios27GlassVariant.ReaderControl,
                                     backdrop = viewerBackdrop,
-                                    isInteractive = useLiveVitroViewer && controlsInteractive,
-                                    state = if (useLiveVitroViewer) saveGlassState else null,
-                                    interactionSource = if (useLiveVitroViewer) saveInteraction else null,
+                                    isInteractive = controlsInteractive,
+                                    state = saveGlassState,
+                                    interactionSource = saveInteraction,
                                     showContrastBorder = false,
                                     darkPaperOverride = true,
                                     showFingerHighlight = false,
                                 )
-                                .then(
-                                    if (useLiveVitroViewer) {
-                                        Modifier.clickable(
-                                            interactionSource = saveInteraction,
-                                            indication = null,
-                                            enabled = controlsInteractive,
-                                        ) {
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            scopeSaveImage(scope, activeImageSrc, loadImageBytes, onSaveToGallery)
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
+                                .clickable(
+                                    interactionSource = saveInteraction,
+                                    indication = null,
+                                    enabled = controlsInteractive,
+                                ) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    scopeSaveImage(scope, activeImageSrc, loadImageBytes, onSaveToGallery)
+                                }
                                 .padding(horizontal = 18.dp, vertical = 12.dp),
                         ) {
                             Icon(
@@ -1014,50 +971,27 @@ internal fun FullscreenReaderImageViewer(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .then(
-                                        if (!useLiveVitroViewer) {
-                                            Modifier.glassPressable(
-                                                onClick = {
-                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                    latestOnLocateInText?.invoke(currentGalleryItem)
-                                                },
-                                                shape = RoundedCornerShape(24.dp),
-                                                tier = GlassPressTier.CapsuleItem,
-                                                enabled = controlsInteractive,
-                                                haptic = null,
-                                                isDarkSurface = true,
-                                            )
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
                                     .ios27GlassSurface(
                                         shape = RoundedCornerShape(24.dp),
                                         palette = palette,
                                         style = style,
                                         variant = Ios27GlassVariant.ReaderControl,
                                         backdrop = viewerBackdrop,
-                                        isInteractive = useLiveVitroViewer && controlsInteractive,
-                                        state = if (useLiveVitroViewer) locateGlassState else null,
-                                        interactionSource = if (useLiveVitroViewer) locateInteraction else null,
+                                        isInteractive = controlsInteractive,
+                                        state = locateGlassState,
+                                        interactionSource = locateInteraction,
                                         showContrastBorder = false,
                                         darkPaperOverride = true,
                                         showFingerHighlight = false,
                                     )
-                                    .then(
-                                        if (useLiveVitroViewer) {
-                                            Modifier.clickable(
-                                                interactionSource = locateInteraction,
-                                                indication = null,
-                                                enabled = controlsInteractive,
-                                            ) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                latestOnLocateInText?.invoke(currentGalleryItem)
-                                            }
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
+                                    .clickable(
+                                        interactionSource = locateInteraction,
+                                        indication = null,
+                                        enabled = controlsInteractive,
+                                    ) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        latestOnLocateInText?.invoke(currentGalleryItem)
+                                    }
                                     .padding(horizontal = 18.dp, vertical = 12.dp),
                             ) {
                                 Icon(

@@ -42,6 +42,7 @@ import com.squartor.reader.comic.VeneraComicSummary
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.displayAppZh
+import com.squartor.reader.ui.glass.isRobolectricRuntime
 import kotlinx.coroutines.flow.first
 
 /**
@@ -50,15 +51,15 @@ import kotlinx.coroutines.flow.first
 @Composable
 internal fun OnlineComicChapterShimmerGrid(
     isDark: Boolean,
-    powerSave: Boolean,
-    animateShimmer: Boolean = !powerSave,
+    animateShimmer: Boolean = true,
 ) {
+    val isRobolectric = remember { isRobolectricRuntime() }
     val baseBg = if (isDark) Color.White.copy(alpha = 0.065f) else Color.Black.copy(alpha = 0.055f)
     val rimColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
     val shimmerHi = if (isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.72f)
     // Read animated phase ONLY inside drawBehind (never in composition) and pause during Hero flight
     // so Vitro detailBackdrop is NEVER invalidated at 144Hz while the card is expanding!
-    val phaseState = if (!animateShimmer || powerSave) {
+    val phaseState = if (!animateShimmer || isRobolectric) {
         null
     } else {
         val infinite = rememberInfiniteTransition(label = "chapterPillShimmer")
@@ -209,14 +210,14 @@ internal fun OnlineNovelDirectoryChapterRow(
 internal fun OnlineNovelDirectoryShimmerList(
     palette: AppPalette,
     dividerColor: Color,
-    powerSave: Boolean = false,
-    animateShimmer: Boolean = !powerSave,
+    animateShimmer: Boolean = true,
 ) {
+    val isRobolectric = remember { isRobolectricRuntime() }
     val isDark = !palette.isLight
     val barBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.065f)
     val subBg = if (isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.045f)
     val shimmerHi = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.72f)
-    val activeAnimate = animateShimmer && !powerSave
+    val activeAnimate = animateShimmer && !isRobolectric
     val phaseState = if (!activeAnimate) {
         null
     } else {

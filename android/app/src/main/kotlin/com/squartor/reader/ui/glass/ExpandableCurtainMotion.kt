@@ -19,35 +19,23 @@ import androidx.compose.ui.Alignment
  * TOC volume groups, inline drawers, and expandable sections app-wide (1:1 Detail Page Light Novel
  * directory curtain: spring height reveal + clipped top-down slide + subtle opacity glide).
  */
-fun squartorDirectoryExpandEnter(powerSave: Boolean = false): EnterTransition =
-    if (powerSave) {
-        EnterTransition.None
-    } else {
-        expandVertically(
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-            expandFrom = Alignment.Top,
-        ) + slideInVertically(
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-            initialOffsetY = { fullH -> -minOf(fullH, 240) },
-        ) + fadeIn(tween(durationMillis = 170, easing = FastOutSlowInEasing))
-    }
+fun squartorDirectoryExpandEnter(): EnterTransition =
+    expandVertically(
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+        expandFrom = Alignment.Top,
+    ) + slideInVertically(
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+        initialOffsetY = { fullH -> -minOf(fullH, 240) },
+    ) + fadeIn(tween(durationMillis = 170, easing = FastOutSlowInEasing))
 
-fun squartorDirectoryExpandExit(powerSave: Boolean = false): ExitTransition =
-    if (powerSave) {
-        ExitTransition.None
-    } else {
-        shrinkVertically(
-            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
-            shrinkTowards = Alignment.Top,
-        ) + slideOutVertically(
-            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
-            targetOffsetY = { fullH -> -minOf(fullH, 240) },
-        ) + fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing))
-    }
+fun squartorDirectoryExpandExit(): ExitTransition =
+    shrinkVertically(
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+        shrinkTowards = Alignment.Top,
+    ) + slideOutVertically(
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+        targetOffsetY = { fullH -> -minOf(fullH, 240) },
+    ) + fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing))
 
-fun squartorDirectoryChevronSpring(powerSave: Boolean = false): AnimationSpec<Float> =
-    if (powerSave) {
-        tween(0)
-    } else {
-        spring(dampingRatio = 0.78f, stiffness = 460f)
-    }
+fun squartorDirectoryChevronSpring(): AnimationSpec<Float> =
+    spring(dampingRatio = 0.78f, stiffness = 460f)

@@ -400,7 +400,6 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     maxPullDp: androidx.compose.ui.unit.Dp,
     pressScaleTarget: Float,
     palette: AppPalette,
-    powerSave: Boolean,
     visibleWidthPxProvider: () -> Float,
     isDarkSurfaceProvider: () -> Boolean,
     alignRight: Boolean = true,
@@ -429,7 +428,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     var snapBackJob by remember { mutableStateOf<Job?>(null) }
 
     val pressScaleState = animateFloatAsState(
-        targetValue = if (fingerPressedState.value && !powerSave && !currentSuppressVisuals()) pressScaleTarget else 1f,
+        targetValue = if (fingerPressedState.value && !currentSuppressVisuals()) pressScaleTarget else 1f,
         animationSpec = spring(dampingRatio = 0.48f, stiffness = 460f),
         label = "sharedTopRightPressScale",
     )
@@ -478,7 +477,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                 Modifier
             },
         )
-        .pointerInput(powerSave, maxPullPx, touchSlop, alignRight, enabled) {
+        .pointerInput(maxPullPx, touchSlop, alignRight, enabled) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -490,7 +489,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                     return@awaitEachGesture
                 }
                 val suppressed = currentSuppressVisuals()
-                if (powerSave || suppressed) {
+                if (suppressed) {
                     val startPos = down.position
                     var maxMoved = 0f
                     var committed = true
@@ -605,7 +604,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
             shape = CircleShape,
             accentColor = palette.primary,
             isDarkSurface = currentIsDark(),
-            enabled = !powerSave && enabled && !currentSuppressVisuals(),
+            enabled = enabled && !currentSuppressVisuals(),
             externalPointer = true,
             pressedState = fingerPressedState,
             pointerProvider = { rawFingerPosRef[0] },

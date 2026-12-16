@@ -90,15 +90,12 @@ import com.squartor.reader.model.AppThemeId
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StatsEchoCoverFilter
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.ThemeColorSource
 import com.squartor.reader.model.buildPaletteFromSeed
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27PrecisionSlider
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
@@ -144,7 +141,6 @@ internal fun AppearanceAndGlassSubPage(
     val currentStyle by rememberUpdatedState(style)
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
-    val powerSave = LocalPowerSaveMode.current
     val accentPalette = rememberSettingsAccentPalette(palette)
 
     var isScrubbingBlur by remember { mutableStateOf(false) }
@@ -203,17 +199,6 @@ internal fun AppearanceAndGlassSubPage(
         ThemeColorSource.custom -> style.customThemeColorValue?.let { Color(it) } ?: AppThemeId.wine.seedColor
     }
 
-    val selectedMaterial = SurfaceMaterialMode.liquidGlass
-    val resolvedRuntimeMaterial = selectedMaterial.resolvedForRuntime(
-        sdkInt = Build.VERSION.SDK_INT,
-        systemPowerSave = powerSave,
-    )
-    val showCompatNotice = !selectedMaterial.isSupportedOnApi(Build.VERSION.SDK_INT) || powerSave
-    val materialFooter = when {
-        !showCompatNotice -> null
-        powerSave -> "省电模式已自动切换为「${resolvedRuntimeMaterial.displayName}」。"
-        else -> "当前系统版本已自动回退为「${resolvedRuntimeMaterial.displayName}」。"
-    }
     val sliderTitle = "模糊与通透"
     val sliderPct = (localBlur.coerceIn(0f, 1f) * 100f).roundToInt()
     val sliderTierText = when {
@@ -232,7 +217,7 @@ internal fun AppearanceAndGlassSubPage(
     ) {
         // 顶部实景预览窗（使用与设置主页同源的日/夜占位图，实时呈现材质与模糊度变化；静置/滚动时自动烘焙为静态位图）
         HonestLiquidGlassLivePreview(
-            previewStyle = previewStyle.copy(surfaceMaterialMode = SurfaceMaterialMode.liquidGlass),
+            previewStyle = previewStyle,
             previewPalette = previewPalette,
             previewIsDark = previewIsDark,
             isLiveEditing = isScrubbingBlur,
@@ -245,7 +230,6 @@ internal fun AppearanceAndGlassSubPage(
         // 分组 1：材质与光学（L1 Tonal 分组容器）
         SettingsTonalSection(
             header = "材质与光学",
-            footer = materialFooter,
             palette = palette,
         ) {
             SettingsPillSliderRow(
@@ -268,12 +252,9 @@ internal fun AppearanceAndGlassSubPage(
                 onValueChangeFinished = {
                     isScrubbingBlur = false
                     val committed = snapGlassLevel(localBlur)
-                    if (committed != currentStyle.glassBlurLevel ||
-                        currentStyle.surfaceMaterialMode != SurfaceMaterialMode.liquidGlass
-                    ) {
+                    if (committed != currentStyle.glassBlurLevel) {
                         onUpdateStyle(
                             currentStyle.copy(
-                                surfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
                                 glassBlurLevel = committed,
                             ),
                         )
@@ -515,27 +496,16 @@ internal fun HonestLiquidGlassLivePreview(
     isLiveEditing: Boolean = false,
     onTogglePreviewTheme: () -> Unit,
 ) {
-    val powerSave = LocalPowerSaveMode.current
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val previewEffectiveMaterial = previewStyle.surfaceMaterialMode.resolvedForRuntime(
-        sdkInt = Build.VERSION.SDK_INT,
-        systemPowerSave = powerSave,
-    )
     val artworkBackdrop = rememberGlassBackdrop()
-    val effectiveBackdrop = if (powerSave || !previewEffectiveMaterial.usesRealtimeBackdrop) null else artworkBackdrop
     val previewPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
         blurLevel = previewStyle.glassBlurLevel.coerceAtLeast(0.05f),
-        material = previewEffectiveMaterial,
-        enableLiquidPreBlur = true,
         liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
     )
     val previewPreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
         blurLevel = previewStyle.glassBlurLevel,
-        material = previewEffectiveMaterial,
-        enableLiquidPreBlur = true,
-    ).coerceAtLeast(if (previewEffectiveMaterial == SurfaceMaterialMode.frostedGlass) 2.6f else 0.75f)
-    val usePreviewPreBlur = effectiveBackdrop != null &&
-        !isRobolectric &&
+    ).coerceAtLeast(0.75f)
+    val usePreviewPreBlur = !isRobolectric &&
         previewPreBlurScale > 0f &&
         previewPreBlurDp > 0.01f
     val previewPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
@@ -544,7 +514,7 @@ internal fun HonestLiquidGlassLivePreview(
     val previewControlBackdrop = if (usePreviewPreBlur && previewPreBlur.backdrop != null) {
         previewPreBlur.backdrop
     } else {
-        effectiveBackdrop
+        artworkBackdrop
     }
     val previewPreBlurredHolders = remember(usePreviewPreBlur, previewPreBlur) {
         if (usePreviewPreBlur && previewPreBlur.backdrop != null) listOf(previewPreBlur) else emptyList()
@@ -553,7 +523,7 @@ internal fun HonestLiquidGlassLivePreview(
         if (usePreviewPreBlur && previewPreBlur.backdrop != null) listOf(previewPreBlur.outputLayer) else emptyList()
     }
     val artworkCoordsRef = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
-    LaunchedEffect(usePreviewPreBlur, previewPreBlur, previewIsDark, previewEffectiveMaterial) {
+    LaunchedEffect(usePreviewPreBlur, previewPreBlur, previewIsDark) {
         if (usePreviewPreBlur) {
             withFrameNanos { }
             previewPreBlur.notifyReadyIfBaked()
@@ -561,17 +531,13 @@ internal fun HonestLiquidGlassLivePreview(
     }
     val cardShape = RoundedCornerShape(22.dp)
     val previewLight = !previewIsDark
-    val previewHalo = remember(previewLight, previewEffectiveMaterial) {
-        if (previewEffectiveMaterial.usesRealtimeBackdrop) {
-            glassLegibleTextShadow(isLight = previewLight, subtle = true)
-        } else {
-            null
-        }
+    val previewHalo = remember(previewLight) {
+        glassLegibleTextShadow(isLight = previewLight, subtle = true)
     }
     val nightBlendState = animateFloatAsState(
         targetValue = if (previewIsDark) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (powerSave) 0 else 480,
+            durationMillis = 480,
             easing = FastOutSlowInEasing,
         ),
         label = "previewHeroNightBlend",
@@ -604,7 +570,6 @@ internal fun HonestLiquidGlassLivePreview(
     CompositionLocalProvider(
         LocalGlassDarkTheme provides previewIsDark,
         LocalReadingStyle provides previewStyle,
-        LocalSurfaceMaterialMode provides previewEffectiveMaterial,
         LocalVitroBackdrop provides null,
         LocalKyantBackdrop provides null,
         com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides previewPreBlurredHolders,
@@ -631,53 +596,46 @@ internal fun HonestLiquidGlassLivePreview(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(
-                                if (effectiveBackdrop != null) {
-                                    Modifier
-                                        .onGloballyPositioned { coords -> artworkCoordsRef[0] = coords }
-                                        .drawWithContent {
-                                            drawContent()
-                                            if (usePreviewPreBlur && staticHeroSourceLayer != null) {
-                                                val wPx = size.width.roundToInt()
-                                                val hPx = size.height.roundToInt()
-                                                if (wPx > 4 && hPx > 4) {
-                                                    if (!staticHeroCache.recorded ||
-                                                        staticHeroCache.w != wPx ||
-                                                        staticHeroCache.h != hPx
-                                                    ) {
-                                                        staticHeroSourceLayer.record(
-                                                            size = androidx.compose.ui.unit.IntSize(wPx, hPx),
-                                                        ) {
-                                                            this@drawWithContent.drawContent()
-                                                        }
-                                                        staticHeroCache.recorded = true
-                                                        staticHeroCache.w = wPx
-                                                        staticHeroCache.h = hPx
-                                                    }
-                                                    val pSig = ((if (previewIsDark) 1L else 0L) * 31L +
-                                                        (previewPreBlurDp * 100f).roundToInt().toLong()) * 31L +
-                                                        (nightBlendState.value * 200f).roundToInt().toLong()
-                                                    previewPreBlur.bakeFromLayer(
-                                                        drawScope = this,
-                                                        sourceLayer = staticHeroSourceLayer,
-                                                        fullResBlurPx = previewPreBlurDp.dp.toPx(),
-                                                        downsampleScale = previewPreBlurScale,
-                                                        sourceCoords = artworkCoordsRef[0],
-                                                        minBakeIntervalMs = if (!isNightBlendSettled) 16L else 60_000L,
-                                                        contentSignature = pSig,
-                                                    )
-                                                }
+                            .onGloballyPositioned { coords -> artworkCoordsRef[0] = coords }
+                            .drawWithContent {
+                                drawContent()
+                                if (usePreviewPreBlur && staticHeroSourceLayer != null) {
+                                    val wPx = size.width.roundToInt()
+                                    val hPx = size.height.roundToInt()
+                                    if (wPx > 4 && hPx > 4) {
+                                        if (!staticHeroCache.recorded ||
+                                            staticHeroCache.w != wPx ||
+                                            staticHeroCache.h != hPx
+                                        ) {
+                                            staticHeroSourceLayer.record(
+                                                size = androidx.compose.ui.unit.IntSize(wPx, hPx),
+                                            ) {
+                                                this@drawWithContent.drawContent()
                                             }
+                                            staticHeroCache.recorded = true
+                                            staticHeroCache.w = wPx
+                                            staticHeroCache.h = hPx
                                         }
-                                        .then(
-                                            if (usePreviewPreBlur) {
-                                                Modifier
-                                            } else {
-                                                Modifier.glassBackdrop(effectiveBackdrop)
-                                            },
+                                        val pSig = ((if (previewIsDark) 1L else 0L) * 31L +
+                                            (previewPreBlurDp * 100f).roundToInt().toLong()) * 31L +
+                                            (nightBlendState.value * 200f).roundToInt().toLong()
+                                        previewPreBlur.bakeFromLayer(
+                                            drawScope = this,
+                                            sourceLayer = staticHeroSourceLayer,
+                                            fullResBlurPx = previewPreBlurDp.dp.toPx(),
+                                            downsampleScale = previewPreBlurScale,
+                                            sourceCoords = artworkCoordsRef[0],
+                                            minBakeIntervalMs = if (!isNightBlendSettled) 16L else 60_000L,
+                                            contentSignature = pSig,
                                         )
-                                } else {
+                                    }
+                                }
+                            }
+                            .then(
+                                if (usePreviewPreBlur) {
                                     Modifier
+                                } else {
+                                    Modifier.glassBackdrop(artworkBackdrop)
                                 },
                             ),
                     ) {

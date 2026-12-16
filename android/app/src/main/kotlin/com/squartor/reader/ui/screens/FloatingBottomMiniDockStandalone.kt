@@ -98,8 +98,6 @@ import com.squartor.reader.ui.glass.JELLY_SQUASH
 import com.squartor.reader.ui.glass.JELLY_STRETCH
 import com.squartor.reader.ui.glass.LIFT_RELEASE
 import com.squartor.reader.ui.glass.LIFT_SNAP
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.PULL_LIMIT
 import com.squartor.reader.ui.glass.followSpring
 import com.squartor.reader.ui.glass.glassPressable
@@ -954,18 +952,13 @@ internal fun DiscoveryMiniDockInnerRow(
         // Right mirrored single-trigger pagination slot: `第 1 页 ⇅` (symmetrical rim breathing room with left slot;
         // tap opens smooth Grow page-jump list, horizontal swipe flips prev/next directly, and `⇅` morphs into spinner when loading)
         val view = LocalView.current
-        val powerSave = LocalPowerSaveMode.current
         val latestCanGoPrev by rememberUpdatedState(canGoPrev)
         val latestCanGoNext by rememberUpdatedState(canGoNext)
         val latestOnPrevPage by rememberUpdatedState(onPrevPage)
         val latestOnNextPage by rememberUpdatedState(onNextPage)
         val loadingMorph by animateFloatAsState(
             targetValue = if (isLoading) 1f else 0f,
-            animationSpec = if (powerSave) {
-                spring(stiffness = 10_000f)
-            } else {
-                spring(dampingRatio = 0.86f, stiffness = 460f)
-            },
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
             label = "miniDockPageLoadingMorph",
         )
         Row(
@@ -1103,8 +1096,6 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     if (labels.isEmpty()) return
     val density = LocalDensity.current
     val view = LocalView.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val isLight = palette.isLight
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
     val safeSelectedIdx = selectedIndex.coerceIn(0, labels.lastIndex)
@@ -1119,11 +1110,11 @@ internal fun StandaloneFloatingSegmentedMiniDock(
         extraLensSprings = extraLenses,
         resolveDrivingLens = { lensSpring },
     )
-    LaunchedEffect(safeSelectedIdx, powerSave) {
+    LaunchedEffect(safeSelectedIdx) {
         physics.syncSelectionToLens(
             lens = lensSpring,
             targetIdx = safeSelectedIdx,
-            instant = powerSave,
+            instant = false,
         )
     }
 
@@ -1194,8 +1185,6 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     val overflowPadPx = with(density) { MINI_DOCK_OVERFLOW_PAD.toPx() }
     val growthPx = with(density) { 6.5.dp.toPx() }
 
-    val useKyantDroplet = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders
     val dropletScratch = rememberMiniDockDropletScratch()
 
     val outerW = pillWidthDp + MINI_DOCK_OVERFLOW_PAD * 2
@@ -1212,19 +1201,12 @@ internal fun StandaloneFloatingSegmentedMiniDock(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (useKyantDroplet) {
-                        Modifier
-                            .drawBehind {
-                                if (physics.liftSpring.value > 0.008f) {
-                                    lensSpring.value
-                                }
-                            }
-                            .layerBackdrop(dropletScratch.kyantBackdrop)
-                    } else {
-                        Modifier
-                    },
-                ),
+                .drawBehind {
+                    if (physics.liftSpring.value > 0.008f) {
+                        lensSpring.value
+                    }
+                }
+                .layerBackdrop(dropletScratch.kyantBackdrop),
         ) {
             Box(
                 modifier = Modifier
@@ -1248,7 +1230,7 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                         showContrastBorder = false,
                         isHidden = isHidden,
                         suspendVitroBlur = suspendVitroBlur,
-                        shadowScale = if (!powerSave && surfaceMaterial.usesOpticalRefraction) 1f else 0f,
+                        shadowScale = 1f,
                         showFingerHighlight = false,
                     )
                     .padding(MINI_DOCK_PAD),
@@ -1264,7 +1246,7 @@ internal fun StandaloneFloatingSegmentedMiniDock(
                         lensSpring = lensSpring,
                         liftSpring = physics.liftSpring,
                         jellySpring = physics.jellySpring,
-                        useKyantDroplet = useKyantDroplet,
+                        useKyantDroplet = true,
                         growthPx = growthPx,
                         barHeightPx = barHeightPx,
                         padPx = padPx,
@@ -1306,29 +1288,27 @@ internal fun StandaloneFloatingSegmentedMiniDock(
         }
 
         // Layer B: Calibrated 44dp Kyant0 7-band chromatic prism dispersion droplet
-        if (useKyantDroplet) {
-            MiniDockLiftedPrismDropletOverlay(
-                labels = labels,
-                slotWidthDp = slotWidth,
-                activeRowWidthDp = pillWidthDp,
-                leftOriginPx = overflowPadPx,
-                lensSpring = lensSpring,
-                physics = physics,
-                scratch = dropletScratch,
-                selectedLabelStyle = selectedLabelStyle,
-                selectedInkProvider = { selectedInk },
-                isLightApp = isLight,
-                darkFracProvider = { if (latestIsLight) 0f else 1f },
-                recordKeyProvider = {
-                    val h1 = (dotIndices.hashCode().toLong() shl 32) xor
-                        (selectedInk.toArgb().toLong() and 0xFFFF_FFFFL)
-                    h1 * 31L + (dotColor.toArgb().toLong() and 0xFFFF_FFFFL) * 2L + (if (isLight) 1L else 0L)
-                },
-                dotIndices = dotIndices,
-                dotColor = dotColor,
-                shadowSpreadDp = 10.dp,
-            )
-        }
+        MiniDockLiftedPrismDropletOverlay(
+            labels = labels,
+            slotWidthDp = slotWidth,
+            activeRowWidthDp = pillWidthDp,
+            leftOriginPx = overflowPadPx,
+            lensSpring = lensSpring,
+            physics = physics,
+            scratch = dropletScratch,
+            selectedLabelStyle = selectedLabelStyle,
+            selectedInkProvider = { selectedInk },
+            isLightApp = isLight,
+            darkFracProvider = { if (latestIsLight) 0f else 1f },
+            recordKeyProvider = {
+                val h1 = (dotIndices.hashCode().toLong() shl 32) xor
+                    (selectedInk.toArgb().toLong() and 0xFFFF_FFFFL)
+                h1 * 31L + (dotColor.toArgb().toLong() and 0xFFFF_FFFFL) * 2L + (if (isLight) 1L else 0L)
+            },
+            dotIndices = dotIndices,
+            dotColor = dotColor,
+            shadowSpreadDp = 10.dp,
+        )
 
         // Layer C: Horizontal scrub & tap gesture scoped strictly to the segmented track (never intercepts trailing readout)
         if (touchEnabled) {

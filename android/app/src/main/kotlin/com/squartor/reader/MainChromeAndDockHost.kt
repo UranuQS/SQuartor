@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop
 import com.squartor.reader.ui.glass.VitroPopoverHostState
@@ -269,8 +268,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
     palette: AppPalette,
     style: ReadingStyle,
     isLight: Boolean,
-    isPowerSave: Boolean,
-    useRealtimeBackdrop: Boolean,
     overlayCoveringRootState: State<Boolean>,
     retainedReaderBookIdState: State<String?>,
     readerFullyOpaqueState: State<Boolean>,
@@ -287,7 +284,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
     val selectedTabState = chromeState.selectedTabState
     val homeShelfMorphState = chromeState.homeShelfMorphState
     val isTabPagerTransitioningState = tabTransitionCoordinator.isTransitioningState
-    val latestPowerSaveState = rememberUpdatedState(isPowerSave)
 
     val waterfallFlowCoolDownReadyState = remember { mutableStateOf(true) }
     LaunchedEffect(tabTransitionCoordinator, retainedReaderBookIdState) {
@@ -313,7 +309,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                 com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
                 !overlayCoveringRootState.value &&
-                !latestPowerSaveState.value &&
                 selectedTabState.intValue == 0 &&
                 tabTransitionCoordinator.settledTabState.intValue == 0 &&
                 !chromeState.homeSearchFlipHost.isSearchFaceState.value &&
@@ -373,7 +368,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
         val expectedWash = latestWashSeedArgbState.value
         val expectedFilter = latestFilterOrdState.value
         return fromTab == 0 &&
-            useRealtimeBackdrop &&
             sharedWaterfallLayer != null &&
             waterfallSlideCache.sharedRecorded &&
             waterfallSlideCache.sharedW > 0 &&
@@ -607,7 +601,6 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
     style: ReadingStyle,
     palette: AppPalette,
     isLight: Boolean,
-    isPowerSave: Boolean,
     needRootBackdrop: Boolean,
     rootBackdrop: GlassBackdrop,
     activeDockBackdrop: GlassBackdrop?,
@@ -656,7 +649,6 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         style = style,
         palette = palette,
         isLight = isLight,
-        isPowerSave = isPowerSave,
         needRootBackdrop = needRootBackdrop,
         rootBackdrop = rootBackdrop,
         activeDockBackdrop = activeDockBackdrop,
@@ -822,8 +814,6 @@ internal fun MainSharedTopWaterfallAmbientProducer(
     displayTabBooks: List<BookEntry>,
     palette: AppPalette,
     style: ReadingStyle,
-    effectiveSurfaceMaterial: SurfaceMaterialMode,
-    useRealtimeBackdrop: Boolean,
     useSharedPreBlur: Boolean,
     sharedPreBlurFullResDp: Float,
     sharedPreBlurDownsampleScale: Float,
@@ -846,26 +836,16 @@ internal fun MainSharedTopWaterfallAmbientProducer(
     val curBlurDpCenti = (sharedPreBlurFullResDp * 100f).roundToInt()
     val materialReentryTracker = remember {
         object {
-            var lastMaterial: SurfaceMaterialMode = effectiveSurfaceMaterial
             var lastBlurDpCenti: Int = curBlurDpCenti
             var pendingForceBakeOnTab0: Boolean = false
             var lastBakedFlowSec: Float = Float.NaN
         }
     }
-    if (materialReentryTracker.lastMaterial != effectiveSurfaceMaterial ||
-        materialReentryTracker.lastBlurDpCenti != curBlurDpCenti
-    ) {
-        val prev = materialReentryTracker.lastMaterial
-        val blurChanged = materialReentryTracker.lastBlurDpCenti != curBlurDpCenti
-        materialReentryTracker.lastMaterial = effectiveSurfaceMaterial
+    if (materialReentryTracker.lastBlurDpCenti != curBlurDpCenti) {
         materialReentryTracker.lastBlurDpCenti = curBlurDpCenti
         waterfallSlideCache.recorded = false
         waterfallSlideCache.sharedRecorded = false
-        if (effectiveSurfaceMaterial.usesRealtimeBackdrop &&
-            (blurChanged || effectiveSurfaceMaterial == SurfaceMaterialMode.liquidGlass || !prev.usesRealtimeBackdrop)
-        ) {
-            materialReentryTracker.pendingForceBakeOnTab0 = true
-        }
+        materialReentryTracker.pendingForceBakeOnTab0 = true
     }
     val sharedWaterfallBookIds = remember(displayTabBooks, style.hideR18InWaterfall) {
         selectWaterfallBookIds(displayTabBooks, maxCount = 48, hideR18 = style.hideR18InWaterfall)
@@ -942,13 +922,11 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                     }
                 }
                 .drawWithContent {
-                    if (useRealtimeBackdrop) {
-                        syncVitroBackdropCoordinates(
-                            from = sharedWaterfallVitroBackdrop,
-                            to = waterfallPreBlur.backdrop,
-                            fallbackCoords = sharedWaterfallCoordsState.value,
-                        )
-                    }
+                    syncVitroBackdropCoordinates(
+                        from = sharedWaterfallVitroBackdrop,
+                        to = waterfallPreBlur.backdrop,
+                        fallbackCoords = sharedWaterfallCoordsState.value,
+                    )
                     if (!showSharedTopWaterfallState.value) {
                         if (waterfallSlideCache.recorded &&
                             (readerFullyOpaqueState.value || isThemeRevealingState.value)
@@ -993,7 +971,6 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                             (!isLeavingHome || abs(waterfallSlideCache.flowSec - curFlow) <= 1.8f)
                         if (!canReuse) {
                             val copyLayer = if (isLeavingHome &&
-                                useRealtimeBackdrop &&
                                 waterfallSlideCache.sharedRecorded &&
                                 waterfallSlideCache.sharedW == wPx &&
                                 waterfallSlideCache.sharedH == hPx &&
@@ -1031,15 +1008,13 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         }
                         if (isPreparing) {
                             if (!isLeavingHome &&
-                                useRealtimeBackdrop &&
                                 useSharedPreBlur &&
                                 (materialReentryTracker.pendingForceBakeOnTab0 || !waterfallPreBlur.hasBaked)
                             ) {
-                                val wfPrepSig = (((((if (palette.isLight) 1L else 0L) * 31L +
+                                val wfPrepSig = ((((if (palette.isLight) 1L else 0L) * 31L +
                                     curWashArgb.toLong()) * 31L +
                                     curFilterOrd.toLong()) * 31L +
                                     expectedTick.toLong()) * 31L +
-                                    effectiveSurfaceMaterial.ordinal.toLong()) * 31L +
                                     (sharedPreBlurFullResDp * 100f).roundToInt().toLong()
                                 waterfallPreBlur.bakeTopRegion(
                                     drawScope = this,
@@ -1062,7 +1037,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         }
                     }
                     this@drawWithContent.drawContent()
-                    if (wPx > 0 && hPx > 0 && useRealtimeBackdrop) {
+                    if (wPx > 0 && hPx > 0) {
                         val prevRecorded = waterfallSlideCache.sharedRecorded
                         val prevLight = waterfallSlideCache.sharedLight
                         val prevWash = waterfallSlideCache.sharedWashSeedArgb
@@ -1089,11 +1064,10 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                             (useSharedPreBlur && (!waterfallPreBlur.hasBaked || flowNeedsImmediateSync))
                         val heroFreezeCapturing = retainedReaderBookIdState?.value != null && !isTabPagerTransitioningState.value
                         if (useSharedPreBlur && !isTabPagerTransitioningState.value && !(heroFreezeCapturing && waterfallPreBlur.hasBaked)) {
-                            val wfStaticSig = (((((if (palette.isLight) 1L else 0L) * 31L +
+                            val wfStaticSig = ((((if (palette.isLight) 1L else 0L) * 31L +
                                 palette.primary.toArgb().toLong()) * 31L +
                                 waterfallSlideCache.sharedFilterOrd.toLong()) * 31L +
                                 waterfallSlideCache.sharedTick.toLong()) * 31L +
-                                effectiveSurfaceMaterial.ordinal.toLong()) * 31L +
                                 (sharedPreBlurFullResDp * 100f).roundToInt().toLong()
                             waterfallPreBlur.bakeTopRegion(
                                 drawScope = this,
@@ -1118,18 +1092,11 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         }
                     }
                 }
-                .then(
-                    if (useRealtimeBackdrop) {
-                        Modifier
-                            .glassBackdrop(sharedWaterfallVitroBackdrop)
-                            .layout { measurable, constraints ->
-                                val p = measurable.measure(constraints)
-                                layout(p.width, p.height) { p.place(0, 0) }
-                            }
-                    } else {
-                        Modifier
-                    },
-                ),
+                .glassBackdrop(sharedWaterfallVitroBackdrop)
+                .layout { measurable, constraints ->
+                    val p = measurable.measure(constraints)
+                    layout(p.width, p.height) { p.place(0, 0) }
+                },
         ) {
             ReadingNowTopWaterfallAmbient(
                 bookIds = sharedWaterfallBookIds,

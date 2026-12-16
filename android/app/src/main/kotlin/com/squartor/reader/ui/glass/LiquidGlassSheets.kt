@@ -68,7 +68,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import kotlinx.coroutines.launch
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
@@ -79,8 +78,6 @@ internal class RootModalEntry(
     val token: Any,
     zIndex: Float,
     readingStyle: ReadingStyle,
-    surfaceMaterial: SurfaceMaterialMode,
-    powerSave: Boolean,
     glassDarkTheme: Boolean?,
     preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop>,
     preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer>,
@@ -88,8 +85,6 @@ internal class RootModalEntry(
 ) {
     var zIndex by mutableFloatStateOf(zIndex)
     var readingStyle by mutableStateOf(readingStyle)
-    var surfaceMaterial by mutableStateOf(surfaceMaterial)
-    var powerSave by mutableStateOf(powerSave)
     var glassDarkTheme by mutableStateOf(glassDarkTheme)
     var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)
     var preBlurredLayers by mutableStateOf(preBlurredLayers)
@@ -109,8 +104,6 @@ class RootModalHostState internal constructor() {
         token: Any,
         zIndex: Float,
         readingStyle: ReadingStyle,
-        surfaceMaterial: SurfaceMaterialMode,
-        powerSave: Boolean,
         glassDarkTheme: Boolean?,
         preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
         preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
@@ -120,8 +113,6 @@ class RootModalHostState internal constructor() {
         if (existing != null) {
             existing.zIndex = zIndex
             existing.readingStyle = readingStyle
-            existing.surfaceMaterial = surfaceMaterial
-            existing.powerSave = powerSave
             existing.glassDarkTheme = glassDarkTheme
             existing.preBlurredBackdrops = preBlurredBackdrops
             existing.preBlurredLayers = preBlurredLayers
@@ -132,8 +123,6 @@ class RootModalHostState internal constructor() {
                     token = token,
                     zIndex = zIndex,
                     readingStyle = readingStyle,
-                    surfaceMaterial = surfaceMaterial,
-                    powerSave = powerSave,
                     glassDarkTheme = glassDarkTheme,
                     preBlurredBackdrops = preBlurredBackdrops,
                     preBlurredLayers = preBlurredLayers,
@@ -170,8 +159,6 @@ fun RootModalOverlayHost(
             key(entry.token) {
                 CompositionLocalProvider(
                     LocalReadingStyle provides entry.readingStyle,
-                    LocalSurfaceMaterialMode provides entry.surfaceMaterial,
-                    LocalPowerSaveMode provides entry.powerSave,
                     LocalGlassDarkTheme provides entry.glassDarkTheme,
                     LocalPreBlurredVitroBackdrops provides entry.preBlurredBackdrops,
                     LocalPreBlurredVitroLayers provides entry.preBlurredLayers,
@@ -209,8 +196,6 @@ fun InWindowVitroModal(
     if (host != null) {
         val token = remember { Any() }
         val readingStyle = LocalReadingStyle.current
-        val surfaceMaterial = LocalSurfaceMaterialMode.current
-        val powerSave = LocalPowerSaveMode.current
         val glassDarkTheme = LocalGlassDarkTheme.current
         val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
         val preBlurredLayers = LocalPreBlurredVitroLayers.current
@@ -220,8 +205,6 @@ fun InWindowVitroModal(
                     token = token,
                     zIndex = zIndex,
                     readingStyle = readingStyle,
-                    surfaceMaterial = surfaceMaterial,
-                    powerSave = powerSave,
                     glassDarkTheme = glassDarkTheme,
                     preBlurredBackdrops = preBlurredBackdrops,
                     preBlurredLayers = preBlurredLayers,
@@ -298,21 +281,15 @@ private fun InWindowVitroModalCore(
     ) { shown -> if (shown) 1f else 0f }
 
     val readingStyle = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val isCleanMinimal = surfaceMaterial == SurfaceMaterialMode.cleanMinimal
-    val isolatedBackdrop = if (isCleanMinimal) null else rememberIsolatedVitroBackdrop(backdrop)
-    val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel, isCleanMinimal) {
-        if (isCleanMinimal) {
-            if (palette.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1E)
+    val isolatedBackdrop = rememberIsolatedVitroBackdrop(backdrop)
+    val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel) {
+        val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+        // iOS 26 Liquid Glass modal: dark uses deep obsidian tint; light aligns with Apple's
+        // official iOS UI Kit Regular Light (~32% white) so edge refraction & cover vibrancy shine through.
+        if (!palette.isLight) {
+            Color(0xFF0E0F15).copy(alpha = (0.58f + blur * 0.12f).coerceIn(0.56f, 0.70f))
         } else {
-            val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-            // iOS 26 Liquid Glass modal: dark uses deep obsidian tint; light aligns with Apple's
-            // official iOS UI Kit Regular Light (~32% white) so edge refraction & cover vibrancy shine through.
-            if (!palette.isLight) {
-                Color(0xFF0E0F15).copy(alpha = (0.58f + blur * 0.12f).coerceIn(0.56f, 0.70f))
-            } else {
-                Color(0xFFFDFDFF).copy(alpha = (0.30f + blur * 0.12f).coerceIn(0.28f, 0.42f))
-            }
+            Color(0xFFFDFDFF).copy(alpha = (0.30f + blur * 0.12f).coerceIn(0.28f, 0.42f))
         }
     }
     val modalShape = RoundedCornerShape(cornerRadius)
@@ -340,7 +317,7 @@ private fun InWindowVitroModalCore(
                 .widthIn(max = maxWidth)
                 .fillMaxWidth()
                 .then(
-                    if (!isCleanMinimal && isolatedBackdrop != null) {
+                    if (isolatedBackdrop != null) {
                         Modifier.drawBehind {
                             syncVitroBackdropCoordinates(from = backdrop, to = isolatedBackdrop)
                         }
@@ -358,31 +335,18 @@ private fun InWindowVitroModalCore(
                     interactionSource = cardInteraction,
                     indication = null,
                 ) {}
-                .then(
-                    if (isCleanMinimal) {
-                        Modifier
-                            .clip(modalShape)
-                            .background(sheetTint, modalShape)
-                            .border(
-                                width = 0.6.dp,
-                                color = if (palette.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f),
-                                shape = modalShape,
-                            )
-                    } else {
-                        Modifier.ios27GlassSurface(
-                            shape = modalShape,
-                            palette = palette,
-                            style = readingStyle,
-                            variant = Ios27GlassVariant.ReaderSheet,
-                            backdrop = isolatedBackdrop,
-                            tintOverride = sheetTint,
-                            isInteractive = false,
-                            state = null,
-                            showContrastBorder = false,
-                            darkPaperOverride = !palette.isLight,
-                            showFingerHighlight = false,
-                        )
-                    },
+                .ios27GlassSurface(
+                    shape = modalShape,
+                    palette = palette,
+                    style = readingStyle,
+                    variant = Ios27GlassVariant.ReaderSheet,
+                    backdrop = isolatedBackdrop,
+                    tintOverride = sheetTint,
+                    isInteractive = false,
+                    state = null,
+                    showContrastBorder = false,
+                    darkPaperOverride = !palette.isLight,
+                    showFingerHighlight = false,
                 )
                 .padding(horizontal = 22.dp, vertical = 20.dp),
         ) {
@@ -404,7 +368,7 @@ private fun InWindowVitroModalCore(
  * 窗内悬浮式无界 Vitro 液态玻璃底部面板：
  * 替代 Material3 `ModalBottomSheet`，消除原生边框与深色泛白断层；
  * 当 `LocalRootModalHost.current != null` 时自动托举至根级 `RootModalOverlayHost`，浮于主 Dock 之上，
- * 并在 `纯净质感` 下呈现正统 Apple iOS 分组卡片底色与下滑关闭手势。
+ * 并在 `preferOpaqueIosSheet` 下呈现正统 Apple iOS 分组卡片底色与下滑关闭手势。
  */
 @Composable
 fun InWindowVitroBottomSheet(
@@ -431,8 +395,6 @@ fun InWindowVitroBottomSheet(
     if (host != null) {
         val token = remember { Any() }
         val readingStyle = LocalReadingStyle.current
-        val surfaceMaterial = LocalSurfaceMaterialMode.current
-        val powerSave = LocalPowerSaveMode.current
         val glassDarkTheme = LocalGlassDarkTheme.current
         val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
         val preBlurredLayers = LocalPreBlurredVitroLayers.current
@@ -442,8 +404,6 @@ fun InWindowVitroBottomSheet(
                     token = token,
                     zIndex = zIndex,
                     readingStyle = readingStyle,
-                    surfaceMaterial = surfaceMaterial,
-                    powerSave = powerSave,
                     glassDarkTheme = glassDarkTheme,
                     preBlurredBackdrops = preBlurredBackdrops,
                     preBlurredLayers = preBlurredLayers,
@@ -541,9 +501,7 @@ private fun InWindowVitroBottomSheetCore(
 
     val density = LocalDensity.current
     val readingStyle = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val isCleanMinimal = surfaceMaterial == SurfaceMaterialMode.cleanMinimal
-    val useOpaqueIosSurface = isCleanMinimal || preferOpaqueIosSheet
+    val useOpaqueIosSurface = preferOpaqueIosSheet
     val isolatedBackdrop = if (useOpaqueIosSurface) null else rememberIsolatedVitroBackdrop(backdrop)
     val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel, useOpaqueIosSurface, fillHeightSymmetric, tintOverride) {
         if (tintOverride != Color.Unspecified) {

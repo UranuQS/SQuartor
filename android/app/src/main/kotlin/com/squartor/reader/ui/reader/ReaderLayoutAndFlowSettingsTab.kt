@@ -620,7 +620,6 @@ internal fun ReaderPageTurnFlowStrip(
     accentTint: Color,
     glass: ReaderGlassColors,
     enabled: Boolean,
-    powerSave: Boolean,
     onSelectFlow: (ReadingFlowMode) -> Unit,
     cardHeight: Dp = 80.dp,
     modifier: Modifier = Modifier,
@@ -643,7 +642,6 @@ internal fun ReaderPageTurnFlowStrip(
                 accentTint = accentTint,
                 glass = glass,
                 enabled = enabled,
-                powerSave = powerSave,
                 cardHeight = cardHeight,
                 onClick = { onSelectFlow(mode) },
                 modifier = Modifier.weight(1f),
@@ -729,7 +727,6 @@ private fun ReaderPageTurnIllustrationCard(
     accentTint: Color,
     glass: ReaderGlassColors,
     enabled: Boolean,
-    powerSave: Boolean,
     onClick: () -> Unit,
     cardHeight: Dp = 80.dp,
     modifier: Modifier = Modifier,
@@ -747,8 +744,8 @@ private fun ReaderPageTurnIllustrationCard(
     // One-shot micro-demonstration animation triggered once when this mode becomes selected
     val demoProgress = remember { Animatable(0f) }
     var wasSelected by remember { mutableStateOf(selected) }
-    LaunchedEffect(selected, powerSave) {
-        if (selected && !wasSelected && !powerSave) {
+    LaunchedEffect(selected) {
+        if (selected && !wasSelected) {
             demoProgress.snapTo(0f)
             demoProgress.animateTo(
                 targetValue = 1f,

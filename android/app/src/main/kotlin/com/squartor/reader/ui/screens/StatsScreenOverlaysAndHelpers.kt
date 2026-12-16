@@ -70,7 +70,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
@@ -140,7 +139,6 @@ internal fun BoxScope.StatsScreenOverlays(
     miniDockGlassPalette: AppPalette,
     miniDockOuterBottomPad: Dp,
     miniDockZoneLumState: MutableFloatState,
-    surfaceMaterial: SurfaceMaterialMode,
     posterFeedbackToast: String?,
     isDark: Boolean,
     showExportMenu: Boolean,
@@ -314,10 +312,9 @@ internal fun BoxScope.StatsScreenOverlays(
             .align(Alignment.TopCenter)
             .padding(top = topInset + if (isPureAllShowcase) 16.dp else 72.dp),
     ) {
-        val noticeIsLight = effectiveTopIsLight && !surfaceMaterial.usesRealtimeBackdrop
-        val noticeBg = if (noticeIsLight) Color(0xF5FFFFFF) else Color(0xE6161822)
-        val noticeBorder = if (noticeIsLight) palette.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.16f)
-        val noticeInk = if (noticeIsLight) palette.text.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f)
+        val noticeBg = Color(0xE6161822)
+        val noticeBorder = Color.White.copy(alpha = 0.16f)
+        val noticeInk = Color.White.copy(alpha = 0.92f)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -420,49 +420,24 @@ class StyleModelsTest {
     }
 
     @Test
-    fun surfaceMaterialMode_roundTripsAndResolvesApiAndPowerSaveTiers() {
-        // Default legacy JSON without surfaceMaterialMode defaults to liquidGlass
-        val legacy = ReadingStyle.fromJson(JSONObject())
-        assertEquals(SurfaceMaterialMode.liquidGlass, legacy.surfaceMaterialMode)
+    fun legacySurfaceMaterialModeJson_isIgnoredSafelyWithoutLockingOutLiquidGlass() {
+        val empty = ReadingStyle.fromJson(JSONObject())
+        assertEquals(0.50f, empty.glassBlurLevel, 0.0001f)
 
-        // All 3 tiers round-trip cleanly through JSON
-        for (tier in SurfaceMaterialMode.entries) {
-            val style = ReadingStyle(surfaceMaterialMode = tier)
-            assertEquals(tier, ReadingStyle.fromJson(style.toJson()).surfaceMaterialMode)
+        // Legacy persisted JSON carrying deprecated cleanMinimal / frostedGlass keys must deserialize
+        // cleanly without throwing and preserve unrelated style fields.
+        for (legacyTier in listOf("cleanMinimal", "frostedGlass", "liquidGlass")) {
+            val parsed = ReadingStyle.fromJson(
+                JSONObject(
+                    mapOf(
+                        "surfaceMaterialMode" to legacyTier,
+                        "glassBlurLevel" to 0.42,
+                    ),
+                ),
+            )
+            assertEquals(0.42f, parsed.glassBlurLevel, 0.0001f)
+            assertFalse(parsed.toJson().has("surfaceMaterialMode"))
         }
-
-        // Runtime capability resolution:
-        // - Android 13+ (API 33+) honors all 3 tiers when not in OS power-save
-        assertEquals(SurfaceMaterialMode.liquidGlass, SurfaceMaterialMode.liquidGlass.resolvedForRuntime(33, false))
-        assertEquals(SurfaceMaterialMode.frostedGlass, SurfaceMaterialMode.frostedGlass.resolvedForRuntime(33, false))
-        assertEquals(SurfaceMaterialMode.cleanMinimal, SurfaceMaterialMode.cleanMinimal.resolvedForRuntime(33, false))
-
-        // - Android 12 (API 31) degrades liquidGlass -> frostedGlass
-        assertEquals(SurfaceMaterialMode.frostedGlass, SurfaceMaterialMode.liquidGlass.resolvedForRuntime(31, false))
-        assertEquals(SurfaceMaterialMode.frostedGlass, SurfaceMaterialMode.frostedGlass.resolvedForRuntime(31, false))
-        assertFalse(SurfaceMaterialMode.liquidGlass.isSupportedOnApi(31))
-        assertTrue(SurfaceMaterialMode.frostedGlass.isSupportedOnApi(31))
-
-        // - Android 11 (API 30) degrades both glass tiers -> cleanMinimal
-        assertEquals(SurfaceMaterialMode.cleanMinimal, SurfaceMaterialMode.liquidGlass.resolvedForRuntime(30, false))
-        assertEquals(SurfaceMaterialMode.cleanMinimal, SurfaceMaterialMode.frostedGlass.resolvedForRuntime(30, false))
-
-        // - System power save always resolves to cleanMinimal
-        assertEquals(SurfaceMaterialMode.cleanMinimal, SurfaceMaterialMode.liquidGlass.resolvedForRuntime(35, true))
-        assertEquals(SurfaceMaterialMode.cleanMinimal, SurfaceMaterialMode.frostedGlass.resolvedForRuntime(35, true))
-
-        // Feature capability flags per tier
-        assertTrue(SurfaceMaterialMode.liquidGlass.usesRealtimeBackdrop)
-        assertTrue(SurfaceMaterialMode.liquidGlass.usesOpticalRefraction)
-        assertTrue(SurfaceMaterialMode.liquidGlass.usesDynamicDropletShaders)
-
-        assertTrue(SurfaceMaterialMode.frostedGlass.usesRealtimeBackdrop)
-        assertFalse(SurfaceMaterialMode.frostedGlass.usesOpticalRefraction)
-        assertFalse(SurfaceMaterialMode.frostedGlass.usesDynamicDropletShaders)
-
-        assertFalse(SurfaceMaterialMode.cleanMinimal.usesRealtimeBackdrop)
-        assertFalse(SurfaceMaterialMode.cleanMinimal.usesOpticalRefraction)
-        assertFalse(SurfaceMaterialMode.cleanMinimal.usesDynamicDropletShaders)
     }
 
     @Test

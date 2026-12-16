@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassEffectState
 import kotlin.math.roundToInt
@@ -102,8 +101,6 @@ internal fun VitroGlassPopoverMenuCore(
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnPresentingChanged by rememberUpdatedState(onPresentingChanged)
     val currentOnOrbVisibilityChanged by rememberUpdatedState(onOrbVisibilityChanged)
@@ -123,7 +120,7 @@ internal fun VitroGlassPopoverMenuCore(
         visible = visible,
         opening = opening,
         animateOnEnter = animateOnEnter,
-        instant = powerSave,
+        instant = false,
         itemCount = items.size,
         anchorRectProvider = { anchorRectRef[0] },
         targetRectProvider = { targetRectRef[0] },
@@ -152,14 +149,8 @@ internal fun VitroGlassPopoverMenuCore(
         )
     val isFromLargeOrbCore = anchorCornerDp > 25.dp
     val preBlurredBackdropsRoot = LocalPreBlurredVitroBackdrops.current
-    val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {
-        if (!powerSave &&
-            surfaceMaterial == SurfaceMaterialMode.liquidGlass
-        ) {
-            findPreBlurredBackdrop(backdrop, preBlurredBackdropsRoot)
-        } else {
-            null
-        }
+    val agslHolder = remember(backdrop, preBlurredBackdropsRoot) {
+        findPreBlurredBackdrop(backdrop, preBlurredBackdropsRoot)
     }
     val useSinglePassAgsl = agslHolder != null
     val keepRealAnchorInStretchFallback = isDetachedMode || (isStretchMode && !useSinglePassAgsl)
@@ -248,7 +239,7 @@ internal fun VitroGlassPopoverMenuCore(
         val isDark = !isLight
         val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
         val baseTintAlpha = ios27BaseTintAlpha(blurLevel, isDark)
-        val usingFallback = backdrop == null || powerSave || !surfaceMaterial.usesRealtimeBackdrop
+        val usingFallback = backdrop == null
         val glassState = if (!useSinglePassAgsl && backdrop != null) rememberGlassEffectState() else null
         val isFromLargeOrb = isFromLargeOrbCore
         val dockShadowCache = remember { Ios27DockElevationRenderCache() }
@@ -724,7 +715,6 @@ internal fun VitroGlassPopoverMenuCore(
                         isMorphingBoundsState = morphingBoundsState,
                         isPaneHiddenState = paneHiddenState,
                         isDark = isDark,
-                        powerSave = powerSave,
                         isFromLargeOrb = isFromLargeOrb,
                         alwaysRenderGlass = true,
                         usingFallback = usingFallback,
@@ -780,7 +770,6 @@ internal fun VitroGlassPopoverMenuCore(
                         isDirectExitingFromChild = isDirectExitingFromChild,
                         isDark = isDark,
                         hasLightInk = hasLightInk,
-                        powerSave = powerSave,
                         usingFallback = usingFallback,
                         childDockShadowCache = childDockShadowCache,
                         childDockRimCache = childDockRimCache,
@@ -1093,8 +1082,6 @@ fun VitroGlassMorphingPanel(
     content: @Composable () -> Unit,
 ) {
     val readingStyle = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val effectiveBackdrop = if (surfaceMaterial.usesRealtimeBackdrop) backdrop else null
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val preBlurredLayers = LocalPreBlurredVitroLayers.current
     val host = LocalVitroPopoverHost.current
@@ -1108,7 +1095,7 @@ fun VitroGlassMorphingPanel(
                 palette = palette,
                 style = readingStyle,
                 onDismiss = onDismiss,
-                backdrop = effectiveBackdrop,
+                backdrop = backdrop,
                 width = width,
                 horizontalMarginDp = horizontalMarginDp,
                 bottomClearanceDp = bottomClearanceDp,
@@ -1143,7 +1130,7 @@ fun VitroGlassMorphingPanel(
         palette = palette,
         readingStyle = readingStyle,
         onDismiss = onDismiss,
-        backdrop = effectiveBackdrop,
+        backdrop = backdrop,
         width = width,
         horizontalMarginDp = horizontalMarginDp,
         bottomClearanceDp = bottomClearanceDp,

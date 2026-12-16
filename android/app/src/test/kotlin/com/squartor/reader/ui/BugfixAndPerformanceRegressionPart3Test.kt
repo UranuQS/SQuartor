@@ -40,7 +40,6 @@ import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.buildPaletteFromSeed
 import com.squartor.reader.model.readerPalettes
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.reader.ComposedPage
 import com.squartor.reader.ui.screens.OnlineBrowseSecondaryChromeOverlay
@@ -237,28 +236,19 @@ class BugfixAndPerformanceRegressionPart3Test {
     }
 
     @Test
-    fun surfaceMaterialMode_vitroBlurDisablesInCleanMinimalAndKeepsSilkyFloorInFrosted() {
+    fun liquidGlass_vitroBlurIsZeroAtZeroSliderAndPositiveAtFullSlider() {
         val liquidAtZero = com.squartor.reader.ui.glass.computeOptimizedVitroBlurDp(
             blurLevel = 0f,
             variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
             density = 3f,
-            material = com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
         )
-        val frostedAtZero = com.squartor.reader.ui.glass.computeOptimizedVitroBlurDp(
-            blurLevel = 0f,
-            variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
-            density = 3f,
-            material = com.squartor.reader.model.SurfaceMaterialMode.frostedGlass,
-        )
-        val cleanAtFull = com.squartor.reader.ui.glass.computeOptimizedVitroBlurDp(
+        val liquidAtFull = com.squartor.reader.ui.glass.computeOptimizedVitroBlurDp(
             blurLevel = 1f,
             variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
             density = 3f,
-            material = com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal,
         )
         assertEquals(0f, liquidAtZero.value, 0.001f)
-        assertTrue("Frosted tier keeps non-zero frosted blur floor even at 0% slider", frostedAtZero.value > 1f)
-        assertEquals("Clean Minimal tier must produce 0dp blur even at 100% slider", 0f, cleanAtFull.value, 0.001f)
+        assertTrue("LiquidGlass at 100% slider should produce positive optical blur", liquidAtFull.value > 5f)
     }
 
     @Test
@@ -393,7 +383,6 @@ class BugfixAndPerformanceRegressionPart3Test {
         composeRule.setContent {
             CompositionLocalProvider(
                 LocalReadingStyle provides ReadingStyle(),
-                com.squartor.reader.ui.glass.LocalPowerSaveMode provides true,
             ) {
                 Box(modifier = Modifier.size(360.dp, 640.dp)) {
                     // Underlying Shelf tile for Series B right beneath the centered Series A modal grid
@@ -440,7 +429,6 @@ class BugfixAndPerformanceRegressionPart3Test {
                         accentOnGlass = palette.primary,
                         topInset = 0.dp,
                         bottomInset = 0.dp,
-                        powerSave = true,
                         onReorderSeriesBooks = {},
                         onRemoveFromSeries = {},
                         onGroupSeries = { _, _ -> },
@@ -1327,7 +1315,6 @@ class BugfixAndPerformanceRegressionPart3Test {
 
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides style,
                 com.squartor.reader.ui.screens.LocalHomeSearchFlipHost provides flipHost,
             ) {
@@ -1474,7 +1461,6 @@ class BugfixAndPerformanceRegressionPart3Test {
             }
 
             CompositionLocalProvider(
-                LocalPowerSaveMode provides false,
                 LocalReadingStyle provides style,
                 com.squartor.reader.LocalSharedTopChromeHost provides sharedChrome,
                 com.squartor.reader.ui.screens.LocalHomeSearchFlipHost provides flipHost,

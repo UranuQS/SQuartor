@@ -66,9 +66,7 @@ import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
@@ -1038,8 +1036,6 @@ fun ReaderScreen(
         }
 
         // Persistent backdrop & Offscreen FBO management + synchronous publishing to AudiobookHostBridge
-        val powerSaveActive = LocalPowerSaveMode.current
-        val surfaceMaterial = LocalSurfaceMaterialMode.current
         val audiobookPlayerExpanded = audiobookHost?.expandedFlow?.collectAsState()?.value == true
         val audiobookSourceCapsuleAlphaState = audiobookHost?.sourceCapsuleAlphaState
         val audiobookMorphing by remember(audiobookSourceCapsuleAlphaState, audiobookPlayerExpanded) {
@@ -1075,8 +1071,6 @@ fun ReaderScreen(
             readerBackdropEverActivated = true
         }
         val persistentReaderBackdrop = if (
-            !powerSaveActive &&
-            surfaceMaterial.usesRealtimeBackdrop &&
             (!isClosing || hasActiveReaderGlassOverlay) &&
             (readerBackdropEverActivated || hasActiveReaderGlassOverlay)
         ) {
@@ -1098,18 +1092,12 @@ fun ReaderScreen(
         val labReaderPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
         val readerPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
             blurLevel = style.glassBlurLevel,
-            material = surfaceMaterial,
-            enableLiquidPreBlur = true,
             liquidPreBlurScale = labReaderPreBlurScale,
         )
         val readerPreBlurFullResDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
             blurLevel = style.glassBlurLevel,
-            material = surfaceMaterial,
-            enableLiquidPreBlur = true,
         )
-        val useReaderSharedPreBlur = !powerSaveActive &&
-            surfaceMaterial.usesRealtimeBackdrop &&
-            readerPreBlurScale > 0f &&
+        val useReaderSharedPreBlur = readerPreBlurScale > 0f &&
             readerPreBlurFullResDp > 0.01f
         val readerPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
             enabled = useReaderSharedPreBlur,
@@ -1211,13 +1199,12 @@ fun ReaderScreen(
             h = h * 31L + style.letterSpacing.toBits().toLong()
             h
         }
-        val readerStaticPageSig = ((((((book.id.hashCode().toLong() * 31L +
+        val readerStaticPageSig = (((((book.id.hashCode().toLong() * 31L +
             (pdfReaderState?.currentPageIndex ?: fixedLayoutState?.displayChapterIndex ?: pagination.displayChapterIndex).toLong()) * 31L +
             (pdfReaderState?.currentPageIndex ?: fixedLayoutState?.currentSpineIndex ?: pagination.currentPageIndex).toLong()) * 31L +
             (if (isPaperDark) 1L else 0L)) * 31L +
             readerPaper.background.toArgb().toLong()) * 31L +
             readerPageVisualStyleSig) * 31L +
-            surfaceMaterial.ordinal.toLong()) * 31L +
             (if (isCustomPageBook) 1L else 0L)
 
         val liveOverlayOpacityState = remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }

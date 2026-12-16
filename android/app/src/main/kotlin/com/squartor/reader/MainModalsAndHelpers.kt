@@ -156,7 +156,6 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     style: ReadingStyle,
     palette: AppPalette,
     isLight: Boolean,
-    isPowerSave: Boolean,
     needRootBackdrop: Boolean,
     rootBackdrop: GlassBackdrop,
     activeDockBackdrop: GlassBackdrop?,
@@ -330,7 +329,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         ) {
             val detailBackdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
-                LocalVitroBackdrop provides if (isPowerSave || !needRootBackdrop) null else detailBackdrop,
+                LocalVitroBackdrop provides if (!needRootBackdrop) null else detailBackdrop,
             ) {
                 val liveTransientForStatsDetail = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
                     ?.recentTransientBooksState?.value.orEmpty()

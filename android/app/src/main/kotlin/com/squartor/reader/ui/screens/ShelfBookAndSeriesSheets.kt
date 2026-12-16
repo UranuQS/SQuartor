@@ -87,8 +87,6 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.glassPressable
 import io.github.itshedimisawi.vitro.GlassBackdrop
 
@@ -102,7 +100,7 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
     onGroupSeries: (Set<String>, String) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
-    val effectiveBackdrop = if (LocalPowerSaveMode.current || !LocalSurfaceMaterialMode.current.usesRealtimeBackdrop) null else activeScreenBackdrop
+    val effectiveBackdrop = activeScreenBackdrop
 
     var lastRenamingBlock by remember { mutableStateOf<ShelfBookBlock?>(null) }
     if (renamingSeriesBlock != null) {

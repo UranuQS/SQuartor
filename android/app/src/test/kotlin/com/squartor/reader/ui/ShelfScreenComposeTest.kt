@@ -35,7 +35,6 @@ import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.darkAppPalettes
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
@@ -363,15 +362,13 @@ class ShelfScreenComposeTest {
     }
 
     @Test
-    fun shelfScreen_seriesDrawerAndCoverCardsRenderAcrossNormalAndPowerSave() {
+    fun shelfScreen_seriesDrawerAndCoverCardsRenderCleanly() {
         val style = ReadingStyle(appTheme = AppThemeId.blue)
         val palette = style.resolvePalette(isLight = true)
-        var powerSave by mutableStateOf(false)
         var drawerOpenState by mutableStateOf(false)
         composeRule.setContent {
             CompositionLocalProvider(
                 LocalReadingStyle provides style,
-                LocalPowerSaveMode provides powerSave,
             ) {
                 ShelfScreen(
                     books = sampleBooks(),
@@ -396,18 +393,17 @@ class ShelfScreenComposeTest {
         composeRule.onAllNodesWithText("2 卷").assertCountEquals(0)
         composeRule.onAllNodesWithText("共 2 卷 · 17%").assertCountEquals(0)
 
-        // Open series drawer in Normal mode -> renders SeriesVolumeGridTile without sheetBackdrop
+        // Open series drawer -> renders SeriesVolumeGridTile without sheetBackdrop
         composeRule.onAllNodesWithText("魔女之旅").onFirst().performClick()
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
         assertTrue(drawerOpenState)
 
-        // Toggle drawer grid -> list mode (SeriesVolumeRow) via header `···` menu and switch to PowerSave mode
+        // Toggle drawer grid -> list mode (SeriesVolumeRow) via header `···` menu
         composeRule.onNodeWithContentDescription("系列更多操作").performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("切换为列表视图").performClick()
-        powerSave = true
         composeRule.mainClock.advanceTimeBy(350L)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("关闭").performClick()
@@ -421,7 +417,6 @@ class ShelfScreenComposeTest {
         val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides ReadingStyle(),
             ) {
                 Box(modifier = Modifier.size(412.dp, 900.dp)) {
@@ -504,7 +499,6 @@ class ShelfScreenComposeTest {
 
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides style,
             ) {
                 Box(modifier = Modifier.size(412.dp, 900.dp)) {
@@ -589,7 +583,6 @@ class ShelfScreenComposeTest {
 
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides style,
             ) {
                 Box(modifier = Modifier.size(412.dp, 900.dp)) {
@@ -676,7 +669,6 @@ class ShelfScreenComposeTest {
 
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides style,
             ) {
                 Box(modifier = Modifier.size(412.dp, 900.dp)) {
@@ -799,7 +791,6 @@ class ShelfScreenComposeTest {
         composeRule.setContent {
             val sharedBackdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
-                LocalPowerSaveMode provides false,
                 LocalReadingStyle provides style,
             ) {
                 Box(modifier = Modifier.size(412.dp, 900.dp)) {

@@ -75,14 +75,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassPopupOpening
 import com.squartor.reader.ui.glass.LiquidPopupFrameSnapshot
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.PopoverBlurEffectCache
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
@@ -130,8 +127,6 @@ internal fun ReaderFootnoteGlassPopup(
 ) {
     val targetOpen = footnote != null
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val scope = rememberCoroutineScope()
     val latestOnPresentingChanged by rememberUpdatedState(onPresentingChanged)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
@@ -145,7 +140,7 @@ internal fun ReaderFootnoteGlassPopup(
         visible = targetOpen,
         opening = LiquidGlassPopupOpening.Grow,
         animateOnEnter = true,
-        instant = powerSave,
+        instant = false,
         itemCount = 1,
         anchorRectProvider = { anchorRectRef[0] },
         targetRectProvider = { targetRectRef[0] },
@@ -193,14 +188,8 @@ internal fun ReaderFootnoteGlassPopup(
     if (!isPresenting) return
 
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val agslHolder = remember(readerBackdrop, preBlurredBackdrops, powerSave, surfaceMaterial) {
-        if (!powerSave &&
-            surfaceMaterial == SurfaceMaterialMode.liquidGlass
-        ) {
-            findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops)
-        } else {
-            null
-        }
+    val agslHolder = remember(readerBackdrop, preBlurredBackdrops) {
+        findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops)
     }
     val useSinglePassAgsl = agslHolder != null
 
@@ -355,7 +344,7 @@ internal fun ReaderFootnoteGlassPopup(
                                 palette = effectiveGlassPalette,
                                 style = style,
                                 variant = Ios27GlassVariant.Chrome,
-                                backdrop = if (powerSave) null else readerBackdrop,
+                                backdrop = readerBackdrop,
                                 tintOverride = fallbackSheetTint,
                                 showContrastBorder = false,
                                 darkPaperOverride = isPaperDark,
@@ -417,7 +406,7 @@ internal fun ReaderFootnoteGlassPopup(
                                 renderEffect = contentBlurCache.resolveBlurEffect(
                                     blurDp = snap.contentBlurDp,
                                     densityVal = this.density,
-                                    enabled = !powerSave,
+                                    enabled = true,
                                 )
                             } else {
                                 alpha = 0f

@@ -57,7 +57,6 @@ import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.resolveThemeReaderPalette
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.ios27BaseTintAlpha
 import com.squartor.reader.ui.glass.ios27ChromeTint
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -202,9 +201,8 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     val ttsTargetOpen = overlayState == ReaderOverlayState.TtsSettings
 
     val hasBookOverride = bookOverride != null
-    val chromePowerSave = LocalPowerSaveMode.current
     val readerHudLightTint = rememberReaderHudLightTint(isLight = isDockLight, blurLevel = style.glassBlurLevel)
-    if (isDockLight && !chromePowerSave) {
+    if (isDockLight) {
         remember { PrebakedOuterShadow.getBitmap() }
     }
 
@@ -456,7 +454,6 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         dockActiveTint = dockActiveTint,
         isPaperDark = isPaperDark,
         isDockLight = isDockLight,
-        chromePowerSave = chromePowerSave,
         readerBackdrop = readerBackdrop,
         readerHudLightTint = readerHudLightTint,
         topCapsuleMorphState = topCapsuleMorphState,
@@ -813,11 +810,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         }
         val wheelBarHeightDp by animateDpAsState(
             targetValue = targetWheelBarHeightDp,
-            animationSpec = if (chromePowerSave) {
-                tween(durationMillis = 100)
-            } else {
-                spring(dampingRatio = 0.84f, stiffness = 440f)
-            },
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f),
             label = "readerPageWheelHeight",
         )
         val activeChapterPageCount = (chapterPagesMap[displayChapterIndex]?.size ?: pageCount).coerceAtLeast(1)

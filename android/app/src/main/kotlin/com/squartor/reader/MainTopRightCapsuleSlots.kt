@@ -93,7 +93,6 @@ import kotlinx.coroutines.launch
 internal fun SharedTopRightStatsSlot(
     host: SharedTopChromeHost,
     springDriver: TopChromeSpringDriver,
-    powerSave: Boolean,
     activeChromeTabState: State<Int>,
     visibleState: State<Boolean>,
     isTabPagerTransitioningState: State<Boolean>,
@@ -120,7 +119,6 @@ internal fun SharedTopRightStatsSlot(
     // 3. 「统计」页合并胶囊内容：海报墙 [按单本/按系列 | 🖼] ↔ 标注墙 1:1 书架同款 3 图标胶囊 [🔍 ≡ 📖]，原点布局 + 按激活态挂载 clickable
     val statsRightActiveState = remember(
         springDriver,
-        powerSave,
         activeChromeTabState,
         isTabPagerTransitioningState,
         transitionFromTabState,
@@ -270,15 +268,13 @@ internal fun SharedTopRightStatsSlot(
                                     onClick = {
                                         if (visibleState.value && activeChromeTabState.value == 2 && resolveRightTabWeight(2) > 0.6f) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (!powerSave) {
-                                                capsuleScope.launch {
-                                                    rightLandBounceScale.snapTo(0.92f)
-                                                    rightLandBounceScale.animateTo(
-                                                        targetValue = 1f,
-                                                        animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                                                        initialVelocity = 1.1f,
-                                                    )
-                                                }
+                                            capsuleScope.launch {
+                                                rightLandBounceScale.snapTo(0.92f)
+                                                rightLandBounceScale.animateTo(
+                                                    targetValue = 1f,
+                                                    animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+                                                    initialVelocity = 1.1f,
+                                                )
                                             }
                                             host.tab2OnToggleSeries?.invoke()
                                         }

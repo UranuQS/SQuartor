@@ -233,7 +233,7 @@ internal fun rememberMainStartupPreload(
 ): MainStartupPreloadBundle {
     val context = LocalContext.current
     // 异步预热阅读器正文/标题可变字体 + 设置页氛围资源（延迟至首屏稳定后，避免抢占冷启动首次点击 CPU）
-    LaunchedEffect(context, style.fontPath, style.fontWeightValue, style.brightnessMode, style.surfaceMaterialMode, isRobolectric) {
+    LaunchedEffect(context, style.fontPath, style.fontWeightValue, style.brightnessMode, isRobolectric) {
         if (!isRobolectric) delay(650L)
         withContext(Dispatchers.IO) {
             runCatching {
@@ -449,7 +449,6 @@ internal fun rememberMainThemeAndAppearance(
     style: ReadingStyle,
     ttsSettings: TtsSettings,
     storageFeedbackMessage: String?,
-    isPowerSave: Boolean,
     isRobolectric: Boolean,
     activeReaderBookIdState: State<String?>,
     retainedReaderBookIdState: State<String?>,
@@ -668,7 +667,6 @@ internal fun rememberMainThemeAndAppearance(
     val scope = rememberCoroutineScope()
     val revealState = rememberThemeCircularRevealState(
         isRobolectric = isRobolectric,
-        isPowerSave = isPowerSave,
     )
     val isThemeRevealingState = remember(revealState) {
         derivedStateOf { revealState.isThemeRevealing }

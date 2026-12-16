@@ -68,7 +68,6 @@ import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.FusedGlassCapsuleDefaults
 import com.squartor.reader.ui.glass.Ios27GlassVariant
@@ -76,9 +75,7 @@ import com.squartor.reader.ui.glass.LiquidGlassPopupDriver
 import com.squartor.reader.ui.glass.LiquidGlassPopupOpening
 import com.squartor.reader.ui.glass.LiquidPopupFrameSnapshot
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.PopoverBlurEffectCache
 import com.squartor.reader.ui.glass.SinglePassAgslPopoverGlassLayer
@@ -220,7 +217,6 @@ internal fun rememberMorphSheetHandle(
     usePageWheelSpring: Boolean = false,
 ): MorphSheetHandle {
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
     val anchorRectRef = remember { arrayOfNulls<Rect>(1) }
     val targetRectRef = remember { arrayOfNulls<Rect>(1) }
     val panelCornerPxRef = remember(density) { floatArrayOf(with(density) { 28.dp.toPx() }) }
@@ -228,7 +224,7 @@ internal fun rememberMorphSheetHandle(
         visible = targetOpen,
         opening = LiquidGlassPopupOpening.Grow,
         animateOnEnter = true,
-        instant = powerSave,
+        instant = false,
         itemCount = 1,
         anchorRectProvider = { anchorRectRef[0] },
         targetRectProvider = { targetRectRef[0] },
@@ -700,17 +696,9 @@ internal fun ReaderMorphingSheetHost(
     panelContent: @Composable () -> Unit,
 ) {
     val composeDensity = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val agslHolder = remember(readerBackdrop, preBlurredBackdrops, powerSave, surfaceMaterial) {
-        if (!powerSave &&
-            surfaceMaterial == SurfaceMaterialMode.liquidGlass
-        ) {
-            findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops)
-        } else {
-            null
-        }
+    val agslHolder = remember(readerBackdrop, preBlurredBackdrops) {
+        findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops)
     }
     val useSinglePassAgsl = agslHolder != null
     val sheetGeom = remember { ReaderSheetPanelGeometry() }
@@ -844,7 +832,7 @@ internal fun ReaderMorphingSheetHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        if (useSinglePassAgsl || powerSave) return@drawBehind
+                        if (useSinglePassAgsl) return@drawBehind
                         val curBoundsT = morph.boundsT
                         val curSurfaceA = computeSheetSurfaceAlpha(
                             morph = morph,
@@ -989,7 +977,7 @@ internal fun ReaderMorphingSheetHost(
                             renderEffect = contentBlurCache.resolveBlurEffect(
                                 blurDp = snap.contentBlurDp,
                                 densityVal = this.density,
-                                enabled = !powerSave,
+                                enabled = true,
                             )
                         } else {
                             transformOrigin = TransformOrigin.Center
@@ -1156,7 +1144,7 @@ internal fun ReaderMorphingSheetHost(
                             renderEffect = originBlurCache.resolveBlurEffect(
                                 blurDp = snap.anchorLabelBlurDp,
                                 densityVal = this.density,
-                                enabled = !powerSave,
+                                enabled = true,
                             )
                         }
                     },

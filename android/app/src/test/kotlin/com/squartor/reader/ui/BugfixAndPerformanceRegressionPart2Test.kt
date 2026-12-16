@@ -50,7 +50,6 @@ import com.squartor.reader.model.darkAppPalettes
 import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.Ios27PrecisionSlider
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.computeWaterfallColorWashPalette
 import com.squartor.reader.ui.reader.ComposedPage
@@ -109,7 +108,6 @@ class BugfixAndPerformanceRegressionPart2Test {
 
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides style,
             ) {
                 Box(modifier = Modifier.size(390.dp, 844.dp)) {
@@ -840,7 +838,6 @@ class BugfixAndPerformanceRegressionPart2Test {
 
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides style,
             ) {
                 Box(modifier = Modifier.size(390.dp, 844.dp)) {

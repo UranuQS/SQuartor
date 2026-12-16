@@ -76,12 +76,10 @@ import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.FusedCapsuleAction
 import com.squartor.reader.ui.glass.FusedGlassCapsule
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
@@ -178,14 +176,13 @@ internal fun rememberChromeTopCapsuleMorphState(
 private fun Modifier.chromeTopSideOrbMotionAndShadow(
     alphaProvider: () -> Float,
     isDockLight: Boolean,
-    chromePowerSave: Boolean,
     useLiveVitro: Boolean = false,
 ): Modifier = this
     .drawBehind {
         val vis = alphaProvider().coerceIn(0f, 1f)
         // Live Vitro draws native single-layer analytical SDF shadow synced to jelly stretch;
-        // only draw PrebakedOuterShadow in FrostedGlass / CleanMinimal / fallback modes.
-        if (!useLiveVitro && vis > 0.004f && isDockLight && !chromePowerSave) {
+        // only draw PrebakedOuterShadow in fallback mode.
+        if (!useLiveVitro && vis > 0.004f && isDockLight) {
             val s = 0.94f + 0.06f * vis
             val scaledW = size.width * s
             val scaledH = size.height * s
@@ -234,7 +231,6 @@ internal fun BoxScope.ChromeTopBarHost(
     dockActiveTint: Color,
     isPaperDark: Boolean,
     isDockLight: Boolean,
-    chromePowerSave: Boolean,
     readerBackdrop: GlassBackdrop,
     readerHudLightTint: Color,
     topCapsuleMorphState: ChromeTopCapsuleMorphState,
@@ -343,7 +339,6 @@ internal fun BoxScope.ChromeTopBarHost(
                     enabled = topBarButtonsEnabled,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
                     isDockLight = isDockLight,
-                    chromePowerSave = chromePowerSave,
                     effectiveGlassPalette = effectiveGlassPalette,
                     style = style,
                     readerBackdrop = readerBackdrop,
@@ -363,7 +358,6 @@ internal fun BoxScope.ChromeTopBarHost(
                     activeHitIndex = activeSearchHitIndex,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
                     isDockLight = isDockLight,
-                    chromePowerSave = chromePowerSave,
                     effectiveGlassPalette = effectiveGlassPalette,
                     style = style,
                     readerBackdrop = readerBackdrop,
@@ -412,7 +406,6 @@ internal fun BoxScope.ChromeTopBarHost(
                     bookmarkPulseSeq = bookmarkPulseSeq,
                     sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
                     isDockLight = isDockLight,
-                    chromePowerSave = chromePowerSave,
                     effectiveGlassPalette = effectiveGlassPalette,
                     style = style,
                     readerBackdrop = readerBackdrop,
@@ -432,7 +425,6 @@ private fun ChromeTopCloseOrb(
     enabled: Boolean,
     sideOrbsAlphaProvider: () -> Float,
     isDockLight: Boolean,
-    chromePowerSave: Boolean,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
     readerBackdrop: GlassBackdrop,
@@ -442,15 +434,10 @@ private fun ChromeTopCloseOrb(
     view: View,
     onBack: () -> Unit,
 ) {
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val effectiveBackdrop = if (chromePowerSave || !surfaceMaterial.usesRealtimeBackdrop) null else readerBackdrop
-    val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
-    val useAgslLiquid = effectiveBackdrop != null &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        !chromePowerSave &&
-        findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
-    val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid
+    val isolatedBackdrop = rememberIsolatedVitroBackdrop(readerBackdrop)
+    val useAgslLiquid = findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops) != null
+    val useLiveVitro = isolatedBackdrop != null && !useAgslLiquid
     val closeInteraction = remember { MutableInteractionSource() }
     val closeGlassState = rememberSafeGlassEffectState(
         interactionSource = closeInteraction,
@@ -483,13 +470,12 @@ private fun ChromeTopCloseOrb(
             )
             .drawBehind {
                 if (!useAgslLiquid && isolatedBackdrop != null) {
-                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBackdrop)
+                    syncVitroBackdropCoordinates(from = readerBackdrop, to = isolatedBackdrop)
                 }
             }
             .chromeTopSideOrbMotionAndShadow(
                 alphaProvider = sideOrbsAlphaProvider,
                 isDockLight = isDockLight,
-                chromePowerSave = chromePowerSave,
                 useLiveVitro = useLiveVitro || useAgslLiquid,
             )
             .ios27GlassSurface(
@@ -497,7 +483,7 @@ private fun ChromeTopCloseOrb(
                 palette = effectiveGlassPalette,
                 style = style,
                 variant = READER_HUD_GLASS_VARIANT,
-                backdrop = if (useAgslLiquid) effectiveBackdrop else isolatedBackdrop,
+                backdrop = if (useAgslLiquid) readerBackdrop else isolatedBackdrop,
                 tintOverride = readerHudLightTint,
                 isInteractive = useLiveVitro && enabled,
                 state = if (useLiveVitro) closeGlassState else null,
@@ -543,7 +529,6 @@ private fun ChromeTopSearchQuickJumpPill(
     activeHitIndex: Int,
     sideOrbsAlphaProvider: () -> Float,
     isDockLight: Boolean,
-    chromePowerSave: Boolean,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
     readerBackdrop: GlassBackdrop,
@@ -566,15 +551,10 @@ private fun ChromeTopSearchQuickJumpPill(
             animationSpec = tween(140),
         ) + fadeOut(tween(130)),
     ) {
-        val surfaceMaterial = LocalSurfaceMaterialMode.current
         val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-        val effectiveBackdrop = if (chromePowerSave || !surfaceMaterial.usesRealtimeBackdrop) null else readerBackdrop
-        val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
-        val useAgslLiquid = effectiveBackdrop != null &&
-            surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-            !chromePowerSave &&
-            findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
-        val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid
+        val isolatedBackdrop = rememberIsolatedVitroBackdrop(readerBackdrop)
+        val useAgslLiquid = findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops) != null
+        val useLiveVitro = isolatedBackdrop != null && !useAgslLiquid
         val quickJumpGlassState = rememberSafeGlassEffectState(
             active = useLiveVitro && enabled,
         )
@@ -587,13 +567,12 @@ private fun ChromeTopSearchQuickJumpPill(
                 .height(44.dp)
                 .drawBehind {
                     if (!useAgslLiquid && isolatedBackdrop != null) {
-                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBackdrop)
+                        syncVitroBackdropCoordinates(from = readerBackdrop, to = isolatedBackdrop)
                     }
                 }
                 .chromeTopSideOrbMotionAndShadow(
                     alphaProvider = sideOrbsAlphaProvider,
                     isDockLight = isDockLight,
-                    chromePowerSave = chromePowerSave,
                     useLiveVitro = useLiveVitro || useAgslLiquid,
                 )
                 .ios27GlassSurface(
@@ -601,7 +580,7 @@ private fun ChromeTopSearchQuickJumpPill(
                     palette = effectiveGlassPalette,
                     style = style,
                     variant = READER_HUD_GLASS_VARIANT,
-                    backdrop = if (useAgslLiquid) effectiveBackdrop else isolatedBackdrop,
+                    backdrop = if (useAgslLiquid) readerBackdrop else isolatedBackdrop,
                     tintOverride = readerHudLightTint,
                     isInteractive = useLiveVitro && enabled,
                     state = if (useLiveVitro) quickJumpGlassState else null,
@@ -697,7 +676,6 @@ private fun ChromeTopBookmarkOrb(
     bookmarkPulseSeq: Int,
     sideOrbsAlphaProvider: () -> Float,
     isDockLight: Boolean,
-    chromePowerSave: Boolean,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
     readerBackdrop: GlassBackdrop,
@@ -726,15 +704,10 @@ private fun ChromeTopBookmarkOrb(
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "bookmarkLiquidFill",
     )
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val effectiveBackdrop = if (chromePowerSave || !surfaceMaterial.usesRealtimeBackdrop) null else readerBackdrop
-    val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
-    val useAgslLiquid = effectiveBackdrop != null &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        !chromePowerSave &&
-        findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
-    val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid
+    val isolatedBackdrop = rememberIsolatedVitroBackdrop(readerBackdrop)
+    val useAgslLiquid = findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops) != null
+    val useLiveVitro = isolatedBackdrop != null && !useAgslLiquid
     val bookmarkInteraction = remember { MutableInteractionSource() }
     val bookmarkGlassState = rememberSafeGlassEffectState(
         interactionSource = bookmarkInteraction,
@@ -763,13 +736,12 @@ private fun ChromeTopBookmarkOrb(
             )
             .drawBehind {
                 if (!useAgslLiquid && isolatedBackdrop != null) {
-                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBackdrop)
+                    syncVitroBackdropCoordinates(from = readerBackdrop, to = isolatedBackdrop)
                 }
             }
             .chromeTopSideOrbMotionAndShadow(
                 alphaProvider = sideOrbsAlphaProvider,
                 isDockLight = isDockLight,
-                chromePowerSave = chromePowerSave,
                 useLiveVitro = useLiveVitro || useAgslLiquid,
             )
             .ios27GlassSurface(
@@ -777,7 +749,7 @@ private fun ChromeTopBookmarkOrb(
                 palette = effectiveGlassPalette,
                 style = style,
                 variant = READER_HUD_GLASS_VARIANT,
-                backdrop = if (useAgslLiquid) effectiveBackdrop else isolatedBackdrop,
+                backdrop = if (useAgslLiquid) readerBackdrop else isolatedBackdrop,
                 tintOverride = readerHudLightTint,
                 isInteractive = useLiveVitro && enabled,
                 state = if (useLiveVitro) bookmarkGlassState else null,

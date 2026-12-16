@@ -55,16 +55,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -96,23 +90,19 @@ import com.squartor.reader.data.AudiobookPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
 import com.squartor.reader.ui.glass.isBackdropLayerPreBlurred
-import com.squartor.reader.ui.glass.nativePreBlurredFrostedSurface
 import com.squartor.reader.ui.glass.rememberIos27Glass
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
@@ -212,7 +202,7 @@ internal fun shouldMiniBarPullUpExpand(
  * iOS 26 Apple Music Liquid Glass floating mini-player capsule shown on Home/Shelf/Settings when
  * background audiobook playback is active. Supports:
  * - Concentric `26×36dp` rounded cover alignment matching ReaderDockBar's book capsule;
- * - Live Liquid Glass, Frosted Glass, and Clean Minimal across Light & Dark themes;
+ * - Live Liquid Glass across Light & Dark themes;
  * - Seamless dual-state compaction (`compactProgress` `0f` stacked above Dock <-> `1f` tucked
  *   between `[CurrentTabOrb]` and `[+]` in one horizontal floating row).
  */
@@ -236,9 +226,7 @@ fun GlobalAudiobookMiniBar(
     extraBottomClearance: Dp = 0.dp,
 ) {
     val view = LocalView.current
-    val powerSave = LocalPowerSaveMode.current
     val readingStyle = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val isLight = palette.isLight
     val isDark = !isLight
     val book = state.book
@@ -273,22 +261,14 @@ fun GlobalAudiobookMiniBar(
         derivedStateOf { resolveHandoffAlpha() <= 0.01f }
     }
 
-    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) {
-        null
-    } else {
-        backdrop ?: LocalVitroBackdrop.current
-    }
+    val effectiveBackdrop = backdrop ?: LocalVitroBackdrop.current
     val preBlurredLayers = LocalPreBlurredVitroLayers.current
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val preBlurredHolder = remember(effectiveBackdrop, preBlurredBackdrops) {
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops)
     }
-    val useNativeFrosted = surfaceMaterial == SurfaceMaterialMode.frostedGlass &&
-        preBlurredHolder != null
-    val isolatedBackdrop = rememberIsolatedVitroBackdrop(
-        if (useNativeFrosted) null else effectiveBackdrop,
-    )
-    val capsuleGlassState = rememberSafeGlassEffectState(active = !useNativeFrosted && isolatedBackdrop != null)
+    val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
+    val capsuleGlassState = rememberSafeGlassEffectState(active = isolatedBackdrop != null)
 
     // 100% identical glass tint & optical rim formula to LiquidNavigationDock (Main Dock)
     val dockAppearance = if (isLight) GlassAppearance.Light else GlassAppearance.Dark
@@ -315,21 +295,6 @@ fun GlobalAudiobookMiniBar(
     val miniBarGlass = remember(rawMiniBarGlass, isLight, blurLevel, backdropPreBlurred) {
         val base = rawMiniBarGlass.withCleanDockFrostedLook(isLight = isLight, blurLevel = blurLevel)
         if (backdropPreBlurred) base.copy(blurRadius = 0.dp) else base
-    }
-    val opticalRimBrush = remember(isLight) {
-        if (isLight) {
-            Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.62f),
-                0.36f to Color.Black.copy(alpha = 0.045f),
-                1f to Color.Black.copy(alpha = 0.075f),
-            )
-        } else {
-            Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.34f),
-                0.38f to Color.White.copy(alpha = 0.10f),
-                1f to Color.White.copy(alpha = 0.20f),
-            )
-        }
     }
     val fallbackBg = if (isLight) Color(0xFFFAFBFD).copy(alpha = 0.96f) else Color(0xFF1E2028).copy(alpha = 0.95f)
     val fallbackBorder = ios27ContrastBorderColor(palette = palette)
@@ -416,7 +381,7 @@ fun GlobalAudiobookMiniBar(
         }
     }
 
-    val miniBarDragModifier = Modifier.pointerInput(powerSave, maxPullPx, touchSlop) {
+    val miniBarDragModifier = Modifier.pointerInput(maxPullPx, touchSlop) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
             if (latestHandoffHidden) return@awaitEachGesture
@@ -432,9 +397,7 @@ fun GlobalAudiobookMiniBar(
             var upConsumedByChild = false
             var committed = false
             var multiTouchAborted = false
-            if (!powerSave) {
-                fingerPressed = true
-            }
+            fingerPressed = true
 
             try {
                 while (true) {
@@ -456,7 +419,7 @@ fun GlobalAudiobookMiniBar(
                     val dist = hypot(dx, dy)
                     if (dist > maxMoved) maxMoved = dist
 
-                    if (!powerSave && (dragLocked || dist > touchSlop)) {
+                    if (dragLocked || dist > touchSlop) {
                         dragLocked = true
                         change.consume()
                         dragOffsetX.floatValue = rubberBand2D(dx, maxPullPx)
@@ -547,11 +510,10 @@ fun GlobalAudiobookMiniBar(
                     .then(miniBarDragModifier)
                     .drawBehind {
                         val handoffA = resolveHandoffAlpha()
-                        val useLiveVitroBar = !useNativeFrosted && isolatedBackdrop != null && !powerSave
+                        val useLiveVitroBar = isolatedBackdrop != null
                         // Live Vitro renders native single-layer SDF shadow; only draw PrebakedOuterShadow on fallback.
                         if (!useLiveVitroBar &&
                             isLight &&
-                            !powerSave &&
                             handoffA > 0.01f &&
                             size.width > 1f &&
                             size.height > 1f &&
@@ -593,7 +555,7 @@ fun GlobalAudiobookMiniBar(
                         if (coords.isAttached) barCoords = coords
                     }
                     .drawBehind {
-                        if (!useNativeFrosted && isolatedBackdrop != null) {
+                        if (isolatedBackdrop != null) {
                             syncVitroBackdropCoordinates(
                                 from = effectiveBackdrop,
                                 to = isolatedBackdrop,
@@ -601,70 +563,25 @@ fun GlobalAudiobookMiniBar(
                         }
                     }
                     .then(
-                        when {
-                            useNativeFrosted -> {
-                                Modifier.nativePreBlurredFrostedSurface(
-                                    shape = barShape,
-                                    holder = preBlurredHolder,
-                                    veilColor = miniBarDockTint,
-                                    luminanceLiftColor = Color.Transparent,
-                                    rimBrush = null,
-                                    fallbackColor = if (isLight) {
-                                        Color(0xFFFDFDFF).copy(alpha = 0.86f)
-                                    } else {
-                                        Color(0xFF1D1F26).copy(alpha = 0.86f)
-                                    },
-                                    suspended = false,
-                                    hidden = handoffHidden,
-                                )
-                            }
-                            isolatedBackdrop != null -> {
-                                Modifier.glassEffect(
-                                    backdrop = isolatedBackdrop,
-                                    glass = if (handoffHidden) Glass.Identity else miniBarGlass,
-                                    shape = barShape,
-                                    state = capsuleGlassState,
-                                )
-                            }
-                            else -> {
-                                Modifier
-                                    .clip(barShape)
-                                    .background(fallbackBg)
-                                    .border(width = 0.5.dp, color = fallbackBorder, shape = barShape)
-                            }
-                        },
-                    )
-                    .then(
-                        if (useNativeFrosted) {
-                            Modifier.drawWithCache {
-                                val strokePx = 0.8.dp.toPx()
-                                val half = strokePx * 0.5f
-                                val stroke = Stroke(width = strokePx)
-                                onDrawWithContent {
-                                    drawContent()
-                                    if (!handoffHidden && size.width > 2f && size.height > 2f) {
-                                        val drawW = (size.width - strokePx).coerceAtLeast(1f)
-                                        val drawH = (size.height - strokePx).coerceAtLeast(1f)
-                                        val r = drawH * 0.5f
-                                        drawRoundRect(
-                                            brush = opticalRimBrush,
-                                            topLeft = Offset(half, half),
-                                            size = Size(drawW, drawH),
-                                            cornerRadius = CornerRadius(r, r),
-                                            style = stroke,
-                                        )
-                                    }
-                                }
-                            }
+                        if (isolatedBackdrop != null) {
+                            Modifier.glassEffect(
+                                backdrop = isolatedBackdrop,
+                                glass = if (handoffHidden) Glass.Identity else miniBarGlass,
+                                shape = barShape,
+                                state = capsuleGlassState,
+                            )
                         } else {
                             Modifier
+                                .clip(barShape)
+                                .background(fallbackBg)
+                                .border(width = 0.5.dp, color = fallbackBorder, shape = barShape)
                         },
                     )
                     .vitroFingerSpotlight(
                         shape = barShape,
                         accentColor = palette.primary,
                         isDarkSurface = isDark,
-                        enabled = !powerSave && !handoffHidden,
+                        enabled = !handoffHidden,
                         maxRadiusDp = 76.dp,
                         intensity = 1.05f,
                     ),

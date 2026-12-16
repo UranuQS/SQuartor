@@ -47,7 +47,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassToggle
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.glassPressable
 import io.github.itshedimisawi.vitro.GlassBackdrop
 
@@ -193,9 +192,8 @@ internal fun VeneraImportSheet(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        val powerSave = LocalPowerSaveMode.current
         val scrollState = rememberScrollState()
-        val overscrollModifier = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+        val overscrollModifier = Modifier.shelfTanhVerticalOverscroll()
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
             Column(
                 modifier = Modifier

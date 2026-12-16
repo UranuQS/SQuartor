@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -139,31 +138,23 @@ internal fun rememberCompositeVitroBackdrop(
 }
 
 /**
- * Resolution scale for the Apple-grade shared downsampled hardware blur pass:
- * - `0f`: bypass pre-blur for CleanMinimal AND LiquidGlass across the full slider range so Vitro
- *   samples crisp 100% full-resolution content behind razor-sharp edge refraction (0 plastic haze,
- *   slider drives pure black/white tint depth).
- * - `0.25f` (1/4 res, 16x fewer pixels = 270x600 on 1080p): Frosted Glass, driven via a two-stage
- *   2x cascaded anti-aliasing pyramid (`1.0 -> 0.5 -> 0.25`).
+ * Resolution scale for the shared downsampled hardware blur pass in Liquid Glass:
+ * - `0f` at 0% blur slider (bypasses pre-blur so AGSL samples crisp full-res backdrop).
+ * - `liquidPreBlurScale` (`0.35f` / `0.5f`) when blur > 0%.
  */
 internal fun resolvePreBlurDownsampleScale(
     blurLevel: Float,
-    material: SurfaceMaterialMode,
-    enableLiquidPreBlur: Boolean = false,
     liquidPreBlurScale: Float = 0.5f,
-): Float {
-    if (!material.usesRealtimeBackdrop) return 0f
-    if (material == SurfaceMaterialMode.frostedGlass) return 0.25f
-    if (material == SurfaceMaterialMode.liquidGlass && enableLiquidPreBlur && blurLevel.coerceIn(0f, 1f) > 0.001f) {
-        return liquidPreBlurScale.coerceIn(0.25f, 0.5f)
-    }
-    return 0f
+): Float = if (blurLevel.coerceIn(0f, 1f) > 0.001f) {
+    liquidPreBlurScale.coerceIn(0.25f, 0.5f)
+} else {
+    0f
 }
 
 /**
- * Any downsampling ratio `<= 0.25f` (e.g. Frosted Glass `0.25f` or 1/6-res tab-slide scale) MUST
- * pass through an intermediate 0.5x hardware bilinear pre-filter stage (`1.0 -> 0.5 -> target`)
- * instead of jumping directly from `1.0 -> <=0.25`, preserving Nyquist anti-aliasing.
+ * Any downsampling ratio `<= 0.25f` MUST pass through an intermediate 0.5x hardware bilinear
+ * pre-filter stage (`1.0 -> 0.5 -> target`) instead of jumping directly from `1.0 -> <=0.25`,
+ * preserving Nyquist anti-aliasing.
  */
 internal fun requiresTwoStageCascadePyramid(downsampleScale: Float): Boolean =
     downsampleScale > 0.01f && downsampleScale <= 0.25f + 0.001f
@@ -179,25 +170,15 @@ internal fun computePreBlurDownsampledRadiusPx(
 
 /**
  * Full-resolution equivalent Gaussian blur radius (in dp) for the shared pre-blur pass:
- * - `0f` for CleanMinimal and un-preblurred LiquidGlass.
- * - Matches `computeOptimizedVitroBlurDp` (`5.6f * (0.72b + 0.28b^2)`) when `enableLiquidPreBlur` is ON.
- * - `2.6..7.0dp` for FrostedGlass (creamy Apple frosted glass at <0.6ms GPU).
+ * matches `computeOptimizedVitroBlurDp` (`5.6f * (0.72b + 0.28b^2)`), returning `0f` at 0% blur.
  */
 internal fun computeSharedPreBlurFullResDp(
     blurLevel: Float,
-    material: SurfaceMaterialMode,
-    enableLiquidPreBlur: Boolean = false,
 ): Float {
     val b = blurLevel.coerceIn(0f, 1f)
-    if (material == SurfaceMaterialMode.frostedGlass) {
-        val rawCurve = 0.32f * b + 0.68f * b * b
-        return 2.6f + 4.4f * rawCurve
-    }
-    if (material == SurfaceMaterialMode.liquidGlass && enableLiquidPreBlur && b > 0.001f) {
-        val liquidCurve = 0.72f * b + 0.28f * b * b
-        return 5.6f * liquidCurve
-    }
-    return 0f
+    if (b <= 0.001f) return 0f
+    val liquidCurve = 0.72f * b + 0.28f * b * b
+    return 5.6f * liquidCurve
 }
 
 /**
@@ -214,7 +195,7 @@ internal val LocalPreBlurredVitroLayers = staticCompositionLocalOf<List<Graphics
 
 /**
  * Active [SharedPreBlurredVitroBackdrop] holders in the current tree, allowing
- * [SurfaceMaterialMode.frostedGlass] panes to sample the pre-blurred [GraphicsLayer] directly via a
+ * fast-blit modal/sheet panes to sample the pre-blurred [GraphicsLayer] directly via a
  * single native hardware texture blit (0 Vitro `GlassNode`, 0 AGSL `RuntimeShader`, 0 per-pane FBO).
  */
 internal val LocalPreBlurredVitroBackdrops = staticCompositionLocalOf<List<SharedPreBlurredVitroBackdrop>> {
@@ -249,8 +230,8 @@ internal fun isBackdropLayerPreBlurred(
 }
 
 /**
- * Shared 1/4-resolution (or 1/2-res at ultra-low blur) hardware pre-blur pipeline for Vitro & native
- * FrostedGlass backdrops:
+ * Shared 1/2-resolution (or 1/4-res cascade) hardware pre-blur pipeline for Liquid Glass & fast
+ * sheet frosted-blit backdrops:
  * - [bakeTopRegion]: crops to top fraction (e.g. 68% waterfall region), cutting blur pixels by 32%.
  * - [bakeTab0Composite]: composites already-blurred `waterfallPreBlur.bakedLayer` (top 68%) with a
  *   signature-cached bottom Dock strip (re-baked ONLY on scroll/theme/material/data change -> 0.00ms
@@ -1008,7 +989,7 @@ internal class SharedPreBlurredVitroBackdrop(
         val bottomTop = (hPx - botH).coerceAtLeast(0).toFloat()
 
         if (requiresTwoStageCascadePyramid(downsampleScale)) {
-            // FrostedGlass 0.25x still uses 2x anti-aliased cascade per band
+            // 0.25x downsample uses a 2x anti-aliased cascade per band
             recordBlurredBand(
                 drawScope = drawScope,
                 srcLayer = topSrcLayer,

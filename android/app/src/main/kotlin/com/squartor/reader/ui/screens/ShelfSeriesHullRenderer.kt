@@ -423,7 +423,6 @@ internal class SeriesDragReorderState(
     val modalListState: LazyListState,
     initialGridMode: Boolean,
     initialDensity: Density,
-    initialPowerSave: Boolean,
     initialHaptics: HapticFeedback,
     initialOnReorderSeriesBooks: (List<String>) -> Unit,
 ) {
@@ -457,8 +456,6 @@ internal class SeriesDragReorderState(
         private set
     var density: Density = initialDensity
         private set
-    var powerSave: Boolean = initialPowerSave
-        private set
     var haptics: HapticFeedback = initialHaptics
         private set
     var onReorderSeriesBooks: (List<String>) -> Unit = initialOnReorderSeriesBooks
@@ -471,7 +468,6 @@ internal class SeriesDragReorderState(
     fun syncInputs(
         isGridMode: Boolean,
         density: Density,
-        powerSave: Boolean,
         haptics: HapticFeedback,
         onReorderSeriesBooks: (List<String>) -> Unit,
     ) {
@@ -481,7 +477,6 @@ internal class SeriesDragReorderState(
             handleRectsInContainer.clear()
         }
         this.density = density
-        this.powerSave = powerSave
         this.haptics = haptics
         this.onReorderSeriesBooks = onReorderSeriesBooks
         workingBooksRef[0] = _workingBooks.value
@@ -742,7 +737,7 @@ internal class SeriesDragReorderState(
         } else {
             Offset.Zero
         }
-        val needsSettle = !powerSave && targetSlotTopLeft != null && (
+        val needsSettle = targetSlotTopLeft != null && (
             abs(residual.x) > 0.5f ||
                 abs(residual.y) > 0.5f ||
                 elevatedScale > 1.001f
@@ -797,7 +792,6 @@ internal fun rememberSeriesDragReorderState(
     modalGridState: LazyGridState,
     modalListState: LazyListState,
     isGridMode: Boolean,
-    powerSave: Boolean,
     onReorderSeriesBooks: (List<String>) -> Unit,
 ): SeriesDragReorderState {
     val density = LocalDensity.current
@@ -810,7 +804,6 @@ internal fun rememberSeriesDragReorderState(
             modalListState = modalListState,
             initialGridMode = isGridMode,
             initialDensity = density,
-            initialPowerSave = powerSave,
             initialHaptics = haptics,
             initialOnReorderSeriesBooks = onReorderSeriesBooks,
         )
@@ -818,7 +811,6 @@ internal fun rememberSeriesDragReorderState(
     state.syncInputs(
         isGridMode = isGridMode,
         density = density,
-        powerSave = powerSave,
         haptics = haptics,
         onReorderSeriesBooks = onReorderSeriesBooks,
     )

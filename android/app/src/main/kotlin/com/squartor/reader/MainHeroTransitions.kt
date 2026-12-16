@@ -68,7 +68,6 @@ import com.squartor.reader.model.resolveThemeReaderPalette
 import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.heroSeriesModalEdgeBlurFade
 import com.squartor.reader.ui.reader.ReaderBlockItem
 import com.squartor.reader.ui.reader.ReaderScreen
@@ -912,7 +911,6 @@ internal fun MainReaderHeroOverlay(
             }
             val latestResolveCoverBoxState = rememberUpdatedState(resolveCoverBoxState)
 
-            val heroPowerSave = LocalPowerSaveMode.current
             val heroGlowBitmap = remember { ShelfBookGlowBitmapCache.get() }
             val extractedCoverAccent = remember(effectiveLandingBook.id, effectiveLandingBook.coverPath, CoverAssetCache.versionTick) {
                 CoverAssetCache.getExtractedCoverColor(effectiveLandingBook)
@@ -1034,7 +1032,7 @@ internal fun MainReaderHeroOverlay(
             }
 
             // [0.8] 预烘焙纯外缘柔和投影九宫格（置于外框卡片之下）
-            if (!heroPowerSave && (!launchedFromSeriesSheetState.value || isDoubleBackSeriesClosing)) {
+            if (!launchedFromSeriesSheetState.value || isDoubleBackSeriesClosing) {
                 val heroCardPadPx = with(rootDensity) { 13.dp.toPx() }
                 val heroCardCornerPx = with(rootDensity) { 22.dp.toPx() }
                 val heroCardMarginPx = with(rootDensity) { 20.dp.toPx() }
@@ -1066,8 +1064,7 @@ internal fun MainReaderHeroOverlay(
             }
 
             // [0.9] 书架列表与九宫格起落位氛围微光 + 连退归槽时的物理阶梯/顶露叠册层
-            if (!heroPowerSave &&
-                (!launchedFromSeriesSheetState.value || isDoubleBackSeriesClosing) &&
+            if ((!launchedFromSeriesSheetState.value || isDoubleBackSeriesClosing) &&
                 (effectiveLandingSlotKind == HeroLandingSlotKind.ShelfList ||
                     effectiveLandingSlotKind == HeroLandingSlotKind.ShelfGrid3)
             ) {

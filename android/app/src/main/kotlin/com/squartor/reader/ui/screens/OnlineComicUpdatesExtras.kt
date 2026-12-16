@@ -169,7 +169,6 @@ internal fun ComicUpdateListRow(
     dividerColor: Color,
     palette: AppPalette,
     accentText: Color,
-    powerSave: Boolean,
     onOpen: (Rect, Bitmap?) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -292,7 +291,7 @@ internal fun ComicUpdateListRow(
                     }
                     .drawBehind {
                         val gAlpha = heroSlotAlpha.coerceIn(0f, 1f)
-                        if (!powerSave && gAlpha > 0.002f) {
+                        if (gAlpha > 0.002f) {
                             drawShelfLeadCoverRestingShadow(
                                 left = 0f,
                                 top = 0f,

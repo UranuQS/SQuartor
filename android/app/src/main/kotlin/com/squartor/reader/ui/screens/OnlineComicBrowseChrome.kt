@@ -93,7 +93,6 @@ import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
@@ -396,7 +395,6 @@ internal fun OnlineComicCategoryMorphPanelContent(
     onSelectRankingWithOptions: (rankingItem: VeneraCategoryItem?, isDedicated: Boolean, selectedOptions: List<String>) -> Unit,
     onSelectCategoryItem: (item: VeneraCategoryItem, selectedOptions: List<String>?) -> Unit,
 ) {
-    val powerSave = LocalPowerSaveMode.current
     val haptics = LocalHapticFeedback.current
     val t2sEnabled = LocalReadingStyle.current.convertAppTraditionalToSimplified
     val colors = rememberAppleCategorySheetColors(palette = palette, accentTint = accentTint)
@@ -503,7 +501,7 @@ internal fun OnlineComicCategoryMorphPanelContent(
                 label = "catPanelTabContent",
             ) { tab ->
                 val tabScrollState = rememberScrollState()
-                val tabOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+                val tabOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

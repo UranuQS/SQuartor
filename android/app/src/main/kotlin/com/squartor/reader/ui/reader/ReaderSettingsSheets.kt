@@ -59,7 +59,6 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassToggle
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.abs
@@ -222,7 +221,6 @@ internal fun ReaderSettingsFloatingPanel(
     onUpdateGlobalStyle: (ReadingStyle) -> Unit,
 ) {
     val view = LocalView.current
-    val powerSave = LocalPowerSaveMode.current
     val isMangaMode = LocalReaderMangaMode.current
     var activeRoute by remember { mutableStateOf(ReaderSettingsRoute.Home) }
     val scrollState = rememberScrollState()
@@ -424,8 +422,8 @@ internal fun ReaderSettingsFloatingPanel(
                     targetState = activeRoute,
                     transitionSpec = {
                         val isPush = targetState != ReaderSettingsRoute.Home && initialState == ReaderSettingsRoute.Home
-                        val enterDur = if (powerSave) 90 else 210
-                        val exitDur = if (powerSave) 70 else 135
+                        val enterDur = 210
+                        val exitDur = 135
                         if (isPush) {
                             (fadeIn(tween(enterDur, easing = FastOutSlowInEasing)) +
                                 slideInHorizontally(tween(enterDur, easing = FastOutSlowInEasing)) { w ->
@@ -650,8 +648,8 @@ internal fun ReaderSettingsFloatingPanel(
                 targetState = activeRoute,
                 transitionSpec = {
                     val isPush = targetState != ReaderSettingsRoute.Home && initialState == ReaderSettingsRoute.Home
-                    val enterDur = if (powerSave) 90 else 210
-                    val exitDur = if (powerSave) 70 else 135
+                    val enterDur = 210
+                    val exitDur = 135
                     if (isPush) {
                         (fadeIn(tween(enterDur, easing = FastOutSlowInEasing)) +
                             slideInHorizontally(tween(enterDur, easing = FastOutSlowInEasing)) { w ->
@@ -682,7 +680,6 @@ internal fun ReaderSettingsFloatingPanel(
                 when (route) {
                     ReaderSettingsRoute.Home -> ReaderSettingsHomePage(
                         isMangaMode = isMangaMode,
-                        powerSave = powerSave,
                         globalStyle = globalStyle,
                         effectiveStyle = effectiveStyle,
                         displayStyle = displayStyle,

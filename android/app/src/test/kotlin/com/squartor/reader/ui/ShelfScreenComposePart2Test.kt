@@ -44,7 +44,6 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.darkAppPalettes
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingNowRecentCoverBoundsPxState
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
@@ -190,7 +189,6 @@ class ShelfScreenComposePart2Test {
             val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(
                         shelfViewMode = "ListView",
                         shelfBrowseMode = "PagedFlip",
@@ -318,7 +316,6 @@ class ShelfScreenComposePart2Test {
             val popoverHost = rememberVitroPopoverHostState()
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,
@@ -462,7 +459,6 @@ class ShelfScreenComposePart2Test {
             val popoverHost = rememberVitroPopoverHostState()
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(shelfViewMode = "ListView"),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,
@@ -540,7 +536,6 @@ class ShelfScreenComposePart2Test {
             val readTrigger = staleTrigger
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,
@@ -679,7 +674,6 @@ class ShelfScreenComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(),
                     LocalVitroBackdrop provides backdrop,
                 ) {
@@ -765,7 +759,6 @@ class ShelfScreenComposePart2Test {
             val popoverHost = remember { com.squartor.reader.ui.glass.VitroPopoverHostState() }
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,
@@ -869,7 +862,6 @@ class ShelfScreenComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             val rootModalHost = com.squartor.reader.ui.glass.rememberRootModalHostState()
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides ReadingStyle(),
                 LocalVitroBackdrop provides backdrop,
                 com.squartor.reader.LocalSharedTopChromeHost provides sharedHost,
@@ -932,7 +924,6 @@ class ShelfScreenComposePart2Test {
         assertFalse(
             com.squartor.reader.ui.glass.shouldFreezeDockDuringSlide(
                 isRobolectric = false,
-                powerSave = false,
                 effectiveHidden = false,
                 clampedSlide = 0.92f,
                 usesFastSinglePassGlass = false,
@@ -942,7 +933,6 @@ class ShelfScreenComposePart2Test {
         assertFalse(
             com.squartor.reader.ui.glass.shouldFreezeDockDuringSlide(
                 isRobolectric = false,
-                powerSave = false,
                 effectiveHidden = true,
                 clampedSlide = 0.45f,
                 usesFastSinglePassGlass = true,
@@ -952,7 +942,6 @@ class ShelfScreenComposePart2Test {
         assertTrue(
             com.squartor.reader.ui.glass.shouldFreezeDockDuringSlide(
                 isRobolectric = false,
-                powerSave = false,
                 effectiveHidden = true,
                 clampedSlide = 0.45f,
                 usesFastSinglePassGlass = false,
@@ -1232,7 +1221,6 @@ class ShelfScreenComposePart2Test {
             val popoverHost = rememberVitroPopoverHostState()
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(shelfViewMode = "ListView"),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,

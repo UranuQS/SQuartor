@@ -92,9 +92,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
@@ -157,14 +155,11 @@ fun RecentReadingFullScreenPage(
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val isDark = !palette.isLight
     val isLight = palette.isLight
-    val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
 
     val pageBackdrop = rememberGlassBackdrop()
-    val effectiveBackdrop = if (useRealtimeBackdrop) pageBackdrop else null
+    val effectiveBackdrop = pageBackdrop
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
 
@@ -358,7 +353,7 @@ fun RecentReadingFullScreenPage(
         val targetIdx = if (targetId != null) allItems.indexOfFirst { it.book.id == targetId } else -1
         val targetItem = allItems.getOrNull(targetIdx)
         val alreadyTopToday = targetIdx == 0 && targetItem?.bucket == RecentReadingBucket.Today
-        if (targetId == null || targetItem == null || alreadyTopToday || powerSave) {
+        if (targetId == null || targetItem == null || alreadyTopToday) {
             dissolvingBookId = null
             reorderHoldActive = false
             onCommitPendingReorder()
@@ -441,7 +436,7 @@ fun RecentReadingFullScreenPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(pageBackdrop) else Modifier)
+                .glassBackdrop(pageBackdrop)
                 .background(canvasBg),
         ) {
             AnimatedContent(
@@ -500,7 +495,7 @@ fun RecentReadingFullScreenPage(
                         gridState.scrollToItem(0, 0)
                     }
                 }
-                val overscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+                val overscrollMod = Modifier.shelfTanhVerticalOverscroll()
                 val cols = if (listMode) 1 else 3
 
                 CompositionLocalProvider(LocalOverscrollFactory provides null) {

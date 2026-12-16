@@ -74,7 +74,6 @@ import com.squartor.reader.novel.LegadoBookSource
 import com.squartor.reader.novel.LegadoExploreKind
 import com.squartor.reader.novel.OnlineNovelChapter
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.displayAppZh
@@ -179,7 +178,6 @@ internal fun OnlineNovelCategoryMorphPanelContent(
     onRetry: (() -> Unit)? = null,
     onOpenLogin: (() -> Unit)? = null,
 ) {
-    val powerSave = LocalPowerSaveMode.current
     val haptics = LocalHapticFeedback.current
     val t2sEnabled = LocalReadingStyle.current.convertAppTraditionalToSimplified
     val colors = rememberAppleCategorySheetColors(palette = palette, accentTint = accentTint)
@@ -382,7 +380,7 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                     orderedGroups
                 }
                 val tabScrollState = rememberScrollState()
-                val tabOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+                val tabOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

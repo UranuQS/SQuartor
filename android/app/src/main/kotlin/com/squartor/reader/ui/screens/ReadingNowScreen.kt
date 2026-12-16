@@ -8,7 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -123,15 +122,12 @@ import com.squartor.reader.ui.glass.LocalBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalDirectBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalPagerTransitioning
 import com.squartor.reader.ui.glass.LocalPagerTransitioningState
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingNowRecentCoverBoundsPxState
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
 import com.squartor.reader.ui.glass.LocalRootHandlesTopWaterfall
 import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
 import com.squartor.reader.ui.glass.LocalTabOvershootFractionState
-import com.squartor.reader.ui.glass.ios27ContrastBorderColor
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
@@ -313,7 +309,6 @@ fun ReadingNowScreen(
         }
     }
 
-    val powerSave = LocalPowerSaveMode.current
     val flowSecondsState = LocalAmbientFlowSeconds.current
         ?: rememberAmbientFlowSeconds(isActive = false)
 
@@ -451,18 +446,16 @@ fun ReadingNowScreen(
         val sharedWaterfallVitroBackdrop = LocalSharedWaterfallVitroBackdrop.current
         val tabOvershootFractionState = LocalTabOvershootFractionState.current
         val homeShelfMorphState = LocalHomeShelfMorphState.current
-        val surfaceMaterial = LocalSurfaceMaterialMode.current
-        val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
-        val homeDockBackdrop = if (!useRealtimeBackdrop || rootHandlesBottomAmbient) null else homeBackdrop
+        val homeDockBackdrop = if (rootHandlesBottomAmbient) null else homeBackdrop
         val cardBlurBackdrop = rememberGlassBackdrop()
-        val effectiveHomeBackdrop = when {
-            !useRealtimeBackdrop -> null
-            rootHandlesTopWaterfall && sharedWaterfallVitroBackdrop != null -> sharedWaterfallVitroBackdrop
-            else -> cardBlurBackdrop
+        val effectiveHomeBackdrop = if (rootHandlesTopWaterfall && sharedWaterfallVitroBackdrop != null) {
+            sharedWaterfallVitroBackdrop
+        } else {
+            cardBlurBackdrop
         }
         // Unified Light + Dark seamless borderless stage: lower stage is transparent over the full-bleed
         // organic dissolve backdrop (pure #FFFFFF Light / pure #000000 Dark), saving 1 full-screen FBO in both themes.
-        val recentCardsBackdrop = if (!useRealtimeBackdrop || rootHandlesTopWaterfall) {
+        val recentCardsBackdrop = if (rootHandlesTopWaterfall) {
             null
         } else {
             rememberGlassBackdrop()
@@ -604,7 +597,6 @@ fun ReadingNowScreen(
             homeSearchFlipHost = homeSearchFlipHost,
             homeFlipProgressState = homeFlipProgressState,
             resolvedIsActiveState = resolvedIsActiveState,
-            powerSave = powerSave,
             anyOnlineExtEnabled = anyOnlineExtEnabled,
             onEnsureBackFaceMounted = {
                 if (!hasEverMountedSearchBackFace) {
@@ -820,7 +812,7 @@ fun ReadingNowScreen(
                     backdrop = homeDockBackdrop,
                     paletteBackgroundColor = readingCanvasBg,
                     renderAmbientBackground = !rootHandlesBottomAmbient,
-                    skipCornerGlowAndIsolation = rootHandlesBottomAmbient && effectiveHomeBackdrop != null,
+                    skipCornerGlowAndIsolation = rootHandlesBottomAmbient,
                     skipTopBackgroundFill = true,
                     ambientBackground = {
                         ReadingNowBottomCornerAmbient(
@@ -1211,7 +1203,7 @@ fun ReadingNowScreen(
                                 var sig = 0
                             }
                         }
-                        val recentPillSig = ((activeBooks.size * 31 + surfaceMaterial.ordinal) * 31) +
+                        val recentPillSig = (activeBooks.size * 31) +
                             (readingStyle.glassBlurLevel * 100f).roundToInt()
                         Box(
                             modifier = Modifier
@@ -1275,7 +1267,7 @@ fun ReadingNowScreen(
                                     .fillMaxWidth()
                                     .padding(top = lowerTopPad + concentricInsetDp, start = 16.dp, end = 16.dp)
                                     .then(
-                                        if (useSeamlessWaterfallStage && effectiveHomeBackdrop != null && isolatedRecentPillBackdrop != null) {
+                                        if (useSeamlessWaterfallStage && isolatedRecentPillBackdrop != null) {
                                             Modifier.drawBehind {
                                                 com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
                                                     from = effectiveHomeBackdrop,
@@ -1335,17 +1327,6 @@ fun ReadingNowScreen(
                                             onClick = {
                                                 recentPillHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 recentPillFlipHost?.showRecentReadingPageState?.value = true
-                                            },
-                                        )
-                                        .then(
-                                            if (powerSave) {
-                                                Modifier.border(
-                                                    width = 0.5.dp,
-                                                    color = ios27ContrastBorderColor(palette),
-                                                    shape = CircleShape,
-                                                )
-                                            } else {
-                                                Modifier
                                             },
                                         )
                                         .padding(start = 9.5.dp, end = 6.5.dp),
@@ -1412,7 +1393,7 @@ fun ReadingNowScreen(
                                 .fillMaxSize()
                                 .zIndex(0f),
                         ) {
-                            if (useSeamlessWaterfallStage || isLightTheme || powerSave || homeShelfMorphState?.isActiveState?.value == true || size.width <= 1f || size.height <= 1f) {
+                            if (useSeamlessWaterfallStage || isLightTheme || homeShelfMorphState?.isActiveState?.value == true || size.width <= 1f || size.height <= 1f) {
                                 return@Canvas
                             }
                             val plateauY = currentPlateauPxProvider()
@@ -1441,13 +1422,7 @@ fun ReadingNowScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .then(
-                                            if (effectiveHomeBackdrop != null) {
-                                                Modifier.glassBackdrop(effectiveHomeBackdrop)
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
+                                        .glassBackdrop(effectiveHomeBackdrop),
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -1612,8 +1587,8 @@ fun ReadingNowScreen(
                                     var flowSec = Float.NaN
                                 }
                             }
-                            val heroBaseSig = (((((heroBook?.id.hashCode() * 31 + tick) * 31 + ((heroBook?.progress ?: 0.0) * 1000).toInt()) * 31 +
-                                (heroBook?.lastReadAtMillis ?: 0L).hashCode()) * 31 + surfaceMaterial.ordinal) * 31) +
+                            val heroBaseSig = ((((heroBook?.id.hashCode() * 31 + tick) * 31 + ((heroBook?.progress ?: 0.0) * 1000).toInt()) * 31 +
+                                (heroBook?.lastReadAtMillis ?: 0L).hashCode()) * 31) +
                                 (readingStyle.glassBlurLevel * 100f).roundToInt()
                             Box(
                                 modifier = Modifier
@@ -1749,8 +1724,6 @@ fun ReadingNowScreen(
                             showStyleSheet = showStyleSheet,
                             onDismissStyleSheet = { showStyleSheet = false },
                             isLightTheme = isLightTheme,
-                            surfaceMaterial = surfaceMaterial,
-                            powerSave = powerSave,
                             rootVitroBackdrop = rootVitroBackdrop,
                             effectiveHomeBackdrop = effectiveHomeBackdrop,
                             readingStyle = readingStyle,

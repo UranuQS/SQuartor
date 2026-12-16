@@ -399,7 +399,6 @@ fun Modifier.glassPressable(
     scaleOnPress: Boolean = true,
     onPressStateChanged: ((Boolean) -> Unit)? = null,
 ): Modifier {
-    val powerSave = LocalPowerSaveMode.current
     val haptics = LocalHapticFeedback.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val scope = rememberCoroutineScope()
@@ -493,7 +492,6 @@ fun Modifier.glassPressable(
         longPressDelayMs,
         repeatInitialIntervalMs,
         repeatMinIntervalMs,
-        powerSave,
     ) {
         if (!enabled) return@pointerInput
         var pressJob: Job? = null
@@ -507,22 +505,17 @@ fun Modifier.glassPressable(
             pressJob?.cancel()
             latestOnPressChanged?.invoke(true)
             pressJob = scope.launch {
-                if (powerSave) {
-                    scaleAnim.snapTo(pressedScale)
-                    haloAnim.snapTo(1f)
-                } else {
-                    launch {
-                        scaleAnim.animateTo(
-                            targetValue = pressedScale,
-                            animationSpec = tween(durationMillis = pressDownMs),
-                        )
-                    }
-                    launch {
-                        haloAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = haloInMs),
-                        )
-                    }
+                launch {
+                    scaleAnim.animateTo(
+                        targetValue = pressedScale,
+                        animationSpec = tween(durationMillis = pressDownMs),
+                    )
+                }
+                launch {
+                    haloAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = haloInMs),
+                    )
                 }
             }
         }
@@ -530,32 +523,27 @@ fun Modifier.glassPressable(
         fun startReleaseVisual(holdRemainingMs: Long, animateOvershoot: Boolean) {
             releaseJob?.cancel()
             releaseJob = scope.launch {
-                if (holdRemainingMs > 0L && !powerSave) {
+                if (holdRemainingMs > 0L) {
                     delay(holdRemainingMs)
                 }
                 pressJob?.cancel()
                 latestOnPressChanged?.invoke(false)
-                if (powerSave) {
-                    scaleAnim.snapTo(1f)
-                    haloAnim.snapTo(0f)
-                } else {
-                    launch {
-                        scaleAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(
-                                dampingRatio = if (animateOvershoot) releaseDamping else 0.78f,
-                                stiffness = releaseStiffness,
-                                visibilityThreshold = 0.001f,
-                            ),
-                            initialVelocity = if (animateOvershoot) releaseVelocity else 0f,
-                        )
-                    }
-                    launch {
-                        haloAnim.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(durationMillis = haloOutMs),
-                        )
-                    }
+                launch {
+                    scaleAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = if (animateOvershoot) releaseDamping else 0.78f,
+                            stiffness = releaseStiffness,
+                            visibilityThreshold = 0.001f,
+                        ),
+                        initialVelocity = if (animateOvershoot) releaseVelocity else 0f,
+                    )
+                }
+                launch {
+                    haloAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = haloOutMs),
+                    )
                 }
             }
         }

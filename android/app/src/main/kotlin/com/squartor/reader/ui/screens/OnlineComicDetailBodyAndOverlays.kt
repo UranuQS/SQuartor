@@ -290,7 +290,6 @@ private fun rememberOnlineDetailLowerTabController(
     topVisibleThresholdPx: Float,
     windowWidthPx: Float,
     isLightNovel: Boolean,
-    powerSave: Boolean,
     derived: OnlineDetailMainBodyDerived,
     reverseChapters: Boolean,
     detailSettledForComments: Boolean,
@@ -389,7 +388,7 @@ private fun rememberOnlineDetailLowerTabController(
     val prevLowerStateRef = remember(summaryKey) {
         arrayOf<Any?>(derived.chapterBodyState, derived.safeGroupIdx, derived.safeRangeIdx, reverseChapters)
     }
-    LaunchedEffect(derived.chapterBodyState, derived.safeGroupIdx, derived.safeRangeIdx, reverseChapters, powerSave) {
+    LaunchedEffect(derived.chapterBodyState, derived.safeGroupIdx, derived.safeRangeIdx, reverseChapters) {
         val prevBody = prevLowerStateRef[0] as String
         val prevGrp = prevLowerStateRef[1] as Int
         val prevRng = prevLowerStateRef[2] as Int
@@ -398,11 +397,6 @@ private fun rememberOnlineDetailLowerTabController(
         prevLowerStateRef[1] = derived.safeGroupIdx
         prevLowerStateRef[2] = derived.safeRangeIdx
         prevLowerStateRef[3] = reverseChapters
-        if (powerSave) {
-            lowerBodyAlpha.snapTo(1f)
-            lowerBodyOffsetX.snapTo(0f)
-            return@LaunchedEffect
-        }
         val rangeOrGroupChanged = prevGrp != derived.safeGroupIdx ||
             prevRng != derived.safeRangeIdx ||
             prevRev != reverseChapters
@@ -441,7 +435,6 @@ private fun rememberOnlineDetailLowerTabController(
     val latestEffectiveLowerTab by rememberUpdatedState(derived.effectiveLowerTab)
     val latestWindowWidthPx by rememberUpdatedState(windowWidthPx)
     val latestTopVisibleThresholdPx by rememberUpdatedState(topVisibleThresholdPx)
-    val latestPowerSave by rememberUpdatedState(powerSave)
     val latestOnSelectLowerTab by rememberUpdatedState(onSelectLowerTab)
     val latestOnFetchCommentsPage by rememberUpdatedState(onFetchCommentsPage)
     val latestIsLightNovel by rememberUpdatedState(isLightNovel)
@@ -472,17 +465,13 @@ private fun rememberOnlineDetailLowerTabController(
             pagerSettleJob = scope.launch {
                 isHorizontalTabAnimating = true
                 try {
-                    if (latestPowerSave) {
-                        lowerPagerProgress.snapTo(targetTab.toFloat())
-                    } else {
-                        val initVelFrac = (-initialVelocityPxPerSec / latestWindowWidthPx.coerceAtLeast(1f))
-                            .coerceIn(-6f, 6f)
-                        lowerPagerProgress.animateTo(
-                            targetValue = targetTab.toFloat(),
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
-                            initialVelocity = initVelFrac,
-                        )
-                    }
+                    val initVelFrac = (-initialVelocityPxPerSec / latestWindowWidthPx.coerceAtLeast(1f))
+                        .coerceIn(-6f, 6f)
+                    lowerPagerProgress.animateTo(
+                        targetValue = targetTab.toFloat(),
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                        initialVelocity = initVelFrac,
+                    )
                     if (targetTab != latestEffectiveLowerTab) {
                         val divBottomAtSettle = dividerBottomInRootPxState.floatValue
                         val pastHeaderAtSettle = lazyListState.firstVisibleItemIndex >= 1 ||
@@ -668,7 +657,6 @@ private fun OnlineDetailDualLowerPanesOverlay(
     effectiveCurrentChapterIndex: Int?,
     detailContentRevealAlphaState: androidx.compose.runtime.State<Float>,
     theme: OnlineDetailBodyThemeBundle,
-    powerSave: Boolean,
 ) {
     val density = LocalDensity.current
     val divBottom = pagerCtrl.dividerBottomInRootPxState.floatValue
@@ -701,7 +689,6 @@ private fun OnlineDetailDualLowerPanesOverlay(
                 accentOnGlass = theme.accentOnGlass,
                 dividerInk = derived.dividerInk,
                 isDark = theme.isDark,
-                powerSave = powerSave,
                 modifier = Modifier.graphicsLayer {
                     val p = pagerCtrl.lowerPagerProgress.value.coerceIn(0f, 1f)
                     translationX = (1f - p) * windowWidthPx
@@ -734,7 +721,6 @@ private fun OnlineDetailDualLowerPanesOverlay(
                 tileActiveBorder = derived.tileActiveBorder,
                 dividerInk = derived.dividerInk,
                 isDark = theme.isDark,
-                powerSave = powerSave,
                 modifier = Modifier.graphicsLayer {
                     val p = pagerCtrl.lowerPagerProgress.value.coerceIn(0f, 1f)
                     translationX = -p * windowWidthPx
@@ -771,7 +757,6 @@ internal fun OnlineComicDetailMainBody(
     windowWidthPx: Float,
     windowHeightPx: Float,
     theme: OnlineDetailBodyThemeBundle,
-    powerSave: Boolean,
     suppressCloseHeroFlight: Boolean,
     isClosing: Boolean,
     isReaderOpen: Boolean,
@@ -851,7 +836,6 @@ internal fun OnlineComicDetailMainBody(
         topVisibleThresholdPx = topVisibleThresholdPx,
         windowWidthPx = windowWidthPx,
         isLightNovel = isLightNovel,
-        powerSave = powerSave,
         derived = derived,
         reverseChapters = reverseChapters,
         detailSettledForComments = detailSettledForComments,
@@ -1056,7 +1040,6 @@ internal fun OnlineComicDetailMainBody(
                     onToggleSynopsis = onToggleSynopsis,
                     onOpenShelfSheet = onOpenShelfSheet,
                     onStartReadingClick = { chIdx -> onStartReading(chIdx, null, null) },
-                    powerSave = powerSave,
                     accentOnGlass = theme.accentOnGlass,
                     primarySolidBg = theme.primarySolidBg,
                     showCommentsTab = derived.showCommentsTab,
@@ -1150,7 +1133,6 @@ internal fun OnlineComicDetailMainBody(
                 tileActiveBorder = derived.tileActiveBorder,
                 dividerInk = derived.dividerInk,
                 isDark = theme.isDark,
-                powerSave = powerSave,
                 onSelectGroup = { gIdx ->
                     onSelectedGroupIndexChange(gIdx)
                     onSelectedRangeIndexChange(0)
@@ -1192,7 +1174,6 @@ internal fun OnlineComicDetailMainBody(
                 effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
                 detailContentRevealAlphaState = detailContentRevealAlphaState,
                 theme = theme,
-                powerSave = powerSave,
             )
         }
     }
@@ -1238,7 +1219,6 @@ internal fun OnlineComicDetailTopHeaderColumn(
     onToggleSynopsis: () -> Unit,
     onOpenShelfSheet: () -> Unit,
     onStartReadingClick: (Int) -> Unit,
-    powerSave: Boolean,
     accentOnGlass: Color,
     primarySolidBg: Color,
     showCommentsTab: Boolean,
@@ -1308,7 +1288,6 @@ internal fun OnlineComicDetailTopHeaderColumn(
             onStartReadingClick = onStartReadingClick,
             palette = palette,
             isDark = isDark,
-            powerSave = powerSave,
             accentOnGlass = accentOnGlass,
             primarySolidBg = primarySolidBg,
             suppressCloseHeroFlight = suppressCloseHeroFlight,

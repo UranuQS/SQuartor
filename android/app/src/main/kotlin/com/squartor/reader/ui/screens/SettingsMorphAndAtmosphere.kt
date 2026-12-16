@@ -40,7 +40,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.AppearanceOverride
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookStorageMode
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.ThemeColorSource
 import com.squartor.reader.ui.glass.CoverAssetCache
 import kotlin.math.abs
@@ -408,13 +407,11 @@ internal fun settingsAtmosphereGlowSignature(
     isLight: Boolean,
     accentColor: Color,
     topGlowHeightPx: Int,
-    surfaceMaterial: SurfaceMaterialMode,
     glassBlurLevel: Float,
 ): Long {
     var signature = if (isLight) 1L else 0L
     signature = 31L * signature + accentColor.toArgb().toLong()
     signature = 31L * signature + topGlowHeightPx.toLong()
-    signature = 31L * signature + surfaceMaterial.ordinal.toLong()
     signature = 31L * signature + (glassBlurLevel * 100f).roundToInt().toLong()
     return signature
 }

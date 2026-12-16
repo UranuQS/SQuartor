@@ -43,7 +43,6 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.tanh
-import android.os.Build
 import android.os.SystemClock
 import com.squartor.reader.PrebakedOuterShadow
 import androidx.compose.runtime.mutableLongStateOf
@@ -57,7 +56,6 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -99,7 +97,7 @@ import kotlin.math.sign
  * - 26x15dp 精致横向胶囊玻璃滑块，按下/拖拽时舒展为 40x24dp 清澈实时光学折射水滴透镜，
  *   通过 `rememberCombinedBackdrop(parentKyantBackdrop, trackBackdrop)` 同步折射底层书页文字、
  *   面板背景与下方彩色导轨，具备真实色散、内阴影与菲涅尔镜面高光；
- * - 支持可选离散步进与轻触震动；低版本/省电/测试环境自动降级为 Canvas 绘制。
+ * - 支持可选离散步进与轻触震动；非硬件加速或测试环境自动降级为 Canvas 绘制。
  */
 @Composable
 fun Ios27PrecisionSlider(
@@ -122,14 +120,10 @@ fun Ios27PrecisionSlider(
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val powerSave = LocalPowerSaveMode.current
     val parentKyantBackdrop = LocalKyantBackdrop.current
     val isLight = isDarkOverride?.let { !it } ?: palette.isLight
-    val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val useKyantGlass = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders &&
-        !isRobolectric
+    val isRobolectric = remember { isRobolectricRuntime() }
+    val useKyantGlass = !isRobolectric
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
@@ -158,18 +152,14 @@ fun Ios27PrecisionSlider(
     androidx.compose.runtime.LaunchedEffect(endpointBounceToken) {
         if (endpointBounceToken > 0 && currentEndpointDir != 0) {
             val dir = if (currentEndpointDir < 0) -1f else 1f
-            if (powerSave) {
-                endpointSqueezeAnim.snapTo(0f)
-            } else {
-                endpointSqueezeAnim.animateTo(
-                    targetValue = dir,
-                    animationSpec = tween(durationMillis = 68),
-                )
-                endpointSqueezeAnim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.46f, stiffness = 480f),
-                )
-            }
+            endpointSqueezeAnim.animateTo(
+                targetValue = dir,
+                animationSpec = tween(durationMillis = 68),
+            )
+            endpointSqueezeAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.46f, stiffness = 480f),
+            )
         }
     }
     val endpointMaxShiftPx = with(density) { 4.dp.toPx() }
@@ -597,8 +587,7 @@ fun Modifier.vitroInteractiveCard(
     glassOverride: Glass? = null,
 ): Modifier {
     val resolvedStyle = style ?: LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
-    val resolvedBackdrop = if (powerSave || disableVitroBackdrop) null else (backdrop ?: LocalVitroBackdrop.current)
+    val resolvedBackdrop = if (disableVitroBackdrop) null else (backdrop ?: LocalVitroBackdrop.current)
     val resolvedIsLight = darkPaperOverride?.let { !it } ?: palette.isLight
     val haptics = LocalHapticFeedback.current
     val currentOnClick by rememberUpdatedState(onClick)
@@ -607,13 +596,10 @@ fun Modifier.vitroInteractiveCard(
         if (clipVisibleWidthPxProvider != null) Path() else null
     }
     val clipVisibleWidthModifier = if (clipVisibleWidthPxProvider != null && clipWidthPath != null) {
-        val agslSurfaceActive = LocalSurfaceMaterialMode.current == com.squartor.reader.model.SurfaceMaterialMode.liquidGlass &&
-            (
-                findPreBlurredBackdrop(resolvedBackdrop, LocalPreBlurredVitroBackdrops.current) != null ||
-                    (resolvedBackdrop != null && resolvedStyle.glassBlurLevel <= 0.001f)
-                )
-        val preserveOuterAgslShadow = !powerSave &&
-            showFloatingCapsuleShadow &&
+        val agslSurfaceActive =
+            findPreBlurredBackdrop(resolvedBackdrop, LocalPreBlurredVitroBackdrops.current) != null ||
+                (resolvedBackdrop != null && resolvedStyle.glassBlurLevel <= 0.001f)
+        val preserveOuterAgslShadow = showFloatingCapsuleShadow &&
             agslSurfaceActive
         Modifier.drawWithContent {
             val maxW = size.width.coerceAtLeast(1f)
@@ -639,59 +625,6 @@ fun Modifier.vitroInteractiveCard(
         }
     } else {
         Modifier
-    }
-
-    if (powerSave) {
-        val clickModifier = if (currentOnClick != null) {
-            Modifier.clickable(
-                interactionSource = cardInteractionSource,
-                indication = null,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    currentOnClick?.invoke()
-                },
-            )
-        } else {
-            Modifier
-        }
-        return this
-            .then(clickModifier)
-            .then(clipVisibleWidthModifier)
-            .then(
-                if (showFloatingCapsuleChrome && showFloatingCapsuleShadow) {
-                    Modifier.ios27FloatingCapsuleOuterShadow(
-                        shape = shape,
-                        isLight = resolvedIsLight,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .ios27GlassSurface(
-                shape = shape,
-                palette = palette,
-                style = resolvedStyle,
-                variant = variant,
-                backdrop = null,
-                tintOverride = tintOverride,
-                isInteractive = false,
-                state = null,
-                interactionSource = cardInteractionSource,
-                showContrastBorder = false,
-                showRim = showRim,
-                darkPaperOverride = darkPaperOverride,
-                showFingerHighlight = false,
-            )
-            .then(
-                if (showFloatingCapsuleChrome) {
-                    Modifier.ios27FloatingCapsuleMilkyRim(
-                        shape = shape,
-                        isLight = resolvedIsLight,
-                    )
-                } else {
-                    Modifier
-                },
-            )
     }
 
     val density = LocalDensity.current
@@ -974,7 +907,7 @@ fun Modifier.vitroInteractiveCard(
     }
 
     val latestHidePorcelainShadow by rememberUpdatedState(isHidden || suspendVitroBlur)
-    val useNonRefractionCapsuleChrome = !(resolvedBackdrop != null && LocalSurfaceMaterialMode.current.usesOpticalRefraction && !powerSave)
+    val useNonRefractionCapsuleChrome = resolvedBackdrop == null
 
     return this
         .onSizeChanged { cardSizePx = it }

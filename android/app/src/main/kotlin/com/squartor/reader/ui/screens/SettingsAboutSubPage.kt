@@ -99,14 +99,11 @@ import androidx.compose.ui.unit.sp
 import com.squartor.reader.R
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.vitroInteractiveCard
@@ -156,10 +153,7 @@ internal fun AboutSubPage(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val style = LocalReadingStyle.current
-    val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val canvasBg = iosSettingsCanvasBackground(palette)
     val heroPrimary = SettingsHeroTheme.primary
     val accentColor = SettingsHeroTheme.accent(palette.isLight, heroPrimary)
@@ -176,16 +170,8 @@ internal fun AboutSubPage(
     val aboutVersionCode = remember(context) {
         resolveAppVersionCode(context)
     }
-    val materialPipelineLabel = when (surfaceMaterial) {
-        SurfaceMaterialMode.liquidGlass -> "单趟 AGSL 液态光学"
-        SurfaceMaterialMode.frostedGlass -> "原生预模糊磨砂"
-        SurfaceMaterialMode.cleanMinimal -> "纯净极简渲染"
-    }
-    val materialShortLabel = when (surfaceMaterial) {
-        SurfaceMaterialMode.liquidGlass -> "液态光学"
-        SurfaceMaterialMode.frostedGlass -> "磨砂玻璃"
-        SurfaceMaterialMode.cleanMinimal -> "纯净极简"
-    }
+    val materialPipelineLabel = "单趟 AGSL 液态光学"
+    val materialShortLabel = "液态光学"
     val brandTitle = remember(accentColor, palette.text) {
         buildAnnotatedString {
             withStyle(SpanStyle(color = accentColor)) {
@@ -262,8 +248,6 @@ internal fun AboutSubPage(
                             context = context,
                             versionName = aboutVersionName,
                             versionCode = aboutVersionCode,
-                            surfaceMaterial = surfaceMaterial,
-                            powerSave = powerSave,
                             isLight = isLight,
                             bookCount = bookCount,
                         )
@@ -330,7 +314,7 @@ internal fun AboutSubPage(
     // Modifier.glassBackdrop attached unconditionally breaks Android 16 HWUI Offscreen capture
     // when SettingsScreen records subPageFrozenLayer on close (producing a solid black frame).
     val sheetPageBackdrop = rememberGlassBackdrop()
-    val useUpdateSheetBackdrop = useRealtimeBackdrop && updateSheetResult != null
+    val useUpdateSheetBackdrop = updateSheetResult != null
     val resolvedSheetBackdrop = if (useUpdateSheetBackdrop) sheetPageBackdrop else null
 
     Box(
@@ -381,7 +365,7 @@ internal fun AboutSubPage(
         ) {
             val sharedBackdrop = LocalVitroBackdrop.current
             val aboutOrbBackdrop = rememberGlassBackdrop()
-            val useAboutOrbBackdrop = useRealtimeBackdrop && !suppressHeroCanopy
+            val useAboutOrbBackdrop = !suppressHeroCanopy
 
             BoxWithConstraints(
                 modifier = Modifier
@@ -406,7 +390,6 @@ internal fun AboutSubPage(
                 if (!suppressHeroCanopy) {
                     AboutLiquidMeshOrbsCanopy(
                         isLight = isLight,
-                        powerSave = powerSave,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(canopyHeight),

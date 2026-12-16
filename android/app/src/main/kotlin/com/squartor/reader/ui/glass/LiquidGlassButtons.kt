@@ -31,7 +31,6 @@ import com.squartor.reader.model.BookEntry
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.min
-import android.os.Build
 import android.view.Choreographer
 import com.squartor.reader.PrebakedOuterShadow
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -155,8 +154,6 @@ fun LiquidGlassDraggableCircleButton(
     }
 
     val clampedReveal = revealProgress.coerceIn(0f, 1f)
-    val powerSave = LocalPowerSaveMode.current
-    val effectiveVitroBackdrop = if (powerSave) null else vitroBackdrop
     val dragInteractionSource = remember { MutableInteractionSource() }
     val pointerInOrbProvider = remember(baseSizePx) {
         {
@@ -179,14 +176,14 @@ fun LiquidGlassDraggableCircleButton(
         palette = palette,
         style = readingStyle,
         variant = Ios27GlassVariant.Chrome,
-        backdrop = effectiveVitroBackdrop,
+        backdrop = vitroBackdrop,
         // Keep MotionStretch off while dragging layout .offset/.layout bounds so ThemeOrb
         // enlarges like a smooth droplet and fuses cleanly with zero +/-14% jelly twitch.
         isInteractive = false,
         state = null,
         interactionSource = dragInteractionSource,
-        showContrastBorder = powerSave,
-        showFingerHighlight = showFingerHighlight && !powerSave,
+        showContrastBorder = false,
+        showFingerHighlight = showFingerHighlight,
         fingerPressedOverride = isPressed,
         externalFingerControlled = true,
         fingerPointerProvider = pointerInOrbProvider,
@@ -288,7 +285,7 @@ fun LiquidGlassDraggableCircleButton(
                     }
                 }
                 .drawBehind {
-                    if (powerSave || clampedReveal <= 0.01f || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                    if (clampedReveal <= 0.01f || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
                         return@drawBehind
                     }
                     val w = this.size.width
@@ -311,7 +308,7 @@ fun LiquidGlassDraggableCircleButton(
                 .then(if (clampedReveal > 0.01f) vitroModifier else Modifier)
                 .drawWithContent {
                     drawContent()
-                    if (isLight && !powerSave && clampedReveal > 0.01f && effectiveVitroBackdrop != null) {
+                    if (isLight && clampedReveal > 0.01f && vitroBackdrop != null) {
                         val strokePx = 0.6.dp.toPx()
                         val r = (this.size.minDimension - strokePx) * 0.5f
                         if (r > 1f) {
@@ -371,7 +368,7 @@ fun Ios27UnifiedTopStatusScrim(
  * - 椭圆胶囊玻璃滑块（静止 30x26dp 莹润白玻璃 -> 按压/拖拽 38x30dp 清澈光学折射水滴）；
  * - Android 13+ 通过 `rememberCombinedBackdrop(parentKyantBackdrop, trackBackdrop)` + `drawBackdrop`
  *   实时折射底层页面内容、书页文字与彩色胶囊轨道，并带有真实色散、内阴影与菲涅尔高光；
- * - 低版本/省电/测试环境自动平滑降级为轻量 Canvas 绘制。
+ * - 非硬件加速或测试环境自动平滑降级为轻量 Canvas 绘制。
  */
 @Composable
 fun Ios27GlassToggle(
@@ -384,14 +381,10 @@ fun Ios27GlassToggle(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
     val parentKyantBackdrop = LocalKyantBackdrop.current
     val isLight = isDarkOverride?.let { !it } ?: palette.isLight
-    val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val useKyantGlass = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders &&
-        !isRobolectric
+    val isRobolectric = remember { isRobolectricRuntime() }
+    val useKyantGlass = !isRobolectric
     val currentChecked by rememberUpdatedState(checked)
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
 

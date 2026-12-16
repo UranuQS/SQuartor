@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 
@@ -130,11 +129,9 @@ fun FusedGlassCapsule(
 ) {
     if (actions.isEmpty()) return
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
     val isLight = !isDark
-    if (prebakedLightShadowAlphaProvider != null && !isDark && !powerSave) {
+    if (prebakedLightShadowAlphaProvider != null && !isDark) {
         remember { PrebakedOuterShadow.getBitmap() }
     }
     val totalItems = actions.size
@@ -148,7 +145,7 @@ fun FusedGlassCapsule(
 
     val receiveScale = remember { Animatable(1f) }
     LaunchedEffect(receiveTrigger) {
-        if (receiveTrigger > 0 && !powerSave) {
+        if (receiveTrigger > 0) {
             receiveScale.animateTo(
                 targetValue = 1f,
                 initialVelocity = -1.85f,
@@ -165,8 +162,7 @@ fun FusedGlassCapsule(
     // so GlassNode stays mounted with zero fallback flash; never read visibilityProvider in composition).
     // Always wrap shared backdrop in an isolated Vitro backdrop synced per-draw so AnimatedVisibility
     // mount/unmount cycles (e.g. Reader HUD 2nd/Nth open) never drop border/glass sampling.
-    val effectiveSourceBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else backdrop
-    val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveSourceBackdrop)
+    val isolatedBackdrop = rememberIsolatedVitroBackdrop(backdrop)
     val disableVitro = isolatedBackdrop == null
     val contrastRimBrush = remember(isLight) {
         if (isLight) {
@@ -186,12 +182,8 @@ fun FusedGlassCapsule(
 
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val useAgslLiquid = !disableVitro &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        !powerSave &&
-        findPreBlurredBackdrop(effectiveSourceBackdrop, preBlurredBackdrops) != null
+        findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitroSingleLayer = !disableVitro &&
-        surfaceMaterial.usesOpticalRefraction &&
-        !powerSave &&
         !useAgslLiquid
     val capsuleGlassState = rememberSafeGlassEffectState(
         active = useLiveVitroSingleLayer && !wholeHidden && !suspended,
@@ -205,9 +197,9 @@ fun FusedGlassCapsule(
                 .onPlaced { coords -> onCapsulePlaced?.invoke(coords) }
                 .drawBehind {
                     if (!useAgslLiquid && isolatedBackdrop != null) {
-                        syncVitroBackdropCoordinates(from = effectiveSourceBackdrop, to = isolatedBackdrop)
+                        syncVitroBackdropCoordinates(from = backdrop, to = isolatedBackdrop)
                     }
-                    if (!useLiveVitroSingleLayer && !useAgslLiquid && prebakedLightShadowAlphaProvider != null && !isDark && !powerSave && !wholeHidden) {
+                    if (!useLiveVitroSingleLayer && !useAgslLiquid && prebakedLightShadowAlphaProvider != null && !isDark && !wholeHidden) {
                         val shadowVis = prebakedLightShadowAlphaProvider().coerceIn(0f, 1f)
                         if (shadowVis > 0.004f) {
                             val rs = receiveScale.value
@@ -243,7 +235,7 @@ fun FusedGlassCapsule(
                             palette = palette,
                             style = style,
                             variant = variant,
-                            backdrop = if (useAgslLiquid) effectiveSourceBackdrop else isolatedBackdrop,
+                            backdrop = if (useAgslLiquid) backdrop else isolatedBackdrop,
                             tintOverride = tintOverride,
                             isInteractive = useLiveVitroSingleLayer && !wholeHidden && !suspended,
                             state = if (useLiveVitroSingleLayer) capsuleGlassState else null,
@@ -418,13 +410,12 @@ fun GlassOrb44(
     onPlaced: ((LayoutCoordinates) -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val powerSave = LocalPowerSaveMode.current
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
     val isLight = !isDark
 
     val receiveScale = remember { Animatable(1f) }
     LaunchedEffect(receiveTrigger) {
-        if (receiveTrigger > 0 && !powerSave) {
+        if (receiveTrigger > 0) {
             receiveScale.animateTo(
                 targetValue = 0.965f,
                 animationSpec = tween(durationMillis = 50, easing = FastOutSlowInEasing),
@@ -442,17 +433,11 @@ fun GlassOrb44(
 
     // Never detach Vitro backdrop on `suspended` or `hidden`; forward via `suspendVitroBlur`/`isHidden`
     // and read `visibilityProvider()` exclusively inside `graphicsLayer` (zero per-frame recomposition).
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else backdrop
-    val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
-    val useAgslLiquid = effectiveBackdrop != null &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        !powerSave &&
-        findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
+    val isolatedBackdrop = rememberIsolatedVitroBackdrop(backdrop)
+    val useAgslLiquid = backdrop != null &&
+        findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitroSingleLayer = isolatedBackdrop != null &&
-        surfaceMaterial.usesOpticalRefraction &&
-        !powerSave &&
         !useAgslLiquid
     val orbInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val orbGlassState = rememberSafeGlassEffectState(
@@ -468,7 +453,7 @@ fun GlassOrb44(
                 .onPlaced { coords -> onPlaced?.invoke(coords) }
                 .drawBehind {
                     if (!useAgslLiquid && isolatedBackdrop != null) {
-                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBackdrop)
+                        syncVitroBackdropCoordinates(from = backdrop, to = isolatedBackdrop)
                     }
                 }
                 .graphicsLayer {
@@ -509,7 +494,7 @@ fun GlassOrb44(
                     palette = palette,
                     style = style,
                     variant = variant,
-                    backdrop = if (useAgslLiquid) effectiveBackdrop else isolatedBackdrop,
+                    backdrop = if (useAgslLiquid) backdrop else isolatedBackdrop,
                     isInteractive = useLiveVitroSingleLayer && enabled && !hidden,
                     state = if (useLiveVitroSingleLayer) orbGlassState else null,
                     interactionSource = if (useLiveVitroSingleLayer) orbInteraction else null,

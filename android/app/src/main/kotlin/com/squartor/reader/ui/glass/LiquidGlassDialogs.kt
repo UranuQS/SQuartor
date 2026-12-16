@@ -470,7 +470,6 @@ fun <T> Ios27LiquidSegmentedPill(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val powerSave = LocalPowerSaveMode.current
     val count = options.size.coerceAtLeast(1)
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val trackBg = if (isDarkSurface) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
@@ -484,8 +483,8 @@ fun <T> Ios27LiquidSegmentedPill(
 
     val stretchAnim = remember { Animatable(0f) }
     var lastSelectedIdx by remember { mutableIntStateOf(selectedIndex) }
-    LaunchedEffect(selectedIndex, powerSave) {
-        if (selectedIndex != lastSelectedIdx && !powerSave) {
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex != lastSelectedIdx) {
             stretchAnim.snapTo(0.14f)
             stretchAnim.animateTo(
                 targetValue = 0f,
@@ -588,18 +587,10 @@ fun Modifier.ios27ElevatedDockSurface(
     tintOverride: Color = Color.Unspecified,
 ): Modifier {
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else backdrop
     val blur = style.glassBlurLevel.coerceIn(0f, 1f)
     val effectiveTint = when {
-        !surfaceMaterial.usesRealtimeBackdrop -> if (isDark) {
-            Color(0xFF1E2028).copy(alpha = 0.95f)
-        } else {
-            Color(0xFFFAFBFD).copy(alpha = 0.97f)
-        }
         tintOverride.isSpecified -> tintOverride
-        effectiveBackdrop != null -> ios27DockMilkyTintColor(palette = palette, style = style)
+        backdrop != null -> ios27DockMilkyTintColor(palette = palette, style = style)
         isDark -> Color(0xFF262832).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
         else -> Color(0xFFECEDF3).copy(alpha = (0.84f + blur * 0.10f).coerceIn(0.84f, 0.95f))
     }
@@ -608,7 +599,7 @@ fun Modifier.ios27ElevatedDockSurface(
     val shadowCache = remember { Ios27DockElevationRenderCache() }
     val rimCache = remember { Ios27DockElevationRenderCache() }
     val rimBrush = rememberDockOpticalRimBrush(isDark = isDark)
-    val spotlightModifier = if (showFingerHighlight && !powerSave) {
+    val spotlightModifier = if (showFingerHighlight) {
         Modifier.vitroFingerSpotlight(
             shape = shape,
             accentColor = palette.primary,
@@ -619,13 +610,11 @@ fun Modifier.ios27ElevatedDockSurface(
         Modifier
     }
 
-    val useLiveVitroSingleLayer = effectiveBackdrop != null &&
-        surfaceMaterial.usesOpticalRefraction &&
-        !powerSave
+    val useLiveVitroSingleLayer = backdrop != null
 
     return this
         .then(
-            if (!useLiveVitroSingleLayer && !powerSave && shadowScale > 0.004f) {
+            if (!useLiveVitroSingleLayer && shadowScale > 0.004f) {
                 Modifier.drawBehind {
                     drawIos27DockOuterShadows(
                         cache = shadowCache,
@@ -643,7 +632,7 @@ fun Modifier.ios27ElevatedDockSurface(
             palette = palette,
             style = style,
             variant = Ios27GlassVariant.Chrome,
-            backdrop = effectiveBackdrop,
+            backdrop = backdrop,
             tintOverride = effectiveTint,
             // Live Vitro Liquid Glass renders shadow + specular rim + interactive jelly stretch
             // atomically in ONE single SDF layer (zero external shadow/rim shell to ever detach).
@@ -685,7 +674,6 @@ fun Modifier.ios27LiftedInnerPillSurface(
 ): Modifier {
     if (!lifted) return this
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     val clampedShadow = shadowScale.coerceIn(0f, 1.5f)
     val fillColor = if (tintOverride.isSpecified) {
         tintOverride
@@ -695,7 +683,7 @@ fun Modifier.ios27LiftedInnerPillSurface(
     val shadowCache = remember { Ios27DockElevationRenderCache() }
     return this
         .drawBehind {
-            if (!powerSave && clampedShadow > 0.004f) {
+            if (clampedShadow > 0.004f) {
                 drawIos27InnerPillRestingShadow(
                     cache = shadowCache,
                     shape = shape,

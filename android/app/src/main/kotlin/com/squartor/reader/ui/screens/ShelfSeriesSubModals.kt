@@ -663,17 +663,15 @@ internal fun ShelfSeriesSubModalsHost(
     activeScreenBackdrop: GlassBackdrop?,
     activeSeriesBlockKeyState: MutableState<String?>,
     palette: AppPalette,
-    powerSave: Boolean,
     onEditBook: (BookEntry) -> Unit,
     onRestartReading: (String) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
     onGroupSeries: (Set<String>, String) -> Unit,
 ) {
-    val effectiveSeriesDialogBackdrop = when {
-        powerSave -> null
-        seriesDialogBackdropActive && retainedSeriesBlock != null && seriesDialogCompositeBackdrop != null ->
-            seriesDialogCompositeBackdrop
-        else -> activeScreenBackdrop
+    val effectiveSeriesDialogBackdrop = if (seriesDialogBackdropActive && retainedSeriesBlock != null && seriesDialogCompositeBackdrop != null) {
+        seriesDialogCompositeBackdrop
+    } else {
+        activeScreenBackdrop
     }
     val isLight = palette.isLight
     val headerOrbFill = seriesHeaderOrbFill(isLight)

@@ -74,14 +74,11 @@ import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.DockBatchedGlassGeometry
 import com.squartor.reader.ui.glass.DockSpring
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
@@ -267,8 +264,6 @@ internal fun UnifiedFloatingBottomMiniDock(
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val homeSearchFlipHost = LocalHomeSearchFlipHost.current
     val statsAdaptiveChrome = LocalStatsAdaptiveChromeHost.current
 
@@ -298,12 +293,12 @@ internal fun UnifiedFloatingBottomMiniDock(
     )
     val animDiscLeftW by animateDpAsState(
         targetValue = targetDiscLeftW,
-        animationSpec = if (powerSave) tween(1) else spring(dampingRatio = 0.82f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
         label = "unifiedMiniDockDiscLeftW",
     )
     val animDiscRightW by animateDpAsState(
         targetValue = targetDiscRightW,
-        animationSpec = if (powerSave) tween(1) else spring(dampingRatio = 0.82f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
         label = "unifiedMiniDockDiscRightW",
     )
     val discoveryWidthDp = (animDiscLeftW + animDiscRightW + 1.dp).coerceAtMost(MINI_DOCK_MAX_WIDTH)
@@ -423,7 +418,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         return externalHandoffState.frozenTransFromMode to externalHandoffState.frozenTransToMode
     }
 
-    LaunchedEffect(powerSave, homeSearchFlipHost) {
+    LaunchedEffect(homeSearchFlipHost) {
         var wasTrans = false
         snapshotFlow {
             val isTrans = isTabPagerTransitioningState.value
@@ -440,7 +435,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             externalHandoffState.frozenTransActive = false
             if (wasTrans) {
                 wasTrans = false
-                if (!powerSave && wasToNone && discoverActive && fp > 0.06f) {
+                if (wasToNone && discoverActive && fp > 0.06f) {
                     // Horizontal tab switch (whose target mode was ReadingNow front `None`) just finished
                     // while a newly triggered Discover sheet is already partially up:
                     // rise smoothly from 0 -> 1 over 220ms instead of snapping straight to current `fp`!
@@ -459,13 +454,13 @@ internal fun UnifiedFloatingBottomMiniDock(
             }
         }
     }
-    LaunchedEffect(powerSave, homeSearchFlipHost) {
+    LaunchedEffect(homeSearchFlipHost) {
         snapshotFlow {
             latestDiscoveryVisible to (homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f)
         }.collectLatest { (vis, fp) ->
             if (!vis) {
                 tab0DiscoveryReadyAnim.snapTo(0f)
-            } else if (!powerSave && selectedTabState.value == 0 && fp > 0.08f && tab0DiscoveryReadyAnim.value < 0.99f) {
+            } else if (selectedTabState.value == 0 && fp > 0.08f && tab0DiscoveryReadyAnim.value < 0.99f) {
                 tab0DiscoveryReadyAnim.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
@@ -476,7 +471,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         }
     }
 
-    LaunchedEffect(powerSave, statsAdaptiveChrome, homeSearchFlipHost) {
+    LaunchedEffect(statsAdaptiveChrome, homeSearchFlipHost) {
         var prevDrivenExternally = false
         snapshotFlow {
             val isTrans = isTabPagerTransitioningState.value
@@ -529,9 +524,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                 return@collectLatest
             }
             externalHandoffState.wasExternallyDriven = false
-            if (powerSave) {
-                internalRevealAnim.snapTo(if (show) 1f else 0f)
-            } else if (show) {
+            if (show) {
                 internalRevealAnim.animateTo(
                     targetValue = 1f,
                     animationSpec = spring(
@@ -566,15 +559,11 @@ internal fun UnifiedFloatingBottomMiniDock(
     val shouldDropToBottom = isPureAllShowcase || (lowerToMainDockBottom && settledModeState.value != UnifiedMiniDockMode.None)
     val dropProgressState = animateFloatAsState(
         targetValue = if (shouldDropToBottom) 1f else 0f,
-        animationSpec = if (powerSave) {
-            tween(durationMillis = 1)
-        } else {
-            spring(
-                dampingRatio = 0.84f,
-                stiffness = if (shouldDropToBottom) 400f else 540f,
-                visibilityThreshold = 0.002f,
-            )
-        },
+        animationSpec = spring(
+            dampingRatio = 0.84f,
+            stiffness = if (shouldDropToBottom) 400f else 540f,
+            visibilityThreshold = 0.002f,
+        ),
         label = "unifiedMiniDockDropProgress",
     )
 
@@ -818,20 +807,17 @@ internal fun UnifiedFloatingBottomMiniDock(
 
     // PhotoWall adaptive light fraction (used strictly when StatsPoster weight > 0)
     val miniDockAdaptiveEasing = remember { CubicBezierEasing(0.32f, 0.0f, 0.20f, 1.0f) }
-    val usesGlassMiniDock = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val posterLightFracAnim = remember {
         val initLight = Snapshot.withoutReadObservation { posterBotIsLightState?.value } ?: false
         Animatable(if (initLight) 1f else 0f)
     }
-    LaunchedEffect(posterBotIsLightState, powerSave, usesGlassMiniDock) {
+    LaunchedEffect(posterBotIsLightState) {
         if (posterBotIsLightState == null) return@LaunchedEffect
         snapshotFlow { posterBotIsLightState.value }
             .distinctUntilChanged()
             .collectLatest { isLight ->
                 val target = if (isLight) 1f else 0f
-                if (powerSave || !usesGlassMiniDock) {
-                    posterLightFracAnim.snapTo(target)
-                } else if (abs(posterLightFracAnim.value - target) > 0.001f) {
+                if (abs(posterLightFracAnim.value - target) > 0.001f) {
                     posterLightFracAnim.animateTo(
                         targetValue = target,
                         animationSpec = tween(durationMillis = 320, easing = miniDockAdaptiveEasing),
@@ -869,27 +855,27 @@ internal fun UnifiedFloatingBottomMiniDock(
         },
     )
 
-    LaunchedEffect(shelfIdx, powerSave) {
+    LaunchedEffect(shelfIdx) {
         physics.syncSelectionToLens(
             lens = shelfLens,
             targetIdx = shelfIdx,
-            instant = powerSave || settledModeState.value != UnifiedMiniDockMode.Shelf,
+            instant = settledModeState.value != UnifiedMiniDockMode.Shelf,
             onStartTravel = { activeTouchModeRef[0] = UnifiedMiniDockMode.Shelf },
         )
     }
-    LaunchedEffect(posterIdx, powerSave) {
+    LaunchedEffect(posterIdx) {
         physics.syncSelectionToLens(
             lens = posterLens,
             targetIdx = posterIdx,
-            instant = powerSave || settledModeState.value != UnifiedMiniDockMode.StatsPoster,
+            instant = settledModeState.value != UnifiedMiniDockMode.StatsPoster,
             onStartTravel = { activeTouchModeRef[0] = UnifiedMiniDockMode.StatsPoster },
         )
     }
-    LaunchedEffect(annotIdx, powerSave) {
+    LaunchedEffect(annotIdx) {
         physics.syncSelectionToLens(
             lens = annotLens,
             targetIdx = annotIdx,
-            instant = powerSave || settledModeState.value != UnifiedMiniDockMode.StatsAnnotations,
+            instant = settledModeState.value != UnifiedMiniDockMode.StatsAnnotations,
             onStartTravel = { activeTouchModeRef[0] = UnifiedMiniDockMode.StatsAnnotations },
         )
     }
@@ -934,10 +920,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     val dockPreBlurredHolder = remember(backdrop, preBlurredBackdrops) {
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops)
     }
-    val useSinglePassAgslMini = !powerSave &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        dockPreBlurredHolder != null
-    val agslHolder = if (useSinglePassAgslMini) dockPreBlurredHolder else null
+    val agslHolder = dockPreBlurredHolder
     val isolatedFallbackBackdrop = rememberIsolatedVitroBackdrop(if (agslHolder != null) null else backdrop)
 
     val nextOrbRevealAnim = remember { Animatable(0f) }
@@ -953,7 +936,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         !globallySuppressedState.value &&
         discoveryShowNextOrb &&
         discoveryHasNext
-    LaunchedEffect(showNextOrbTarget, discoveryPopoverHiddenState.value, powerSave, isTabPagerTransitioningState.value) {
+    LaunchedEffect(showNextOrbTarget, discoveryPopoverHiddenState.value, isTabPagerTransitioningState.value) {
         // Freeze pill shift & orb position while a Discovery popover is open/collapsing so the popover
         // always lands cleanly on `fullMiniDockRect` while `( › )` stays continuously alive in place
         // (0 vanish flash on open, 0 delayed re-bud on close).
@@ -961,7 +944,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             return@LaunchedEffect
         }
         val target = if (showNextOrbTarget) 1f else 0f
-        if (powerSave || isTabPagerTransitioningState.value) {
+        if (isTabPagerTransitioningState.value) {
             nextOrbRevealAnim.snapTo(target)
         } else if (abs(nextOrbRevealAnim.value - target) > 0.002f) {
             nextOrbRevealAnim.animateTo(
@@ -996,7 +979,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     val nextOrbInteraction = remember { MutableInteractionSource() }
     val nextOrbPressed by nextOrbInteraction.collectIsPressedAsState()
     val nextOrbPressScale by animateFloatAsState(
-        targetValue = if (nextOrbPressed && !powerSave) 1.10f else 1f,
+        targetValue = if (nextOrbPressed) 1.10f else 1f,
         animationSpec = spring(dampingRatio = 0.58f, stiffness = 480f),
         label = "miniDockNextOrbPressScale",
     )
@@ -1027,8 +1010,6 @@ internal fun UnifiedFloatingBottomMiniDock(
         miniDockGlassGeo.zeroLayoutStretchPxProvider = { physics.stretchSpring.value + evalDiscoveryPillShiftXPx() }
     }
 
-    val useKyantDroplet = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders
     // Match LiquidNavigationDock 1:1: always record miniDockKyantBackdrop with Auto compositing so HWUI never
     // wipes the RenderNode across width transitions, and composite active labels into the SAME 7-band prism pass!
     val dropletScratch = rememberMiniDockDropletScratch()
@@ -1084,7 +1065,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         val cleanDark = if (appPalette.isLight) 0f else 1f
         val photoW = evalPhotoWallWeight()
         if (photoW <= 0.003f) return cleanDark
-        val posterDark = if (usesGlassMiniDock) (1f - posterLightFracAnim.value).coerceIn(0f, 1f) else cleanDark
+        val posterDark = (1f - posterLightFracAnim.value).coerceIn(0f, 1f)
         return lerp(cleanDark, posterDark, photoW)
     }
 
@@ -1235,19 +1216,12 @@ internal fun UnifiedFloatingBottomMiniDock(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (useKyantDroplet) {
-                            Modifier
-                                .drawBehind {
-                                    if (physics.liftSpring.value > 0.008f) {
-                                        activeSegLens.value
-                                    }
-                                }
-                                .layerBackdrop(dropletScratch.kyantBackdrop)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .drawBehind {
+                        if (physics.liftSpring.value > 0.008f) {
+                            activeSegLens.value
+                        }
+                    }
+                    .layerBackdrop(dropletScratch.kyantBackdrop),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -1319,7 +1293,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 ),
                         )
                     }
-                    // Fallback single-capsule glass for FrostedGlass / Solid / PowerSave / Robolectric
+                    // Fallback single-capsule glass when pre-blurred AGSL backdrop is unavailable (e.g., Robolectric)
                     if (agslHolder == null) {
                         val fallbackWidthDp = evalLiveWidthDp().dp
                         val fallbackTint = ios27DockMilkyTintColor(palette = appPalette, style = style)
@@ -1344,7 +1318,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     backdrop = isolatedFallbackBackdrop,
                                     tintOverride = fallbackTint,
                                     showContrastBorder = false,
-                                    shadowScale = if (!powerSave && surfaceMaterial.usesOpticalRefraction) 1f else 0f,
+                                    shadowScale = 1f,
                                     showFingerHighlight = false,
                                 ),
                         )
@@ -1372,7 +1346,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                         backdrop = isolatedFallbackBackdrop,
                                         tintOverride = fallbackTint,
                                         showContrastBorder = false,
-                                        shadowScale = if (!powerSave && surfaceMaterial.usesOpticalRefraction) 1f else 0f,
+                                        shadowScale = 1f,
                                         showFingerHighlight = false,
                                     ),
                             )
@@ -1477,7 +1451,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     lensSpring = lensSpring,
                                     liftSpring = if (activeSegmentedMode == mode) physics.liftSpring else null,
                                     jellySpring = if (activeSegmentedMode == mode) physics.jellySpring else null,
-                                    useKyantDroplet = useKyantDroplet && activeSegmentedMode == mode,
+                                    useKyantDroplet = activeSegmentedMode == mode,
                                     growthPx = growthPx,
                                     barHeightPx = barHeightPx,
                                     padPx = padPx,
@@ -1579,7 +1553,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             }
 
             // Layer B: 1:1 Main-Dock-Parity Lifted 7-Band Prism Chromatic Droplet + Live Active Labels Pass
-            if (useKyantDroplet && activeSegmentedMode != null && activeSegLabels.isNotEmpty()) {
+            if (activeSegmentedMode != null && activeSegLabels.isNotEmpty()) {
                 key(activeSegmentedMode) {
                     val segPillWidthDp = activeSegSlotWidthDp * activeSegLabels.size + MINI_DOCK_PAD * 2
                     val segBoxLeftOffsetPx = with(density) {

@@ -449,8 +449,6 @@ fun VitroGlassPopoverMenu(
     onTargetBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
     val readingStyle = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val effectiveBackdrop = if (surfaceMaterial.usesRealtimeBackdrop) backdrop else null
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val preBlurredLayers = LocalPreBlurredVitroLayers.current
     val host = LocalVitroPopoverHost.current
@@ -465,7 +463,7 @@ fun VitroGlassPopoverMenu(
                 palette = palette,
                 style = readingStyle,
                 onDismiss = onDismiss,
-                backdrop = effectiveBackdrop,
+                backdrop = backdrop,
                 width = width,
                 anchorCornerDp = anchorCornerDp,
                 anchorIcon = anchorIcon,
@@ -505,7 +503,7 @@ fun VitroGlassPopoverMenu(
         palette = palette,
         readingStyle = readingStyle,
         onDismiss = onDismiss,
-        backdrop = effectiveBackdrop,
+        backdrop = backdrop,
         width = width,
         anchorCornerDp = anchorCornerDp,
         anchorIcon = anchorIcon,

@@ -3,8 +3,6 @@ package com.squartor.reader.ui.reader
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -96,7 +94,6 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.BookImageItem
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
@@ -520,7 +517,6 @@ internal fun ReaderTocFloatingPanel(
         TocAnnotationFilter.entries.associateWith { LazyListState() }
     }
     val activeBookmarksListState = annotationFilterListStates[activeAnnotationFilter] ?: bookmarksListState
-    val tocPowerSave = LocalPowerSaveMode.current
 
     val activeScrollState = if (showBookmarks) activeBookmarksListState else listState
     val scrollFadeMaskModifier = Modifier.scrollEdgeVeil(
@@ -593,8 +589,8 @@ internal fun ReaderTocFloatingPanel(
                             initialOrdinal = initialState.ordinal,
                             targetOrdinal = targetState.ordinal,
                         )
-                        val enterDur = if (tocPowerSave) 90 else 210
-                        val exitDur = if (tocPowerSave) 80 else 160
+                        val enterDur = 210
+                        val exitDur = 160
                         (slideInHorizontally(tween(enterDur, easing = FastOutSlowInEasing)) { w ->
                             dir * (w / 4)
                         } + fadeIn(tween(enterDur, easing = FastOutSlowInEasing)))
@@ -1005,7 +1001,7 @@ internal fun ReaderTocFloatingPanel(
                 }
                 val arrowRotation by animateFloatAsState(
                     targetValue = if (isExpanded) 180f else 0f,
-                    animationSpec = com.squartor.reader.ui.glass.squartorDirectoryChevronSpring(tocPowerSave),
+                    animationSpec = com.squartor.reader.ui.glass.squartorDirectoryChevronSpring(),
                     label = "tocParentArrowRotation",
                 )
 
@@ -1150,25 +1146,17 @@ internal fun ReaderTocFloatingPanel(
                     .then(scrollFadeMaskModifier),
             ) {
                 val totalBlocks = tocTopLevelBlocks.size
-                val curtainEnter = remember(tocPowerSave) {
-                    if (tocPowerSave) {
-                        EnterTransition.None
-                    } else {
-                        expandVertically(
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                            expandFrom = Alignment.Top,
-                        )
-                    }
+                val curtainEnter = remember {
+                    expandVertically(
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                        expandFrom = Alignment.Top,
+                    )
                 }
-                val curtainExit = remember(tocPowerSave) {
-                    if (tocPowerSave) {
-                        ExitTransition.None
-                    } else {
-                        shrinkVertically(
-                            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
-                            shrinkTowards = Alignment.Top,
-                        )
-                    }
+                val curtainExit = remember {
+                    shrinkVertically(
+                        animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                        shrinkTowards = Alignment.Top,
+                    )
                 }
                 LazyColumn(
                     state = listState,

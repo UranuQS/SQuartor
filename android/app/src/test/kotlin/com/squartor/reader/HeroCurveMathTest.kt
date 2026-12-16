@@ -542,31 +542,21 @@ class HeroCurveMathTest {
 
         for (density in densities) {
             for (variant in Ios27GlassVariant.entries) {
-                // powerSave == true -> exact 0.dp
-                assertEquals(
-                    0f,
-                    computeOptimizedVitroBlurDp(0.5f, variant, density, powerSave = true).value,
-                    0.0001f,
-                )
                 // blur == 0.0 -> exact 0.dp pure crystal Clear glass
                 assertEquals(
                     0f,
-                    computeOptimizedVitroBlurDp(0f, variant, density, powerSave = false).value,
+                    computeOptimizedVitroBlurDp(0f, variant, density).value,
                     0.0001f,
                 )
 
-                // LiquidGlass follows smooth C1 iOS 26 optical micro-blur (0dp -> ~2.4dp at 50% -> <=6.4dp at 100%);
-                // FrostedGlass follows the smooth C1 silky curve across 0%..100%.
+                // LiquidGlass follows smooth C1 iOS 26 optical micro-blur (0dp -> ~2.4dp at 50% -> <=6.4dp at 100%).
                 var prevLiquidDp = 0f
-                var prevFrostedDp = 0f
                 for (pct in 1..100) {
                     val blur = pct / 100f
                     val liquidDp = computeOptimizedVitroBlurDp(
                         blurLevel = blur,
                         variant = variant,
                         density = density,
-                        powerSave = false,
-                        material = com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                     ).value
                     val liquidDelta = liquidDp - prevLiquidDp
                     assertTrue(
@@ -582,30 +572,6 @@ class HeroCurveMathTest {
                         liquidDp <= 6.4001f,
                     )
                     prevLiquidDp = liquidDp
-
-                    val frostedDp = computeOptimizedVitroBlurDp(
-                        blurLevel = blur,
-                        variant = variant,
-                        density = density,
-                        powerSave = false,
-                        material = com.squartor.reader.model.SurfaceMaterialMode.frostedGlass,
-                    ).value
-                    val stepDelta = frostedDp - prevFrostedDp
-                    if (pct > 1) {
-                        assertTrue(
-                            "FrostedGlass blur dp must be monotonically non-decreasing at pct=$pct variant=$variant: $frostedDp < $prevFrostedDp",
-                            stepDelta >= -1e-5f,
-                        )
-                        assertTrue(
-                            "FrostedGlass blur slider jump too large at pct=$pct variant=$variant: delta=$stepDelta dp",
-                            stepDelta <= 0.10f,
-                        )
-                    }
-                    assertTrue(
-                        "FrostedGlass blur dp must stay <= 4.0dp at pct=$pct variant=$variant: $frostedDp",
-                        frostedDp <= 4.0001f,
-                    )
-                    prevFrostedDp = frostedDp
                 }
             }
         }

@@ -146,28 +146,27 @@ internal fun rememberAmbientFlowSeconds(
 ): FloatState {
     val shared = if (ignoreShared) null else LocalAmbientFlowSeconds.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val powerSave = LocalPowerSaveMode.current
     val isInspectionMode = LocalInspectionMode.current
     val view = LocalView.current
-    val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
+    val isRobolectric = remember { isRobolectricRuntime() }
     val localState = remember { mutableFloatStateOf(0f) }
     val latestIsActiveParam = rememberUpdatedState(isActive)
     val resolvedIsActiveState = remember(isActiveState) {
         isActiveState ?: latestIsActiveParam
     }
-    val strideState = remember(powerSave) {
+    val strideState = remember {
         object {
             var stride = 1
             var refreshHz = 0f
         }
     }
-    LaunchedEffect(lifecycleOwner, resolvedIsActiveState, shared, powerSave, isInspectionMode, minFrameIntervalNanos) {
+    LaunchedEffect(lifecycleOwner, resolvedIsActiveState, shared, isInspectionMode, minFrameIntervalNanos) {
         val isTestClock = coroutineContext[MonotonicFrameClock]?.let { clock ->
             clock::class.java.name.contains("Test", ignoreCase = true)
         } == true
         if (isTestClock) return@LaunchedEffect
         snapshotFlow {
-            resolvedIsActiveState.value && shared == null && !powerSave && !isInspectionMode && !isRobolectric
+            resolvedIsActiveState.value && shared == null && !isInspectionMode && !isRobolectric
         }.collectLatest { shouldDrive ->
             if (!shouldDrive) return@collectLatest
             val cycleSec = 8000.0

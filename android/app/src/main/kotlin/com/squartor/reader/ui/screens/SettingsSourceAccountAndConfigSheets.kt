@@ -71,7 +71,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassToggle
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.glassPressable
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -154,9 +153,8 @@ internal fun VeneraSourceSettingsSheet(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        val settingsPowerSave = LocalPowerSaveMode.current
         val settingsScrollState = rememberScrollState()
-        val settingsOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = settingsPowerSave)
+        val settingsOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
         Column(
             modifier = Modifier
@@ -629,9 +627,8 @@ internal fun VeneraSourceAccountSheet(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        val accountPowerSave = LocalPowerSaveMode.current
         val accountScrollState = rememberScrollState()
-        val accountOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = accountPowerSave)
+        val accountOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
         val secondaryStripBg = if (isLight) Color.Black.copy(alpha = 0.045f) else Color.White.copy(alpha = 0.075f)
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
         Column(

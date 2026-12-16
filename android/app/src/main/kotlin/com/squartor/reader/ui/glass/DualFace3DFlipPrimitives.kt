@@ -1,9 +1,7 @@
 package com.squartor.reader.ui.glass
 
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -93,12 +91,8 @@ private fun dualFaceSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
  * Shared T1 vertical iOS Sheet Deck spring spec for dual-face root tabs
  * (`ReadingNowScreen <-> Discovery` & `StatsPoster <-> AnnotationsWall`, ~350ms critical-damped glide).
  */
-internal fun dualFace3DFlipAnimationSpec(powerSave: Boolean): AnimationSpec<Float> =
-    if (powerSave) {
-        tween(durationMillis = 180, easing = FastOutSlowInEasing)
-    } else {
-        spring(dampingRatio = 0.92f, stiffness = 340f, visibilityThreshold = DUAL_FACE_FLIP_REST_LOW)
-    }
+internal fun dualFace3DFlipAnimationSpec(): AnimationSpec<Float> =
+    spring(dampingRatio = 0.92f, stiffness = 340f, visibilityThreshold = DUAL_FACE_FLIP_REST_LOW)
 
 @Stable
 internal class DualFaceFlipVisuals(

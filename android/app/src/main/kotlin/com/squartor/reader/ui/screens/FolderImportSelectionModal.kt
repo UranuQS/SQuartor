@@ -113,7 +113,6 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.floatingScrollEdgeBlurFade
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -345,7 +344,6 @@ internal fun FolderImportSelectionModal(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
     val isDark = !palette.isLight
 
     // Retain existing shelf titles to pre-check newly discovered books
@@ -577,7 +575,6 @@ internal fun FolderImportSelectionModal(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            if (powerSave) return@drawBehind
                             val b = ensureGeomUpdated()
                             val fade = readCollapseFadeAlpha()
                             val shadowAlpha = (if (isDark) 0.28f else 0.12f) * b * fade
@@ -624,7 +621,7 @@ internal fun FolderImportSelectionModal(
                             palette = palette,
                             style = style,
                             variant = Ios27GlassVariant.ReaderSheet,
-                            backdrop = if (powerSave) null else isolatedBackdrop,
+                            backdrop = isolatedBackdrop,
                             tintOverride = sheetTint,
                             showContrastBorder = false,
                             darkPaperOverride = isDark,
@@ -680,7 +677,7 @@ internal fun FolderImportSelectionModal(
                         .drawWithContent {
                             val a = readContentAlpha()
                             if (a <= 0.004f) return@drawWithContent
-                            if (!targetOpen && !powerSave) {
+                            if (!targetOpen) {
                                 val wPx = size.width.roundToInt()
                                 val hPx = size.height.roundToInt()
                                 if (wPx > 1 && hPx > 1) {

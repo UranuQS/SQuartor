@@ -37,7 +37,6 @@ import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -149,14 +148,12 @@ val LocalHeroAnnotationSlotAlpha = compositionLocalOf<(String) -> Float> { { 1f 
 
 val LocalAnnotationHeroSpecRegistrar = compositionLocalOf<((AnnotationHeroCardSpec?) -> Unit)?> { null }
 
-val LocalPowerSaveMode = compositionLocalOf { false }
-
 /**
- * Active runtime surface material tier resolved from user preference, Android SDK capability, and
- * OS power-save state. Controls realtime backdrop capture, optical refraction, and droplet shaders
- * uniformly without breaking spring morph animations in [SurfaceMaterialMode.cleanMinimal].
+ * Detects Robolectric JVM test runtime so infinite animations and hardware-only RenderEffect/RuntimeShader
+ * loops pause cleanly without stalling `composeTestRule.waitForIdle()`.
  */
-val LocalSurfaceMaterialMode = compositionLocalOf { SurfaceMaterialMode.liquidGlass }
+internal fun isRobolectricRuntime(): Boolean =
+    "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)
 
 enum class Ios27GlassVariant {
     Chrome,
@@ -174,47 +171,28 @@ enum class Ios27GlassVariant {
  *   controlled optical micro-blur (`0.dp` at 0% Clear -> `~2.4.dp` at 50% Regular default, matching
  *   Vitro's stock `Glass.Regular = 2.5.dp` -> `~5.6.dp` at 100% Soft), melting harsh high-frequency
  *   manga/text lines behind the Dock into luminous color clouds without turning into heavy plastic.
- * - `SharedPreBlurredBackdrop` stays bypassed (`0f`) in LiquidGlass so Vitro samples 100% full-res
- *   pixels for razor-sharp edge refraction and executes its own clean GPU separable blur.
- * - `FrostedGlass` retains its silky frosted blur floor (`42%..100%`) across the full slider range.
+ * - `SharedPreBlurredBackdrop` stays bypassed (`0f`) at `0%` blur and uses a 0.5x pre-blurred
+ *   sampling pyramid otherwise so refraction stays sharp while keeping GPU blur lightweight.
  */
 internal fun computeOptimizedVitroBlurDp(
     blurLevel: Float,
     variant: Ios27GlassVariant,
-    density: Float,
-    powerSave: Boolean = false,
-    material: SurfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
+    @Suppress("UNUSED_PARAMETER") density: Float,
 ): Dp {
-    if (powerSave || !material.usesRealtimeBackdrop) return 0.dp
     val blur = blurLevel.coerceIn(0f, 1f)
-    if (material == SurfaceMaterialMode.liquidGlass) {
-        if (blur <= 0.001f) return 0.dp
-        // Smooth C¹ curve calibrated to hit Vitro Glass.Regular (~2.4dp) at 50% and smooth 5.6dp at 100%.
-        val liquidCurve = 0.72f * blur + 0.28f * blur * blur
-        val maxLiquidBlurDp = when (variant) {
-            Ios27GlassVariant.Card,
-            Ios27GlassVariant.FusibleCard -> 4.2f
-            Ios27GlassVariant.Chrome,
-            Ios27GlassVariant.SubtlePill,
-            Ios27GlassVariant.AccentPill,
-            Ios27GlassVariant.ReaderControl -> 5.6f
-            Ios27GlassVariant.ReaderSheet -> 6.4f
-        }
-        return (maxLiquidBlurDp * liquidCurve).dp
-    }
-    val rawCurve = 0.32f * blur + 0.68f * blur * blur
-    // Frosted Glass keeps a lush silky frosted sheen across the full slider range (no refractive warp)
-    val curve = (0.42f + 0.58f * rawCurve).coerceIn(0.42f, 1f)
-    val maxBlurDp = when (variant) {
+    if (blur <= 0.001f) return 0.dp
+    // Smooth C¹ curve calibrated to hit Vitro Glass.Regular (~2.4dp) at 50% and smooth 5.6dp at 100%.
+    val liquidCurve = 0.72f * blur + 0.28f * blur * blur
+    val maxLiquidBlurDp = when (variant) {
         Ios27GlassVariant.Card,
-        Ios27GlassVariant.FusibleCard -> 2.4f
+        Ios27GlassVariant.FusibleCard -> 4.2f
         Ios27GlassVariant.Chrome,
         Ios27GlassVariant.SubtlePill,
         Ios27GlassVariant.AccentPill,
-        Ios27GlassVariant.ReaderControl -> 3.2f
-        Ios27GlassVariant.ReaderSheet -> 4.0f
+        Ios27GlassVariant.ReaderControl -> 5.6f
+        Ios27GlassVariant.ReaderSheet -> 6.4f
     }
-    return (maxBlurDp * curve).dp
+    return (maxLiquidBlurDp * liquidCurve).dp
 }
 
 /**
@@ -241,27 +219,15 @@ private fun optimizeIos27GlassForRuntime(
     blurLevel: Float,
     variant: Ios27GlassVariant,
     density: Float,
-    powerSave: Boolean = false,
-    material: SurfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
 ): Glass {
     val fastBlurDp = computeOptimizedVitroBlurDp(
         blurLevel = blurLevel,
         variant = variant,
         density = density,
-        powerSave = powerSave,
-        material = material,
     )
-    val useRefraction = !powerSave && material.usesOpticalRefraction
-    // Zero resting dispersion eliminates 3x R/G/B `seen()` shader sampling (99-132 taps/px).
-    // Preserve Vitro's lightweight analytical SDF shadow (`GlassShaders.Shadow`: pure math smoothstep,
-    // 0 blur passes) and native `isInteractive` jelly stretch on floating Chrome/ReaderControl/ReaderSheet
-    // surfaces so shadow, refraction, specular rim, and stretch deform in ONE single unified layer
-    // (scrolling Card/FusibleCard/SubtlePill/AccentPill already have shadowRadius=0.dp/shadowOpacity=0f).
     val fastDispersion = 0f
     val effectiveBlurDp = if (
         variant == Ios27GlassVariant.ReaderSheet &&
-        !powerSave &&
-        material.usesRealtimeBackdrop &&
         fastBlurDp.value > 0.001f
     ) {
         // iOS 26 size-adaptive thick-sheet scattering: large sheets simulate thicker glass so underlying
@@ -273,13 +239,6 @@ private fun optimizeIos27GlassForRuntime(
     return glass.copy(
         blurRadius = effectiveBlurDp,
         dispersion = fastDispersion,
-        refractionHeight = if (useRefraction) glass.refractionHeight else 0.dp,
-        refractionAmount = if (useRefraction) glass.refractionAmount else 0.dp,
-        magnification = if (useRefraction) glass.magnification else 1f,
-        shadowRadius = if (useRefraction) glass.shadowRadius else 0.dp,
-        shadowOffset = if (useRefraction) glass.shadowOffset else 0.dp,
-        shadowOpacity = if (useRefraction) glass.shadowOpacity else 0f,
-        isInteractive = if (useRefraction) glass.isInteractive else false,
     )
 }
 
@@ -296,8 +255,6 @@ fun rememberIos27Glass(
     // Resolve Automatic to an explicit Dark/Light appearance so Vitro does not spawn per-frame
     // ToneReader + ImageReader GPU->CPU readbacks for known app themes.
     val envDarkTheme = LocalGlassDarkTheme.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val density = LocalDensity.current.density.coerceAtLeast(1f)
     val resolvedAppearance = when (appearanceOverride) {
         GlassAppearance.Dark, GlassAppearance.Light -> appearanceOverride
@@ -313,14 +270,12 @@ fun rememberIos27Glass(
         saturationOverride = saturationOverride,
     )
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
-    return remember(raw, blurLevel, variant, density, powerSave, surfaceMaterial) {
+    return remember(raw, blurLevel, variant, density) {
         optimizeIos27GlassForRuntime(
             glass = raw,
             blurLevel = blurLevel,
             variant = variant,
             density = density,
-            powerSave = powerSave,
-            material = surfaceMaterial,
         )
     }
 }
@@ -948,19 +903,14 @@ fun Modifier.ios27GlassSurface(
     extraBlurDpOverride: Float = Float.NaN,
 ): Modifier {
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val labHeroCardMode = RenderPerfLabState.heroCardMode
     val labWaterfallVisible = RenderPerfLabState.waterfallMode != LabWaterfallMode.Off
     val forceHeroTintedTranslucent = variant == Ios27GlassVariant.Card &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         labHeroCardMode == LabHeroCardRenderMode.TintedTranslucent
     val forceHeroFastFrostedBlit = variant == Ios27GlassVariant.Card &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         labHeroCardMode == LabHeroCardRenderMode.FastFrostedBlit
-    val forceModalSheetFastBlit = variant == Ios27GlassVariant.ReaderSheet &&
-        surfaceMaterial == SurfaceMaterialMode.liquidGlass
-    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop || forceHeroTintedTranslucent) null else backdrop
+    val forceModalSheetFastBlit = variant == Ios27GlassVariant.ReaderSheet
+    val effectiveBackdrop = if (forceHeroTintedTranslucent) null else backdrop
     val appearanceOverride = if (isDark) GlassAppearance.Dark else GlassAppearance.Light
     val baseGlass = glassOverride ?: rememberIos27Glass(
         style = style,
@@ -975,7 +925,7 @@ fun Modifier.ios27GlassSurface(
         if (showRim) baseGlass else baseGlass.copy(highlightIntensity = 0f)
     }
     val resolvedIsDarkSurface = darkPaperOverride ?: !palette.isLight
-    val spotlightModifier = if (showFingerHighlight && !powerSave) {
+    val spotlightModifier = if (showFingerHighlight) {
         Modifier.vitroFingerSpotlight(
             shape = shape,
             accentColor = palette.primary,
@@ -1024,13 +974,8 @@ fun Modifier.ios27GlassSurface(
         null
     }
     val blur = style.glassBlurLevel.coerceIn(0f, 1f)
-    val isCleanMinimal = !surfaceMaterial.usesRealtimeBackdrop
-    val isPolishedCleanCard = isCleanMinimal &&
-        (variant == Ios27GlassVariant.Card || variant == Ios27GlassVariant.FusibleCard)
     val fallbackAlpha = when {
         forceHeroTintedTranslucent -> if (labWaterfallVisible) 0.82f else 0.94f
-        isPolishedCleanCard && labWaterfallVisible -> 0.84f
-        isCleanMinimal -> if (isDark) 0.95f else 0.97f
         else -> (0.52f + blur * 0.42f).coerceIn(0.45f, 0.96f)
     }
     val fallbackColor = when {
@@ -1041,28 +986,6 @@ fun Modifier.ios27GlassSurface(
         } else {
             lerpColor(Color(0xFFFCFCFE), palette.primarySoft, 0.08f).copy(alpha = fallbackAlpha)
         }
-        isPolishedCleanCard -> if (isDark) {
-            lerpColor(Color(0xFF1A1D27), palette.primary, if (labWaterfallVisible) 0.12f else 0.06f)
-                .copy(alpha = fallbackAlpha)
-        } else {
-            lerpColor(Color.White, palette.primarySoft, if (labWaterfallVisible) 0.16f else 0.08f)
-                .copy(alpha = fallbackAlpha)
-        }
-        isCleanMinimal && variant == Ios27GlassVariant.AccentPill -> if (isDark) {
-            lerpColor(Color(0xFF222530), palette.primarySoft, 0.28f).copy(alpha = 0.94f)
-        } else {
-            lerpColor(Color(0xFFFAFBFD), palette.primary, 0.16f).copy(alpha = 0.96f)
-        }
-        isCleanMinimal && variant == Ios27GlassVariant.ReaderSheet -> if (isDark) {
-            Color(0xFF1D1F27).copy(alpha = (0.94f + style.readerOverlayOpacity * 0.06f).coerceIn(0.94f, 1f))
-        } else {
-            Color(0xFFFAFBFD).copy(alpha = (0.95f + style.readerOverlayOpacity * 0.05f).coerceIn(0.95f, 1f))
-        }
-        isCleanMinimal -> if (isDark) {
-            lerpColor(Color(0xFF1E2028), palette.primary, 0.04f).copy(alpha = fallbackAlpha)
-        } else {
-            lerpColor(Color(0xFFFCFCFE), palette.primarySoft, 0.035f).copy(alpha = fallbackAlpha)
-        }
         tintOverride.isSpecified && tintOverride.alpha > 0.05f -> tintOverride
         variant == Ios27GlassVariant.AccentPill -> if (isDark) {
             lerpColor(palette.primary, palette.primarySoft, 0.28f).copy(alpha = 0.34f + blur * 0.16f)
@@ -1072,32 +995,11 @@ fun Modifier.ios27GlassSurface(
         isDark -> Color(0xFF262832).copy(alpha = fallbackAlpha)
         else -> Color(0xFFFDFDFF).copy(alpha = fallbackAlpha)
     }
-    val effectiveNeedFallbackHairline = showRim &&
-        (needFallbackHairline || (isCleanMinimal && !isBorderlessPillVariant))
-    val effectiveRimBrush = if (effectiveNeedFallbackHairline) {
-        rimBrush ?: remember(isDark, contrastBorder) {
-            if (isDark) {
-                Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = 0.13f),
-                    0.45f to Color.White.copy(alpha = 0.06f),
-                    1.0f to Color.White.copy(alpha = 0.04f),
-                )
-            } else {
-                Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = 0.80f),
-                    0.40f to Color(0xFF1D1D1F).copy(alpha = 0.07f),
-                    1.0f to Color(0xFF1D1D1F).copy(alpha = 0.09f),
-                )
-            }
-        }
-    } else {
-        null
-    }
     if (effectiveBackdrop == null) {
-        val borderMod = if (effectiveRimBrush != null) {
+        val borderMod = if (rimBrush != null) {
             Modifier.border(
                 width = 0.55.dp,
-                brush = effectiveRimBrush,
+                brush = rimBrush,
                 shape = shape,
             )
         } else {
@@ -1122,10 +1024,7 @@ fun Modifier.ios27GlassSurface(
     val latestNeedFallback by rememberUpdatedState(needFallbackVisual)
     val latestFallbackColor by rememberUpdatedState(fallbackColor)
     val latestRimBrush by rememberUpdatedState(rimBrush)
-    val useOpticalSuspendedRim = showRim &&
-        !isBorderlessPillVariant &&
-        surfaceMaterial.usesOpticalRefraction &&
-        !powerSave
+    val useOpticalSuspendedRim = showRim && !isBorderlessPillVariant
     val suspendedRimTintAlpha = if (tintOverride.isSpecified) tintOverride.alpha else glass.tint.alpha
     val latestUseOpticalSuspendedRim by rememberUpdatedState(useOpticalSuspendedRim)
     val latestSuspendedRimDark by rememberUpdatedState(isDark)
@@ -1220,21 +1119,16 @@ fun Modifier.ios27GlassSurface(
     val useDirectSharpAgsl = preBlurredHolder == null &&
         blur <= 0.001f &&
         readVitroBackdropLayer(effectiveBackdrop) != null
-    val useSinglePassAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-        // Never intercept interactive Vitro Liquid Glass controls (Reader HUD orbs/capsules,
-        // FusedGlassCapsule, interactive buttons): those rely on Vitro's native GlassEffectState
-        // for 2D jelly drag, press swell, and touch specular highlights (while still skipping
-        // Vitro's blur pass via backdropPreBlurred -> blurRadius = 0.dp below!).
-        !isInteractive &&
+    val useSinglePassAgslLiquid = !isInteractive &&
         state == null &&
         !forceHeroFastFrostedBlit &&
         !forceNativeFrostedBlit &&
         (preBlurredHolder != null || useDirectSharpAgsl)
     if (useSinglePassAgslLiquid) {
-        val sheetExtraBlurDp = when {
-            powerSave -> 0f
-            !extraBlurDpOverride.isNaN() -> extraBlurDpOverride.coerceAtLeast(0f)
-            else -> computeSheetThickGlassExtraBlurDp(blur, variant)
+        val sheetExtraBlurDp = if (!extraBlurDpOverride.isNaN()) {
+            extraBlurDpOverride.coerceAtLeast(0f)
+        } else {
+            computeSheetThickGlassExtraBlurDp(blur, variant)
         }
         return this
             .trueRefractionAgslLiquidGlass(
@@ -1255,8 +1149,7 @@ fun Modifier.ios27GlassSurface(
             .then(spotlightModifier)
     }
     val useNativeFrostedBlit = (
-        surfaceMaterial == SurfaceMaterialMode.frostedGlass ||
-            forceHeroFastFrostedBlit ||
+        forceHeroFastFrostedBlit ||
             forceModalSheetFastBlit ||
             forceNativeFrostedBlit
         ) &&
@@ -1313,7 +1206,7 @@ fun Modifier.ios27GlassSurface(
             .then(spotlightModifier)
     }
 
-    val resolvedState = state ?: if (isInteractive && !powerSave && surfaceMaterial.usesOpticalRefraction) {
+    val resolvedState = state ?: if (isInteractive) {
         rememberSafeGlassEffectState(
             interactionSource = interactionSource,
             active = !isHidden && !suspendVitroBlur,

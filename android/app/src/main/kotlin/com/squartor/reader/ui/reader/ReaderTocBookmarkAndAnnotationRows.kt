@@ -80,7 +80,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.PI
@@ -116,7 +115,6 @@ internal fun TocAnnotationFilterSegmentedPill(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val powerSave = LocalPowerSaveMode.current
     val options = TocAnnotationFilter.entries
     val count = options.size.coerceAtLeast(1)
     val selectedIndex = options.indexOf(selectedFilter).coerceAtLeast(0)
@@ -130,8 +128,8 @@ internal fun TocAnnotationFilterSegmentedPill(
 
     val stretchAnim = remember { Animatable(0f) }
     var lastSelectedIdx by remember { mutableIntStateOf(selectedIndex) }
-    LaunchedEffect(selectedIndex, powerSave) {
-        if (selectedIndex != lastSelectedIdx && !powerSave) {
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex != lastSelectedIdx) {
             stretchAnim.snapTo(0.14f)
             stretchAnim.animateTo(
                 targetValue = 0f,

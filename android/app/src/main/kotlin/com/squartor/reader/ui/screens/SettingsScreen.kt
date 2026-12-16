@@ -96,11 +96,8 @@ import com.squartor.reader.model.CloudSyncSettings
 import com.squartor.reader.model.ImportedFont
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.ThemeColorSource
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.state.AppViewModel
@@ -629,28 +626,22 @@ fun SettingsScreen(
 
     // Pre-bake ONE shared resident SubPage glow backdrop while idle on Tab 3 so opening ANY subpage
     // skips full-screen FBO allocation, Gaussian blur, and Frame-1 notifyReadyIfBaked recomposition (0ms GPU)!
-    val subPagePowerSave = LocalPowerSaveMode.current
-    val subPageSurfaceMaterial = LocalSurfaceMaterialMode.current
     val residentStatusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val residentCutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
     val residentTopInset = maxOf(residentStatusTopInset, residentCutoutTopInset)
     val residentTopGlowHeightPx = with(density) { (residentTopInset + 166.dp).toPx().roundToInt() }
-    val useResidentSubPagePreBlur = !isRobolectric &&
-        !subPagePowerSave &&
-        subPageSurfaceMaterial.usesRealtimeBackdrop
+    val useResidentSubPagePreBlur = !isRobolectric
     val residentHeroPrimary = SettingsHeroTheme.primary
     val residentGlowSig = remember(
         palette.isLight,
         residentHeroPrimary.toArgb(),
         residentTopGlowHeightPx,
-        subPageSurfaceMaterial.ordinal,
         (style.glassBlurLevel * 100f).roundToInt(),
     ) {
         settingsAtmosphereGlowSignature(
             isLight = palette.isLight,
             accentColor = residentHeroPrimary,
             topGlowHeightPx = residentTopGlowHeightPx,
-            surfaceMaterial = subPageSurfaceMaterial,
             glassBlurLevel = style.glassBlurLevel,
         )
     }
@@ -674,18 +665,14 @@ fun SettingsScreen(
             residentSubPageSigState.longValue = 0L
         }
     }
-    val residentFullBlurDp = remember(style.glassBlurLevel, subPageSurfaceMaterial) {
+    val residentFullBlurDp = remember(style.glassBlurLevel) {
         com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
             blurLevel = style.glassBlurLevel,
-            material = subPageSurfaceMaterial,
-            enableLiquidPreBlur = true,
-        ).coerceAtLeast(if (subPageSurfaceMaterial == com.squartor.reader.model.SurfaceMaterialMode.frostedGlass) 2.6f else 0.75f)
+        ).coerceAtLeast(0.75f)
     }
-    val residentDsScale = remember(style.glassBlurLevel, subPageSurfaceMaterial) {
+    val residentDsScale = remember(style.glassBlurLevel) {
         com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
             blurLevel = style.glassBlurLevel.coerceAtLeast(0.05f),
-            material = subPageSurfaceMaterial,
-            enableLiquidPreBlur = true,
             liquidPreBlurScale = 0.5f,
         )
     }
@@ -775,9 +762,7 @@ fun SettingsScreen(
         val fullWidthPx = settingsBoxWidthPx.toFloat().coerceAtLeast(1f)
         val shadowWidthDp = 16.dp
         val shadowWidthPx = with(density) { shadowWidthDp.toPx() }
-        val useSettingsSheetBackdrop = !subPagePowerSave &&
-            subPageSurfaceMaterial.usesRealtimeBackdrop &&
-            showWebDavConfigSheet
+        val useSettingsSheetBackdrop = showWebDavConfigSheet
         val settingsModalSheetBackdrop = rememberGlassBackdrop()
 
         Box(
@@ -1269,10 +1254,6 @@ fun SettingsScreen(
                                             .coerceIn(0f, minOf(curW, curH) * 0.5f)
                                         shape = MorphRectOutlineShape(curLeft, curTop, curRight, curBottom, curCorner)
                                         clip = true
-                                        if (!subPageSurfaceMaterial.usesRealtimeBackdrop) {
-                                            val flightArc = kotlin.math.sin(t * Math.PI).toFloat().coerceIn(0f, 1f)
-                                            shadowElevation = (12.dp.toPx() * flightArc)
-                                        }
                                     }
                                     .background(closeShellBackingColor),
                             ) {

@@ -97,7 +97,6 @@ internal fun OnlineSearchTypingHistoryView(
     listRowDividerColor: Color,
     dynamicChromeBottomDp: Dp,
     dockBottom: Dp,
-    powerSave: Boolean,
     repo: VeneraSourceRepository,
     palette: AppPalette,
     accent: Color,
@@ -113,7 +112,7 @@ internal fun OnlineSearchTypingHistoryView(
     val isDark = !palette.isLight
     val typingListState = rememberLazyListState()
     SideEffect { activeFeedScrollCheckRef[0] = { typingListState.isScrollInProgress } }
-    val typingOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+    val typingOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
     CompositionLocalProvider(LocalOverscrollFactory provides null) {
         LazyColumn(
             state = typingListState,
@@ -325,7 +324,6 @@ internal fun OnlineGroupedSearchResultsView(
     dockPillTopFromBottom: Dp,
     canvasBg: Color,
     listRowDividerColor: Color,
-    powerSave: Boolean,
     repo: VeneraSourceRepository,
     palette: AppPalette,
     heroSlotAlphaProvider: (String) -> Float,
@@ -377,7 +375,7 @@ internal fun OnlineGroupedSearchResultsView(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        val groupedOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+        val groupedOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
             LazyColumn(
                 state = groupedListState,

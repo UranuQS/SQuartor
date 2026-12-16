@@ -76,7 +76,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
@@ -130,7 +129,6 @@ internal fun StatsIos27TopHeader(
 ) {
     val topPillHeight = 44.dp
     val pillShape = CircleShape
-    val powerSave = LocalPowerSaveMode.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val leftCapsuleBackdrop = rememberIsolatedVitroBackdrop(backdrop)
@@ -196,11 +194,8 @@ internal fun StatsIos27TopHeader(
         }
     }
     var leftRecoilArmed by remember { mutableStateOf(false) }
-    LaunchedEffect(leftPopoverHidden, powerSave) {
-        if (powerSave) {
-            leftRecoilArmed = false
-            leftLandBounceScale.snapTo(1f)
-        } else if (!leftPopoverHidden) {
+    LaunchedEffect(leftPopoverHidden) {
+        if (!leftPopoverHidden) {
             if (leftRecoilArmed && leftLandBounceScale.value != 1f) {
                 leftLandBounceScale.snapTo(1f)
             }
@@ -218,11 +213,8 @@ internal fun StatsIos27TopHeader(
         }
     }
     var rightRecoilArmed by remember { mutableStateOf(false) }
-    LaunchedEffect(rightPopoverHidden, powerSave) {
-        if (powerSave) {
-            rightRecoilArmed = false
-            rightLandBounceScale.snapTo(1f)
-        } else if (!rightPopoverHidden) {
+    LaunchedEffect(rightPopoverHidden) {
+        if (!rightPopoverHidden) {
             if (rightRecoilArmed && rightLandBounceScale.value != 1f) {
                 rightLandBounceScale.snapTo(1f)
             }
@@ -517,15 +509,13 @@ internal fun StatsIos27TopHeader(
                                 onClickLabel = if (isAnnotationsWall) "切回海报墙" else if (groupBySeries) "按系列合并" else "按单本展示",
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (!powerSave) {
-                                        scope.launch {
-                                            rightLandBounceScale.snapTo(0.92f)
-                                            rightLandBounceScale.animateTo(
-                                                targetValue = 1f,
-                                                animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                                                initialVelocity = 1.1f,
-                                            )
-                                        }
+                                    scope.launch {
+                                        rightLandBounceScale.snapTo(0.92f)
+                                        rightLandBounceScale.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+                                            initialVelocity = 1.1f,
+                                        )
                                     }
                                     if (isAnnotationsWall) {
                                         onToggleWallFace?.invoke()

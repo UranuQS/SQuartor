@@ -65,13 +65,10 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.HeroMotionSpec
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp
@@ -81,8 +78,6 @@ import com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -914,8 +909,6 @@ internal fun SettingsUnifiedGlassBackdropHost(
     catalogGlassEnv: SettingsCatalogGlassEnv? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val style = LocalReadingStyle.current
     val density = LocalDensity.current
     val statusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
@@ -923,8 +916,6 @@ internal fun SettingsUnifiedGlassBackdropHost(
     val topInset = maxOf(statusTopInset, cutoutTopInset)
     // 与书架页完全同构：顶部线性天光覆盖 topInset + 166.dp。
     val topGlowHeightPx = with(density) { (topInset + 166.dp).toPx().roundToInt() }
-    val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
-    val useSharedPreBlur = useRealtimeBackdrop
     val parentModalBackdrop = LocalVitroBackdrop.current
     val existingPreBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val existingPreBlurredLayers = LocalPreBlurredVitroLayers.current
@@ -934,29 +925,21 @@ internal fun SettingsUnifiedGlassBackdropHost(
         palette.isLight,
         heroPrimaryColor.toArgb(),
         topGlowHeightPx,
-        surfaceMaterial.ordinal,
         (style.glassBlurLevel * 100f).roundToInt(),
     ) {
         settingsAtmosphereGlowSignature(
             isLight = palette.isLight,
             accentColor = heroPrimaryColor,
             topGlowHeightPx = topGlowHeightPx,
-            surfaceMaterial = surfaceMaterial,
             glassBlurLevel = style.glassBlurLevel,
         )
     }
-    val reuseResidentPreBlur = useSharedPreBlur &&
-        sharedSubPageHost != null &&
+    val reuseResidentPreBlur = sharedSubPageHost != null &&
         sharedSubPageHost.preBlur.backdrop != null &&
         sharedSubPageHost.preBlur.hasBaked
 
-    val bgBackdrop = if (useRealtimeBackdrop && !useSharedPreBlur && !reuseResidentPreBlur) {
-        rememberGlassBackdrop()
-    } else {
-        null
-    }
     val bgCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val bgPreBlur = if (useSharedPreBlur && !reuseResidentPreBlur) {
+    val bgPreBlur = if (!reuseResidentPreBlur) {
         rememberSharedPreBlurredVitroBackdrop(enabled = true)
     } else {
         null
@@ -964,9 +947,9 @@ internal fun SettingsUnifiedGlassBackdropHost(
     DisposableEffect(bgPreBlur) {
         onDispose { bgPreBlur?.releaseOffscreen() }
     }
-    LaunchedEffect(useSharedPreBlur, reuseResidentPreBlur, bgCoordsState.value != null, palette.isLight, surfaceMaterial, style.glassBlurLevel) {
+    LaunchedEffect(reuseResidentPreBlur, bgCoordsState.value != null, palette.isLight, style.glassBlurLevel) {
         val localPreBlur = bgPreBlur
-        if (localPreBlur != null && useSharedPreBlur && !reuseResidentPreBlur && bgCoordsState.value != null) {
+        if (localPreBlur != null && !reuseResidentPreBlur && bgCoordsState.value != null) {
             // Wait 1 frame so Layer 0 completes its initial bakeFrom() with valid sourceCoords,
             // then wake Layer 1's AGSL Liquid Glass panes immediately (never stuck on fallbackColor!).
             androidx.compose.runtime.withFrameNanos { }
@@ -974,37 +957,29 @@ internal fun SettingsUnifiedGlassBackdropHost(
         }
     }
 
-    val fullBlurDp = remember(style.glassBlurLevel, surfaceMaterial) {
+    val fullBlurDp = remember(style.glassBlurLevel) {
         computeSharedPreBlurFullResDp(
             blurLevel = style.glassBlurLevel,
-            material = surfaceMaterial,
-            enableLiquidPreBlur = true,
-        ).coerceAtLeast(if (surfaceMaterial == SurfaceMaterialMode.frostedGlass) 2.6f else 0.75f)
+        ).coerceAtLeast(0.75f)
     }
-    val dsScale = remember(style.glassBlurLevel, surfaceMaterial) {
+    val dsScale = remember(style.glassBlurLevel) {
         resolvePreBlurDownsampleScale(
             blurLevel = style.glassBlurLevel.coerceAtLeast(0.05f),
-            material = surfaceMaterial,
-            enableLiquidPreBlur = true,
             liquidPreBlurScale = 0.5f,
         )
     }
 
     val resolvedPreBlur = if (reuseResidentPreBlur) requireNotNull(sharedSubPageHost).preBlur else bgPreBlur
-    val activeGlassBackdrop = when {
-        !useRealtimeBackdrop -> null
-        useSharedPreBlur && resolvedPreBlur?.backdrop != null -> resolvedPreBlur.backdrop
-        else -> bgBackdrop
-    }
-    val mergedPreBlurredBackdrops = remember(existingPreBlurredBackdrops, resolvedPreBlur, useSharedPreBlur) {
-        if (useSharedPreBlur && resolvedPreBlur?.backdrop != null) {
+    val activeGlassBackdrop = resolvedPreBlur?.backdrop
+    val mergedPreBlurredBackdrops = remember(existingPreBlurredBackdrops, resolvedPreBlur) {
+        if (resolvedPreBlur?.backdrop != null) {
             existingPreBlurredBackdrops + resolvedPreBlur
         } else {
             existingPreBlurredBackdrops
         }
     }
-    val mergedPreBlurredLayers = remember(existingPreBlurredLayers, resolvedPreBlur, useSharedPreBlur) {
-        if (useSharedPreBlur && resolvedPreBlur?.backdrop != null) {
+    val mergedPreBlurredLayers = remember(existingPreBlurredLayers, resolvedPreBlur) {
+        if (resolvedPreBlur?.backdrop != null) {
             existingPreBlurredLayers + resolvedPreBlur.outputLayer
         } else {
             existingPreBlurredLayers
@@ -1023,10 +998,9 @@ internal fun SettingsUnifiedGlassBackdropHost(
             }
         } else {
             // Sibling Layer 0: Self-contained ImageBitmap pre-blur (API 31+) — NEVER relies on a
-            // Modifier.glassBackdrop(bgBackdrop) srcLayer that can sample unrasterized black (0,0,0)
+            // Modifier.glassBackdrop srcLayer that can sample unrasterized black (0,0,0)
             // when captured offscreen on Frame 0 inside subPageFrozenLayer, eliminating intermittent
             // muddy dark-gray Light-Mode glass cards & Back orb 100%!
-            val localBgBackdrop = bgBackdrop
             val localBgPreBlur = bgPreBlur
             Box(
                 modifier = Modifier
@@ -1035,13 +1009,13 @@ internal fun SettingsUnifiedGlassBackdropHost(
                         if (bgCoordsState.value !== coords) {
                             bgCoordsState.value = coords
                         }
-                        if (useSharedPreBlur && localBgPreBlur != null && coords.isAttached) {
+                        if (localBgPreBlur != null && coords.isAttached) {
                             localBgPreBlur.attachSourceCoords(coords = coords)
                         }
                     }
                     .drawWithContent {
                         this@drawWithContent.drawContent()
-                        if (useSharedPreBlur && dsScale > 0.01f && localBgPreBlur != null) {
+                        if (dsScale > 0.01f && localBgPreBlur != null) {
                             val resolvedCoords = bgCoordsState.value?.takeIf { it.isAttached }
                             val wPx = size.width.roundToInt()
                             val hPx = size.height.roundToInt()
@@ -1068,9 +1042,7 @@ internal fun SettingsUnifiedGlassBackdropHost(
             ) {
                 if (drawAtmosphereBackground) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (useRealtimeBackdrop && !useSharedPreBlur && localBgBackdrop != null) Modifier.glassBackdrop(localBgBackdrop) else Modifier),
+                        modifier = Modifier.fillMaxSize(),
                     ) {
                         SettingsThemeAtmosphereGlow(
                             palette = palette,
@@ -1082,7 +1054,7 @@ internal fun SettingsUnifiedGlassBackdropHost(
             }
         }
 
-        // Sibling Layer 1: Unified LiquidGlass / FrostedGlass / CleanMinimal foreground (strictly isolated from ancestor rootKyantBackdrop!)
+        // Sibling Layer 1: Unified LiquidGlass foreground (strictly isolated from ancestor rootKyantBackdrop!)
         if (catalogGlassEnv != null) {
             androidx.compose.runtime.SideEffect {
                 if (catalogGlassEnv.backdrop !== activeGlassBackdrop) {

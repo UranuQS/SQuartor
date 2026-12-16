@@ -102,7 +102,6 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.DEFAULT_SHELF_LABEL
 import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -128,11 +127,9 @@ internal fun ShelfFilterCapsuleTrack(
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
     val kyantBackdrop = LocalKyantBackdrop.current
     val scope = rememberCoroutineScope()
-    val useKyant = !powerSave &&
-        !suspendBlurState.value &&
+    val useKyant = !suspendBlurState.value &&
         kyantBackdrop != null
 
     // Unified iOS 27 Kyant0 Liquid Glass Segmented Capsule aligned with header left/right edges (16.dp)

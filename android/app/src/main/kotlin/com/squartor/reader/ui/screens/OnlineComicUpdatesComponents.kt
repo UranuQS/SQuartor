@@ -101,9 +101,7 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalDirectBookLaunchTracker
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
 import com.squartor.reader.ui.glass.PopoverAnchorPortal
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
@@ -149,8 +147,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val readingStyle = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val powerSave = LocalPowerSaveMode.current
     val fallbackLaunchTracker = LocalDirectBookLaunchTracker.current
     val isDark = !palette.isLight
     val isLight = palette.isLight
@@ -172,8 +168,8 @@ internal fun OnlineComicUpdatesFullScreenPage(
             committedThemeTriplet = Triple(palette.primary, palette.primarySoft, palette.accentText)
         }
     }
-    val themeColorSpec = remember(powerSave) {
-        tween<Color>(durationMillis = if (powerSave) 1 else 520, easing = FastOutSlowInEasing)
+    val themeColorSpec = remember {
+        tween<Color>(durationMillis = 520, easing = FastOutSlowInEasing)
     }
     val animatedPrimary by animateColorAsState(
         targetValue = committedThemeTriplet.first,
@@ -346,21 +342,15 @@ internal fun OnlineComicUpdatesFullScreenPage(
     )
 
     val pageBackdrop = rememberGlassBackdrop()
-    val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
     val isRobolectric = remember { Build.FINGERPRINT.contains("robolectric", ignoreCase = true) }
     val pagePreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
         blurLevel = readingStyle.glassBlurLevel,
-        material = surfaceMaterial,
-        enableLiquidPreBlur = true,
         liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
     )
     val pagePreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
         blurLevel = readingStyle.glassBlurLevel,
-        material = surfaceMaterial,
-        enableLiquidPreBlur = true,
     )
-    val usePagePreBlur = useRealtimeBackdrop &&
-        !isRobolectric &&
+    val usePagePreBlur = !isRobolectric &&
         pagePreBlurScale > 0f &&
         pagePreBlurDp > 0.01f
     val pagePreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
@@ -372,7 +362,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
     DisposableEffect(pagePreBlur) {
         onDispose { pagePreBlur.releaseOffscreen() }
     }
-    LaunchedEffect(usePagePreBlur, pageCoordsReady, isLight, surfaceMaterial, readingStyle.glassBlurLevel) {
+    LaunchedEffect(usePagePreBlur, pageCoordsReady, isLight, readingStyle.glassBlurLevel) {
         if (usePagePreBlur && pageCoordsReady) {
             withFrameNanos { }
             pagePreBlur.notifyReadyIfBaked()
@@ -394,10 +384,10 @@ internal fun OnlineComicUpdatesFullScreenPage(
             parentPreBlurredLayers
         }
     }
-    val effectiveBackdrop = when {
-        !useRealtimeBackdrop -> null
-        usePagePreBlur && pagePreBlur.backdrop != null -> pagePreBlur.backdrop
-        else -> pageBackdrop
+    val effectiveBackdrop = if (usePagePreBlur && pagePreBlur.backdrop != null) {
+        pagePreBlur.backdrop
+    } else {
+        pageBackdrop
     }
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
@@ -565,7 +555,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         }
                     }
                 }
-                .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(pageBackdrop) else Modifier)
+                .glassBackdrop(pageBackdrop)
                 .background(canvasBg),
         ) {
             if (collectedBooks.isEmpty()) {
@@ -610,13 +600,9 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 AnimatedContent(
                     targetState = activeTabIdx to activeSourceOption?.sourceKey,
                     transitionSpec = {
-                        if (powerSave) {
-                            fadeIn(tween(1)) togetherWith fadeOut(tween(1))
-                        } else {
-                            (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))) togetherWith
-                                fadeOut(tween(130, easing = FastOutSlowInEasing))
-                        }
+                        (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))) togetherWith
+                            fadeOut(tween(130, easing = FastOutSlowInEasing))
                     },
                     modifier = Modifier.fillMaxSize(),
                     label = "comicUpdatesSourceTabContent",
@@ -655,7 +641,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         }
                         val showSourceInMeta = sourceKeyFilter == null
                         val listState = rememberLazyListState()
-                        val overscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
+                        val overscrollMod = Modifier.shelfTanhVerticalOverscroll()
 
                         fun openUpdateRow(book: BookEntry, rect: Rect, bmp: Bitmap?, clearPendingDelta: Boolean) {
                             if (clearPendingDelta) {
@@ -790,7 +776,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 dividerColor = dividerColor,
                                                 palette = animatedPalette,
                                                 accentText = accentText,
-                                                powerSave = powerSave,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = true) },
                                             )
                                         }
@@ -821,7 +806,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 dividerColor = dividerColor,
                                                 palette = animatedPalette,
                                                 accentText = accentText,
-                                                powerSave = powerSave,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
                                             )
                                         }
@@ -852,7 +836,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 dividerColor = dividerColor,
                                                 palette = animatedPalette,
                                                 accentText = accentText,
-                                                powerSave = powerSave,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
                                             )
                                         }
@@ -883,7 +866,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 dividerColor = dividerColor,
                                                 palette = animatedPalette,
                                                 accentText = accentText,
-                                                powerSave = powerSave,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
                                             )
                                         }

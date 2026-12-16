@@ -92,7 +92,6 @@ internal fun SeriesHullRimAndFlyingCoversLayer(
     palette: AppPalette,
     resolvedIsFromCompactList: Boolean,
     isSeriesOpen: Boolean,
-    powerSave: Boolean,
     dismissedDuringReaderCloseState: State<Boolean>,
     resolvedIsReaderOverlayActiveState: State<Boolean>,
 ) {
@@ -224,7 +223,7 @@ internal fun SeriesHullRimAndFlyingCoversLayer(
                     val checkHeroOwned = dismissedDuringReaderCloseState.value ||
                         resolvedIsReaderOverlayActiveState.value
                     val leadShadowSpan = if (isSeriesOpen) 0.26f else 0.28f
-                    val leadShadowReveal = if (!powerSave && !hideGlowForDoubleBack) {
+                    val leadShadowReveal = if (!hideGlowForDoubleBack) {
                         1f - smoothstepSeries((boundsT / leadShadowSpan).coerceIn(0f, 1f))
                     } else {
                         0f

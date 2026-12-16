@@ -52,7 +52,6 @@ import com.squartor.reader.model.darkAppPalettes
 import com.squartor.reader.ui.glass.DockContextualAction
 import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
@@ -456,14 +455,13 @@ class GlassDockComposeTest {
     }
 
     @Test
-    fun powerSaveMode_dropsGlassShadowAndEdgeRefractionAndComposesReadingNowCleanly() {
+    fun readingNowScreen_withLiveLiquidGlassBackdrop_composesCleanly() {
         val darkPalette = darkAppPalettes[AppThemeId.wine]!!
         val captured = mutableListOf<Glass>()
         val books = sampleBooks()
         composeRule.setContent {
             val backdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides ReadingStyle(),
                 LocalVitroBackdrop provides backdrop,
             ) {
@@ -495,15 +493,16 @@ class GlassDockComposeTest {
         composeRule.waitForIdle()
 
         assertEquals(2, captured.size)
+        val (chromeGlass, sheetGlass) = captured
+        assertEquals(0f, chromeGlass.shadowOpacity, 0.0001f)
+        assertEquals(0.dp, chromeGlass.shadowRadius)
+        assertTrue(sheetGlass.shadowOpacity > 0f)
+        assertTrue(sheetGlass.shadowRadius > 0.dp)
         captured.forEach { glass ->
-            assertEquals(0f, glass.shadowOpacity, 0.0001f)
-            assertEquals(0.dp, glass.shadowRadius)
-            assertEquals(0.dp, glass.refractionAmount)
-            assertEquals(0.dp, glass.refractionHeight)
-            assertEquals(0f, glass.dispersion, 0.0001f)
-            assertEquals(1f, glass.magnification, 0.0001f)
-            assertFalse(glass.isInteractive)
-            assertEquals("Power-save glass should disable Vitro blur completely", 0.dp, glass.blurRadius)
+            assertTrue(glass.refractionAmount > 0.dp)
+            assertTrue(glass.refractionHeight > 0.dp)
+            assertTrue(glass.isInteractive)
+            assertTrue("Liquid glass at default blur should retain optical blur", glass.blurRadius > 0.dp)
         }
         composeRule.onNodeWithText("继续阅读 · ", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("最近阅读").assertIsDisplayed()
@@ -516,8 +515,6 @@ class GlassDockComposeTest {
         composeRule.setContent {
             val backdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
-                LocalPowerSaveMode provides false,
-                com.squartor.reader.ui.glass.LocalSurfaceMaterialMode provides com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                 LocalReadingStyle provides ReadingStyle(),
                 LocalVitroBackdrop provides backdrop,
             ) {
@@ -737,15 +734,13 @@ class GlassDockComposeTest {
     }
 
     @Test
-    fun ios27GlassSurface_powerSaveFallsBackAcrossAllVariants() {
+    fun ios27GlassSurface_nullBackdropFallsBackAcrossAllVariants() {
         val style = ReadingStyle(appTheme = AppThemeId.blue)
         val palette = style.resolvePalette(isLight = true)
         composeRule.setContent {
-            val backdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
                 LocalReadingStyle provides style,
-                LocalPowerSaveMode provides true,
-                LocalVitroBackdrop provides backdrop,
+                LocalVitroBackdrop provides null,
             ) {
                 Column(modifier = Modifier.width(320.dp)) {
                     Ios27GlassVariant.entries.forEach { variant ->
@@ -757,10 +752,10 @@ class GlassDockComposeTest {
                                     palette = palette,
                                     style = style,
                                     variant = variant,
-                                    backdrop = backdrop,
+                                    backdrop = null,
                                 ),
                         ) {
-                            Text(text = "ps_${variant.name}")
+                            Text(text = "fb_${variant.name}")
                         }
                     }
                 }
@@ -769,7 +764,7 @@ class GlassDockComposeTest {
 
         composeRule.waitForIdle()
         Ios27GlassVariant.entries.forEach { variant ->
-            composeRule.onNodeWithText("ps_${variant.name}").assertIsDisplayed()
+            composeRule.onNodeWithText("fb_${variant.name}").assertIsDisplayed()
         }
     }
 
@@ -780,20 +775,19 @@ class GlassDockComposeTest {
         val captured = mutableMapOf<Triple<Boolean, Float, Ios27GlassVariant>, Glass>()
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(density = densityScale)) {
-                for (powerSave in listOf(false, true)) {
+                for (isLight in listOf(true, false)) {
                     for (level in levels) {
                         val style = ReadingStyle(
                             appTheme = AppThemeId.blue,
                             glassBlurLevel = level,
                             glassDistortionLevel = level,
                         )
-                        val palette = style.resolvePalette(isLight = !powerSave)
+                        val palette = style.resolvePalette(isLight = isLight)
                         CompositionLocalProvider(
-                            LocalPowerSaveMode provides powerSave,
                             LocalReadingStyle provides style,
                         ) {
                             for (variant in Ios27GlassVariant.entries) {
-                                captured[Triple(powerSave, level, variant)] = rememberIos27Glass(
+                                captured[Triple(isLight, level, variant)] = rememberIos27Glass(
                                     style = style,
                                     palette = palette,
                                     variant = variant,
@@ -806,15 +800,15 @@ class GlassDockComposeTest {
         }
         composeRule.waitForIdle()
 
-        for (powerSave in listOf(false, true)) {
+        for (isLight in listOf(true, false)) {
             for (level in levels) {
                 for (variant in Ios27GlassVariant.entries) {
-                    val g = captured.getValue(Triple(powerSave, level, variant))
+                    val g = captured.getValue(Triple(isLight, level, variant))
                     val blurPx = g.blurRadius.value * densityScale
                     when {
-                        powerSave || level <= 0.005f -> {
+                        level <= 0.005f -> {
                             assertEquals(
-                                "Expected 0dp crystal-clear LiquidGlass blur for $variant/$level/$powerSave",
+                                "Expected 0dp crystal-clear LiquidGlass blur for $variant/$level/isLight=$isLight",
                                 0f,
                                 g.blurRadius.value,
                                 0.0001f,
@@ -831,8 +825,7 @@ class GlassDockComposeTest {
                         }
                     }
                     assertEquals(0f, g.dispersion, 0.0001f)
-                    if (powerSave ||
-                        variant == Ios27GlassVariant.Card ||
+                    if (variant == Ios27GlassVariant.Card ||
                         variant == Ios27GlassVariant.FusibleCard ||
                         variant == Ios27GlassVariant.SubtlePill ||
                         variant == Ios27GlassVariant.AccentPill
@@ -841,8 +834,8 @@ class GlassDockComposeTest {
                         assertEquals(0f, g.shadowRadius.value, 0.0001f)
                     }
                 }
-                val card = captured.getValue(Triple(powerSave, level, Ios27GlassVariant.Card))
-                val fusible = captured.getValue(Triple(powerSave, level, Ios27GlassVariant.FusibleCard))
+                val card = captured.getValue(Triple(isLight, level, Ios27GlassVariant.Card))
+                val fusible = captured.getValue(Triple(isLight, level, Ios27GlassVariant.FusibleCard))
                 assertEquals(card.blurRadius.value, fusible.blurRadius.value, 0.0001f)
                 assertEquals(card.refractionHeight.value, fusible.refractionHeight.value, 0.0001f)
                 assertEquals(card.refractionAmount.value, fusible.refractionAmount.value, 0.0001f)
@@ -855,10 +848,9 @@ class GlassDockComposeTest {
     }
 
     @Test
-    fun vitroInteractiveCard_supportsVerticalOnlyScrollHandoffAndClickAcrossPowerSave() {
+    fun vitroInteractiveCard_supportsVerticalOnlyScrollHandoffAndClick() {
         val style = ReadingStyle(appTheme = AppThemeId.blue)
         val palette = style.resolvePalette(isLight = true)
-        var powerSave by mutableStateOf(false)
         val clicked = mutableListOf<Int>()
         val itemsList = (1..8).toList()
         var listStateRef: androidx.compose.foundation.lazy.LazyListState? = null
@@ -869,7 +861,6 @@ class GlassDockComposeTest {
             listStateRef = rowState
             CompositionLocalProvider(
                 LocalReadingStyle provides style,
-                LocalPowerSaveMode provides powerSave,
                 LocalVitroBackdrop provides backdrop,
             ) {
                 LazyRow(
@@ -913,10 +904,6 @@ class GlassDockComposeTest {
             stateAfter.firstVisibleItemIndex > 0 || stateAfter.firstVisibleItemScrollOffset > 0,
         )
         composeRule.onNodeWithTag("recent_card_3").assertIsDisplayed()
-
-        // Switching to PowerSave preserves click interaction without glass overhead
-        powerSave = true
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("recent_card_3").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(1, 3), clicked)

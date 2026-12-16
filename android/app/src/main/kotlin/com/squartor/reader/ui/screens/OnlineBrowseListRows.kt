@@ -58,7 +58,6 @@ import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import kotlinx.coroutines.flow.first
@@ -423,7 +422,6 @@ internal fun OnlineComicHorizontalSearchCard(
 ) {
     val isDark = !palette.isLight
     val isLight = palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
     val rimColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.085f)
     val cardWidth = 104.dp
@@ -500,7 +498,7 @@ internal fun OnlineComicHorizontalSearchCard(
                 }
                 .drawBehind {
                     val gAlpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
-                    if (!powerSave && gAlpha > 0.002f) {
+                    if (gAlpha > 0.002f) {
                         drawShelfLeadCoverRestingShadow(
                             left = 0f,
                             top = 0f,

@@ -76,7 +76,6 @@ import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassToggle
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import kotlinx.coroutines.launch
@@ -104,7 +103,6 @@ internal fun SettingsNovelInstalledSourcesContent(
 ) {
     val haptics = LocalHapticFeedback.current
     val isDark = !palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     val emeraldCol = if (isDark) Color(0xFF7AD4A6) else Color(0xFF1E9B63)
 
     var menuTargetSource by remember { mutableStateOf<LegadoBookSource?>(null) }
@@ -140,7 +138,7 @@ internal fun SettingsNovelInstalledSourcesContent(
                 LaunchedEffect(idx) {
                     val delta = prevRowIndex - idx
                     prevRowIndex = idx
-                    if (delta != 0 && rowHeightPx > 1f && !powerSave) {
+                    if (delta != 0 && rowHeightPx > 1f) {
                         swapOffsetY.snapTo(delta * rowHeightPx)
                         swapOffsetY.animateTo(
                             targetValue = 0f,
@@ -174,7 +172,7 @@ internal fun SettingsNovelInstalledSourcesContent(
                 val isMenuOwner = activeMenuOwnerUrl == src.bookSourceUrl
                 val rowOrbVisibility by rememberUpdatedState(if (isMenuOwner) menuOrbVisibility else 1f)
                 val rowOrbLandScale = remember(src.bookSourceUrl) { Animatable(1f) }
-                LaunchedEffect(src.bookSourceUrl, powerSave) {
+                LaunchedEffect(src.bookSourceUrl) {
                     var armed = false
                     snapshotFlow { rowOrbVisibility < 0.15f }
                         .distinctUntilChanged()

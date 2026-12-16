@@ -6,7 +6,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -96,7 +95,6 @@ import com.squartor.reader.resolveHeroSlotShadowConfig
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
@@ -223,7 +221,6 @@ internal fun OnlineDetailHeroCoverSection(
                 .padding(top = topInset + 10.dp + 44.dp + 12.dp, start = 20.dp, end = 20.dp, bottom = 14.dp),
         ) {
             // Centered Hero Cover Slot (participates in BOTH Explore->Detail Hero AND Detail->Reader Hero!)
-            val powerSave = LocalPowerSaveMode.current
             val detailCoverShadowConfig = remember(isDark, auraPrimary) {
                 resolveHeroSlotShadowConfig(
                     slotKind = HeroLandingSlotKind.ComicDetailCover,
@@ -247,7 +244,7 @@ internal fun OnlineDetailHeroCoverSection(
                         // Share the exact same PrebakedOuterShadow config as MainHeroTransitions
                         // (`ComicDetailCover`) so Reader -> Detail Hero landing has ZERO shadow pop!
                         val slotAlpha = readerSlotAlphaProvider().coerceIn(0f, 1f)
-                        if (!powerSave && slotAlpha > 0.003f) {
+                        if (slotAlpha > 0.003f) {
                             drawHeroSlotPrebakedShadow(
                                 scope = this,
                                 left = 0f,
@@ -397,7 +394,6 @@ internal fun OnlineDetailTagStripRow(
     onTagCopied: (String) -> Unit,
     onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
 ) {
-    val powerSave = LocalPowerSaveMode.current
     val cleanTags = remember(taggedItems) {
         taggedItems.filterNot { (_, tag) ->
             com.squartor.reader.novel.LegadoMetadataNormalizer.isStatMetadataTag(tag)
@@ -405,15 +401,11 @@ internal fun OnlineDetailTagStripRow(
     }
     AnimatedVisibility(
         visible = cleanTags.isNotEmpty(),
-        enter = if (powerSave) {
-            EnterTransition.None
-        } else {
-            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                expandVertically(
-                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
-                    expandFrom = Alignment.Top,
-                )
-        },
+        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+            expandVertically(
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
+                expandFrom = Alignment.Top,
+            ),
         exit = ExitTransition.None,
     ) {
     val context = LocalContext.current
@@ -584,7 +576,6 @@ internal fun OnlineDetailActionAndSynopsisSection(
     onStartReadingClick: (Int) -> Unit,
     palette: AppPalette,
     isDark: Boolean,
-    powerSave: Boolean,
     accentOnGlass: Color,
     primarySolidBg: Color,
     suppressCloseHeroFlight: Boolean,
@@ -736,15 +727,11 @@ internal fun OnlineDetailActionAndSynopsisSection(
     val descText = loadedDetails?.description?.trim().orEmpty()
     AnimatedVisibility(
         visible = descText.isNotBlank(),
-        enter = if (powerSave) {
-            EnterTransition.None
-        } else {
-            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                expandVertically(
-                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
-                    expandFrom = Alignment.Top,
-                )
-        },
+        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+            expandVertically(
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
+                expandFrom = Alignment.Top,
+            ),
         exit = ExitTransition.None,
     ) {
         Column(
@@ -752,11 +739,7 @@ internal fun OnlineDetailActionAndSynopsisSection(
                 .fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, top = 14.dp)
                 .animateContentSize(
-                    animationSpec = if (powerSave) {
-                        tween(0)
-                    } else {
-                        spring(dampingRatio = 0.86f, stiffness = 420f)
-                    },
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                 )
                 .graphicsLayer {
                     alpha = detailContentRevealAlphaProvider()

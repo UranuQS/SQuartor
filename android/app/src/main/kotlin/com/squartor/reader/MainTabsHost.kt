@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 @Composable
 internal fun MainTabLayerPrewarmEffects(
     isLight: Boolean,
-    surfaceMaterialMode: com.squartor.reader.model.SurfaceMaterialMode,
     glassBlurLevel: Float,
     pageLayers: List<GraphicsLayer>,
     tabLayerCaches: Array<TabPageLayerCache>,
@@ -84,7 +83,7 @@ internal fun MainTabLayerPrewarmEffects(
 ) {
     var lastPrewarmedIsLight by remember { mutableStateOf(isLight) }
     val blurBucket = (glassBlurLevel * 100f).roundToInt()
-    LaunchedEffect(isLight, surfaceMaterialMode, blurBucket) {
+    LaunchedEffect(isLight, blurBucket) {
         for (t in 0..3) {
             pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
             tabLayerCaches[t].dirtyRevision++
@@ -128,7 +127,7 @@ internal fun MainTabLayerPrewarmEffects(
                         break
                     }
                     if (selectedTabState.intValue == t) continue
-                    if (t == 0 && surfaceMaterialMode.usesRealtimeBackdrop && !isWaterfallPreBlurBaked()) {
+                    if (t == 0 && !isWaterfallPreBlurBaked()) {
                         continue
                     }
                     val cache = tabLayerCaches[t]
@@ -164,7 +163,7 @@ internal fun MainTabLayerPrewarmEffects(
     // Deliberately exclude `shelfCoverBurstGen` so late off-screen shelf thumbnail bursts NEVER cancel
     // Tab 3 / Tab 0 prewarm.
     // Also skip any immediate t=24ms Tab 3 hijack so the cold-start first-tap window stays 100% free on UI thread!
-    LaunchedEffect(readyForInitialPrewarm, hasLoadedBooks, homeCoverBurstGen, isLight, surfaceMaterialMode, blurBucket) {
+    LaunchedEffect(readyForInitialPrewarm, hasLoadedBooks, homeCoverBurstGen, isLight, blurBucket) {
         if (!readyForInitialPrewarm) return@LaunchedEffect
         // Prewarm background tab GPU RenderNodes (pageLayers) asynchronously without blocking
         // UI thread with multi-tab toImageBitmap() GPU->CPU pixel readbacks.
@@ -206,7 +205,7 @@ internal fun MainTabLayerPrewarmEffects(
                 if (selectedTabState.intValue == t) continue
                 // Never prewarm Tab 0 into an offscreen snapshot while waterfallPreBlur has not yet
                 // baked (e.g. after switching material on Tab 3 back to LiquidGlass while Tab 0 is hidden).
-                if (t == 0 && surfaceMaterialMode.usesRealtimeBackdrop && !isWaterfallPreBlurBaked()) {
+                if (t == 0 && !isWaterfallPreBlurBaked()) {
                     continue
                 }
                 val cache = tabLayerCaches[t]
@@ -967,8 +966,7 @@ internal fun MainTabsStageContent(
                 2 -> System.identityHashCode(tab2RenderState.value)
                 else -> System.identityHashCode(tab3RenderState.value)
             }
-            val materialSig = latestStyle.surfaceMaterialMode.ordinal * 31 +
-                (latestStyle.glassBlurLevel * 100f).roundToInt()
+            val materialSig = (latestStyle.glassBlurLevel * 100f).roundToInt()
             val base = when (tab) {
                 0 -> snapHash * 31 + CoverAssetCache.homeVersionTick
                 1 -> (snapHash * 31 + CoverAssetCache.versionTick) * 31 + shelfVisualVersionState.intValue

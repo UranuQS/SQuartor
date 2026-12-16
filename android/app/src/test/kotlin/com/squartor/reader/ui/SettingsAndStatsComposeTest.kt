@@ -54,7 +54,6 @@ import com.squartor.reader.ui.glass.GeminiCornerGlowBrushCache
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
 import com.squartor.reader.ui.glass.LocalPagerTransitioning
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.CoverAssetCache
@@ -99,7 +98,6 @@ class SettingsAndStatsComposeTest {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides currentStyle,
                     LocalVitroBackdrop provides backdrop,
                 ) {
@@ -204,7 +202,6 @@ class SettingsAndStatsComposeTest {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides currentStyle,
                     LocalVitroBackdrop provides backdrop,
                 ) {
@@ -679,7 +676,6 @@ class SettingsAndStatsComposeTest {
         val palette = darkAppPalettes[AppThemeId.blue]!!
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides style,
             ) {
                 Box(modifier = Modifier.size(390.dp, 844.dp)) {
@@ -1068,7 +1064,6 @@ class SettingsAndStatsComposeTest {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(),
                     LocalVitroBackdrop provides backdrop,
                 ) {
@@ -1255,7 +1250,6 @@ class SettingsAndStatsComposeTest {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides currentStyle,
                     LocalVitroBackdrop provides backdrop,
                 ) {

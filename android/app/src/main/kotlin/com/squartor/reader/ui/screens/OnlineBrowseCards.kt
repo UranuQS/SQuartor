@@ -67,7 +67,6 @@ import com.squartor.reader.comic.VeneraComicSummary
 import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.displayAppZh
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
@@ -115,7 +114,6 @@ internal fun OnlineComicGridCard(
 ) {
     val isDark = !palette.isLight
     val isLight = palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
     val rimColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.17f)
     val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.46f)
@@ -237,7 +235,7 @@ internal fun OnlineComicGridCard(
                 }
                 .drawBehind {
                     val gAlpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
-                    if (!powerSave && gAlpha > 0.002f) {
+                    if (gAlpha > 0.002f) {
                         drawShelfLeadCoverRestingShadow(
                             left = 0f,
                             top = 0f,
@@ -357,7 +355,6 @@ internal fun OnlineComicListRow(
 ) {
     val isDark = !palette.isLight
     val isLight = palette.isLight
-    val powerSave = LocalPowerSaveMode.current
     val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
     val rimColor = if (isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.09f)
     val secondaryText = palette.text.copy(alpha = if (isLight) 0.56f else 0.60f)
@@ -529,7 +526,7 @@ internal fun OnlineComicListRow(
                     }
                     .drawBehind {
                         val gAlpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
-                        if (!powerSave && gAlpha > 0.002f) {
+                        if (gAlpha > 0.002f) {
                             drawShelfLeadCoverRestingShadow(
                                 left = 0f,
                                 top = 0f,

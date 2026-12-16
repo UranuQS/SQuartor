@@ -133,7 +133,6 @@ internal fun LiquidDockExpandedTabsOverlay(
     appIsLight: Boolean,
     activeIconsRecordCache: LiquidDockActiveIconsRecordCache,
     activeIconsLayer: GraphicsLayer,
-    powerSave: Boolean,
     onCenterDestinationCenterXChanged: ((Float) -> Unit)?,
     latestOnExpandFromCompact: State<(() -> Unit)?>,
     audiobookCompactState: AudiobookDockCompactState?,
@@ -553,7 +552,7 @@ internal fun LiquidDockExpandedTabsOverlay(
                                             }
                                         }
                                         .graphicsLayer {
-                                            val useAgslZoom = !powerSave && useKyantDockDroplet
+                                            val useAgslZoom = useKyantDockDroplet
                                             val magnifyScale = if (useAgslZoom) {
                                                 1f
                                             } else {

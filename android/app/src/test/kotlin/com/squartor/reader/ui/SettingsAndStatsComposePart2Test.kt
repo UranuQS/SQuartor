@@ -39,7 +39,6 @@ import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.model.darkAppPalettes
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost
@@ -109,7 +108,6 @@ class SettingsAndStatsComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(),
                     LocalVitroBackdrop provides backdrop,
                     LocalStatsAdaptiveChromeHost provides host,
@@ -172,7 +170,6 @@ class SettingsAndStatsComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(),
                     LocalVitroBackdrop provides backdrop,
                 ) {
@@ -278,7 +275,6 @@ class SettingsAndStatsComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue),
                     LocalVitroBackdrop provides backdrop,
                     LocalStatsAdaptiveChromeHost provides host,
@@ -563,7 +559,6 @@ class SettingsAndStatsComposePart2Test {
         composeRule.setContent {
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue),
                 ) {
                     StatsAnnotationsWallContent(
@@ -716,7 +711,6 @@ class SettingsAndStatsComposePart2Test {
         composeRule.setContent {
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue),
                     com.squartor.reader.LocalSharedTopChromeHost provides sharedHost,
                 ) {
@@ -796,7 +790,6 @@ class SettingsAndStatsComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue),
                     LocalVitroBackdrop provides backdrop,
                     LocalStatsAdaptiveChromeHost provides host,
@@ -847,7 +840,6 @@ class SettingsAndStatsComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue),
                     LocalVitroBackdrop provides backdrop,
                 ) {
@@ -911,7 +903,6 @@ class SettingsAndStatsComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides currentStyle,
                     LocalVitroBackdrop provides backdrop,
                 ) {
@@ -1077,7 +1068,6 @@ class SettingsAndStatsComposePart2Test {
     fun settingsSubPage_standardBack_preservesSliderAndDismissesCleanly() {
         var currentStyle by mutableStateOf(
             ReadingStyle(
-                surfaceMaterialMode = com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
                 glassBlurLevel = 0.50f,
             ),
         )
@@ -1087,7 +1077,6 @@ class SettingsAndStatsComposePart2Test {
             val backdrop = rememberGlassBackdrop()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalPowerSaveMode provides true,
                     LocalReadingStyle provides currentStyle,
                     LocalVitroBackdrop provides backdrop,
                 ) {
@@ -1142,7 +1131,6 @@ class SettingsAndStatsComposePart2Test {
         val palette = darkAppPalettes[AppThemeId.blue] ?: darkAppPalettes.values.first()
         composeRule.setContent {
             CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
                 LocalReadingStyle provides ReadingStyle(),
             ) {
                 Box(modifier = Modifier.size(412.dp, 880.dp)) {

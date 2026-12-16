@@ -36,6 +36,7 @@ import com.squartor.reader.comic.VeneraComicComment
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.isRobolectricRuntime
 
 internal data class OnlineCommentThreadAnalysis(
     val displayedComments: List<VeneraComicComment>,
@@ -78,7 +79,6 @@ internal fun OnlineComicCommentsNonListState(
     accent: Color,
     accentOnGlass: Color,
     isDark: Boolean,
-    powerSave: Boolean,
     dividerColor: Color,
     onRetry: () -> Unit,
 ) {
@@ -89,9 +89,10 @@ internal fun OnlineComicCommentsNonListState(
     ) {
         when {
             loading -> {
+                val isRobolectric = remember { isRobolectricRuntime() }
                 val baseBg = if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.055f)
                 val shimmerHi = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.72f)
-                val phaseState = if (powerSave) {
+                val phaseState = if (isRobolectric) {
                     null
                 } else {
                     val infinite = rememberInfiniteTransition(label = "commentsShimmer")
@@ -123,7 +124,7 @@ internal fun OnlineComicCommentsNonListState(
                                 palette = palette,
                                 shape = CircleShape,
                                 sharedPhaseProvider = rowPhaseProvider,
-                                animate = !powerSave,
+                                animate = !isRobolectric,
                                 baseColorOverride = baseBg,
                                 highlightColorOverride = shimmerHi,
                                 modifier = Modifier.size(36.dp),
@@ -135,7 +136,7 @@ internal fun OnlineComicCommentsNonListState(
                                     palette = palette,
                                     shape = CircleShape,
                                     sharedPhaseProvider = rowPhaseProvider,
-                                    animate = !powerSave,
+                                    animate = !isRobolectric,
                                     baseColorOverride = baseBg,
                                     highlightColorOverride = shimmerHi,
                                     modifier = Modifier
@@ -146,7 +147,7 @@ internal fun OnlineComicCommentsNonListState(
                                     palette = palette,
                                     shape = CircleShape,
                                     sharedPhaseProvider = rowPhaseProvider,
-                                    animate = !powerSave,
+                                    animate = !isRobolectric,
                                     baseColorOverride = baseBg,
                                     highlightColorOverride = shimmerHi,
                                     modifier = Modifier
@@ -165,7 +166,7 @@ internal fun OnlineComicCommentsNonListState(
                                 bottomStart = 15.dp,
                             ),
                             sharedPhaseProvider = rowPhaseProvider,
-                            animate = !powerSave,
+                            animate = !isRobolectric,
                             baseColorOverride = baseBg,
                             highlightColorOverride = shimmerHi,
                             modifier = Modifier

@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.squartor.reader.model.SurfaceMaterialMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -101,7 +100,7 @@ internal fun rememberSharedPreBlurredVitroBackdrop(
 }
 
 /**
- * Native hardware-blit frosted glass surface for [SurfaceMaterialMode.frostedGlass]:
+ * Native hardware-blit frosted glass surface (used for fast frosted hero cards & modal sheet blits):
  * clips to [shape], translates to the pane's exact coordinates inside [holder], blits the shared
  * pre-blurred [SharedPreBlurredVitroBackdrop.outputLayer] in a single GPU texture draw call, and
  * layers a calibrated frosted veil + luminous hairline rim.

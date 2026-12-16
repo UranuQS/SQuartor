@@ -65,9 +65,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.novel.LegadoBookSource
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.computeMainDockBottomDp
@@ -104,11 +102,8 @@ internal fun ReadingNowOnlineComicSearchFace(
     val focusRequester = remember { FocusRequester() }
     val flipHost = LocalHomeSearchFlipHost.current
     val readingStyle = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val repo = remember(context) { VeneraSourceRepository.getInstance(context) }
 
-    val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
     // CRITICAL: Do NOT sample `LocalVitroBackdrop.current` here — `ReadingNowScreen` overrides it with Tab 0's
     // front-face diagonal waterfall! Use the Comic face's own `popoverBackdrop` (wrapping Layer 1 + Layer 2)
     // so popovers refract ONLY the Comic face with ZERO front-waterfall bleed-through!
@@ -122,8 +117,6 @@ internal fun ReadingNowOnlineComicSearchFace(
                 com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
         }
     }
-    val effectiveWallBackdrop = if (useRealtimeBackdrop) localWallBackdrop else null
-    val effectivePopoverBackdrop = if (useRealtimeBackdrop) popoverBackdrop else null
     val sharedTopChromeHostTop = com.squartor.reader.LocalSharedTopChromeHost.current
     var categoryPanelPresenting by remember { mutableStateOf(false) }
     var pageJumpPopoverPresenting by remember { mutableStateOf(false) }
@@ -473,16 +466,12 @@ internal fun ReadingNowOnlineComicSearchFace(
 
     // Smooth Shelf-parity search bar expansion Animatable
     val searchExpandAnim = remember { Animatable(if (searchExpanded) 1f else 0f) }
-    LaunchedEffect(searchExpanded, powerSave) {
+    LaunchedEffect(searchExpanded) {
         val target = if (searchExpanded) 1f else 0f
-        if (powerSave) {
-            searchExpandAnim.snapTo(target)
-        } else {
-            searchExpandAnim.animateTo(
-                targetValue = target,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-            )
-        }
+        searchExpandAnim.animateTo(
+            targetValue = target,
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+        )
         if (searchExpanded) {
             activeTagCategory = null
             tagCategoryJob?.cancel()
@@ -1561,16 +1550,12 @@ internal fun ReadingNowOnlineComicSearchFace(
             (browseMode == OnlineBrowseMode.LightNovel && activeNovelSource != null)
         )
     val paginationBarExpandAnim = remember { Animatable(if (showPaginationBar) 1f else 0f) }
-    LaunchedEffect(showPaginationBar, powerSave) {
+    LaunchedEffect(showPaginationBar) {
         val target = if (showPaginationBar) 1f else 0f
-        if (powerSave) {
-            paginationBarExpandAnim.snapTo(target)
-        } else {
-            paginationBarExpandAnim.animateTo(
-                targetValue = target,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-            )
-        }
+        paginationBarExpandAnim.animateTo(
+            targetValue = target,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+        )
     }
 
     // Recent searches now live inside the `search_typing` FlowRow wall below the search bar (never a cramped 1-row strip!)
@@ -1620,12 +1605,10 @@ internal fun ReadingNowOnlineComicSearchFace(
     // while a popover is open and snap the bottom ambient glow back on dismiss!
     val anyPopoverBackdropActive by remember(
         flipHost,
-        useRealtimeBackdrop,
         rootPreBlurredHoldersForPopovers,
     ) {
         derivedStateOf {
-            useRealtimeBackdrop &&
-                rootPreBlurredHoldersForPopovers.isEmpty() && (
+            rootPreBlurredHoldersForPopovers.isEmpty() && (
                 showCategoryPanel ||
                     categoryPanelPresenting ||
                     showPageJumpMenu ||
@@ -1645,17 +1628,14 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
     val needLocalWallBackdrop by remember(
-        useRealtimeBackdrop,
         sharedTopChromeHostTop,
         searchExpanded,
     ) {
         derivedStateOf {
-            useRealtimeBackdrop && (
-                sharedTopChromeHostTop == null ||
-                    searchExpanded ||
-                    searchExpandAnim.value > 0.001f ||
-                    recentStripExpandAnim.value > 0.001f
-                )
+            sharedTopChromeHostTop == null ||
+                searchExpanded ||
+                searchExpandAnim.value > 0.001f ||
+                recentStripExpandAnim.value > 0.001f
         }
     }
 
@@ -1872,14 +1852,10 @@ internal fun ReadingNowOnlineComicSearchFace(
         val onlineIsRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
         val onlinePreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
             blurLevel = readingStyle.glassBlurLevel,
-            material = surfaceMaterial,
-            enableLiquidPreBlur = true,
             liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
         )
         val onlinePreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
             blurLevel = readingStyle.glassBlurLevel,
-            material = surfaceMaterial,
-            enableLiquidPreBlur = true,
         )
         val useOnlineTopPreBlur = needLocalWallBackdrop &&
             !onlineIsRobolectric &&
@@ -1893,7 +1869,7 @@ internal fun ReadingNowOnlineComicSearchFace(
         val parentPreBlurredLayers = com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers.current
         val onlineChromeVitroBackdrop = when {
             useOnlineTopPreBlur && onlineTopPreBlur.backdrop != null -> onlineTopPreBlur.backdrop
-            needLocalWallBackdrop -> effectiveWallBackdrop
+            needLocalWallBackdrop -> localWallBackdrop
             else -> null
         }
         val onlinePreBlurredHolders = remember(useOnlineTopPreBlur, onlineTopPreBlur, parentPreBlurredHolders) {
@@ -1917,7 +1893,6 @@ internal fun ReadingNowOnlineComicSearchFace(
             isFlippingNowState = isFlippingNowState,
             searchExpandAnim = searchExpandAnim,
             palette = palette,
-            surfaceMaterial = surfaceMaterial,
             onlinePreBlurDp = onlinePreBlurDp,
             onlinePreBlurScale = onlinePreBlurScale,
             onlineTopPreBlur = onlineTopPreBlur,
@@ -1947,7 +1922,6 @@ internal fun ReadingNowOnlineComicSearchFace(
             viewMode = viewMode,
             feedBrowseFlow = feedBrowseFlow,
             isContinuousScrollFlow = isContinuousScrollFlow,
-            powerSave = powerSave,
             searchQuery = searchQuery,
             searchHistory = searchHistory,
             onClearSearchHistory = { searchHistory = emptyList() },
@@ -2070,9 +2044,9 @@ internal fun ReadingNowOnlineComicSearchFace(
             // 2D blit + optical rim active during 3D flip (zero RuntimeShader -> zero HWUI
             // dark truncation, seamless handoff on settle); only suspend when falling back.
             suspendLocalGlass = if (useOnlineTopPreBlur && onlineTopPreBlur.backdrop != null) {
-                !useRealtimeBackdrop
+                false
             } else {
-                isFlippingNowState.value || !useRealtimeBackdrop
+                isFlippingNowState.value
             },
             t2sEnabled = t2sEnabled,
             activeExploreSource = activeExploreSource,
@@ -2207,11 +2181,7 @@ internal fun ReadingNowOnlineComicSearchFace(
     // Prefer the root pre-blurred backdrop (same holder driving Top Capsules & Mini-Dock) so Discovery
     // Stretch popovers (`分类` / `页码`) run the true single-pass AGSL liquid-neck shader with zero
     // redundant full-screen Vitro FBO pass; fall back to local `popoverBackdrop` when standalone.
-    val resolvedPopoverBackdrop = if (useRealtimeBackdrop) {
-        rootPreBlurredHoldersForPopovers.firstOrNull()?.backdrop ?: effectivePopoverBackdrop
-    } else {
-        null
-    }
+    val resolvedPopoverBackdrop = rootPreBlurredHoldersForPopovers.firstOrNull()?.backdrop ?: popoverBackdrop
     OnlineBrowsePopoversLayer(
         palette = palette,
         accentOnGlass = accentOnGlass,
