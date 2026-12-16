@@ -2,7 +2,6 @@ package com.squartor.reader.ui.reader
 
 import android.app.Activity
 import android.content.Intent
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -1112,7 +1111,6 @@ fun ReaderScreen(
         )
         val useReaderSharedPreBlur = !powerSaveActive &&
             surfaceMaterial.usesRealtimeBackdrop &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             readerPreBlurScale > 0f &&
             readerPreBlurFullResDp > 0.01f
         val readerPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(

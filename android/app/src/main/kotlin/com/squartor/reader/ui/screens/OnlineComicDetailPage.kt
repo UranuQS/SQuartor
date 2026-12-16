@@ -1185,16 +1185,12 @@ internal fun OnlineComicDetailFullScreenContent(
     val minDeviceCornerPx = with(density) { 16.dp.toPx() }
     val maxDeviceCornerPx = with(density) { 54.dp.toPx() }
     val deviceCornerPx = remember(detailView, windowWidthPx, windowHeightPx) {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            val insets = detailView.rootWindowInsets
-            val tl = insets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
-            val tr = insets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f
-            val br = insets?.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f
-            val measured = maxOf(tl, tr, br)
-            if (measured >= 8f) measured.coerceIn(minDeviceCornerPx, maxDeviceCornerPx) else fallbackDeviceCornerPx
-        } else {
-            fallbackDeviceCornerPx
-        }
+        val insets = detailView.rootWindowInsets
+        val tl = insets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
+        val tr = insets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f
+        val br = insets?.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f
+        val measured = maxOf(tl, tr, br)
+        if (measured >= 8f) measured.coerceIn(minDeviceCornerPx, maxDeviceCornerPx) else fallbackDeviceCornerPx
     }
 
     // Exact 1:1 local-book MainHeroTransitions geometry, prebaked 9-patch outer shadow,

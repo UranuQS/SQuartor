@@ -189,7 +189,6 @@ object ReaderDictionaryEngine {
 
     internal fun resolveOfflinePinyin(word: String): String? {
         if (word.none { it.code in 0x4E00..0x9FFF }) return null
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         return runCatching {
             val transliterator = android.icu.text.Transliterator.getInstance("Han-Latin")
             transliterator.transliterate(word).trim().takeIf { it.isNotEmpty() }

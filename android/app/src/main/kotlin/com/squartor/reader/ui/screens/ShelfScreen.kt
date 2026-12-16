@@ -1438,7 +1438,6 @@ fun ShelfScreen(
             // 并收紧烘焙高度到 0.22f（覆盖顶栏与筛选条）与 28ms 节流（~36Hz），零循环且显著降低滚动 GPU 开销。
             val useShelfTopPreBlur = useRealtimeBackdrop &&
                 !shelfIsRobolectric &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 shelfStageVitroBackdrop != null &&
                 shelfPreBlurScale > 0f &&
                 shelfPreBlurDp > 0.01f

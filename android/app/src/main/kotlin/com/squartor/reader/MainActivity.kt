@@ -137,32 +137,23 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingLocateMovedBookId = bookId
-        // Android 11+ 开启「所有文件访问权限」可能会触发进程重建，必须落盘记住待找回的 bookId
+        // 开启「所有文件访问权限」可能会触发进程重建，必须落盘记住待找回的 bookId
         viewModel.repository.savePendingLocateBookId(bookId)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appIntent = Intent(
-                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:$packageName"),
-            )
+        val appIntent = Intent(
+            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:$packageName"),
+        )
+        try {
+            requestAllFilesPermissionLauncher.launch(appIntent)
+        } catch (_: Throwable) {
             try {
-                requestAllFilesPermissionLauncher.launch(appIntent)
+                requestAllFilesPermissionLauncher.launch(
+                    Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                )
             } catch (_: Throwable) {
-                try {
-                    requestAllFilesPermissionLauncher.launch(
-                        Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                    )
-                } catch (_: Throwable) {
-                    pendingLocateMovedBookId = null
-                    viewModel.repository.savePendingLocateBookId(null)
-                }
+                pendingLocateMovedBookId = null
+                viewModel.repository.savePendingLocateBookId(null)
             }
-        } else {
-            requestLegacyStoragePermissionsLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                ),
-            )
         }
     }
 
@@ -225,21 +216,6 @@ class MainActivity : ComponentActivity() {
                 viewModel.autoReleaseManagedCopiesAllFiles()
             } else {
                 Toast.makeText(this, "未开启「所有文件访问权限」，无法自动释放", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    private val requestLegacyStoragePermissionsLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        AppViewModel.updateAllFilesAccessState(hasAllFilesAccess())
-        finishPendingLocateMovedBook()
-        if (pendingAutoReleaseAfterAllFilesGrant) {
-            pendingAutoReleaseAfterAllFilesGrant = false
-            if (hasAllFilesAccess()) {
-                viewModel.autoReleaseManagedCopiesAllFiles()
-            } else {
-                Toast.makeText(this, "未授予存储权限，无法自动释放", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -405,7 +381,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val isRobolectric = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isRobolectric) {
+        if (!isRobolectric) {
             // Android 12+：不注册 setOnExitAnimationListener，避免系统 StartingWindow 移除后再异步
             // 把 SplashScreenView reparent 到 DecorView 引发「闪一下在读页 -> 瞬间回到图标 -> 再进在读页」竞态；
             // 仅通过 onPreDraw 等 Compose 完成真实书目/主题色/封面缓存重组后放行，由 SystemUI 在 SurfaceFlinger 层原子淡出。
@@ -548,49 +524,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun hasAllFilesAccess(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            val readOk = androidx.core.content.ContextCompat.checkSelfPermission(
-                this,
-                android.Manifest.permission.READ_EXTERNAL_STORAGE,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            val writeOk = androidx.core.content.ContextCompat.checkSelfPermission(
-                this,
-                android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            readOk && writeOk
-        }
-    }
+    private fun hasAllFilesAccess(): Boolean = Environment.isExternalStorageManager()
 
     private fun launchAllFilesPermissionSettingsOnly() {
         if (hasAllFilesAccess()) {
             AppViewModel.updateAllFilesAccessState(true)
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appIntent = Intent(
-                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:$packageName"),
-            )
+        val appIntent = Intent(
+            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:$packageName"),
+        )
+        try {
+            requestAllFilesPermissionLauncher.launch(appIntent)
+        } catch (_: Throwable) {
             try {
-                requestAllFilesPermissionLauncher.launch(appIntent)
+                requestAllFilesPermissionLauncher.launch(
+                    Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                )
             } catch (_: Throwable) {
-                try {
-                    requestAllFilesPermissionLauncher.launch(
-                        Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                    )
-                } catch (_: Throwable) {
-                }
             }
-        } else {
-            requestLegacyStoragePermissionsLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                ),
-            )
         }
     }
 
@@ -601,29 +554,20 @@ class MainActivity : ComponentActivity() {
         }
         pendingAutoReleaseAfterAllFilesGrant = true
         viewModel.repository.savePendingAutoRelease(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appIntent = Intent(
-                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:$packageName"),
-            )
+        val appIntent = Intent(
+            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:$packageName"),
+        )
+        try {
+            requestAllFilesPermissionLauncher.launch(appIntent)
+        } catch (_: Throwable) {
             try {
-                requestAllFilesPermissionLauncher.launch(appIntent)
+                requestAllFilesPermissionLauncher.launch(
+                    Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                )
             } catch (_: Throwable) {
-                try {
-                    requestAllFilesPermissionLauncher.launch(
-                        Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                    )
-                } catch (_: Throwable) {
-                    pendingAutoReleaseAfterAllFilesGrant = false
-                }
+                pendingAutoReleaseAfterAllFilesGrant = false
             }
-        } else {
-            requestLegacyStoragePermissionsLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                ),
-            )
         }
     }
 
@@ -916,18 +860,14 @@ class MainActivity : ComponentActivity() {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SQuartor")
-                        put(MediaStore.Images.Media.IS_PENDING, 1)
-                    }
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SQuartor")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
                 val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@Thread
                 contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    values.clear()
-                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                    contentResolver.update(uri, values, null, null)
-                }
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
                 runOnUiThread {
                     Toast.makeText(this, "图片已保存到相册", Toast.LENGTH_SHORT).show()
                 }
@@ -1249,12 +1189,7 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay
-        } ?: return
+        val currentDisplay = display ?: return
         val currentMode = currentDisplay.mode
         val bestMode = currentDisplay.supportedModes
             .filter {

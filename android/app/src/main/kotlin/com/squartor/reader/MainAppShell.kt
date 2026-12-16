@@ -157,7 +157,6 @@ internal fun SQuartorRootApp(
     val isSystemDark = isSystemInDarkTheme()
     val isLight = style.isEffectiveLight(isSystemDark)
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val useNativeSplashOnly = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     // 1. Chrome, Dock, Tab & Modal State Host
     val chromeState = rememberMainChromeAndDockState(
@@ -370,7 +369,6 @@ internal fun SQuartorRootApp(
         isBooksLoading = isBooksLoading,
         isStartupPrewarmReady = isStartupPrewarmReady,
         isRobolectric = isRobolectric,
-        useNativeSplashOnly = useNativeSplashOnly,
         onStartupFirstFrameReady = onStartupFirstFrameReady,
         isTabPagerTransitioningState = isTabPagerTransitioningState,
         isAnyInteractionBusyState = overlayCoveringRootState,
@@ -423,7 +421,6 @@ internal fun SQuartorRootApp(
     )
     val useSharedPreBlur = useRealtimeBackdrop &&
         !isRobolectric &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         sharedPreBlurDownsampleScale > 0f &&
         sharedPreBlurFullResDp > 0.01f
     val rootPreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = useSharedPreBlur)
@@ -526,7 +523,6 @@ internal fun SQuartorRootApp(
         isLight = isLight,
         isPowerSave = isPowerSave,
         useRealtimeBackdrop = useRealtimeBackdrop,
-        coldStartSplashDismissedState = startupPreload.coldStartSplashDismissedState,
         overlayCoveringRootState = overlayCoveringRootState,
         retainedReaderBookIdState = heroState.retainedReaderBookIdState,
         readerFullyOpaqueState = readerFullyOpaqueState,
@@ -2214,12 +2210,6 @@ internal fun SQuartorRootApp(
                         .align(Alignment.TopCenter)
                         .zIndex(98f),
                 )
-                if (!isRobolectric && !useNativeSplashOnly) {
-                    ColdStartBreathingSplashOverlay(
-                        dismissed = startupPreload.coldStartSplashDismissedState.value,
-                        palette = palette,
-                    )
-                }
             }
         }
     }

@@ -3,7 +3,6 @@ package com.squartor.reader.ui.glass
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader as AndroidShader
-import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -538,7 +537,6 @@ internal class SharedPreBlurredVitroBackdrop(
         contentSignature: Long = Long.MIN_VALUE,
     ) {
         val targetBackdrop = backdrop ?: return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val wPx = drawScope.size.width.roundToInt()
         val hPx = drawScope.size.height.roundToInt()
         if (wPx <= 4 || hPx <= 4 || downsampleScale <= 0.01f) return
@@ -629,7 +627,6 @@ internal class SharedPreBlurredVitroBackdrop(
         contentSignature: Long = Long.MIN_VALUE,
     ) {
         val targetBackdrop = backdrop ?: return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val wPx = drawScope.size.width.roundToInt()
         val hPx = drawScope.size.height.roundToInt()
         if (wPx <= 4 || hPx <= 4 || downsampleScale <= 0.01f) return
@@ -717,7 +714,6 @@ internal class SharedPreBlurredVitroBackdrop(
         bandOverlay: (DrawScope.() -> Unit)? = null,
     ) {
         val targetBackdrop = backdrop ?: return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val wPx = drawScope.size.width.roundToInt()
         val hPx = drawScope.size.height.roundToInt()
         if (wPx <= 4 || hPx <= 4 || downsampleScale <= 0.01f) return
@@ -817,7 +813,6 @@ internal class SharedPreBlurredVitroBackdrop(
         bottomBandOverlay: (DrawScope.() -> Unit)? = null,
     ) {
         val targetBackdrop = backdrop ?: return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val wPx = drawScope.size.width.roundToInt()
         val hPx = drawScope.size.height.roundToInt()
         if (wPx <= 4 || hPx <= 4 || downsampleScale <= 0.01f) return
@@ -949,7 +944,6 @@ internal class SharedPreBlurredVitroBackdrop(
         bottomBandOverlay: (DrawScope.() -> Unit)? = null,
     ) {
         val targetBackdrop = backdrop ?: return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val wPx = drawScope.size.width.roundToInt()
         val hPx = drawScope.size.height.roundToInt()
         if (wPx <= 4 || hPx <= 4 || downsampleScale <= 0.01f) return
@@ -1188,7 +1182,6 @@ internal class SharedPreBlurredVitroBackdrop(
         contentSignature: Long = Long.MIN_VALUE,
     ) {
         val targetBackdrop = backdrop ?: return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val wPx = drawScope.size.width.roundToInt()
         val hPx = drawScope.size.height.roundToInt()
         if (wPx <= 4 || hPx <= 4) return

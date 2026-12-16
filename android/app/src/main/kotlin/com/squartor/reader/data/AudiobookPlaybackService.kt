@@ -14,7 +14,6 @@ import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import android.os.Build
 import android.os.IBinder
 import com.squartor.reader.MainActivity
 import java.io.File
@@ -143,15 +142,11 @@ class AudiobookPlaybackService : Service() {
 
         val notification = buildMediaNotification(bookTitle, chapterTitle, coverBmp, isPlaying)
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
         }
     }
 
@@ -328,11 +323,7 @@ class AudiobookPlaybackService : Service() {
                 putExtra(EXTRA_SPEECH_RATE, speechRate)
             }
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    appCtx.startForegroundService(intent)
-                } else {
-                    appCtx.startService(intent)
-                }
+                appCtx.startForegroundService(intent)
             }
         }
 

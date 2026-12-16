@@ -740,7 +740,7 @@ internal class FixedLayoutOffscreenRasterizer {
         // 在 IO 线程提升为不可变 GPU 常驻 HARDWARE 位图，彻底消除首帧 6.6MB CPU->GPU 纹理同步上传毛刺
         val finalBmp = withContext(Dispatchers.IO) {
             val isRobo = "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)
-            if (!isRobo && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            if (!isRobo) {
                 runCatching { swBmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()?.also {
                     swBmp.recycle()
                 } ?: swBmp.also { it.prepareToDraw() }

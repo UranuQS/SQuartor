@@ -320,16 +320,12 @@ internal fun rememberSettingsScreenCornerRadiusPx(
     val density = LocalDensity.current
     return remember(hostView, density, fallbackDp) {
         val fallbackPx = with(density) { fallbackDp.toPx() }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            hostView.rootWindowInsets
-                ?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)
-                ?.radius
-                ?.toFloat()
-                ?.takeIf { it > 4f }
-                ?: fallbackPx
-        } else {
-            fallbackPx
-        }
+        hostView.rootWindowInsets
+            ?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)
+            ?.radius
+            ?.toFloat()
+            ?.takeIf { it > 4f }
+            ?: fallbackPx
     }
 }
 
@@ -928,7 +924,7 @@ internal fun SettingsUnifiedGlassBackdropHost(
     // 与书架页完全同构：顶部线性天光覆盖 topInset + 166.dp。
     val topGlowHeightPx = with(density) { (topInset + 166.dp).toPx().roundToInt() }
     val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
-    val useSharedPreBlur = useRealtimeBackdrop && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val useSharedPreBlur = useRealtimeBackdrop
     val parentModalBackdrop = LocalVitroBackdrop.current
     val existingPreBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val existingPreBlurredLayers = LocalPreBlurredVitroLayers.current

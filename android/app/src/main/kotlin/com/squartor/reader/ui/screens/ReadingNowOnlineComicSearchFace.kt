@@ -1883,7 +1883,6 @@ internal fun ReadingNowOnlineComicSearchFace(
         )
         val useOnlineTopPreBlur = needLocalWallBackdrop &&
             !onlineIsRobolectric &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             onlinePreBlurScale > 0f &&
             onlinePreBlurDp > 0.01f
         val onlineTopPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(

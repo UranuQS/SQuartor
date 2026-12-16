@@ -271,7 +271,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
     isLight: Boolean,
     isPowerSave: Boolean,
     useRealtimeBackdrop: Boolean,
-    coldStartSplashDismissedState: State<Boolean>,
     overlayCoveringRootState: State<Boolean>,
     retainedReaderBookIdState: State<String?>,
     readerFullyOpaqueState: State<Boolean>,
@@ -313,7 +312,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
         derivedStateOf {
             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                 com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
-                coldStartSplashDismissedState.value &&
                 !overlayCoveringRootState.value &&
                 !latestPowerSaveState.value &&
                 selectedTabState.intValue == 0 &&

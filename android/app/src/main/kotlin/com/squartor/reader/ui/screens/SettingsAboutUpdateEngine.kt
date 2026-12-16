@@ -202,13 +202,7 @@ internal fun compareSemanticVersion(remote: String, local: String): Int {
 }
 
 internal fun resolveAppVersionCode(context: Context): Long = runCatching {
-    val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        pkgInfo.longVersionCode
-    } else {
-        @Suppress("DEPRECATION")
-        pkgInfo.versionCode.toLong()
-    }
+    context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
 }.getOrDefault(1L)
 
 internal fun openExternalUrl(context: Context, url: String): Boolean = runCatching {
@@ -362,7 +356,7 @@ internal suspend fun downloadUpdateApk(
 
 internal fun launchApkInstaller(context: Context, apkFile: File): ApkInstallLaunchResult {
     if (!apkFile.isFile || apkFile.length() <= 0L) return ApkInstallLaunchResult.Failed
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+    if (!context.packageManager.canRequestPackageInstalls()) {
         val permIntent = Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${context.packageName}"),

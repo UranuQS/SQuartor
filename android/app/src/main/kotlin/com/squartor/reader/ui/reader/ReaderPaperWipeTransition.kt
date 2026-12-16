@@ -215,7 +215,7 @@ internal class ReaderPaperWipeState(
     }
 
     private suspend fun captureViaPixelCopy(): ImageBitmap? {
-        if (isRobolectric || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        if (isRobolectric) return null
         val view = hostView ?: return null
         val window = (view.context as? Activity)?.window ?: return null
         val w = view.width

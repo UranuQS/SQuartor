@@ -1,6 +1,5 @@
 package com.squartor.reader
 
-import android.os.Build
 import android.os.Environment
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -60,9 +59,7 @@ internal fun MissingBookSourceOverlay(
     val hasAllFilesFromHost by AppViewModel.hasAllFilesAccessFlow.collectAsState()
 
     val scope = rememberCoroutineScope()
-    val hasAllFiles = hasAllFilesFromHost || (
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
-        )
+    val hasAllFiles = hasAllFilesFromHost || Environment.isExternalStorageManager()
     BackHandler(enabled = isActiveReader) { onExitReader() }
 
     Box(

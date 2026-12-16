@@ -637,8 +637,7 @@ fun SettingsScreen(
     val residentTopGlowHeightPx = with(density) { (residentTopInset + 166.dp).toPx().roundToInt() }
     val useResidentSubPagePreBlur = !isRobolectric &&
         !subPagePowerSave &&
-        subPageSurfaceMaterial.usesRealtimeBackdrop &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        subPageSurfaceMaterial.usesRealtimeBackdrop
     val residentHeroPrimary = SettingsHeroTheme.primary
     val residentGlowSig = remember(
         palette.isLight,
@@ -1498,7 +1497,7 @@ fun SettingsScreen(
                                                             val srcH = visSrcH.roundToInt().coerceIn(1, heroBmp.height - srcY)
 
                                                             heroMorphArtLayer.alpha = 1f
-                                                            heroMorphArtLayer.renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx >= 0.5f) {
+                                                            heroMorphArtLayer.renderEffect = if (blurPx >= 0.5f) {
                                                                 BlurEffect(blurPx, blurPx, TileMode.Clamp)
                                                             } else {
                                                                 null

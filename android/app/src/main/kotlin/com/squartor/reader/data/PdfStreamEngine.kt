@@ -126,7 +126,7 @@ internal class PdfRenderSession private constructor(
                         // Promote to immutable GPU-resident HARDWARE bitmap on IO thread (API 28+, non-Robolectric)
                         // so UI-thread View.draw() incurs 0ms 6.6MB CPU->GPU texture upload stalls!
                         val isRobo = "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)
-                        val finalBmp = if (!isRobo && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        val finalBmp = if (!isRobo) {
                             runCatching { swBmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()?.also {
                                 swBmp.recycle()
                             } ?: swBmp.also { it.prepareToDraw() }
@@ -251,8 +251,7 @@ object PdfStreamEngine {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val rawBmp = img.asAndroidBitmap()
-                val isHardware = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
-                    rawBmp.config == Bitmap.Config.HARDWARE
+                val isHardware = rawBmp.config == Bitmap.Config.HARDWARE
                 val androidBmp = if (isHardware) {
                     rawBmp.copy(Bitmap.Config.ARGB_8888, false) ?: return@runCatching null
                 } else {

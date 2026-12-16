@@ -1,7 +1,6 @@
 package com.squartor.reader
 
 import android.content.Context
-import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -120,18 +119,14 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
     }
     val heroLayoutDirection = LocalLayoutDirection.current
     val heroBlurPyramidEffects = remember(rootDensity) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val radiiDp = floatArrayOf(3.5f, 10f, HeroMotionSpec.BACKDROP_MAX_BLUR_DP)
-            Array<androidx.compose.ui.graphics.RenderEffect>(3) { i ->
-                val dsRadiusPx = (with(rootDensity) { radiiDp[i].dp.toPx() } / 4f).coerceAtLeast(0.5f)
-                android.graphics.RenderEffect.createBlurEffect(
-                    dsRadiusPx,
-                    dsRadiusPx,
-                    android.graphics.Shader.TileMode.CLAMP,
-                ).asComposeRenderEffect()
-            }
-        } else {
-            null
+        val radiiDp = floatArrayOf(3.5f, 10f, HeroMotionSpec.BACKDROP_MAX_BLUR_DP)
+        Array<androidx.compose.ui.graphics.RenderEffect>(3) { i ->
+            val dsRadiusPx = (with(rootDensity) { radiiDp[i].dp.toPx() } / 4f).coerceAtLeast(0.5f)
+            android.graphics.RenderEffect.createBlurEffect(
+                dsRadiusPx,
+                dsRadiusPx,
+                android.graphics.Shader.TileMode.CLAMP,
+            ).asComposeRenderEffect()
         }
     }
     val foregroundOpaqueForIdleBakeState = remember(heroState, chromeState, readerFullyOpaqueState) {
@@ -162,7 +157,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
         heroLayoutDirection,
     ) {
         if (isPowerSave || isThemeRevealing) return@LaunchedEffect
-        val effects = heroBlurPyramidEffects ?: return@LaunchedEffect
+        val effects = heroBlurPyramidEffects
         snapshotFlow {
             foregroundOpaqueForIdleBakeState.value to heroUnifiedFreezeState.recordedGenState.intValue
         }.collectLatest { (opaque, _) ->
@@ -264,12 +259,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
     val hostView = LocalView.current
     val screenCornerRadiusPx = remember(hostView, rootDensity) {
         val fallbackPx = with(rootDensity) { 36.dp.toPx() }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val topLeft = hostView.rootWindowInsets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius
-            if (topLeft != null && topLeft > 8) topLeft.toFloat() else fallbackPx
-        } else {
-            fallbackPx
-        }
+        val topLeft = hostView.rootWindowInsets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius
+        if (topLeft != null && topLeft > 8) topLeft.toFloat() else fallbackPx
     }
     val sinkClipCache = remember {
         object {
@@ -367,7 +358,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     // Fast double-back Series collapse: bypass per-frame full-screen sharp re-record +
                     // dual Gaussian blur re-bakes so the collapsing Series Modal & accelerating Hero run at 144fps!
                     val bypassFreeze = isDoubleBackSeriesCollapsing ||
-                        (tAvg <= 0.004f && (heroBlurPyramidEffects == null || isPowerSave))
+                        (tAvg <= 0.004f && isPowerSave)
                     if (wPx > 0 && hPx > 0 && !bypassFreeze) {
                         val sizeInt = IntSize(wPx, hPx)
                         val dsW = (wPx / 4).coerceAtLeast(1)
@@ -428,7 +419,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             heroUnifiedFreezeState.bakedL3 = false
                             heroUnifiedFreezeState.clearBitmaps()
                             heroUnifiedFreezeState.bakeGen++
-                            if (effects == null || isPowerSave) {
+                            if (isPowerSave) {
                                 heroUnifiedBlurL1Layer.renderEffect = null
                                 heroUnifiedBlurL2Layer.renderEffect = null
                                 heroUnifiedBlurL3Layer.renderEffect = null
@@ -445,7 +436,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             heroUnifiedFreezeState.dsHeight = dsH
                             heroUnifiedFreezeState.recordedGenState.intValue++
                         }
-                        if (effects != null && !isPowerSave && tAvg > 0.004f) {
+                        if (!isPowerSave && tAvg > 0.004f) {
                             val dsSizeNow = IntSize(heroUnifiedFreezeState.dsWidth, heroUnifiedFreezeState.dsHeight)
                             if (!heroUnifiedFreezeState.bakedQuarter) {
                                 val sxInit = dsSizeNow.width.toFloat() / wPx.toFloat()

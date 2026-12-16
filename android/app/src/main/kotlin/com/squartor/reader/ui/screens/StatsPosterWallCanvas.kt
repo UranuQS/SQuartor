@@ -2,7 +2,6 @@ package com.squartor.reader.ui.screens
 
 import android.graphics.Camera as AndroidCamera3D
 import android.graphics.Matrix as AndroidMatrix
-import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -617,15 +616,11 @@ internal fun FullUncroppedPinchCanvas(
             if (showAllModeEdgeBlur) {
                 val edgeBlurRadiusPx = with(density) { 28.dp.toPx() }
                 val edgeBlurEffect = remember(edgeBlurRadiusPx) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        BlurEffect(
-                            radiusX = edgeBlurRadiusPx,
-                            radiusY = edgeBlurRadiusPx,
-                            edgeTreatment = TileMode.Clamp,
-                        )
-                    } else {
-                        null
-                    }
+                    BlurEffect(
+                        radiusX = edgeBlurRadiusPx,
+                        radiusY = edgeBlurRadiusPx,
+                        edgeTreatment = TileMode.Clamp,
+                    )
                 }
                 Canvas(
                     modifier = Modifier

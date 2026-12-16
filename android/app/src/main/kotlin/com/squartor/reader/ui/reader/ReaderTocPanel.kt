@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.reader
 
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -750,11 +749,7 @@ internal fun ReaderTocFloatingPanel(
                                                 onDelete = {
                                                     revealedItemKey = null
                                                     if (renamingBookmarkId == bm.id) renamingBookmarkId = null
-                                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.REJECT)
-                                                    } else {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                                    }
+                                                    view.performHapticFeedback(HapticFeedbackConstants.REJECT)
                                                     onRemoveBookmark(bm.id)
                                                 },
                                             )
@@ -784,11 +779,7 @@ internal fun ReaderTocFloatingPanel(
                                                 },
                                                 onDelete = {
                                                     revealedItemKey = null
-                                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.REJECT)
-                                                    } else {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                                    }
+                                                    view.performHapticFeedback(HapticFeedbackConstants.REJECT)
                                                     onDeleteAnnotation?.invoke(ann.id)
                                                 },
                                             )

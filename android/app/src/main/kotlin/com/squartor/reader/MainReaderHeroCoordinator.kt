@@ -1,7 +1,6 @@
 package com.squartor.reader
 
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import androidx.compose.animation.core.Animatable
@@ -70,7 +69,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Frame 0 binds the texture with 0ms CPU->GPU upload and 0ms mipmap allocation.
  */
 internal suspend fun ImageBitmap.toPreUploadedHardwareOrSelf(): ImageBitmap {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return this
     return withContext(Dispatchers.Default) {
         runCatching {
             val src = this@toPreUploadedHardwareOrSelf.asAndroidBitmap()

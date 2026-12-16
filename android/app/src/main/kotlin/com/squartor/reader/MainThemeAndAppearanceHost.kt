@@ -33,7 +33,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -217,7 +216,6 @@ internal data class MainStartupPreloadBundle(
     val homeCoverBurstGen: Int,
     val homeCoverRefreshGen: Int,
     val shelfCoverBurstGen: Int,
-    val coldStartSplashDismissedState: State<Boolean>,
     val readyForInitialPrewarm: Boolean,
     val hasLoadedBooks: Boolean,
 )
@@ -229,7 +227,6 @@ internal fun rememberMainStartupPreload(
     isBooksLoading: Boolean,
     isStartupPrewarmReady: Boolean,
     isRobolectric: Boolean,
-    useNativeSplashOnly: Boolean,
     onStartupFirstFrameReady: () -> Unit,
     isTabPagerTransitioningState: State<Boolean>? = null,
     isAnyInteractionBusyState: State<Boolean>? = null,
@@ -391,29 +388,6 @@ internal fun rememberMainStartupPreload(
         }
     }
 
-    val coldStartSplashDismissedState = rememberSaveable { mutableStateOf(isRobolectric || useNativeSplashOnly) }
-    var coldStartSplashDismissed by coldStartSplashDismissedState
-    var coldStartMinBreathDone by rememberSaveable { mutableStateOf(isRobolectric || useNativeSplashOnly) }
-    LaunchedEffect(Unit) {
-        if (!coldStartMinBreathDone) {
-            delay(460L)
-            coldStartMinBreathDone = true
-        }
-        if (!coldStartSplashDismissed) {
-            delay(690L)
-            coldStartSplashDismissed = true
-        }
-    }
-    LaunchedEffect(isBooksLoading, displayBooksCoverKey, homeCoverBurstGen, coldStartMinBreathDone) {
-        if (coldStartSplashDismissed || isBooksLoading || !coldStartMinBreathDone) return@LaunchedEffect
-        val hasCovers = displayBooksCoverKey.isNotEmpty()
-        if (!hasCovers || homeCoverBurstGen > 0) {
-            withFrameNanos { }
-            withFrameNanos { }
-            coldStartSplashDismissed = true
-        }
-    }
-
     val hasLoadedBooks = displayTabBooks.isNotEmpty()
     val hasCoverPaths = remember(displayTabBooks) { displayTabBooks.any { !it.coverPath.isNullOrBlank() } }
     val readyForInitialPrewarm = !isBooksLoading && (!hasCoverPaths || homeCoverBurstGen > 0)
@@ -422,7 +396,6 @@ internal fun rememberMainStartupPreload(
         homeCoverBurstGen = homeCoverBurstGen,
         homeCoverRefreshGen = homeCoverRefreshGen,
         shelfCoverBurstGen = shelfCoverBurstGen,
-        coldStartSplashDismissedState = coldStartSplashDismissedState,
         readyForInitialPrewarm = readyForInitialPrewarm,
         hasLoadedBooks = hasLoadedBooks,
     )
@@ -432,22 +405,18 @@ internal fun resolveSystemWallpaperSeedColor(
     context: android.content.Context,
     isLight: Boolean,
 ): Color? {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val dynamic = runCatching {
-            if (isLight) dynamicLightColorScheme(context).primary else dynamicDarkColorScheme(context).primary
-        }.getOrNull()
-        if (dynamic != null) return dynamic
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-        val wpPrimary = runCatching {
-            android.app.WallpaperManager.getInstance(context)
-                .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
-                ?.primaryColor
-                ?.toArgb()
-                ?.let { Color(it) }
-        }.getOrNull()
-        if (wpPrimary != null) return wpPrimary
-    }
+    val dynamic = runCatching {
+        if (isLight) dynamicLightColorScheme(context).primary else dynamicDarkColorScheme(context).primary
+    }.getOrNull()
+    if (dynamic != null) return dynamic
+    val wpPrimary = runCatching {
+        android.app.WallpaperManager.getInstance(context)
+            .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+            ?.primaryColor
+            ?.toArgb()
+            ?.let { Color(it) }
+    }.getOrNull()
+    if (wpPrimary != null) return wpPrimary
     return null
 }
 
@@ -738,8 +707,7 @@ internal fun rememberMainThemeAndAppearance(
             var capturedBitmap: ImageBitmap? = null
             var capturedAndroidBitmap: Bitmap? = null
             val window = (view.context as? Activity)?.window
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                !isRobolectric &&
+            if (!isRobolectric &&
                 window != null &&
                 view.isAttachedToWindow &&
                 w > 1 &&

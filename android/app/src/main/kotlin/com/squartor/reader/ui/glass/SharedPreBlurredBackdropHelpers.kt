@@ -74,7 +74,7 @@ internal fun rememberSharedPreBlurredVitroBackdrop(
         outputLayer,
         enabled,
     ) {
-        val backdrop = if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val backdrop = if (enabled) {
             runCatching { cachedGlassBackdropCtor?.newInstance(outputLayer) }.getOrNull()
         } else {
             null

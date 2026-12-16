@@ -205,7 +205,6 @@ internal fun ShelfSeriesModalOverlay(
             seriesSurfaceMaterial.usesRealtimeBackdrop &&
             activeScreenBackdrop != null &&
             !isRobolectric &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             seriesPreBlurScale > 0f &&
             seriesPreBlurDp > 0.01f
         val seriesDialogPreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = useSeriesPreBlur)

@@ -536,7 +536,6 @@ internal fun HonestLiquidGlassLivePreview(
     ).coerceAtLeast(if (previewEffectiveMaterial == SurfaceMaterialMode.frostedGlass) 2.6f else 0.75f)
     val usePreviewPreBlur = effectiveBackdrop != null &&
         !isRobolectric &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         previewPreBlurScale > 0f &&
         previewPreBlurDp > 0.01f
     val previewPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(

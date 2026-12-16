@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.reader
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -583,11 +582,7 @@ internal object NativeLayoutPaintAndCache {
             try {
                 buildAssetVariableTypeface(context, clampedWeight)
             } catch (_: Throwable) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    Typeface.create(Typeface.DEFAULT, clampedWeight, false)
-                } else {
-                    Typeface.DEFAULT
-                }
+                Typeface.create(Typeface.DEFAULT, clampedWeight, false)
             }
         }
 
@@ -603,11 +598,7 @@ internal object NativeLayoutPaintAndCache {
             .build()
         if (built != null) return built
         val base = Typeface.createFromAsset(context.assets, ASSET_VARIABLE_FONT)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            Typeface.create(base, weight.coerceIn(100, 900), false)
-        } else {
-            base
-        }
+        return Typeface.create(base, weight.coerceIn(100, 900), false)
     }
 
     fun createBodyPaint(
@@ -695,24 +686,9 @@ internal object NativeLayoutPaintAndCache {
         builder: StaticLayout.Builder,
         justify: Boolean,
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setBreakStrategy(LineBreaker.BREAK_STRATEGY_HIGH_QUALITY)
-            if (justify) {
-                builder.setJustificationMode(LineBreaker.JUSTIFICATION_MODE_INTER_WORD)
-            }
-        } else {
-            applyLegacyBreakStrategyAndJustification(builder, justify)
-        }
-    }
-
-    @SuppressLint("WrongConstant")
-    private fun applyLegacyBreakStrategyAndJustification(
-        builder: StaticLayout.Builder,
-        justify: Boolean,
-    ) {
-        builder.setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+        builder.setBreakStrategy(LineBreaker.BREAK_STRATEGY_HIGH_QUALITY)
         if (justify) {
-            builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
+            builder.setJustificationMode(LineBreaker.JUSTIFICATION_MODE_INTER_WORD)
         }
     }
 

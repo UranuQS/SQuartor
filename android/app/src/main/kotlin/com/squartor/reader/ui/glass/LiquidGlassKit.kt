@@ -1317,8 +1317,7 @@ fun Modifier.ios27GlassSurface(
             forceModalSheetFastBlit ||
             forceNativeFrostedBlit
         ) &&
-        preBlurredHolder != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        preBlurredHolder != null
     if (useNativeFrostedBlit) {
         val holder = preBlurredHolder
         val explicitTransparentTint = tintOverride.isSpecified && tintOverride.alpha <= 0.001f

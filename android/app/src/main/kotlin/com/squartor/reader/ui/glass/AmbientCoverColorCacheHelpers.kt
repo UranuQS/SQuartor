@@ -131,7 +131,7 @@ private val IS_ROBOLECTRIC_RUNTIME: Boolean =
  * draw and memory footprint drops ~50% (no duplicate CPU heap/ashmem backing buffer).
  */
 internal fun Bitmap.toHardwareBitmapOrSelf(recycleOriginal: Boolean = false): Bitmap {
-    if (isRecycled || IS_ROBOLECTRIC_RUNTIME || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return this
+    if (isRecycled || IS_ROBOLECTRIC_RUNTIME) return this
     if (config == Bitmap.Config.HARDWARE) return this
     val hw = runCatching { copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: return this
     if (recycleOriginal && hw !== this && !isRecycled) {
@@ -146,7 +146,7 @@ internal fun Bitmap.toHardwareBitmapOrSelf(recycleOriginal: Boolean = false): Bi
  */
 internal fun Bitmap.toSoftwareReadableOrSelf(): Pair<Bitmap, Boolean> {
     if (isRecycled) return this to false
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && config == Bitmap.Config.HARDWARE) {
+    if (config == Bitmap.Config.HARDWARE) {
         val sw = runCatching { copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
         if (sw != null) return sw to true
     }
@@ -175,7 +175,7 @@ internal fun decodeHardwareImageFile(
     onIntrinsicSize: ((Int, Int) -> Unit)? = null,
 ): Bitmap? {
     if (!file.exists() || file.length() <= 0L) return null
-    if (!IS_ROBOLECTRIC_RUNTIME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    if (!IS_ROBOLECTRIC_RUNTIME) {
         val decoded = runCatching {
             val source = ImageDecoder.createSource(file)
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -229,7 +229,7 @@ internal fun decodeHardwareImageBytes(
     onIntrinsicSize: ((Int, Int) -> Unit)? = null,
 ): Bitmap? {
     if (bytes.isEmpty()) return null
-    if (!IS_ROBOLECTRIC_RUNTIME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    if (!IS_ROBOLECTRIC_RUNTIME) {
         val decoded = runCatching {
             val source = ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->

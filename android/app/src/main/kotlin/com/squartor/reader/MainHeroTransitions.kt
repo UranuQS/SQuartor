@@ -1,6 +1,5 @@
 package com.squartor.reader
 
-import android.os.Build
 import android.view.RoundedCorner
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -516,16 +515,12 @@ internal fun MainReaderHeroOverlay(
         val minDeviceCornerPx = with(rootDensity) { 16.dp.toPx() }
         val maxDeviceCornerPx = with(rootDensity) { 54.dp.toPx() }
         val deviceCornerPx = remember(heroView, screenW, screenH) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val insets = heroView.rootWindowInsets
-                val tl = insets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
-                val tr = insets?.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f
-                val br = insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f
-                val measured = maxOf(tl, tr, br)
-                if (measured >= 8f) measured.coerceIn(minDeviceCornerPx, maxDeviceCornerPx) else fallbackDeviceCornerPx
-            } else {
-                fallbackDeviceCornerPx
-            }
+            val insets = heroView.rootWindowInsets
+            val tl = insets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
+            val tr = insets?.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f
+            val br = insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f
+            val measured = maxOf(tl, tr, br)
+            if (measured >= 8f) measured.coerceIn(minDeviceCornerPx, maxDeviceCornerPx) else fallbackDeviceCornerPx
         }
         val resolveLiveStartRect: () -> Rect = {
             val closingId = retainedReaderBookIdState.value

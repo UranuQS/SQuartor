@@ -2,7 +2,6 @@ package com.squartor.reader.ui.glass
 
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader as AndroidShader
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -69,7 +68,7 @@ internal class PopoverBlurEffectCache {
 
     fun resolveBlurEffect(blurDp: Float, densityVal: Float, enabled: Boolean): androidx.compose.ui.graphics.RenderEffect? {
         val rawPx = blurDp * densityVal
-        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !rawPx.isFinite() || rawPx <= 0.12f) {
+        if (!enabled || !rawPx.isFinite() || rawPx <= 0.12f) {
             if (lastQuant != 0) {
                 lastQuant = 0
                 effect = null

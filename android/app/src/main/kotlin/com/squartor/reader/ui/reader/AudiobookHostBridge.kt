@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.reader
 
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -285,8 +284,7 @@ fun GlobalAudiobookMiniBar(
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops)
     }
     val useNativeFrosted = surfaceMaterial == SurfaceMaterialMode.frostedGlass &&
-        preBlurredHolder != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        preBlurredHolder != null
     val isolatedBackdrop = rememberIsolatedVitroBackdrop(
         if (useNativeFrosted) null else effectiveBackdrop,
     )

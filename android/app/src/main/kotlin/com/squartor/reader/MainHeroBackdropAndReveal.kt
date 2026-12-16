@@ -161,8 +161,7 @@ internal class ThemeCircularRevealState(
             var capturedBitmap: ImageBitmap? = null
             var capturedAndroidBitmap: Bitmap? = null
             val window = (view.context as? Activity)?.window
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                !isRobolectric &&
+            if (!isRobolectric &&
                 window != null &&
                 view.isAttachedToWindow &&
                 w > 1 &&

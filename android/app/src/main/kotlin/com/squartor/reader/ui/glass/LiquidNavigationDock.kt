@@ -653,29 +653,17 @@ fun LiquidNavigationDock(
     }
 
     fun performConfirmHaptic() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (!view.performHapticFeedback(HapticFeedbackConstants.CONFIRM, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)) {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            }
-        } else {
+        if (!view.performHapticFeedback(HapticFeedbackConstants.CONFIRM, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)) {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
     }
 
     fun performEdgeHaptic() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view.performHapticFeedback(HapticFeedbackConstants.GESTURE_START)
-        } else {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        }
+        view.performHapticFeedback(HapticFeedbackConstants.GESTURE_START)
     }
 
     fun performLimitHaptic() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view.performHapticFeedback(HapticFeedbackConstants.REJECT)
-        } else {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        }
+        view.performHapticFeedback(HapticFeedbackConstants.REJECT)
     }
 
     val slideProgressState = animateFloatAsState(
@@ -745,8 +733,7 @@ fun LiquidNavigationDock(
         findPreBlurredBackdrop(vitroBackdrop, preBlurredBackdrops)
     }
     val useNativeFrostedDock = surfaceMaterial == com.squartor.reader.model.SurfaceMaterialMode.frostedGlass &&
-        dockPreBlurredHolder != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        dockPreBlurredHolder != null
     val useSinglePassAgslDock = surfaceMaterial == com.squartor.reader.model.SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         dockPreBlurredHolder != null &&

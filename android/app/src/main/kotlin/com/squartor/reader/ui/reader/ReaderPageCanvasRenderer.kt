@@ -243,7 +243,6 @@ internal fun ReaderFixedPageTypographyPreviewCanvas(
                         )
                         scratchRect.set(fitted.left, fitted.top, fitted.right, fitted.bottom)
                         if (!nc.isHardwareAccelerated &&
-                            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
                             bmp.config == android.graphics.Bitmap.Config.HARDWARE
                         ) {
                             val swCopy = runCatching { bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }.getOrNull()

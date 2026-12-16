@@ -743,8 +743,7 @@ internal fun DualFaceBackSheetTransitTopBar(
     val isRobolectric = remember { "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true) }
     val useRealtimeBackGlass = !powerSave &&
         !isRobolectric &&
-        surfaceMaterial.usesRealtimeBackdrop &&
-        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+        surfaceMaterial.usesRealtimeBackdrop
     val backTopPreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = useRealtimeBackGlass)
     val parentPreBlurredHolders = LocalPreBlurredVitroBackdrops.current
     val combinedPreBlurredHolders = remember(parentPreBlurredHolders, backTopPreBlur, useRealtimeBackGlass) {

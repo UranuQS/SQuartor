@@ -343,9 +343,7 @@ object WebNovelStreamEngine {
         if (resolvedCoverPath == null && coverBitmap != null && !coverBitmap.isRecycled) {
             val outFile = File(bookDir, "cover.jpg")
             runCatching {
-                val sw = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
-                    coverBitmap.config == Bitmap.Config.HARDWARE
-                ) {
+                val sw = if (coverBitmap.config == Bitmap.Config.HARDWARE) {
                     coverBitmap.copy(Bitmap.Config.ARGB_8888, false)
                 } else {
                     coverBitmap

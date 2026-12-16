@@ -361,7 +361,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
     )
     val usePagePreBlur = useRealtimeBackdrop &&
         !isRobolectric &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         pagePreBlurScale > 0f &&
         pagePreBlurDp > 0.01f
     val pagePreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(

@@ -1,9 +1,7 @@
 package com.squartor.reader.ui.state
 
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
-import androidx.core.content.ContextCompat
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookStorageMode
 import com.squartor.reader.ui.reader.ReaderPreloadCache
@@ -19,15 +17,8 @@ import kotlinx.coroutines.launch
  * - 不可读则先尝试自动找回（已授权 SAF 目录 + 全文件访问权限下的全盘大小/指纹匹配）；
  * - 仍找不到则标记 [AppViewModel.missingSourceBookId]，阅读页展示「原文件已移动或删除」而不是白屏。
  */
-internal fun AppViewModel.hasAllFilesAccessForRecovery(): Boolean {
-    val app = getApplication<android.app.Application>()
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
-    } else {
-        ContextCompat.checkSelfPermission(app, android.Manifest.permission.READ_EXTERNAL_STORAGE) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-    }
-}
+internal fun AppViewModel.hasAllFilesAccessForRecovery(): Boolean =
+    runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
 
 internal fun AppViewModel.checkBookSourceOnOpenImpl(bookId: String) {
     if (bookId.isBlank()) return

@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
 import com.squartor.reader.model.ReaderChapter
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -423,12 +422,7 @@ internal object EpubMediaAndResourceReader {
                 decoded
             }
 
-            val webpFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Bitmap.CompressFormat.WEBP_LOSSY
-            } else {
-                @Suppress("DEPRECATION")
-                Bitmap.CompressFormat.WEBP
-            }
+            val webpFormat = Bitmap.CompressFormat.WEBP_LOSSY
 
             val webpTarget = File(bookDir, "cover.webp")
             val webpTmp = File(bookDir, "cover.webp.tmp")
