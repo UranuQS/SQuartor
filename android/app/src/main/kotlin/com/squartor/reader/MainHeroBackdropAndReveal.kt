@@ -18,8 +18,6 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,12 +25,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -43,9 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -905,7 +896,7 @@ internal fun HeroBackdropPaperFillLeaf(
 
 /**
  * [2.5] Landing border, Stats poster vignette & crisp frame, series progress bar,
- * 6dp skeuomorphic spine crease, and series floating MoreHoriz orb decoration layer (zIndex 2f).
+ * and 6dp skeuomorphic spine crease decoration layer (zIndex 2f).
  */
 @Composable
 internal fun HeroLandingChromeDecorationLayer(
@@ -928,16 +919,12 @@ internal fun HeroLandingChromeDecorationLayer(
     resolveHeroSeriesClipRect: () -> Rect?,
 ) {
     val seriesClipCornerPx = with(rootDensity) { 28.dp.toPx() }
-    val heroSeriesGridMinWidthPx = with(rootDensity) { 72.dp.toPx() }
-    val heroOrbSizePx = with(rootDensity) { 26.dp.toPx() }
-    val heroOrbPadPx = with(rootDensity) { 5.dp.toPx() }
     val heroSeriesProgressHPx = with(rootDensity) { 3.dp.toPx() }
     val heroRimStrokeNormalPx = with(rootDensity) { 0.7.dp.toPx() }
     val heroRimStrokeSeriesPx = with(rootDensity) { 0.5.dp.toPx() }
     val seriesClipPath = remember { Path() }
     val heroProgressClipPath = remember { Path() }
     val scratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
-    val orbScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
 
     Box(
         modifier = Modifier
@@ -1144,89 +1131,7 @@ internal fun HeroLandingChromeDecorationLayer(
                     drawLandingRimAndBar()
                 }
             },
-    ) {
-        if (launchedFromSeriesSheetState.value && shelfSeriesSheetOpenState.value) {
-            val orbFillBrush = remember(isLight) {
-                if (isLight) {
-                    Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.80f),
-                        0.5f to Color(0xFFF6F7FB).copy(alpha = 0.72f),
-                        1f to Color(0xFFEAEEF6).copy(alpha = 0.66f),
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        0f to Color(0xFF333845).copy(alpha = 0.74f),
-                        0.55f to Color(0xFF232732).copy(alpha = 0.66f),
-                        1f to Color(0xFF171A22).copy(alpha = 0.60f),
-                    )
-                }
-            }
-            val orbRimBrush = remember(isLight) {
-                if (isLight) {
-                    Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.94f),
-                        0.48f to Color.Black.copy(alpha = 0.10f),
-                        1f to Color.White.copy(alpha = 0.64f),
-                        start = Offset.Zero,
-                        end = Offset(72f, 72f),
-                    )
-                } else {
-                    Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.58f),
-                        0.48f to Color.White.copy(alpha = 0.14f),
-                        1f to Color.White.copy(alpha = 0.34f),
-                        start = Offset.Zero,
-                        end = Offset(72f, 72f),
-                    )
-                }
-            }
-            val orbIconTint = if (isLight) Color(0xFF1D2129) else Color.White
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(26.dp)
-                    .graphicsLayer {
-                        val tx = heroExpandX.value.coerceIn(0f, 1f)
-                        val ty = heroExpandY.value.coerceIn(0f, 1f)
-                        val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
-                        val heroAlphaNow = resolveHeroCoverCompositeAlpha().coerceIn(0f, 1f)
-                        val vis = if (activeReaderBookIdState.value == null) {
-                            heroFlightSmoothstep01((0.40f - tAvg) / 0.36f) * heroAlphaNow
-                        } else {
-                            (1f - heroFlightSmoothstep01(tAvg / 0.22f)) * heroAlphaNow
-                        }
-                        if (vis <= 0.002f) {
-                            alpha = 0f
-                            return@graphicsLayer
-                        }
-                        val hasSeamlessBox = resolveCoverBoxState(orbScratch)
-                        if (orbScratch[HeroGeo.START_W] < heroSeriesGridMinWidthPx) {
-                            alpha = 0f
-                            return@graphicsLayer
-                        }
-                        val curLeft = if (hasSeamlessBox) orbScratch[HeroGeo.COVER_LEFT] else orbScratch[HeroGeo.CARD_LEFT]
-                        val curTop = if (hasSeamlessBox) orbScratch[HeroGeo.COVER_TOP] else orbScratch[HeroGeo.CARD_TOP]
-                        val curW = if (hasSeamlessBox) orbScratch[HeroGeo.COVER_W] else orbScratch[HeroGeo.CARD_W]
-                        val orbScale = 0.86f + 0.14f * vis
-                        translationX = curLeft + curW - heroOrbSizePx - heroOrbPadPx
-                        translationY = curTop + heroOrbPadPx
-                        alpha = vis
-                        scaleX = orbScale
-                        scaleY = orbScale
-                    }
-                    .clip(CircleShape)
-                    .background(orbFillBrush, CircleShape)
-                    .border(width = 0.75.dp, brush = orbRimBrush, shape = CircleShape),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreHoriz,
-                    contentDescription = null,
-                    tint = orbIconTint,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-        }
-    }
+    )
 }
 
 internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<ReaderBlockItem> {

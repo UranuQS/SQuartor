@@ -434,6 +434,11 @@ internal fun MainSystemBarsSyncEffects(
         }
     }
 
+    LaunchedEffect(isLight) {
+        val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+        window.decorView.setBackgroundColor(if (isLight) 0xFFF5F5F7.toInt() else 0xFF0A0B0F.toInt())
+    }
+
     val wantImmersiveStatusBarsState = remember {
         derivedStateOf {
             activeReaderBookIdState.value != null &&

@@ -418,9 +418,7 @@ internal fun ShelfSeriesGridAndDragCanvas(
     seriesLiveState: SeriesModalLiveHolder,
     palette: AppPalette,
     accentOnGlass: Color,
-    onRemoveFromSeries: (String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
-    onEditBook: (BookEntry) -> Unit,
 ) {
     val modalDensity = LocalDensity.current
     val isReorderMode = subModalUiState.seriesReorderModeState.value
@@ -513,6 +511,7 @@ internal fun ShelfSeriesGridAndDragCanvas(
                 subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
                 seriesModalViewportCoords = seriesModalViewportCoords,
+                seriesLiveState = seriesLiveState,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
                 onLaunchBook = onLaunchBook,
@@ -532,11 +531,10 @@ internal fun ShelfSeriesGridAndDragCanvas(
                 subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
                 seriesModalViewportCoords = seriesModalViewportCoords,
+                seriesLiveState = seriesLiveState,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
-                onRemoveFromSeries = onRemoveFromSeries,
                 onLaunchBook = onLaunchBook,
-                onEditBook = onEditBook,
             )
         }
     }
@@ -604,8 +602,6 @@ private fun SeriesModalClosingChromeBranch(
                         onHandlePlaced = null,
                         onCoverPlaced = null,
                         onOpen = { _ -> },
-                        onEditMeta = {},
-                        onRemoveFromSeries = {},
                     )
                 }
             }
@@ -790,6 +786,7 @@ private fun SeriesModalGridBranch(
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
     seriesModalViewportCoords: Array<LayoutCoordinates?>,
+    seriesLiveState: SeriesModalLiveHolder,
     palette: AppPalette,
     accentOnGlass: Color,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
@@ -872,6 +869,19 @@ private fun SeriesModalGridBranch(
                         }
                     }
                 }
+                val onOpenMoreVolume = remember(volume, isSeriesOpen, isReorderMode, subModalUiState, seriesLiveState) {
+                    { anchor: Rect? ->
+                        if (isSeriesOpen && !isReorderMode) {
+                            subModalUiState.openVolumeContextMenu(
+                                book = volume,
+                                anchorRect = anchor ?: seriesLiveState.openTileRects[volume.id],
+                            )
+                        }
+                    }
+                }
+                val moreOrbAlphaProvider = remember(volume.id, subModalUiState) {
+                    { subModalUiState.volumeMoreOrbAlphaFor(volume.id) }
+                }
                 Box(
                     modifier = Modifier
                         .onPlaced { coords -> reorderState.recordItemBounds(volume.id, coords) }
@@ -910,6 +920,8 @@ private fun SeriesModalGridBranch(
                         onOpen = onOpenVolume,
                         onToggleSelect = onToggleSelectVolume,
                         onLongPressManage = onLongPressManageVolume,
+                        onOpenMoreMenu = onOpenMoreVolume,
+                        moreOrbAlphaProvider = moreOrbAlphaProvider,
                     )
                 }
             }
@@ -1000,17 +1012,14 @@ private fun SeriesModalListBranch(
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
     seriesModalViewportCoords: Array<LayoutCoordinates?>,
+    seriesLiveState: SeriesModalLiveHolder,
     palette: AppPalette,
     accentOnGlass: Color,
-    onRemoveFromSeries: (String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
-    onEditBook: (BookEntry) -> Unit,
 ) {
     val listDensity = LocalDensity.current
     val minVisibleRowPx = with(listDensity) { 24.dp.toPx() }
     val latestOnLaunchBook by rememberUpdatedState(onLaunchBook)
-    val latestOnEditBook by rememberUpdatedState(onEditBook)
-    val latestOnRemoveFromSeries by rememberUpdatedState(onRemoveFromSeries)
     val workingBooks = reorderState.workingBooks
     val draggedBookId = reorderState.draggedBookId
     val settlingBookId = reorderState.settlingBookId
@@ -1037,7 +1046,6 @@ private fun SeriesModalListBranch(
             itemsIndexed(workingBooks, key = { _, volume -> volume.id }) { index, volume ->
                 val isHiddenInSlot = draggedBookId == volume.id || settlingBookId == volume.id
                 val isSelected = volume.id in selectedVolumeIds
-                val dismissIfSmall = workingBooks.size <= 2
                 val onCoverPlacedVolume = remember(volume.id, morphState) {
                     { coords: LayoutCoordinates ->
                         morphState.recordCoverTileCoords(volume.id, coords, activeSeriesBlockKeyState)
@@ -1070,23 +1078,6 @@ private fun SeriesModalListBranch(
                         }
                     }
                 }
-                val onEditMetaVolume = remember(volume, isSeriesOpen) {
-                    {
-                        if (isSeriesOpen) {
-                            latestOnEditBook(volume)
-                        }
-                    }
-                }
-                val onRemoveVolume = remember(volume.id, isSeriesOpen, dismissIfSmall) {
-                    {
-                        if (isSeriesOpen) {
-                            latestOnRemoveFromSeries(volume.id)
-                            if (dismissIfSmall) {
-                                activeSeriesBlockKeyState.value = null
-                            }
-                        }
-                    }
-                }
                 val onToggleSelectVolume = remember(volume.id, isSeriesOpen, isReorderMode, subModalUiState) {
                     {
                         if (isSeriesOpen && !isReorderMode) {
@@ -1100,6 +1091,19 @@ private fun SeriesModalListBranch(
                             subModalUiState.enterManageMode(volume.id)
                         }
                     }
+                }
+                val onOpenMoreVolume = remember(volume, isSeriesOpen, isReorderMode, subModalUiState, seriesLiveState) {
+                    { anchor: Rect? ->
+                        if (isSeriesOpen && !isReorderMode) {
+                            subModalUiState.openVolumeContextMenu(
+                                book = volume,
+                                anchorRect = anchor ?: seriesLiveState.openTileRects[volume.id],
+                            )
+                        }
+                    }
+                }
+                val moreOrbAlphaProvider = remember(volume.id, subModalUiState) {
+                    { subModalUiState.volumeMoreOrbAlphaFor(volume.id) }
                 }
                 Box(
                     modifier = Modifier
@@ -1138,10 +1142,10 @@ private fun SeriesModalListBranch(
                         onHandlePlaced = onHandlePlacedVolume,
                         onCoverPlaced = onCoverPlacedVolume,
                         onOpen = onOpenVolume,
-                        onEditMeta = onEditMetaVolume,
-                        onRemoveFromSeries = onRemoveVolume,
                         onToggleSelect = onToggleSelectVolume,
                         onLongPressManage = onLongPressManageVolume,
+                        onOpenMoreMenu = onOpenMoreVolume,
+                        moreOrbAlphaProvider = moreOrbAlphaProvider,
                     )
                 }
             }
@@ -1236,8 +1240,6 @@ private fun BoxScope.SeriesFloatingDraggedListRow(
             onHandlePlaced = null,
             onCoverPlaced = null,
             onOpen = { _ -> },
-            onEditMeta = {},
-            onRemoveFromSeries = {},
         )
     }
 }

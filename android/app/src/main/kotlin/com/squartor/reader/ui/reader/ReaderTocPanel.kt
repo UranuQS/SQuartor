@@ -4,8 +4,9 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -13,8 +14,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -69,7 +72,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -380,9 +385,9 @@ internal fun ReaderTocFloatingPanel(
             initiallyExpandedParentKeys.forEach { this[it] = true }
         }
     }
-    val everExpandedParents = remember(book.id, book.chapters.size, useWebNovelVolumeGroups) {
-        mutableStateMapOf<Int, Boolean>().apply {
-            initiallyExpandedParentKeys.forEach { this[it] = true }
+    val curtainVisibleStates = remember(book.id, book.chapters.size, useWebNovelVolumeGroups) {
+        HashMap<Int, MutableTransitionState<Boolean>>().apply {
+            initiallyExpandedParentKeys.forEach { this[it] = MutableTransitionState(true) }
         }
     }
     var lastAutoExpandedChapter by remember(book.id, book.chapters.size) {
@@ -436,9 +441,9 @@ internal fun ReaderTocFloatingPanel(
                 count += 1
                 if (header.isParent && descendants.isNotEmpty()) {
                     val isExp = expandedParents[header.key] == true
-                    val hasInteracted = isExp || everExpandedParents[header.key] == true
-                    if (hasInteracted) count += 1
-                    if (isExp) {
+                    val curtainState = curtainVisibleStates[header.key]
+                    val curtainSettledOpen = curtainState != null && curtainState.currentState && curtainState.isIdle
+                    if (isExp && curtainSettledOpen) {
                         val visDesc = visibleDescendantsOf(descendants)
                         if (visDesc.size > tocCurtainLimit) {
                             count += (visDesc.size - tocCurtainLimit)
@@ -454,10 +459,11 @@ internal fun ReaderTocFloatingPanel(
         if (lastAutoExpandedChapter != currentChapterIndex) {
             lastAutoExpandedChapter = currentChapterIndex
             expandedParents.clear()
+            curtainVisibleStates.clear()
             val ancestors = activeAncestorsFor(currentChapterIndex)
             ancestors.forEach {
                 expandedParents[it] = true
-                everExpandedParents[it] = true
+                curtainVisibleStates[it] = MutableTransitionState(true)
             }
         }
         if (isWebComicPageGrid && currentPageIndex in currentChapterPageImageSrcs.indices) {
@@ -465,42 +471,35 @@ internal fun ReaderTocFloatingPanel(
         } else if (isMangaGridActive && currentChapterIndex in book.chapters.indices) {
             mangaGridState.scrollToItem((currentChapterIndex - 2).coerceAtLeast(0))
         } else if (!showBookmarks && currentChapterIndex in book.chapters.indices) {
-            val rowPitchPx = with(density) { 49.dp.roundToPx() }
+            val rowPitchPx = with(density) { 48.dp.roundToPx() }
             var lazyIdx = 0
             var foundIdx = -1
             var foundOffsetPx = 0
             for ((header, descendants) in tocTopLevelBlocks) {
-                val headerIdx = lazyIdx++
+                val blockItemIdx = lazyIdx++
                 if (!header.isParent && header.chapterIdx == currentChapterIndex) {
-                    foundIdx = (headerIdx - 2).coerceAtLeast(0)
+                    foundIdx = (blockItemIdx - 2).coerceAtLeast(0)
                     break
                 }
                 if (header.isParent && descendants.isNotEmpty()) {
                     val isExp = expandedParents[header.key] == true
-                    val hasInteracted = isExp || everExpandedParents[header.key] == true
-                    val visDesc = if (hasInteracted) visibleDescendantsOf(descendants) else emptyList()
-                    if (hasInteracted) {
-                        val curtainIdx = lazyIdx++
+                    val visDesc = if (isExp) visibleDescendantsOf(descendants) else emptyList()
+                    if (isExp) {
                         val posInCurtain = visDesc.take(tocCurtainLimit).indexOfFirst { !it.isParent && it.chapterIdx == currentChapterIndex }
                         if (posInCurtain >= 0) {
-                            if (posInCurtain <= 2) {
-                                foundIdx = headerIdx
-                                foundOffsetPx = 0
-                            } else {
-                                foundIdx = curtainIdx
-                                foundOffsetPx = (posInCurtain - 2) * rowPitchPx
+                            foundIdx = blockItemIdx
+                            foundOffsetPx = ((posInCurtain + 1 - 2).coerceAtLeast(0)) * rowPitchPx
+                            break
+                        }
+                        if (visDesc.size > tocCurtainLimit) {
+                            val tail = visDesc.drop(tocCurtainLimit)
+                            val posInTail = tail.indexOfFirst { !it.isParent && it.chapterIdx == currentChapterIndex }
+                            if (posInTail >= 0) {
+                                foundIdx = (lazyIdx + posInTail - 2).coerceAtLeast(blockItemIdx)
+                                break
                             }
-                            break
+                            lazyIdx += tail.size
                         }
-                    }
-                    if (isExp && visDesc.size > tocCurtainLimit) {
-                        val tail = visDesc.drop(tocCurtainLimit)
-                        val posInTail = tail.indexOfFirst { !it.isParent && it.chapterIdx == currentChapterIndex }
-                        if (posInTail >= 0) {
-                            foundIdx = (lazyIdx + posInTail - 2).coerceAtLeast(0)
-                            break
-                        }
-                        lazyIdx += tail.size
                     }
                 }
             }
@@ -510,7 +509,6 @@ internal fun ReaderTocFloatingPanel(
         }
     }
 
-    val rowShape = RoundedCornerShape(12.dp)
     val selectedAccent = if (glass.dark) {
         lerpColor(palette.primarySoft, Color.White, 0.22f)
     } else {
@@ -837,7 +835,7 @@ internal fun ReaderTocFloatingPanel(
                             modifier = Modifier
                                 .height(30.dp)
                                 .clip(CircleShape)
-                                .background(glass.pill)
+                                .background(glass.solidOrb)
                                 .glassPressable(
                                     onClick = onExportMarkdown,
                                     shape = CircleShape,
@@ -868,11 +866,7 @@ internal fun ReaderTocFloatingPanel(
             }
         } else if (isMangaGridActive) {
             // 3-column manga thumbnail TOC grid: fast visual jump across tankobon pages with active-page badge.
-            val thumbPlaceholderBg = if (glass.dark) {
-                Color.White.copy(alpha = 0.07f)
-            } else {
-                Color.Black.copy(alpha = 0.055f)
-            }
+            val thumbPlaceholderBg = glass.solidCard
             val tileShape = RoundedCornerShape(10.dp)
             Box(
                 modifier = Modifier
@@ -990,11 +984,21 @@ internal fun ReaderTocFloatingPanel(
                 }
             }
         } else {
-            // Borderless collapsible nested TOC tree unified 1:1 with the Detail Page directory
-            // spring curtain (`squartorDirectoryExpandEnter` / `Exit`) + virtualized mega-volume tail.
+            // Apple iOS 26 Apple Books continuous Inset Grouped TOC list over translucent Liquid Glass:
+            // one unified borderless white/charcoal card across all volumes and chapters with inset hairlines,
+            // full-bleed row selection/press feedback matching exact outer corners, and unified rounded curtain reveal.
+            val insetCardRadius = 20.dp
+            val cardFullShape = remember { RoundedCornerShape(insetCardRadius) }
+            val cardTopShape = remember { RoundedCornerShape(topStart = insetCardRadius, topEnd = insetCardRadius) }
+            val cardBottomShape = remember { RoundedCornerShape(bottomStart = insetCardRadius, bottomEnd = insetCardRadius) }
+
             @Composable
             fun ReaderTocEntryRow(
                 row: ReaderTocDisplayRow,
+                isFirstInCard: Boolean,
+                isLastInCard: Boolean,
+                showTopDivider: Boolean,
+                drawOwnCardSurface: Boolean = true,
                 modifier: Modifier = Modifier,
             ) {
                 val depth = row.depth.coerceIn(0, 4)
@@ -1002,41 +1006,41 @@ internal fun ReaderTocFloatingPanel(
                 val isParent = row.isParent
                 val isExpanded = expandedParents[row.key] == true
                 val selected = !isParent && row.chapterIdx == pendingChapterIndex
-                val rowBg by animateColorAsState(
-                    targetValue = if (selected) {
-                        selectedAccent.copy(alpha = if (glass.dark) 0.12f else 0.09f)
-                    } else {
-                        Color.Transparent
-                    },
-                    animationSpec = tween(durationMillis = 120),
-                    label = "tocRowBg",
-                )
-                val activeBarProgress by animateFloatAsState(
-                    targetValue = if (selected) 1f else 0f,
-                    animationSpec = if (tocPowerSave) tween(0) else tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                    label = "tocActiveBarAlpha",
-                )
+                val cardShape = when {
+                    isFirstInCard && isLastInCard -> cardFullShape
+                    isFirstInCard -> cardTopShape
+                    isLastInCard -> cardBottomShape
+                    else -> RectangleShape
+                }
                 val arrowRotation by animateFloatAsState(
                     targetValue = if (isExpanded) 180f else 0f,
                     animationSpec = com.squartor.reader.ui.glass.squartorDirectoryChevronSpring(tocPowerSave),
                     label = "tocParentArrowRotation",
                 )
 
-                Box(modifier = modifier.fillMaxWidth()) {
+                val containerModifier = if (drawOwnCardSurface) {
+                    modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(glass.solidCard)
+                } else {
+                    modifier.fillMaxWidth()
+                }
+
+                Box(modifier = containerModifier) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = indentDp)
-                            .height(46.dp)
-                            .background(rowBg, rowShape)
+                            .height(48.dp)
                             .glassPressable(
                                 onClick = {
                                     if (isParent) {
                                         val nextExpanded = !isExpanded
-                                        if (nextExpanded) {
-                                            everExpandedParents[row.key] = true
+                                        val state = curtainVisibleStates.getOrPut(row.key) {
+                                            MutableTransitionState(isExpanded)
                                         }
+                                        state.targetState = nextExpanded
                                         expandedParents[row.key] = nextExpanded
                                     } else {
                                         val targetChapterIdx = row.chapterIdx
@@ -1048,23 +1052,24 @@ internal fun ReaderTocFloatingPanel(
                                         }
                                     }
                                 },
-                                shape = rowShape,
+                                shape = RectangleShape,
                                 tier = GlassPressTier.Row,
                                 enabled = isInteractive,
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = glass.dark,
+                                scaleOnPress = false,
                                 contentDescription = if (isParent) {
                                     if (isExpanded) "折叠 ${row.title}" else "展开 ${row.title}"
                                 } else {
                                     null
                                 },
                             )
-                            .padding(start = if (isParent) 6.dp else 10.dp, end = 10.dp),
+                            .padding(start = indentDp + if (isParent) 10.dp else 14.dp, end = 16.dp),
                     ) {
                         if (isParent) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(width = 30.dp, height = 46.dp),
+                                modifier = Modifier.size(width = 28.dp, height = 42.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -1108,8 +1113,8 @@ internal fun ReaderTocFloatingPanel(
                         var chapterTitleOverflow by remember(row.title) { mutableStateOf(false) }
                         Text(
                             text = row.title,
-                            color = if (selected) selectedAccent else glass.text.copy(alpha = 0.90f),
-                            fontSize = 13.5.sp,
+                            color = if (selected) selectedAccent else glass.text.copy(alpha = 0.92f),
+                            fontSize = if (isParent && depth == 0) 14.5.sp else 14.sp,
                             fontWeight = when {
                                 selected -> FontWeight.SemiBold
                                 isParent && depth == 0 -> FontWeight.SemiBold
@@ -1124,20 +1129,25 @@ internal fun ReaderTocFloatingPanel(
                                 .weight(1f)
                                 .readerRightEdgeFadeMask(enabled = chapterTitleOverflow, fadeWidthDp = 18.dp),
                         )
-                    }
 
-                    if (!isParent && activeBarProgress > 0.01f) {
+                        if (selected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "当前章节",
+                                tint = selectedAccent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    if (showTopDivider) {
                         Box(
                             modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .padding(start = indentDp + 2.dp)
-                                .graphicsLayer {
-                                    alpha = activeBarProgress
-                                    scaleY = 0.72f + 0.28f * activeBarProgress
-                                }
-                                .size(width = 3.dp, height = 20.dp)
-                                .clip(CircleShape)
-                                .background(selectedAccent),
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(start = indentDp + if (isParent) 16.dp else 44.dp, end = 16.dp)
+                                .height(0.5.dp)
+                                .background(glass.solidHairline),
                         )
                     }
                 }
@@ -1148,67 +1158,131 @@ internal fun ReaderTocFloatingPanel(
                     .fillMaxSize()
                     .then(scrollFadeMaskModifier),
             ) {
+                val totalBlocks = tocTopLevelBlocks.size
+                val curtainEnter = remember(tocPowerSave) {
+                    if (tocPowerSave) {
+                        EnterTransition.None
+                    } else {
+                        expandVertically(
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                            expandFrom = Alignment.Top,
+                        )
+                    }
+                }
+                val curtainExit = remember(tocPowerSave) {
+                    if (tocPowerSave) {
+                        ExitTransition.None
+                    } else {
+                        shrinkVertically(
+                            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                            shrinkTowards = Alignment.Top,
+                        )
+                    }
+                }
                 LazyColumn(
                     state = listState,
                     userScrollEnabled = isInteractive,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 18.dp, top = 66.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 66.dp, bottom = 24.dp),
                 ) {
-                    tocTopLevelBlocks.forEach { (header, descendants) ->
-                        item(key = header.key) {
-                            ReaderTocEntryRow(row = header)
-                        }
-                        if (header.isParent && descendants.isNotEmpty()) {
+                    tocTopLevelBlocks.forEachIndexed { blockIdx, (header, descendants) ->
+                        val isFirstBlock = blockIdx == 0
+                        val isLastBlock = blockIdx == totalBlocks - 1
+                        val isParentBlock = header.isParent && descendants.isNotEmpty()
+
+                        if (!isParentBlock) {
+                            item(key = header.key) {
+                                ReaderTocEntryRow(
+                                    row = header,
+                                    isFirstInCard = isFirstBlock,
+                                    isLastInCard = isLastBlock,
+                                    showTopDivider = blockIdx > 0,
+                                    drawOwnCardSurface = true,
+                                )
+                            }
+                        } else {
                             val isGroupExpanded = expandedParents[header.key] == true
-                            val hasInteracted = isGroupExpanded || everExpandedParents[header.key] == true
-                            val visibleDesc = if (hasInteracted) visibleDescendantsOf(descendants) else emptyList()
+                            val curtainState = curtainVisibleStates.getOrPut(header.key) {
+                                MutableTransitionState(header.key in initiallyExpandedParentKeys)
+                            }
+                            if (curtainState.targetState != isGroupExpanded) {
+                                curtainState.targetState = isGroupExpanded
+                            }
+                            val curtainActive = isGroupExpanded || curtainState.currentState || curtainState.targetState
+                            val visibleDesc = if (curtainActive) visibleDescendantsOf(descendants) else emptyList()
                             val curtainChildren = visibleDesc.take(tocCurtainLimit)
                             val tailChildren = if (visibleDesc.size > tocCurtainLimit) {
                                 visibleDesc.drop(tocCurtainLimit)
                             } else {
                                 emptyList()
                             }
-                            if (hasInteracted) {
-                                item(key = "toc_curtain_${header.key}") {
-                                    val wasInitiallyExpanded = remember(header.key, initiallyExpandedParentKeys) {
-                                        header.key in initiallyExpandedParentKeys
-                                    }
-                                    val curtainVisibleState = remember(header.key, initiallyExpandedParentKeys) {
-                                        MutableTransitionState(wasInitiallyExpanded)
-                                    }
-                                    curtainVisibleState.targetState = isGroupExpanded
+                            // Only append tailChildren after the 24-row curtain (~1152dp, well past viewport)
+                            // settles open, eliminating Frame-0 tail pop-in and preserving rounded bottom corners.
+                            val showTail = isGroupExpanded &&
+                                tailChildren.isNotEmpty() &&
+                                curtainState.currentState &&
+                                curtainState.isIdle
+                            val blockHasRoundedBottom = isLastBlock && !showTail
+                            val blockShape = when {
+                                isFirstBlock && blockHasRoundedBottom -> cardFullShape
+                                isFirstBlock -> cardTopShape
+                                blockHasRoundedBottom -> cardBottomShape
+                                else -> RectangleShape
+                            }
+
+                            item(key = "toc_block_${header.key}") {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(blockShape)
+                                        .background(glass.solidCard),
+                                ) {
+                                    ReaderTocEntryRow(
+                                        row = header,
+                                        isFirstInCard = false,
+                                        isLastInCard = false,
+                                        showTopDivider = blockIdx > 0,
+                                        drawOwnCardSurface = false,
+                                    )
                                     AnimatedVisibility(
-                                        visibleState = curtainVisibleState,
-                                        enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(tocPowerSave),
-                                        exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(tocPowerSave),
+                                        visibleState = curtainState,
+                                        enter = curtainEnter,
+                                        exit = curtainExit,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clipToBounds(),
                                     ) {
                                         Column(
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            verticalArrangement = Arrangement.spacedBy(0.dp),
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             curtainChildren.forEach { childRow ->
-                                                ReaderTocEntryRow(row = childRow)
+                                                ReaderTocEntryRow(
+                                                    row = childRow,
+                                                    isFirstInCard = false,
+                                                    isLastInCard = false,
+                                                    showTopDivider = true,
+                                                    drawOwnCardSurface = false,
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
-                            if (isGroupExpanded && tailChildren.isNotEmpty()) {
+
+                            if (showTail) {
                                 itemsIndexed(
                                     items = tailChildren,
                                     key = { _, child -> child.key },
-                                ) { _, childRow ->
+                                ) { tIdx, childRow ->
                                     ReaderTocEntryRow(
                                         row = childRow,
-                                        modifier = Modifier.animateItem(
-                                            fadeInSpec = if (tocPowerSave) null else tween(200),
-                                            fadeOutSpec = if (tocPowerSave) null else tween(160),
-                                            placementSpec = null,
-                                        ),
+                                        isFirstInCard = false,
+                                        isLastInCard = isLastBlock && tIdx == tailChildren.lastIndex,
+                                        showTopDivider = true,
+                                        drawOwnCardSurface = true,
                                     )
                                 }
                             }
@@ -1260,17 +1334,9 @@ internal fun ReaderTocFloatingPanel(
                     .height(38.dp),
             ) {
                 val selectedTabIndex = if (showBookmarks) 1 else 0
-                val trackBg = if (glass.dark) {
-                    Color.White.copy(alpha = 0.12f)
-                } else {
-                    Color.Black.copy(alpha = 0.055f)
-                }
-                // Unified flat frosted iOS segmented pill matching Shelf filter bar (#13)
-                val activePillFill = if (glass.dark) {
-                    Color(0xFFF0F2FA).copy(alpha = 0.22f)
-                } else {
-                    Color.White.copy(alpha = 0.90f)
-                }
+                val trackBg = glass.solidTrack
+                // Unified iOS 26 opaque segmented track + elevated solid white/charcoal thumb
+                val activePillFill = glass.solidActiveThumb
                 val selectedLabelColor = if (glass.dark) {
                     lerpColor(palette.primarySoft, Color.White, 0.20f)
                 } else {
@@ -1298,6 +1364,18 @@ internal fun ReaderTocFloatingPanel(
                             .offset(x = indicatorOffset)
                             .width(segmentWidth)
                             .fillMaxHeight()
+                            .then(
+                                if (!glass.dark) {
+                                    Modifier.shadow(
+                                        elevation = 1.5.dp,
+                                        shape = CircleShape,
+                                        ambientColor = Color.Black.copy(alpha = 0.08f),
+                                        spotColor = Color.Black.copy(alpha = 0.12f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .clip(CircleShape)
                             .background(activePillFill),
                     )
@@ -1349,11 +1427,7 @@ internal fun ReaderTocFloatingPanel(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                val closeFill = if (glass.dark) {
-                    Color.White.copy(alpha = 0.09f)
-                } else {
-                    Color.Black.copy(alpha = 0.06f)
-                }
+                val closeFill = glass.solidOrb
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier

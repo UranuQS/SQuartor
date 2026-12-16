@@ -1,9 +1,14 @@
 package com.squartor.reader.ui.screens
 
+import android.os.Build
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +30,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +47,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -59,17 +67,30 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
+import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.RenderPerfLabState
+import com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.readAttachedVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.rememberCompositeVitroBackdrop
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
+import com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop
+import com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
+import com.squartor.reader.ui.glass.writeAttachedVitroBackdropCoordinates
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.tanh
+import kotlinx.coroutines.launch
 
 /**
  * Top-level orchestrator for the Series modal overlay:
@@ -130,6 +151,7 @@ internal fun ShelfSeriesModalOverlay(
             seriesLiveState.openTileRects.clear()
             subModalUiState.seriesReorderModeState.value = false
             subModalUiState.exitManageMode()
+            subModalUiState.closeAllPopovers()
             seriesActionTargetBookState.value = null
             activeSeriesBoundsT.floatValue = 0f
             activeSeriesSlotAlpha.floatValue = 0f
@@ -159,12 +181,39 @@ internal fun ShelfSeriesModalOverlay(
         val isSeriesOpen = activeSeriesBlock != null
         val dismissedDuringReaderCloseState = remember(activeRetainedKey) { mutableStateOf(false) }
 
-        // Composite backdrop for the in-modal Liquid Glass series rename bottom sheet:
-        // merges outer Shelf backdrop + rendered Series Modal covers so Liquid Glass refracts the series books
-        // instead of punching straight through to the Shelf grid underneath. Zero VRAM when dismissed.
+        // Composite + shared pre-blur backdrop for all in-modal Liquid Glass popovers & rename sheet:
+        // merges outer Shelf backdrop + rendered Series Modal covers into `seriesDialogCompositeLayer`,
+        // then hardware pre-blurs via `seriesDialogPreBlur` so every in-modal VitroGlassPopoverMenu runs
+        // SinglePassAgslPopoverGlassLayer (iOS 26 .regular chained Gaussian blur + seamless Glasmio Grow,
+        // never falling back to the unblurred single-box fallback). Zero VRAM when dismissed.
         val seriesDialogBackdropActive = subModalUiState.isDialogBackdropActive()
+        val seriesSurfaceMaterial = LocalSurfaceMaterialMode.current
+        val seriesPreBlurStyle = LocalReadingStyle.current
+        val isRobolectric = remember { Build.FINGERPRINT.contains("robolectric", ignoreCase = true) }
+        val seriesPreBlurScale = resolvePreBlurDownsampleScale(
+            blurLevel = seriesPreBlurStyle.glassBlurLevel,
+            material = seriesSurfaceMaterial,
+            enableLiquidPreBlur = RenderPerfLabState.liquidSharedPreBlur,
+            liquidPreBlurScale = RenderPerfLabState.preBlurResolution.scale,
+        )
+        val seriesPreBlurDp = computeSharedPreBlurFullResDp(
+            blurLevel = seriesPreBlurStyle.glassBlurLevel,
+            material = seriesSurfaceMaterial,
+            enableLiquidPreBlur = RenderPerfLabState.liquidSharedPreBlur,
+        )
+        val useSeriesPreBlur = !powerSave &&
+            seriesSurfaceMaterial.usesRealtimeBackdrop &&
+            activeScreenBackdrop != null &&
+            !isRobolectric &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            seriesPreBlurScale > 0f &&
+            seriesPreBlurDp > 0.01f
+        val seriesDialogPreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = useSeriesPreBlur)
         val seriesModalCaptureLayer = rememberGraphicsLayer()
         val seriesModalOriginInRootRef = remember { arrayOf(Offset.Zero) }
+        val seriesModalOverlayCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        val lastSeriesDialogBakeRevRef = remember { intArrayOf(-1) }
+        val lastSeriesDialogCaptureActiveRef = remember { booleanArrayOf(false) }
         val (seriesDialogCompositeLayer, seriesDialogCompositeBackdrop) = rememberCompositeVitroBackdrop(
             enabled = activeScreenBackdrop != null && !powerSave,
         )
@@ -188,23 +237,32 @@ internal fun ShelfSeriesModalOverlay(
                 seriesDialogCompositeLayer.compositingStrategy = targetStrategy
             }
         }
-        DisposableEffect(seriesModalCaptureLayer, seriesDialogCompositeLayer) {
+        LaunchedEffect(seriesDialogBackdropActive, useSeriesPreBlur, retainedSeriesBlock != null) {
+            if (!seriesDialogBackdropActive || !useSeriesPreBlur || retainedSeriesBlock == null) {
+                seriesDialogPreBlur.releaseOffscreen()
+            }
+        }
+        DisposableEffect(seriesModalCaptureLayer, seriesDialogCompositeLayer, seriesDialogPreBlur) {
             onDispose {
                 seriesModalCaptureLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 seriesDialogCompositeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                seriesDialogPreBlur.releaseOffscreen()
             }
         }
         LaunchedEffect(isSeriesOpen, activeSeriesBlockKeyState.value) {
             if (!isSeriesOpen) {
                 subModalUiState.seriesReorderModeState.value = false
                 subModalUiState.exitManageMode()
+                subModalUiState.closeAllPopovers()
                 if (retainedSeriesBlockState.value == null) {
                     seriesTileCoverCoords.clear()
                 }
             }
         }
         BackHandler(enabled = isSeriesOpen) {
-            if (subModalUiState.seriesManageModeState.value) {
+            if (subModalUiState.hasOpenPopover()) {
+                subModalUiState.closeAllPopovers()
+            } else if (subModalUiState.seriesManageModeState.value) {
                 subModalUiState.exitManageMode()
             } else if (subModalUiState.seriesReorderModeState.value) {
                 subModalUiState.seriesReorderModeState.value = false
@@ -336,6 +394,70 @@ internal fun ShelfSeriesModalOverlay(
 
             val shadowMaxSpreadPx = with(density) { 28.dp.toPx() }
             val isLightTheme = palette.isLight
+            val dragScope = rememberCoroutineScope()
+            val seriesDragPullX = remember(drawerBlock.key) { Animatable(0f) }
+            val seriesDragPullY = remember(drawerBlock.key) { Animatable(0f) }
+            LaunchedEffect(isSeriesOpen) {
+                if (!isSeriesOpen && (abs(seriesDragPullX.value) > 0.25f || abs(seriesDragPullY.value) > 0.25f)) {
+                    launch { seriesDragPullX.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 460f)) }
+                    launch { seriesDragPullY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 460f)) }
+                }
+            }
+            val seriesHeaderDragModifier = if (isSeriesOpen) {
+                Modifier.pointerInput(drawerBlock.key, isSeriesOpen) {
+                    val maxPullXPx = with(density) { 12.dp.toPx() }
+                    val maxPullUpPx = with(density) { 12.dp.toPx() }
+                    val maxPullDownPx = with(density) { 52.dp.toPx() }
+                    val dismissPullDownPx = with(density) { 74.dp.toPx() }
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
+                        val startPos = down.position
+                        val pointerId = down.id
+                        var dragging = false
+                        var maxDownDy = 0f
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                if (dragging && maxDownDy >= dismissPullDownPx) {
+                                    activeSeriesBlockKeyState.value = null
+                                } else if (dragging) {
+                                    dragScope.launch {
+                                        seriesDragPullX.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 420f))
+                                    }
+                                    dragScope.launch {
+                                        seriesDragPullY.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 420f))
+                                    }
+                                }
+                                break
+                            }
+                            if (!change.isConsumed) {
+                                val dx = change.position.x - startPos.x
+                                val dy = change.position.y - startPos.y
+                                if (!dragging && hypot(dx, dy) > viewConfiguration.touchSlop) {
+                                    dragging = true
+                                }
+                                if (dragging) {
+                                    change.consume()
+                                    if (dy > maxDownDy) maxDownDy = dy
+                                    val rx = maxPullXPx * tanh(dx * 0.24f / maxPullXPx.coerceAtLeast(1f))
+                                    val ry = if (dy >= 0f) {
+                                        maxPullDownPx * tanh(dy * 0.42f / maxPullDownPx.coerceAtLeast(1f))
+                                    } else {
+                                        -maxPullUpPx * tanh(-dy * 0.24f / maxPullUpPx.coerceAtLeast(1f))
+                                    }
+                                    dragScope.launch {
+                                        seriesDragPullX.snapTo(rx)
+                                        seriesDragPullY.snapTo(ry)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Modifier
+            }
 
             Box(
                 modifier = Modifier
@@ -346,6 +468,7 @@ internal fun ShelfSeriesModalOverlay(
                     // Recent/Updates pages (28f), VitroPopoverOverlayHost (29f), and Rename sheet (62f).
                     .zIndex(24f)
                     .onPlaced { coords ->
+                        seriesModalOverlayCoordsRef[0] = coords
                         val pos = coords.positionInRoot()
                         seriesModalOriginInRootRef[0] = pos
                         if (pos != morphState.overlayOriginInRoot) {
@@ -353,11 +476,18 @@ internal fun ShelfSeriesModalOverlay(
                         }
                     }
                     .drawWithContent {
-                        val captureActive = subModalUiState.renamingSeriesBlockState.value != null &&
+                        val bakeRev = subModalUiState.backdropBakeRevisionState.intValue
+                        val captureActive = subModalUiState.isDialogBackdropActive() &&
                             activeScreenBackdrop != null &&
                             seriesDialogCompositeBackdrop != null &&
                             outerShelfBackdropLayer != null &&
                             !powerSave
+                        val forceFreshBake = captureActive && (
+                            !lastSeriesDialogCaptureActiveRef[0] ||
+                                lastSeriesDialogBakeRevRef[0] != bakeRev
+                            )
+                        lastSeriesDialogCaptureActiveRef[0] = captureActive
+                        lastSeriesDialogBakeRevRef[0] = bakeRev
                         if (captureActive) {
                             val wPx = size.width.roundToInt()
                             val hPx = size.height.roundToInt()
@@ -369,19 +499,34 @@ internal fun ShelfSeriesModalOverlay(
                                 val dx = seriesModalOriginInRootRef[0].x
                                 val dy = seriesModalOriginInRootRef[0].y
                                 seriesDialogCompositeLayer.record(size = IntSize(wPx, hPx)) {
-                                    drawLayer(outerShelfBackdropLayer)
                                     if (dx != 0f || dy != 0f) {
-                                        translate(left = dx, top = dy) {
-                                            drawLayer(seriesModalCaptureLayer)
+                                        translate(left = -dx, top = -dy) {
+                                            drawLayer(outerShelfBackdropLayer)
                                         }
                                     } else {
-                                        drawLayer(seriesModalCaptureLayer)
+                                        drawLayer(outerShelfBackdropLayer)
                                     }
+                                    drawLayer(seriesModalCaptureLayer)
                                 }
-                                syncVitroBackdropCoordinates(
-                                    from = activeScreenBackdrop,
-                                    to = seriesDialogCompositeBackdrop,
-                                )
+                                val modalCoords = seriesModalOverlayCoordsRef[0]?.takeIf { it.isAttached }
+                                if (modalCoords != null) {
+                                    writeAttachedVitroBackdropCoordinates(seriesDialogCompositeBackdrop, modalCoords)
+                                } else {
+                                    syncVitroBackdropCoordinates(
+                                        from = activeScreenBackdrop,
+                                        to = seriesDialogCompositeBackdrop,
+                                    )
+                                }
+                                if (useSeriesPreBlur && seriesDialogPreBlur.backdrop != null) {
+                                    seriesDialogPreBlur.bakeFromLayer(
+                                        drawScope = this,
+                                        sourceLayer = seriesDialogCompositeLayer,
+                                        fullResBlurPx = seriesPreBlurDp.dp.toPx(),
+                                        downsampleScale = seriesPreBlurScale,
+                                        sourceCoords = modalCoords ?: readAttachedVitroBackdropCoordinates(activeScreenBackdrop),
+                                        minBakeIntervalMs = if (forceFreshBake) 0L else 32L,
+                                    )
+                                }
                             } else {
                                 drawContent()
                             }
@@ -495,8 +640,8 @@ internal fun ShelfSeriesModalOverlay(
                                         val spreadPx = lerpSeriesFloat(0f, shadowMaxSpreadPx, shadowT)
                                         PrebakedOuterShadow.draw(
                                             scope = this,
-                                            left = hullState.left,
-                                            top = hullState.top,
+                                            left = hullState.left + seriesDragPullX.value * shadowT,
+                                            top = hullState.top + seriesDragPullY.value * shadowT,
                                             width = hullState.width,
                                             height = hullState.height,
                                             spreadPx = spreadPx,
@@ -528,8 +673,8 @@ internal fun ShelfSeriesModalOverlay(
                                     val osY = hullState.overshootScaleY
                                     scaleX = osX
                                     scaleY = osY
-                                    translationX = hullState.glassTranslationX
-                                    translationY = hullState.glassTranslationY
+                                    translationX = hullState.glassTranslationX + seriesDragPullX.value * boundsT
+                                    translationY = hullState.glassTranslationY + seriesDragPullY.value * boundsT
                                     clip = true
                                     val isFullPanel = hullState.width >= hullState.panelW - 0.25f &&
                                         hullState.height >= hullState.panelH - 0.25f &&
@@ -614,8 +759,8 @@ internal fun ShelfSeriesModalOverlay(
                                     val osY = hullState.overshootScaleY
                                     scaleX = osX
                                     scaleY = osY
-                                    translationX = hullState.glassTranslationX
-                                    translationY = hullState.glassTranslationY
+                                    translationX = hullState.glassTranslationX + seriesDragPullX.value * boundsT
+                                    translationY = hullState.glassTranslationY + seriesDragPullY.value * boundsT
                                     clip = true
                                     val isFullPanel = hullState.width >= hullState.panelW - 0.25f &&
                                         hullState.height >= hullState.panelH - 0.25f &&
@@ -654,11 +799,6 @@ internal fun ShelfSeriesModalOverlay(
                                     drawerBlock = drawerBlock,
                                     isSeriesOpen = isSeriesOpen,
                                     seriesDrawerGridMode = seriesDrawerGridMode,
-                                    onToggleGridMode = {
-                                        val next = !seriesDrawerGridMode
-                                        seriesDrawerGridMode = next
-                                        onPersistSeriesDrawerGridMode(next)
-                                    },
                                     morphState = morphState,
                                     modalGridState = modalGridState,
                                     modalListState = modalListState,
@@ -671,6 +811,7 @@ internal fun ShelfSeriesModalOverlay(
                                     palette = palette,
                                     accentOnGlass = accentOnGlass,
                                     powerSave = powerSave,
+                                    headerDragModifier = seriesHeaderDragModifier,
                                     onReorderSeriesBooks = onReorderSeriesBooks,
                                     onRemoveFromSeries = onRemoveFromSeries,
                                     onRestartReading = onRestartReading,
@@ -800,17 +941,52 @@ internal fun ShelfSeriesModalOverlay(
             }
         }
 
-        ShelfSeriesSubModalsHost(
-            subModalUiState = subModalUiState,
-            retainedSeriesBlock = retainedSeriesBlock,
-            seriesDialogBackdropActive = seriesDialogBackdropActive,
-            seriesDialogCompositeBackdrop = seriesDialogCompositeBackdrop,
-            activeScreenBackdrop = activeScreenBackdrop,
-            activeSeriesBlockKeyState = activeSeriesBlockKeyState,
-            palette = palette,
-            powerSave = powerSave,
-            onGroupSeries = onGroupSeries,
-        )
+        val parentPreBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+        val parentPreBlurredLayers = LocalPreBlurredVitroLayers.current
+        val seriesPreBlurredBackdrops = remember(useSeriesPreBlur, seriesDialogPreBlur, parentPreBlurredBackdrops) {
+            if (useSeriesPreBlur && seriesDialogPreBlur.backdrop != null) {
+                parentPreBlurredBackdrops + seriesDialogPreBlur
+            } else {
+                parentPreBlurredBackdrops
+            }
+        }
+        val seriesPreBlurredLayers = remember(useSeriesPreBlur, seriesDialogPreBlur, parentPreBlurredLayers) {
+            if (useSeriesPreBlur && seriesDialogPreBlur.backdrop != null) {
+                parentPreBlurredLayers + seriesDialogPreBlur.outputLayer
+            } else {
+                parentPreBlurredLayers
+            }
+        }
+        val resolvedSeriesDialogBackdrop = when {
+            powerSave -> null
+            useSeriesPreBlur && seriesDialogPreBlur.backdrop != null -> seriesDialogPreBlur.backdrop
+            else -> seriesDialogCompositeBackdrop
+        }
+        CompositionLocalProvider(
+            LocalPreBlurredVitroBackdrops provides seriesPreBlurredBackdrops,
+            LocalPreBlurredVitroLayers provides seriesPreBlurredLayers,
+        ) {
+            ShelfSeriesSubModalsHost(
+                subModalUiState = subModalUiState,
+                retainedSeriesBlock = retainedSeriesBlock,
+                seriesDrawerGridMode = seriesDrawerGridMode,
+                onToggleGridMode = {
+                    val next = !seriesDrawerGridMode
+                    seriesDrawerGridMode = next
+                    onPersistSeriesDrawerGridMode(next)
+                },
+                seriesDialogBackdropActive = seriesDialogBackdropActive,
+                seriesDialogCompositeBackdrop = resolvedSeriesDialogBackdrop,
+                activeScreenBackdrop = activeScreenBackdrop,
+                activeSeriesBlockKeyState = activeSeriesBlockKeyState,
+                palette = palette,
+                powerSave = powerSave,
+                onEditBook = onEditBook,
+                onRestartReading = onRestartReading,
+                onRemoveFromSeries = onRemoveFromSeries,
+                onGroupSeries = onGroupSeries,
+            )
+        }
     }
 }
 
@@ -819,7 +995,6 @@ private fun ShelfSeriesModalPanelContent(
     drawerBlock: ShelfBookBlock,
     isSeriesOpen: Boolean,
     seriesDrawerGridMode: Boolean,
-    onToggleGridMode: () -> Unit,
     morphState: SeriesMorphState,
     modalGridState: LazyGridState,
     modalListState: LazyListState,
@@ -832,6 +1007,7 @@ private fun ShelfSeriesModalPanelContent(
     palette: AppPalette,
     accentOnGlass: Color,
     powerSave: Boolean,
+    headerDragModifier: Modifier,
     onReorderSeriesBooks: (List<String>) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
     onRestartReading: (String) -> Unit,
@@ -882,22 +1058,19 @@ private fun ShelfSeriesModalPanelContent(
                 seriesLiveState = seriesLiveState,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
-                onRemoveFromSeries = onRemoveFromSeries,
                 onLaunchBook = onLaunchBook,
-                onEditBook = onEditBook,
             )
             ShelfSeriesModalHeader(
                 drawerBlock = drawerBlock,
                 isSeriesOpen = isSeriesOpen,
                 morphState = morphState,
                 reorderState = reorderState,
-                seriesDrawerGridMode = seriesDrawerGridMode,
-                onToggleGridMode = onToggleGridMode,
                 headerRowHeightPxState = headerRowHeightPxState,
                 subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
+                headerDragModifier = headerDragModifier,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
             ShelfSeriesManageBottomBar(

@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -73,7 +74,6 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassToggle
 import com.squartor.reader.ui.glass.Ios27PrecisionSlider
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.glassPressable
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -92,26 +92,34 @@ internal fun <T> ReaderInlineSegmentedRow(
     glass: ReaderGlassColors,
     enabled: Boolean,
     onSelect: (T) -> Unit,
+    insideGroupedCard: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val bg = if (glass.dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
-    val trackBg = if (glass.dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
-    val selectedFill = if (glass.dark) accentTint.copy(alpha = 0.24f) else accentTint.copy(alpha = 0.14f)
-    val shape = RoundedCornerShape(14.dp)
+    val bg = glass.solidCard
+    val trackBg = glass.solidTrack
+    val selectedFill = glass.solidActiveThumb
+    val shape = RoundedCornerShape(18.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
-            .clip(shape)
-            .background(bg)
-            .padding(start = 11.dp, end = 6.dp),
+            .height(44.dp)
+            .then(
+                if (insideGroupedCard) {
+                    Modifier
+                } else {
+                    Modifier
+                        .clip(shape)
+                        .background(bg)
+                },
+            )
+            .padding(start = 14.dp, end = 8.dp),
     ) {
         Text(
             text = title,
             color = glass.text.copy(alpha = 0.90f),
-            fontSize = 12.5.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
         )
@@ -119,7 +127,7 @@ internal fun <T> ReaderInlineSegmentedRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(CircleShape)
                 .background(trackBg)
                 .padding(2.dp),
         ) {
@@ -129,11 +137,23 @@ internal fun <T> ReaderInlineSegmentedRow(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .height(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .then(
+                            if (isSelected && !glass.dark) {
+                                Modifier.shadow(
+                                    elevation = 1.dp,
+                                    shape = CircleShape,
+                                    ambientColor = Color.Black.copy(alpha = 0.08f),
+                                    spotColor = Color.Black.copy(alpha = 0.12f),
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clip(CircleShape)
                         .background(if (isSelected) selectedFill else Color.Transparent)
                         .glassPressable(
                             onClick = { onSelect(value) },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = CircleShape,
                             tier = GlassPressTier.CapsuleItem,
                             enabled = enabled,
                             haptic = null,
@@ -163,18 +183,26 @@ internal fun ReaderMiniToggleChip(
     glass: ReaderGlassColors,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    insideGroupedCard: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val bg = if (glass.dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
-    val shape = RoundedCornerShape(14.dp)
+    val bg = glass.solidCard
+    val shape = RoundedCornerShape(22.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = modifier
-            .height(42.dp)
-            .clip(shape)
-            .background(bg)
-            .padding(start = 11.dp, end = 8.dp),
+            .height(44.dp)
+            .then(
+                if (insideGroupedCard) {
+                    Modifier
+                } else {
+                    Modifier
+                        .clip(shape)
+                        .background(bg)
+                },
+            )
+            .padding(start = 14.dp, end = 10.dp),
     ) {
         Text(
             text = title,
@@ -215,22 +243,26 @@ internal fun ReaderCompactSwitchPill(
     glass: ReaderGlassColors,
     enabled: Boolean = true,
     indented: Boolean = false,
+    insideGroupedCard: Boolean = false,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val bg = if (indented) {
-        if (glass.dark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.025f)
-    } else {
-        if (glass.dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
-    }
-    val shape = RoundedCornerShape(14.dp)
+    val bg = glass.solidCard
+    val shape = RoundedCornerShape(18.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = if (indented) 10.dp else 0.dp)
-            .clip(shape)
-            .background(bg)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
+            .then(
+                if (insideGroupedCard) {
+                    Modifier
+                } else {
+                    Modifier
+                        .clip(shape)
+                        .background(bg)
+                },
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Column(
             modifier = Modifier
@@ -352,12 +384,7 @@ internal fun ReaderSheetSliderRow(
         }
     }
 
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val beadFill = when {
-        glass.dark -> Color.White.copy(alpha = 0.11f)
-        !surfaceMaterial.usesRealtimeBackdrop -> Color.Black.copy(alpha = 0.06f)
-        else -> Color.White.copy(alpha = 0.72f)
-    }
+    val beadFill = glass.solidOrb
     // During live drag preview, hide flanking -/+ stepper buttons cleanly and leave zero backdrop box
     // behind the slider so the reading text underneath stays 100% crisp and unobstructed.
     val stepperAlpha by animateFloatAsState(

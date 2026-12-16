@@ -23,7 +23,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -113,7 +112,6 @@ import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.ios27LiftedInnerPillSurface
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
@@ -407,7 +405,7 @@ internal fun ReaderImagesGallerySheet(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(glass.pill)
+                                .background(glass.solidOrb)
                                 .glassPressable(
                                     onClick = onClose,
                                     shape = CircleShape,
@@ -445,20 +443,9 @@ internal fun ReaderImagesGallerySheet(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .height(32.dp)
-                                        .then(
-                                            if (selected) {
-                                                Modifier.ios27LiftedInnerPillSurface(
-                                                    shape = CircleShape,
-                                                    palette = palette,
-                                                    style = style,
-                                                    lifted = true,
-                                                    shadowScale = 0.65f,
-                                                )
-                                            } else {
-                                                Modifier
-                                                    .clip(CircleShape)
-                                                    .background(glass.pill)
-                                            },
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) glass.solidAccentCard(selectedAccent) else glass.solidCard,
                                         )
                                         .glassPressable(
                                             onClick = { activeFilter = tab },
@@ -766,8 +753,7 @@ internal fun ReaderWebComicChaptersSheet(
         ReaderGlassColors.from(palette, readerPalette, 1f)
     }
     val accent = if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
-    val chipBg = if (glass.dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.055f)
-    val rimColor = if (glass.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+    val chipBg = glass.solidCard
 
     val groups = remember(chapters) { partitionReaderWebComicChapters(chapters) }
     val initialGroupIndex = remember(groups, currentChapterIndex) {
@@ -833,7 +819,7 @@ internal fun ReaderWebComicChaptersSheet(
                 modifier = Modifier
                     .height(32.dp)
                     .clip(CircleShape)
-                    .background(chipBg)
+                    .background(glass.solidOrb)
                     .glassPressable(
                         onClick = { reverseOrder = !reverseOrder },
                         shape = CircleShape,
@@ -862,7 +848,7 @@ internal fun ReaderWebComicChaptersSheet(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
-                    .background(chipBg)
+                    .background(glass.solidOrb)
                     .glassPressable(
                         onClick = onClose,
                         shape = CircleShape,
@@ -894,14 +880,9 @@ internal fun ReaderWebComicChaptersSheet(
                     androidx.compose.runtime.key(group.id) {
                         val selected = gIdx == safeGroupIdx
                         val pillBg by animateColorAsState(
-                            targetValue = if (selected) accent.copy(alpha = if (glass.dark) 0.22f else 0.14f) else chipBg,
+                            targetValue = if (selected) glass.solidAccentCard(accent) else chipBg,
                             animationSpec = tween(180, easing = FastOutSlowInEasing),
                             label = "readerTocGroupBg",
-                        )
-                        val pillBorder by animateColorAsState(
-                            targetValue = if (selected) accent.copy(alpha = 0.65f) else rimColor,
-                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                            label = "readerTocGroupBorder",
                         )
                         val pillText by animateColorAsState(
                             targetValue = if (selected) accent else glass.text.copy(alpha = 0.84f),
@@ -914,11 +895,6 @@ internal fun ReaderWebComicChaptersSheet(
                                 .height(34.dp)
                                 .clip(CircleShape)
                                 .background(pillBg)
-                                .border(
-                                    width = 0.8.dp,
-                                    color = pillBorder,
-                                    shape = CircleShape,
-                                )
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -1109,15 +1085,10 @@ internal fun ReaderWebComicChaptersSheet(
                             .clip(pillShape)
                             .background(
                                 if (isCurrent) {
-                                    accent.copy(alpha = if (glass.dark) 0.24f else 0.14f)
+                                    glass.solidAccentCard(accent)
                                 } else {
                                     chipBg
                                 },
-                            )
-                            .border(
-                                width = if (isCurrent) 1.1.dp else 0.6.dp,
-                                color = if (isCurrent) accent.copy(alpha = 0.72f) else rimColor,
-                                shape = pillShape,
                             )
                             .glassPressable(
                                 onClick = { onSelectChapter(ch.index) },

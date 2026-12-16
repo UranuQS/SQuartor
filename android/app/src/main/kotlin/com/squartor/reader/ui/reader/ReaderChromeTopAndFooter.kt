@@ -124,6 +124,13 @@ internal fun rememberChromeTopCapsuleMorphState(
     val latestPageWheelSheetVisible = rememberUpdatedState(pageWheelSheetVisible)
     val latestTopCapsuleSheetTargetOpen = rememberUpdatedState(topCapsuleSheetTargetOpen)
     val latestAnyTopCapsuleSheetVisible = rememberUpdatedState(anyTopCapsuleSheetVisible)
+    var suppressSideOrbsForDismiss by remember { mutableStateOf(false) }
+    if (overlayState == ReaderOverlayState.None && anyTopCapsuleSheetVisible) {
+        suppressSideOrbsForDismiss = true
+    } else if (overlayState != ReaderOverlayState.None) {
+        suppressSideOrbsForDismiss = false
+    }
+    val latestSuppressSideOrbsForDismiss = rememberUpdatedState(suppressSideOrbsForDismiss)
 
     val activeTopSheetBoundsTProvider = remember(searchMorph, imagesGalleryMorph, pageWheelMorph) {
         {
@@ -150,11 +157,13 @@ internal fun rememberChromeTopCapsuleMorphState(
     }
     val sideOrbsAlphaProvider = remember(activeTopSheetBoundsTProvider) {
         {
-            if (!latestAnyTopCapsuleSheetVisible.value) {
-                1f
-            } else {
-                val raw = ((0.55f - activeTopSheetBoundsTProvider()) / (0.55f - 0.05f)).coerceIn(0f, 1f)
-                raw * raw * (3f - 2f * raw)
+            when {
+                latestSuppressSideOrbsForDismiss.value -> 0f
+                !latestAnyTopCapsuleSheetVisible.value -> 1f
+                else -> {
+                    val raw = ((0.55f - activeTopSheetBoundsTProvider()) / (0.55f - 0.05f)).coerceIn(0f, 1f)
+                    raw * raw * (3f - 2f * raw)
+                }
             }
         }
     }
@@ -244,6 +253,7 @@ internal fun BoxScope.ChromeTopBarHost(
     val latestOnToggleBookmark by rememberUpdatedState(onToggleCurrentPageBookmark)
     val latestOnOpenTopCapsuleSheet by rememberUpdatedState(onOpenTopCapsuleSheet)
     val latestSheetReveal by rememberUpdatedState(sheetRevealProvider)
+    val latestTopBarVisible = rememberUpdatedState(visible)
     val topBarButtonsEnabled = sheetInteractive && !topCapsuleSheetTargetOpen
 
     val topBarVisibleTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
@@ -280,7 +290,7 @@ internal fun BoxScope.ChromeTopBarHost(
                     icon = Icons.Rounded.Search,
                     contentDescription = "全书搜索",
                     tint = if (hasActiveSearchSession) dockActiveTint else glass.text,
-                    active = hasActiveSearchSession,
+                    active = false,
                     enabled = topBarButtonsEnabled,
                     onClick = {
                         if (!topBarButtonsEnabled) return@FusedCapsuleAction
@@ -385,8 +395,13 @@ internal fun BoxScope.ChromeTopBarHost(
                     tintOverride = readerHudLightTint,
                     prebakedLightShadowAlphaProvider = topCapsuleMorphState.topCapsuleRevealProvider,
                     onCapsulePlaced = { coords ->
-                        if (coords.isAttached) {
-                            onTopFusedCapsuleBoundsChanged(coords.boundsInRoot())
+                        // Freeze resting anchor bounds once TopBar begins exiting off-screen so
+                        // Search/Gallery/PageWheel collapse animations never chase y < 0 off-screen.
+                        if (coords.isAttached && latestTopBarVisible.value) {
+                            val rect = coords.boundsInRoot()
+                            if (rect.top >= 0f && rect.width > 0f && rect.height > 0f) {
+                                onTopFusedCapsuleBoundsChanged(rect)
+                            }
                         }
                     },
                 )

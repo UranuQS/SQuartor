@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -204,54 +205,80 @@ internal fun HighlightStyleAndColorPanel(
     onSemanticDraftChange: (String) -> Unit,
     onCommitSemantic: () -> Unit,
     onCancelSemantic: () -> Unit,
-    onOpenNote: () -> Unit,
     onDelete: () -> Unit,
     onBackToCompact: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Row 1: Style selector (荧光 / 下划线 / 波浪) + Note + Delete/Back
+        // Row 1: Compact back orb + 3 independent icon-only style pills (matching Gallery filter pills) + delete orb
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(glass.solidOrb)
+                    .glassPressable(
+                        onClick = onBackToCompact,
+                        shape = CircleShape,
+                        tier = GlassPressTier.Orb,
+                        haptic = HapticFeedbackType.TextHandleMove,
+                        isDarkSurface = glass.dark,
+                        contentDescription = "返回快捷栏",
+                    ),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronLeft,
+                    contentDescription = null,
+                    tint = glass.text,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
             AnnotationStyle.entries.forEach { st ->
                 val active = st == chosenStyle
                 val swatchColor = Color(chosenColorArgb)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .height(30.dp)
                         .clip(CircleShape)
-                        .background(if (active) glass.pillSelected else glass.pill)
+                        .background(
+                            if (active) glass.solidAccentCard(selectedAccent) else glass.solidCard,
+                        )
                         .glassPressable(
                             onClick = { onSelectStyle(st) },
                             shape = CircleShape,
                             tier = GlassPressTier.CapsuleItem,
                             haptic = null,
                             isDarkSurface = glass.dark,
+                            contentDescription = st.label,
                         )
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp),
                 ) {
-                    Canvas(modifier = Modifier.size(width = 16.dp, height = 10.dp)) {
+                    Canvas(modifier = Modifier.size(width = 18.dp, height = 12.dp)) {
+                        val iconColor = if (active) swatchColor else swatchColor.copy(alpha = 0.72f)
                         when (st) {
                             AnnotationStyle.highlight -> {
                                 drawRoundRect(
-                                    color = swatchColor.copy(alpha = 0.65f),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
+                                    color = iconColor.copy(alpha = if (active) 0.80f else 0.52f),
+                                    cornerRadius = CornerRadius(3.dp.toPx()),
                                 )
                             }
                             AnnotationStyle.underline -> {
                                 drawLine(
-                                    color = swatchColor,
-                                    start = Offset(0f, size.height * 0.75f),
-                                    end = Offset(size.width, size.height * 0.75f),
-                                    strokeWidth = 2.dp.toPx(),
+                                    color = iconColor,
+                                    start = Offset(0f, size.height * 0.76f),
+                                    end = Offset(size.width, size.height * 0.76f),
+                                    strokeWidth = 2.2.dp.toPx(),
                                     cap = StrokeCap.Round,
                                 )
                             }
@@ -261,25 +288,17 @@ internal fun HighlightStyleAndColorPanel(
                                 for (i in 0..steps) {
                                     val frac = i / steps.toFloat()
                                     val x = frac * size.width
-                                    val y = size.height * 0.55f + sin(frac * 2f * PI.toFloat()) * (size.height * 0.28f)
+                                    val y = size.height * 0.56f + sin(frac * 2f * PI.toFloat()) * (size.height * 0.28f)
                                     if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
                                 }
                                 drawPath(
                                     path = p,
-                                    color = swatchColor,
-                                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round),
+                                    color = iconColor,
+                                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                                 )
                             }
                         }
                     }
-                    Text(
-                        text = st.label,
-                        color = if (active) glass.text else glass.muted,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    )
                 }
             }
 
@@ -291,7 +310,7 @@ internal fun HighlightStyleAndColorPanel(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFE5484D).copy(alpha = if (glass.dark) 0.18f else 0.11f))
+                        .background(Color(0xFFE5484D).copy(alpha = if (glass.dark) 0.20f else 0.12f))
                         .glassPressable(
                             onClick = onDelete,
                             shape = CircleShape,
@@ -305,21 +324,24 @@ internal fun HighlightStyleAndColorPanel(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = null,
                         tint = Color(0xFFE5484D),
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
         }
 
-        // Row 2: 5 Morandi Color Beads with editable semantic labels (long press any bead to rename semantic)
+        // Row 2: 5 Morandi Color Beads with editable semantic labels (long press any bead to rename)
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
         ) {
             SquartorHighlightPalette.forEach { swatch ->
                 val selected = swatch.argb == chosenColorArgb
                 val label = resolveSemanticLabel(swatch.argb, colorSemantics)
+                val beadColor = Color(swatch.argb)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -331,14 +353,14 @@ internal fun HighlightStyleAndColorPanel(
                             onClick = { onSelectColor(swatch.argb) },
                             onLongClick = { onLongPressColor(swatch.argb) },
                         )
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color(swatch.argb)),
+                            .background(beadColor),
                     ) {
                         if (selected) {
                             Icon(
@@ -373,7 +395,7 @@ internal fun HighlightStyleAndColorPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(glass.innerCard)
+                    .background(glass.solidCard)
                     .padding(horizontal = 10.dp, vertical = 7.dp),
             ) {
                 Box(
@@ -415,52 +437,6 @@ internal fun HighlightStyleAndColorPanel(
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                 )
             }
-        }
-
-        // Row 3: Quick action footer (长按色珠改语义 hint + 写想法 + 返回)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = "长按色珠可自定义语义",
-                color = glass.subtle,
-                fontSize = 10.5.sp,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "记想法",
-                color = selectedAccent,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .glassPressable(
-                        onClick = onOpenNote,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        haptic = HapticFeedbackType.TextHandleMove,
-                        isDarkSurface = glass.dark,
-                    )
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "返回",
-                color = glass.muted,
-                fontSize = 12.sp,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .glassPressable(
-                        onClick = onBackToCompact,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        haptic = HapticFeedbackType.TextHandleMove,
-                        isDarkSurface = glass.dark,
-                    )
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-            )
         }
     }
 }
@@ -608,13 +584,13 @@ internal fun NoteEditorPanel(
             }
         }
 
-        // Borderless translucent note input
+        // Borderless solid-on-glass note input
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 76.dp, max = 140.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(glass.innerCard)
+                .background(glass.solidCard)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             BasicTextField(
@@ -772,7 +748,7 @@ private fun MoreActionPill(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
             .clip(CircleShape)
-            .background(glass.pill)
+            .background(glass.solidCard)
             .glassPressable(
                 onClick = onClick,
                 shape = CircleShape,

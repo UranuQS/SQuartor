@@ -650,7 +650,6 @@ fun RecentReadingFullScreenPage(
                                             showDivider = idx < sectionItems.lastIndex,
                                             dividerColor = dividerColor,
                                             palette = palette,
-                                            accentText = accentText,
                                             isSelectionMode = isSelectionMode,
                                             isSelected = isSelected,
                                             selectionAccent = selectionAccent,
@@ -662,7 +661,6 @@ fun RecentReadingFullScreenPage(
                                         RecentReadingGridCard(
                                             model = model,
                                             palette = palette,
-                                            accentColor = accent,
                                             isSelectionMode = isSelectionMode,
                                             isSelected = isSelected,
                                             selectionAccent = selectionAccent,
@@ -707,111 +705,50 @@ fun RecentReadingFullScreenPage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val titlePillReveal by animateFloatAsState(
-                    targetValue = if (selectionChromeVisible) 0f else 1f,
-                    animationSpec = if (powerSave) {
-                        tween(1)
-                    } else if (selectionChromeVisible) {
-                        tween(150, easing = FastOutSlowInEasing)
-                    } else {
-                        tween(200, easing = FastOutSlowInEasing)
+                RecentMorphingGlassCapsule(
+                    selectionMode = selectionChromeVisible,
+                    palette = palette,
+                    backdrop = isolatedHeaderBackdrop,
+                    height = 44.dp,
+                    onNormalClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onBack()
                     },
-                    label = "recentTitlePillReveal",
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    RecentMorphingGlassCapsule(
-                        selectionMode = selectionChromeVisible,
-                        palette = palette,
-                        backdrop = isolatedHeaderBackdrop,
-                        height = 44.dp,
-                        onNormalClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onBack()
-                        },
-                        normalContent = {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronLeft,
-                                    contentDescription = "返回",
-                                    tint = palette.text,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        },
-                        selectionContent = {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                ShelfUnifiedActionPillButton(
-                                    icon = Icons.Rounded.Close,
-                                    contentDescription = "退出选择",
-                                    tint = palette.text,
-                                    isLight = isLight,
-                                    onClick = {
-                                        if (!isSelectionMode) return@ShelfUnifiedActionPillButton
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        exitSelection()
-                                    },
-                                )
-                            }
-                        },
-                        modifier = Modifier.drawBehind {
-                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
-                        },
-                    )
-
-                    if (titlePillReveal > 0.005f) {
-                        val clampedTitleReveal = titlePillReveal.coerceIn(0f, 1f)
+                    normalContent = {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(44.dp)
-                                .graphicsLayer {
-                                    val s = 0.90f + 0.10f * clampedTitleReveal
-                                    alpha = clampedTitleReveal
-                                    scaleX = s
-                                    scaleY = s
-                                    compositingStrategy =
-                                        androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                }
-                                .drawBehind {
-                                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
-                                }
-                                .vitroInteractiveCard(
-                                    shape = CircleShape,
-                                    variant = Ios27GlassVariant.Chrome,
-                                    palette = palette,
-                                    style = readingStyle,
-                                    backdrop = isolatedHeaderBackdrop,
-                                    disableVitroBackdrop = isolatedHeaderBackdrop == null,
-                                    verticalOnly = false,
-                                    maxPullDp = 24.dp,
-                                    useLayoutOffset = true,
-                                    pressScaleTarget = 1.06f,
-                                    showFingerHighlight = true,
-                                    onClick = null,
-                                )
-                                .padding(horizontal = 16.dp),
+                            modifier = Modifier.size(44.dp),
                         ) {
-                            Text(
-                                text = "最近阅读",
-                                color = palette.text,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.3).sp,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                maxLines = 1,
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronLeft,
+                                contentDescription = "返回",
+                                tint = palette.text,
+                                modifier = Modifier.size(22.dp),
                             )
                         }
-                    }
-                }
+                    },
+                    selectionContent = {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            ShelfUnifiedActionPillButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = "退出选择",
+                                tint = palette.text,
+                                isLight = isLight,
+                                onClick = {
+                                    if (!isSelectionMode) return@ShelfUnifiedActionPillButton
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    exitSelection()
+                                },
+                            )
+                        }
+                    },
+                    modifier = Modifier.drawBehind {
+                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
+                    },
+                )
 
                 val actionItems = listOf(
                     ShelfActionPillItem(

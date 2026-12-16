@@ -1668,7 +1668,7 @@ internal fun OnlineComicDetailFullScreenContent(
                 .zIndex(1f)
                 .graphicsLayer {
                     val pNow = heroProgress.value.coerceIn(0f, 1f)
-                    val fullyExpanded = pNow >= 0.9995f
+                    val fullyExpanded = pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                     if (originContainer != null && !suppressCloseHeroFlight && !fullyExpanded) {
                         shape = heroCardBoundsShape
                         clip = true

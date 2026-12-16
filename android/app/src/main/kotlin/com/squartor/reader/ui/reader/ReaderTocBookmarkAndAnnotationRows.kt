@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -80,7 +81,6 @@ import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.PI
@@ -120,16 +120,8 @@ internal fun TocAnnotationFilterSegmentedPill(
     val options = TocAnnotationFilter.entries
     val count = options.size.coerceAtLeast(1)
     val selectedIndex = options.indexOf(selectedFilter).coerceAtLeast(0)
-    val trackBg = if (glass.dark) {
-        Color.White.copy(alpha = 0.10f)
-    } else {
-        Color.Black.copy(alpha = 0.055f)
-    }
-    val activePillFill = if (glass.dark) {
-        Color(0xFFF0F2FA).copy(alpha = 0.22f)
-    } else {
-        Color.White.copy(alpha = 0.92f)
-    }
+    val trackBg = glass.solidTrack
+    val activePillFill = glass.solidActiveThumb
     val unselectedLabelColor = if (glass.dark) {
         Color(0xFFE6E8F2).copy(alpha = 0.86f)
     } else {
@@ -173,6 +165,18 @@ internal fun TocAnnotationFilterSegmentedPill(
                     scaleX = 1f + s
                     scaleY = 1f - s * 0.38f
                 }
+                .then(
+                    if (!glass.dark) {
+                        Modifier.shadow(
+                            elevation = 1.5.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = 0.08f),
+                            spotColor = Color.Black.copy(alpha = 0.12f),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .clip(CircleShape)
                 .background(activePillFill),
         )
@@ -271,8 +275,7 @@ private fun TocSwipeableDeleteRowContainer(
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val rowShape = RoundedCornerShape(14.dp)
+    val rowShape = RoundedCornerShape(18.dp)
     val deleteWidthDp = 76.dp
     val deleteWidthPx = with(density) { deleteWidthDp.toPx() }
     val maxSwipePx = deleteWidthPx * 1.75f
@@ -291,11 +294,7 @@ private fun TocSwipeableDeleteRowContainer(
         }
     }
 
-    val cardBg = when {
-        glass.dark -> glass.innerCard.copy(alpha = 0.055f)
-        !surfaceMaterial.usesRealtimeBackdrop -> Color.Black.copy(alpha = 0.045f)
-        else -> glass.innerCard.copy(alpha = 0.52f)
-    }
+    val cardBg = glass.solidCard
 
     Box(
         modifier = Modifier
@@ -687,7 +686,7 @@ internal fun SwipeableBookmarkRow(
                             .weight(1f)
                             .height(34.dp)
                             .clip(CircleShape)
-                            .background(glass.pill)
+                            .background(glass.solidTrack)
                             .padding(horizontal = 12.dp),
                     ) {
                         BasicTextField(
@@ -721,7 +720,7 @@ internal fun SwipeableBookmarkRow(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(selectedAccent.copy(alpha = if (glass.dark) 0.24f else 0.14f))
+                            .background(glass.solidAccentCard(selectedAccent))
                             .glassPressable(
                                 onClick = { onCommitRename(draftTitle.trim().ifBlank { null }) },
                                 shape = CircleShape,
@@ -743,7 +742,7 @@ internal fun SwipeableBookmarkRow(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(glass.pill)
+                            .background(glass.solidOrb)
                             .glassPressable(
                                 onClick = onCancelRename,
                                 shape = CircleShape,

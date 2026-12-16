@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -355,18 +356,48 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         }
     }
 
-    // 3. Transparent tap-to-dismiss catcher when any side/modal sheet is open
-    // (No dark/blur scrim over paper so live reader page stays 100% sharp during typography & page-wheel edits)
-    if (isSideOverlayOpen) {
+    // 3. Soft Apple iOS 26 presentation dim scrim + tap-to-dismiss catcher for floating Liquid Glass sheets
+    // (Excludes PageWheel and fades out cleanly to 0% while dragging typography sliders in Auto-Ghost mode)
+    val anyLargeSheetVisible = tocSheetVisible ||
+        settingsSheetVisible ||
+        searchSheetVisible ||
+        imagesGallerySheetVisible ||
+        bookInfoSheetVisible ||
+        ttsSheetVisible
+    val latestIsPaperDark = rememberUpdatedState(isPaperDark)
+    val latestSettingsTargetOpen = rememberUpdatedState(settingsTargetOpen)
+    if (isSideOverlayOpen || anyLargeSheetVisible) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) {
-                    latestOnOverlayStateChange(ReaderOverlayState.Chrome)
-                },
+                .drawBehind {
+                    val sheetT = maxOf(
+                        if (tocSheetVisible && !tocMorph.isSettledClosed) tocMorph.boundsT else 0f,
+                        if (settingsSheetVisible && !settingsMorph.isSettledClosed) settingsMorph.boundsT else 0f,
+                        if (searchSheetVisible && !searchMorph.isSettledClosed) searchMorph.boundsT else 0f,
+                        if (imagesGallerySheetVisible && !imagesGalleryMorph.isSettledClosed) imagesGalleryMorph.boundsT else 0f,
+                        if (bookInfoSheetVisible && !bookInfoMorph.isSettledClosed) bookInfoMorph.boundsT else 0f,
+                        if (ttsSheetVisible && !ttsMorph.isSettledClosed) ttsMorph.boundsT else 0f,
+                    ).coerceIn(0f, 1f)
+                    val ghostA = if (latestSettingsTargetOpen.value) settingsGhostAlphaState.value.coerceIn(0f, 1f) else 1f
+                    val peakScrim = if (latestIsPaperDark.value) 0.30f else 0.14f
+                    val scrimA = (peakScrim * sheetT * ghostA).coerceIn(0f, 0.36f)
+                    if (scrimA > 0.002f) {
+                        drawRect(Color.Black.copy(alpha = scrimA))
+                    }
+                }
+                .then(
+                    if (isSideOverlayOpen) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            latestOnOverlayStateChange(ReaderOverlayState.Chrome)
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
         )
     }
 
@@ -379,19 +410,33 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     val latestTtsVisible = rememberUpdatedState(ttsSheetVisible)
     val latestSearchVisible = rememberUpdatedState(searchSheetVisible)
     val latestImagesGalleryVisible = rememberUpdatedState(imagesGallerySheetVisible)
+    var suppressTopBarForBottomSheetDismiss by remember { mutableStateOf(false) }
+    val anyBottomSheetVisible = tocSheetVisible || settingsSheetVisible || bookInfoSheetVisible || ttsSheetVisible
+    if (overlayState == ReaderOverlayState.None && anyBottomSheetVisible) {
+        suppressTopBarForBottomSheetDismiss = true
+    } else if (overlayState != ReaderOverlayState.None) {
+        suppressTopBarForBottomSheetDismiss = false
+    }
+    val latestSuppressTopBarForBottomSheetDismiss = rememberUpdatedState(suppressTopBarForBottomSheetDismiss)
     val topBarSheetRevealProvider = remember(tocMorph, settingsMorph, bookInfoMorph, ttsMorph) {
         {
-            val maxBottomT = maxOf(
-                if (latestTocVisible.value && !tocMorph.isSettledClosed) tocMorph.boundsT else 0f,
-                if (latestSettingsVisible.value && !settingsMorph.isSettledClosed) settingsMorph.boundsT else 0f,
-                if (latestBookInfoVisible.value && !bookInfoMorph.isSettledClosed) bookInfoMorph.boundsT else 0f,
-                if (latestTtsVisible.value && !ttsMorph.isSettledClosed) ttsMorph.boundsT else 0f,
-            )
-            val raw = ((0.70f - maxBottomT) / (0.70f - 0.08f)).coerceIn(0f, 1f)
-            raw * raw * (3f - 2f * raw)
+            if (latestSuppressTopBarForBottomSheetDismiss.value) {
+                0f
+            } else {
+                val maxBottomT = maxOf(
+                    if (latestTocVisible.value && !tocMorph.isSettledClosed) tocMorph.boundsT else 0f,
+                    if (latestSettingsVisible.value && !settingsMorph.isSettledClosed) settingsMorph.boundsT else 0f,
+                    if (latestBookInfoVisible.value && !bookInfoMorph.isSettledClosed) bookInfoMorph.boundsT else 0f,
+                    if (latestTtsVisible.value && !ttsMorph.isSettledClosed) ttsMorph.boundsT else 0f,
+                )
+                val raw = ((0.70f - maxBottomT) / (0.70f - 0.08f)).coerceIn(0f, 1f)
+                raw * raw * (3f - 2f * raw)
+            }
         }
     }
-    val topBarMounted = overlayState != ReaderOverlayState.None
+    // Keep TopBar mounted while any top-capsule sheet (Search / ImagesGallery / PageWheel) is still
+    // collapsing back into the top-right capsule (e.g. jump-to-hit -> None), symmetric with dockVisible.
+    val topBarMounted = overlayState != ReaderOverlayState.None || anyTopCapsuleSheetVisible
     val topBarInteractive = overlayState == ReaderOverlayState.Chrome || topCapsuleSheetTargetOpen
     val hasActiveSearchSession = searchQuery.isNotBlank() && searchHits.isNotEmpty()
     ChromeTopBarHost(
@@ -444,6 +489,14 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     val fullHeightModalOpen = searchTargetOpen || imagesGalleryTargetOpen
     val dockVisible = overlayState != ReaderOverlayState.None ||
         tocSheetVisible || settingsSheetVisible || bookInfoSheetVisible || ttsSheetVisible
+    val latestDockVisible = rememberUpdatedState(dockVisible)
+    var suppressDockForTopModalDismiss by remember { mutableStateOf(false) }
+    if (overlayState == ReaderOverlayState.None && (searchSheetVisible || imagesGallerySheetVisible)) {
+        suppressDockForTopModalDismiss = true
+    } else if (overlayState != ReaderOverlayState.None) {
+        suppressDockForTopModalDismiss = false
+    }
+    val latestSuppressDockForTopModalDismiss = rememberUpdatedState(suppressDockForTopModalDismiss)
     LaunchedEffect(dockVisible, fullHeightModalOpen) {
         if (!dockVisible || fullHeightModalOpen) {
             tocDragging = false
@@ -519,12 +572,16 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             .graphicsLayer {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 val settingsGhostA = if (settingsTargetOpen) settingsGhostAlphaState.value else 1f
-                val topModalT = maxOf(
-                    if (latestSearchVisible.value && !searchMorph.isSettledClosed) searchMorph.boundsT else 0f,
-                    if (latestImagesGalleryVisible.value && !imagesGalleryMorph.isSettledClosed) imagesGalleryMorph.boundsT else 0f,
-                )
-                val modalRevealRaw = ((0.70f - topModalT) / (0.70f - 0.08f)).coerceIn(0f, 1f)
-                val modalReveal = modalRevealRaw * modalRevealRaw * (3f - 2f * modalRevealRaw)
+                val modalReveal = if (latestSuppressDockForTopModalDismiss.value) {
+                    0f
+                } else {
+                    val topModalT = maxOf(
+                        if (latestSearchVisible.value && !searchMorph.isSettledClosed) searchMorph.boundsT else 0f,
+                        if (latestImagesGalleryVisible.value && !imagesGalleryMorph.isSettledClosed) imagesGalleryMorph.boundsT else 0f,
+                    )
+                    val modalRevealRaw = ((0.70f - topModalT) / (0.70f - 0.08f)).coerceIn(0f, 1f)
+                    modalRevealRaw * modalRevealRaw * (3f - 2f * modalRevealRaw)
+                }
                 alpha = (settingsGhostA * modalReveal).coerceIn(0f, 1f)
                 translationY = (1f - modalReveal) * 20.dp.toPx()
             },
@@ -576,9 +633,15 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             centerPressed = centerPressed,
             centerDragging = centerDragging,
             onCenterDraggingChanged = { centerDragging = it },
-            onTocOrbBoundsChanged = { tocOrbBoundsInRoot = it },
-            onAaPillBoundsChanged = { aaPillBoundsInRoot = it },
-            onChapterCapsuleBoundsChanged = { chapterCapsuleBoundsInRoot = it },
+            onTocOrbBoundsChanged = {
+                if (latestDockVisible.value && it.width > 0f && it.height > 0f) tocOrbBoundsInRoot = it
+            },
+            onAaPillBoundsChanged = {
+                if (latestDockVisible.value && it.width > 0f && it.height > 0f) aaPillBoundsInRoot = it
+            },
+            onChapterCapsuleBoundsChanged = {
+                if (latestDockVisible.value && it.width > 0f && it.height > 0f) chapterCapsuleBoundsInRoot = it
+            },
             onTapToc = { tapOrigin ->
                 if (!dockInteractive) return@ReaderBottomDockBar
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -631,7 +694,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                 }
             },
             onStopTts = onStopTts,
-            onChapterStripBoundsChanged = { chapterStripBoundsInRoot = it },
+            onChapterStripBoundsChanged = {
+                if (latestDockVisible.value && it.width > 0f && it.height > 0f) chapterStripBoundsInRoot = it
+            },
         )
     }
 
@@ -660,11 +725,13 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         val darkSheetOpacityMix = remember(style.readerOverlayOpacity) {
             resolveReaderSheetOpacityMix(style.readerOverlayOpacity, isDark = true)
         }
-        val lightSheetBaseTint = remember(lightSheetOpacityMix.vitroTintAlpha) {
-            Color(0xFFFAFAFC).copy(alpha = lightSheetOpacityMix.vitroTintAlpha)
+        val lightSheetBaseTint = remember(style.readerOverlayOpacity, lightSheetOpacityMix.vitroTintAlpha) {
+            resolveReaderSheetGlassBaseColor(style.readerOverlayOpacity, isDark = false)
+                .copy(alpha = lightSheetOpacityMix.vitroTintAlpha)
         }
-        val darkSheetBaseTint = remember(darkSheetOpacityMix.vitroTintAlpha) {
-            Color(0xFF1D1E28).copy(alpha = darkSheetOpacityMix.vitroTintAlpha)
+        val darkSheetBaseTint = remember(style.readerOverlayOpacity, darkSheetOpacityMix.vitroTintAlpha) {
+            resolveReaderSheetGlassBaseColor(style.readerOverlayOpacity, isDark = true)
+                .copy(alpha = darkSheetOpacityMix.vitroTintAlpha)
         }
         val sheetBaseTint = remember(lightSheetBaseTint, darkSheetBaseTint, chromeDarkFraction) {
             val t = chromeDarkFraction.coerceIn(0f, 1f)

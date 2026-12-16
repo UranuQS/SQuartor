@@ -97,6 +97,7 @@ import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
+import com.squartor.reader.ui.glass.LocalDirectBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
@@ -539,15 +540,15 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             modifier = Modifier.zIndex(28f),
         ) {
             if (recentFlipHost != null) {
-                val updatesLaunchTracker = LocalBookLaunchTracker.current
+                val updatesDirectLaunchTracker = LocalDirectBookLaunchTracker.current
                 com.squartor.reader.ui.screens.OnlineComicUpdatesFullScreenPage(
                     shelfBooks = displayTabBooks,
                     palette = palette,
                     flipHost = recentFlipHost,
                     onBack = { recentFlipHost.showComicUpdatesPageState.value = false },
                     onOpenBook = { book, coverBounds ->
-                        if (updatesLaunchTracker != null) {
-                            updatesLaunchTracker(book, coverBounds, HeroLandingSlotKind.Other)
+                        if (updatesDirectLaunchTracker != null) {
+                            updatesDirectLaunchTracker(book, coverBounds, HeroLandingSlotKind.ComicDetailCover)
                         } else {
                             stableOpenBook(book)
                         }

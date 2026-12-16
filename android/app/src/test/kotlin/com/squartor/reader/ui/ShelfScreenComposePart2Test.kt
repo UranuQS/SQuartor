@@ -574,9 +574,17 @@ class ShelfScreenComposePart2Test {
         composeRule.onNodeWithText("星尘物语").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("切换列表视图").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("调整分卷排序").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("切换为列表视图").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("调整分卷顺序").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
 
         fun modalRowTop(title: String): androidx.compose.ui.unit.Dp {
@@ -789,37 +797,56 @@ class ShelfScreenComposePart2Test {
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
 
-        // S-A removes per-tile `⋯` ("分卷操作") buttons and nested Liquid Glass popovers completely.
+        // Per-tile `⋯` ("分卷操作") orbs stay removed; header actions live cleanly inside the `···` popover.
         composeRule.onAllNodesWithContentDescription("分卷操作").assertCountEquals(0)
-        composeRule.onNodeWithText("管理").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("批量选择分卷").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithText("全选").assertIsDisplayed()
         composeRule.onNodeWithText("完成").assertIsDisplayed()
-        composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
-        composeRule.onNodeWithText("从头读").assertIsDisplayed()
+        composeRule.onNodeWithText("从头阅读").assertIsDisplayed()
         composeRule.onNodeWithText("移出").assertIsDisplayed()
 
-        // Select two volumes in manage mode and batch-restart them via the in-card bottom bar.
+        // Select one volume: single-selection `编辑信息` appears; select second volume and batch-restart.
         composeRule.onAllNodesWithText("星尘物语 第一卷").onLast().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已选 1 卷").assertIsDisplayed()
+        composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
+
         composeRule.onAllNodesWithText("星尘物语 第二卷").onLast().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("已选 2 卷 · 点封面多选").assertIsDisplayed()
+        composeRule.onNodeWithText("已选 2 卷").assertIsDisplayed()
+        composeRule.onAllNodesWithText("编辑信息").assertCountEquals(0)
         composeRule.onNodeWithText("移出 (2)").assertIsDisplayed()
-        composeRule.onNodeWithText("从头读").performClick()
+        composeRule.onNodeWithText("从头阅读").performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
         assertEquals(listOf("sv1", "sv2"), restartedIds)
 
-        // Long-pressing a volume directly enters manage mode with that volume pre-selected.
-        composeRule.onAllNodesWithText("星尘物语 第三卷").onLast().performTouchInput { longClick() }
+        // Clicking the borderless `···` button on the status row opens the 3-item single-volume menu (no batch-select entry).
+        composeRule.onAllNodesWithContentDescription("分卷更多操作").onLast().performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("已选 1 卷 · 点封面多选").assertIsDisplayed()
-        composeRule.onNodeWithText("移出 (1)").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
+        composeRule.onNodeWithText("从头阅读").assertIsDisplayed()
+        composeRule.onAllNodesWithText("批量选择").assertCountEquals(0)
+        composeRule.onNodeWithText("移出系列").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
         assertEquals(listOf("sv3"), removedIds)
+
+        // Long-pressing a volume enters batch multi-select directly (matching main Shelf grid).
+        composeRule.onAllNodesWithText("星尘物语 第一卷").onLast().performTouchInput { longClick() }
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已选 1 卷").assertIsDisplayed()
+        composeRule.onNodeWithText("完成").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
 
         // Tapping the top dark scrim outside the centered Series card dismisses the modal cleanly.
         composeRule.onRoot().performTouchInput {
@@ -827,7 +854,7 @@ class ShelfScreenComposePart2Test {
         }
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("管理").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("系列更多操作").assertCountEquals(0)
     }
 
     @Test

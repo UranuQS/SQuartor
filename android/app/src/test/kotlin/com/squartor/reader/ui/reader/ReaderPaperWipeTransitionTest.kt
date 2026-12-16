@@ -108,6 +108,13 @@ class ReaderPaperWipeTransitionTest {
         val midGlass = lerpReaderGlassColors(lightGlass, darkGlass, 0.49f)
         assertFalse(midGlass.dark)
         assertTrue(midGlass.text.red > lightGlass.text.red && midGlass.text.red < darkGlass.text.red)
+        assertTrue(midGlass.solidCard.red < lightGlass.solidCard.red && midGlass.solidCard.red > darkGlass.solidCard.red)
+        assertEquals(1f, lightGlass.solidCard.alpha, 0.001f)
+        assertEquals(1f, darkGlass.solidCard.alpha, 0.001f)
+        assertEquals(1f, lightGlass.solidOrb.alpha, 0.001f)
+        assertEquals(1f, darkGlass.solidOrb.alpha, 0.001f)
+        assertEquals(1f, lightGlass.solidAccentCard(lightPalette.primary).alpha, 0.001f)
+        assertEquals(1f, darkGlass.solidAccentCard(darkPalette.primary).alpha, 0.001f)
 
         val midDarkGlass = lerpReaderGlassColors(lightGlass, darkGlass, 0.51f)
         assertTrue(midDarkGlass.dark)

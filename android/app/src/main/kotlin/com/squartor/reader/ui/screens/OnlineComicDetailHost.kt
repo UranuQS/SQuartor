@@ -344,7 +344,7 @@ internal fun OnlineComicDetailCloseFreezeStage(
                         alpha = 0f
                         return@graphicsLayer
                     }
-                    val fullyExpanded = pNow >= 0.9995f
+                    val fullyExpanded = pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                     alpha = 1f
                     compositingStrategy = CompositingStrategy.Auto
                     if (!fullyExpanded && size.width > 1f && size.height > 1f) {
@@ -452,7 +452,7 @@ internal fun OnlineComicDetailCloseFreezeStage(
                     compositingStrategy = CompositingStrategy.Auto
                     return@graphicsLayer
                 }
-                val fullyExpanded = pNow >= 0.9995f
+                val fullyExpanded = pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                 if (originContainer != null && !suppressCloseHeroFlight && !fullyExpanded && size.width > 1f && size.height > 1f) {
                     resolveCoverBoxState(layer1Scratch)
                     transformOrigin = TransformOrigin(0f, 0f)

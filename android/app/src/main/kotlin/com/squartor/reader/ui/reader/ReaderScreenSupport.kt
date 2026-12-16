@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
@@ -226,7 +227,19 @@ internal data class ReaderGlassColors(
     val subtle: Color,
     val line: Color,
     val scrim: Color,
+    val solidCard: Color = if (dark) Color(0xFF25252A) else Color.White,
+    val solidHairline: Color = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.065f),
+    val solidOrb: Color = if (dark) Color(0xFF2C2C32) else Color.White,
+    val solidTrack: Color = if (dark) Color(0x3D767680) else Color(0x1F767680),
+    val solidActiveThumb: Color = if (dark) Color(0xFF48484E) else Color.White,
 ) {
+    /** Borderless opaque accent-tinted surface for selected items inside iOS 26 Liquid Glass sheets. */
+    fun solidAccentCard(accent: Color): Color = if (dark) {
+        lerpColor(solidCard, accent, 0.24f)
+    } else {
+        lerpColor(solidCard, accent, 0.12f)
+    }
+
     companion object {
         fun from(
             appPalette: AppPalette,
@@ -237,10 +250,11 @@ internal data class ReaderGlassColors(
             val op = overlayOpacity.coerceIn(0f, 1f)
             val opEase = 0.35f * op + 0.65f * op * op
             val targetPanelAlpha = computeReaderOverlayTargetOpacity(op, isDark)
+            val basePanelColor = resolveReaderSheetGlassBaseColor(op, isDark)
             return if (isDark) {
                 ReaderGlassColors(
                     dark = true,
-                    panelSurface = Color(0xFF1A1B22).copy(
+                    panelSurface = basePanelColor.copy(
                         alpha = targetPanelAlpha,
                     ),
                     innerCard = Color.White.copy(alpha = (0.065f + op * 0.025f).coerceIn(0.065f, 0.095f)),
@@ -250,12 +264,17 @@ internal data class ReaderGlassColors(
                     muted = Color(0xFFAEAEB6),
                     subtle = Color(0xFF83838D),
                     line = Color.White.copy(alpha = 0.14f),
-                    scrim = Color.Black.copy(alpha = 0.28f),
+                    scrim = Color.Black.copy(alpha = 0.30f),
+                    solidCard = Color(0xFF25252A),
+                    solidHairline = Color.White.copy(alpha = 0.08f),
+                    solidOrb = Color(0xFF2C2C32),
+                    solidTrack = Color(0x3D767680),
+                    solidActiveThumb = Color(0xFF48484E),
                 )
             } else {
                 ReaderGlassColors(
                     dark = false,
-                    panelSurface = Color(0xFFF8F8FC).copy(
+                    panelSurface = basePanelColor.copy(
                         alpha = targetPanelAlpha,
                     ),
                     innerCard = Color.White.copy(
@@ -268,6 +287,11 @@ internal data class ReaderGlassColors(
                     subtle = Color(0xFF8C8C94),
                     line = Color.Black.copy(alpha = 0.09f),
                     scrim = Color.Black.copy(alpha = 0.14f),
+                    solidCard = Color.White,
+                    solidHairline = Color.Black.copy(alpha = 0.065f),
+                    solidOrb = Color.White,
+                    solidTrack = Color(0x1F767680),
+                    solidActiveThumb = Color.White,
                 )
             }
         }

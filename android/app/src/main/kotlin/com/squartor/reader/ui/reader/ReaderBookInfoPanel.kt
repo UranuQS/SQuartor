@@ -455,7 +455,7 @@ internal fun ReaderBookInfoSheet(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(selectedAccent.copy(alpha = if (glass.dark) 0.16f else 0.10f))
+                                    .background(glass.solidAccentCard(selectedAccent))
                                     .glassPressable(
                                         onClick = onOpenSeries,
                                         shape = CircleShape,
@@ -518,7 +518,7 @@ internal fun ReaderBookInfoSheet(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(selectedAccent.copy(alpha = if (glass.dark) 0.16f else 0.10f))
+                                            .background(glass.solidAccentCard(selectedAccent))
                                             .glassPressable(
                                                 onClick = onRestartReading,
                                                 shape = CircleShape,
@@ -687,11 +687,12 @@ internal fun ReaderBookInfoSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             if (synopsis != null) {
+                                val synopsisShape = RoundedCornerShape(18.dp)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(glass.innerCard.copy(alpha = if (glass.dark) 0.05f else 0.45f))
+                                        .clip(synopsisShape)
+                                        .background(glass.solidCard)
                                         .glassPressable(
                                             onClick = { synopsisExpanded = !synopsisExpanded },
                                             shape = RoundedCornerShape(16.dp),
@@ -741,7 +742,7 @@ internal fun ReaderBookInfoSheet(
                                         Box(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(glass.pill)
+                                                .background(glass.solidCard)
                                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                                         ) {
                                             Text(
@@ -907,7 +908,7 @@ internal fun ReaderBookInfoSheet(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(glass.pill)
+                                .background(glass.solidOrb)
                                 .glassPressable(
                                     onClick = onEditBookInfo,
                                     shape = CircleShape,

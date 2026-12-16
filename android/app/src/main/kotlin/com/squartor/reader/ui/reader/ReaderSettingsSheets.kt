@@ -60,9 +60,7 @@ import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassToggle
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.scrollEdgeVeil
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -402,13 +400,6 @@ internal fun ReaderSettingsFloatingPanel(
         palette.accentText
     }
 
-    val scrollFadeMaskModifier = Modifier.scrollEdgeVeil(
-        spec = ScrollEdgeTokens.SheetBottom,
-        enableTop = !isDraggingSlider && scrollState.canScrollBackward,
-        enableBottom = !isDraggingSlider && scrollState.canScrollForward,
-        enabled = !isDraggingSlider && (scrollState.canScrollBackward || scrollState.canScrollForward),
-    )
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -417,11 +408,7 @@ internal fun ReaderSettingsFloatingPanel(
     ) {
         // 1. Compact Pinned Header: Home (「阅读版式」/「漫画设置」 + 「独立版式」) or Subpage (‹ Back + Title) + Close orb
         val isSubpage = activeRoute != ReaderSettingsRoute.Home
-        val headerOrbFill = if (glass.dark) {
-            Color.White.copy(alpha = 0.09f)
-        } else {
-            Color.Black.copy(alpha = 0.06f)
-        }
+        val headerOrbFill = glass.solidOrb
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -656,7 +643,6 @@ internal fun ReaderSettingsFloatingPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = true)
-                .then(scrollFadeMaskModifier)
                 .verticalScroll(scrollState, enabled = isInteractive && !isDraggingSlider && canScrollSettingsBody),
             contentAlignment = Alignment.TopCenter,
         ) {

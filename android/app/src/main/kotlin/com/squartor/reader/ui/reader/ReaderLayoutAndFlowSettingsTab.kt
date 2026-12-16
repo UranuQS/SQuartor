@@ -6,9 +6,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -297,11 +300,24 @@ internal fun ReaderSettingsPrefsSubpage(
     updateGlobalOnlyStyle: ((ReadingStyle) -> ReadingStyle) -> Unit,
 ) {
     val view = LocalView.current
+    val groupCardShape = remember { RoundedCornerShape(18.dp) }
+    val groupExpandEnter = remember {
+        expandVertically(
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+            expandFrom = Alignment.Top,
+        )
+    }
+    val groupExpandExit = remember {
+        shrinkVertically(
+            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+            shrinkTowards = Alignment.Top,
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 1.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+            .padding(top = 1.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (isMangaMode) {
             ReaderSettingsSectionHeader(title = "背景与外观", glass = glass)
@@ -338,43 +354,60 @@ internal fun ReaderSettingsPrefsSubpage(
         } else {
             ReaderSettingsSectionHeader(title = "文本与语言", glass = glass)
             val activeScriptMode = ChineseScriptConversionMode.fromStorageKey(globalStyle.chineseScriptMode)
-            ReaderInlineSegmentedRow(
-                title = "繁简转换",
-                options = listOf(
-                    ChineseScriptConversionMode.Original to "原文",
-                    ChineseScriptConversionMode.ToSimplified to "简体",
-                    ChineseScriptConversionMode.ToTraditional to "繁体",
-                ),
-                selected = activeScriptMode,
-                accentTint = accentTint,
-                glass = glass,
-                enabled = isInteractive,
-                onSelect = { mode ->
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    updateGlobalOnlyStyle { it.copy(chineseScriptMode = mode.storageKey) }
-                },
-            )
-            ReaderInlineSegmentedRow(
-                title = "双语日文",
-                options = JapaneseTextDisplayMode.entries.map { it to it.label },
-                selected = effectiveStyle.japaneseTextDisplayMode,
-                accentTint = accentTint,
-                glass = glass,
-                enabled = isInteractive,
-                onSelect = { mode ->
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    updateOverridableStyle { it.withJapaneseTextDisplayMode(mode) }
-                },
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(groupCardShape)
+                    .background(glass.solidCard),
+            ) {
+                ReaderInlineSegmentedRow(
+                    title = "繁简转换",
+                    options = listOf(
+                        ChineseScriptConversionMode.Original to "原文",
+                        ChineseScriptConversionMode.ToSimplified to "简体",
+                        ChineseScriptConversionMode.ToTraditional to "繁体",
+                    ),
+                    selected = activeScriptMode,
+                    accentTint = accentTint,
+                    glass = glass,
+                    enabled = isInteractive,
+                    insideGroupedCard = true,
+                    onSelect = { mode ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        updateGlobalOnlyStyle { it.copy(chineseScriptMode = mode.storageKey) }
+                    },
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .height(0.5.dp)
+                        .background(glass.solidHairline),
+                )
+                ReaderInlineSegmentedRow(
+                    title = "双语日文",
+                    options = JapaneseTextDisplayMode.entries.map { it to it.label },
+                    selected = effectiveStyle.japaneseTextDisplayMode,
+                    accentTint = accentTint,
+                    glass = glass,
+                    enabled = isInteractive,
+                    insideGroupedCard = true,
+                    onSelect = { mode ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        updateOverridableStyle { it.withJapaneseTextDisplayMode(mode) }
+                    },
+                )
+            }
 
-            Spacer(modifier = Modifier.height(2.dp))
             ReaderSettingsSectionHeader(title = "翻页操控", glass = glass)
         }
 
-        // Tap page turn + spring-collapsed reverse tap
+        // Apple iOS 26 Inset Grouped card for page-turn controls (with opaque solid-card expand/collapse)
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(groupCardShape)
+                .background(glass.solidCard),
         ) {
             ReaderCompactSwitchPill(
                 title = "点击翻页",
@@ -383,6 +416,7 @@ internal fun ReaderSettingsPrefsSubpage(
                 palette = palette,
                 glass = glass,
                 enabled = isInteractive,
+                insideGroupedCard = true,
                 onCheckedChange = { checked ->
                     updateGlobalOnlyStyle { it.copy(tapPageTurnEnabled = checked) }
                 },
@@ -390,33 +424,45 @@ internal fun ReaderSettingsPrefsSubpage(
 
             AnimatedVisibility(
                 visible = globalStyle.tapPageTurnEnabled,
-                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                enter = groupExpandEnter,
+                exit = groupExpandExit,
             ) {
-                ReaderCompactSwitchPill(
-                    title = "反转点击翻页",
-                    subtitle = if (effectiveStyle.verticalWriting || (isMangaMode && globalStyle.mangaRtlEnabled)) {
-                        "当前已启用右起左翻，开启此项将再次互换左右区"
-                    } else {
-                        "左右翻页区域互换，方便单手握持"
-                    },
-                    checked = globalStyle.reverseTapPageTurn,
-                    palette = palette,
-                    glass = glass,
-                    enabled = isInteractive,
-                    indented = false,
-                    onCheckedChange = { checked ->
-                        updateGlobalOnlyStyle { it.copy(reverseTapPageTurn = checked) }
-                    },
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                            .height(0.5.dp)
+                            .background(glass.solidHairline),
+                    )
+                    ReaderCompactSwitchPill(
+                        title = "反转点击翻页",
+                        subtitle = if (effectiveStyle.verticalWriting || (isMangaMode && globalStyle.mangaRtlEnabled)) {
+                            "当前已启用右起左翻，开启此项将再次互换左右区"
+                        } else {
+                            "左右翻页区域互换，方便单手握持"
+                        },
+                        checked = globalStyle.reverseTapPageTurn,
+                        palette = palette,
+                        glass = glass,
+                        enabled = isInteractive,
+                        indented = false,
+                        insideGroupedCard = true,
+                        onCheckedChange = { checked ->
+                            updateGlobalOnlyStyle { it.copy(reverseTapPageTurn = checked) }
+                        },
+                    )
+                }
             }
-        }
 
-        // Volume key page turn + spring-collapsed reverse volume key
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .height(0.5.dp)
+                    .background(glass.solidHairline),
+            )
+
             ReaderCompactSwitchPill(
                 title = "音量键翻页",
                 subtitle = "使用手机音量加/减键翻页",
@@ -424,6 +470,7 @@ internal fun ReaderSettingsPrefsSubpage(
                 palette = palette,
                 glass = glass,
                 enabled = isInteractive,
+                insideGroupedCard = true,
                 onCheckedChange = { checked ->
                     updateGlobalOnlyStyle { it.copy(volumeKeyPageTurn = checked) }
                 },
@@ -431,42 +478,69 @@ internal fun ReaderSettingsPrefsSubpage(
 
             AnimatedVisibility(
                 visible = globalStyle.volumeKeyPageTurn,
-                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                enter = groupExpandEnter,
+                exit = groupExpandExit,
             ) {
-                ReaderCompactSwitchPill(
-                    title = "反转音量键方向",
-                    subtitle = "音量+设为下一页、音量-设为上一页",
-                    checked = globalStyle.reverseVolumeKeyPageTurn,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                            .height(0.5.dp)
+                            .background(glass.solidHairline),
+                    )
+                    ReaderCompactSwitchPill(
+                        title = "反转音量键方向",
+                        subtitle = "音量+设为下一页、音量-设为上一页",
+                        checked = globalStyle.reverseVolumeKeyPageTurn,
+                        palette = palette,
+                        glass = glass,
+                        enabled = isInteractive,
+                        indented = false,
+                        insideGroupedCard = true,
+                        onCheckedChange = { checked ->
+                            updateGlobalOnlyStyle { it.copy(reverseVolumeKeyPageTurn = checked) }
+                        },
+                    )
+                }
+            }
+
+            if (isMangaMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .height(0.5.dp)
+                        .background(glass.solidHairline),
+                )
+                ReaderMiniToggleChip(
+                    title = "阅读时屏幕常亮",
+                    checked = globalStyle.keepScreenOn,
                     palette = palette,
                     glass = glass,
                     enabled = isInteractive,
-                    indented = false,
+                    insideGroupedCard = true,
                     onCheckedChange = { checked ->
-                        updateGlobalOnlyStyle { it.copy(reverseVolumeKeyPageTurn = checked) }
+                        updateGlobalOnlyStyle { it.copy(keepScreenOn = checked) }
                     },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
 
         if (!isMangaMode) {
-            Spacer(modifier = Modifier.height(2.dp))
             ReaderSettingsSectionHeader(title = "阅读环境", glass = glass)
-        }
-
-        ReaderMiniToggleChip(
-            title = "阅读时屏幕常亮",
-            checked = globalStyle.keepScreenOn,
-            palette = palette,
-            glass = glass,
-            enabled = isInteractive,
-            onCheckedChange = { checked ->
-                updateGlobalOnlyStyle { it.copy(keepScreenOn = checked) }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        if (!isMangaMode) {
+            ReaderMiniToggleChip(
+                title = "阅读时屏幕常亮",
+                checked = globalStyle.keepScreenOn,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                onCheckedChange = { checked ->
+                    updateGlobalOnlyStyle { it.copy(keepScreenOn = checked) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
             ReaderOverlayOpacitySliderRow(
                 globalStyle = globalStyle,
                 palette = palette,
@@ -588,13 +662,8 @@ private fun ReaderPresetGlyphCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(14.dp)
-    val fill = when {
-        selected && glass.dark -> accentTint.copy(alpha = 0.22f)
-        selected -> accentTint.copy(alpha = 0.14f)
-        glass.dark -> Color.White.copy(alpha = 0.075f)
-        else -> Color.Black.copy(alpha = 0.045f)
-    }
+    val cardShape = RoundedCornerShape(16.dp)
+    val fill = if (selected) glass.solidAccentCard(accentTint) else glass.solidCard
     val lineColor = if (selected) accentTint else glass.muted.copy(alpha = 0.72f)
     val labelColor = if (selected) accentTint else glass.text.copy(alpha = 0.86f)
 
@@ -602,7 +671,7 @@ private fun ReaderPresetGlyphCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
-            .height(42.dp)
+            .height(44.dp)
             .glassPressable(
                 onClick = onClick,
                 shape = cardShape,
@@ -666,15 +735,14 @@ private fun ReaderPageTurnIllustrationCard(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(16.dp)
-    val fill = when {
-        selected && glass.dark -> accentTint.copy(alpha = 0.22f)
-        selected -> accentTint.copy(alpha = 0.14f)
-        glass.dark -> Color.White.copy(alpha = 0.075f)
-        else -> Color.Black.copy(alpha = 0.045f)
+    val fill = if (selected) glass.solidAccentCard(accentTint) else glass.solidCard
+    val strokeColor = if (selected) accentTint else glass.muted.copy(alpha = 0.76f)
+    val pageFill = if (glass.dark) {
+        if (selected) Color(0xFF3A3A44) else Color(0xFF2F2F36)
+    } else {
+        if (selected) Color.White else Color(0xFFF6F6F9)
     }
-    val strokeColor = if (selected) accentTint else glass.muted.copy(alpha = 0.72f)
-    val pageFill = if (glass.dark) Color.White.copy(alpha = if (selected) 0.14f else 0.07f) else Color.White.copy(alpha = if (selected) 0.88f else 0.65f)
-    val backPageFill = if (glass.dark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f)
+    val backPageFill = if (glass.dark) Color(0xFF1D1D22) else Color(0xFFEBEBF0)
 
     // One-shot micro-demonstration animation triggered once when this mode becomes selected
     val demoProgress = remember { Animatable(0f) }

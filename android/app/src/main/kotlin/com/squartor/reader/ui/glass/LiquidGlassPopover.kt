@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -327,7 +328,7 @@ fun VitroPopoverOverlayHost(
     val panelEntries = hostState.panelEntries
     if (entries.isEmpty() && panelEntries.isEmpty()) return
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().zIndex(69f)) {
         for (entry in entries) {
             key(entry.token) {
                 val rootPreBlurs = LocalPreBlurredVitroBackdrops.current

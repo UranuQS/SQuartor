@@ -80,31 +80,16 @@ internal fun ReaderSettingsBookOverrideBanner(
         enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
         exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
     ) {
-        val stripBg = if (glass.dark) {
-            accentTint.copy(alpha = 0.11f)
-        } else {
-            accentTint.copy(alpha = 0.08f)
-        }
-        val actionNeutralFill = if (glass.dark) {
-            Color.White.copy(alpha = 0.09f)
-        } else {
-            Color.White.copy(alpha = 0.72f)
-        }
-        val actionAccentFill = if (glass.dark) {
-            accentTint.copy(alpha = 0.22f)
-        } else {
-            accentTint.copy(alpha = 0.14f)
-        }
-        val bannerCloseFill = if (glass.dark) {
-            Color.White.copy(alpha = 0.08f)
-        } else {
-            Color.Black.copy(alpha = 0.05f)
-        }
+        val stripBg = glass.solidAccentCard(accentTint)
+        val actionNeutralFill = glass.solidCard
+        val actionAccentFill = glass.solidCard
+        val bannerCloseFill = glass.solidOrb
+        val stripShape = RoundedCornerShape(16.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(stripShape)
                 .background(stripBg)
                 .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -262,13 +247,13 @@ internal fun ReaderSettingsHomePage(
         if (isMangaMode) {
             // Manga Home: Anime4K Enhance + Loupe + Dual RTL/Spread + Flow Cards + Paper & Controls subpage
             val enhancePreset = MangaEnhancePreset.fromStorageKey(globalStyle.mangaEnhancePreset)
-            val cardBg = if (glass.dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
+            val cardShape = RoundedCornerShape(18.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(cardBg)
-                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                    .clip(cardShape)
+                    .background(glass.solidCard)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
@@ -482,11 +467,13 @@ internal fun ReaderSettingsHomePage(
                 ChineseScriptConversionMode.ToTraditional -> "繁体"
             }
 
+            val navGroupShape = RoundedCornerShape(18.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer { alpha = ghostOthersAlpha },
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                    .graphicsLayer { alpha = ghostOthersAlpha }
+                    .clip(navGroupShape)
+                    .background(glass.solidCard),
             ) {
                 ReaderSubpageNavRow(
                     icon = Icons.AutoMirrored.Rounded.FormatAlignLeft,
@@ -495,7 +482,15 @@ internal fun ReaderSettingsHomePage(
                     accentTint = accentTint,
                     glass = glass,
                     enabled = isInteractive,
+                    insideGroupedCard = true,
                     onClick = { onNavigate(ReaderSettingsRoute.Layout) },
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 50.dp, end = 14.dp)
+                        .height(0.5.dp)
+                        .background(glass.solidHairline),
                 )
                 ReaderSubpageNavRow(
                     icon = Icons.Rounded.Tune,
@@ -504,6 +499,7 @@ internal fun ReaderSettingsHomePage(
                     accentTint = accentTint,
                     glass = glass,
                     enabled = isInteractive,
+                    insideGroupedCard = true,
                     onClick = { onNavigate(ReaderSettingsRoute.Prefs) },
                 )
             }
@@ -626,11 +622,11 @@ internal fun ReaderSubpageNavRow(
     glass: ReaderGlassColors,
     enabled: Boolean,
     onClick: () -> Unit,
+    insideGroupedCard: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(14.dp)
-    val cardFill = if (glass.dark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.72f)
-    val iconTileFill = if (glass.dark) accentTint.copy(alpha = 0.22f) else accentTint.copy(alpha = 0.13f)
+    val cardShape = RoundedCornerShape(18.dp)
+    val iconTileFill = glass.solidAccentCard(accentTint)
     var summaryOverflow by remember(summary) { mutableStateOf(false) }
 
     Row(
@@ -638,19 +634,35 @@ internal fun ReaderSubpageNavRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .glassPressable(
-                onClick = onClick,
-                shape = cardShape,
-                tier = GlassPressTier.Row,
-                enabled = enabled,
-                haptic = null,
-                isDarkSurface = glass.dark,
-                contentDescription = title,
+            .height(50.dp)
+            .then(
+                if (insideGroupedCard) {
+                    Modifier.glassPressable(
+                        onClick = onClick,
+                        shape = RoundedCornerShape(0.dp),
+                        tier = GlassPressTier.Row,
+                        enabled = enabled,
+                        haptic = null,
+                        isDarkSurface = glass.dark,
+                        scaleOnPress = false,
+                        contentDescription = title,
+                    )
+                } else {
+                    Modifier
+                        .glassPressable(
+                            onClick = onClick,
+                            shape = cardShape,
+                            tier = GlassPressTier.Row,
+                            enabled = enabled,
+                            haptic = null,
+                            isDarkSurface = glass.dark,
+                            contentDescription = title,
+                        )
+                        .clip(cardShape)
+                        .background(glass.solidCard)
+                },
             )
-            .clip(cardShape)
-            .background(cardFill)
-            .padding(start = 10.dp, end = 8.dp),
+            .padding(start = 12.dp, end = 10.dp),
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -711,10 +723,10 @@ private fun ReaderFontHorizontalStrip(
     onImportFontClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val pillBg = if (glass.dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.045f)
-    val selectedBg = if (glass.dark) accentTint.copy(alpha = 0.22f) else accentTint.copy(alpha = 0.14f)
-    val importBg = if (glass.dark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.70f)
-    val chipShape = RoundedCornerShape(12.dp)
+    val pillBg = glass.solidCard
+    val selectedBg = glass.solidAccentCard(accentTint)
+    val importBg = glass.solidCard
+    val chipShape = CircleShape
 
     LazyRow(
         modifier = modifier.height(38.dp),
@@ -739,7 +751,7 @@ private fun ReaderFontHorizontalStrip(
                     )
                     .clip(chipShape)
                     .background(if (selected) selectedBg else pillBg)
-                    .padding(horizontal = 13.dp),
+                    .padding(horizontal = 14.dp),
             ) {
                 Text(
                     text = "系统默认",
@@ -778,7 +790,7 @@ private fun ReaderFontHorizontalStrip(
                     )
                     .clip(chipShape)
                     .background(if (selected) selectedBg else pillBg)
-                    .padding(horizontal = 13.dp),
+                    .padding(horizontal = 14.dp),
             ) {
                 Text(
                     text = font.name,
@@ -810,7 +822,7 @@ private fun ReaderFontHorizontalStrip(
                         )
                         .clip(chipShape)
                         .background(importBg)
-                        .padding(horizontal = 11.dp),
+                        .padding(horizontal = 12.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,

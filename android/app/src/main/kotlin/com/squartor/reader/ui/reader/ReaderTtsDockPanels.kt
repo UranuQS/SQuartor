@@ -210,7 +210,7 @@ internal fun ReaderTtsSettingsPanel(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
-                            .background(glass.pill)
+                            .background(glass.solidOrb)
                             .glassPressable(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -238,7 +238,7 @@ internal fun ReaderTtsSettingsPanel(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(glass.pill)
+                        .background(glass.solidOrb)
                         .glassPressable(
                             onClick = onClose,
                             shape = CircleShape,
@@ -270,7 +270,7 @@ internal fun ReaderTtsSettingsPanel(
                 modifier = Modifier
                     .size(width = 48.dp, height = 40.dp)
                     .clip(CircleShape)
-                    .background(glass.pill)
+                    .background(glass.solidCard)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -299,9 +299,7 @@ internal fun ReaderTtsSettingsPanel(
                     .weight(1f)
                     .height(40.dp)
                     .clip(CircleShape)
-                    .background(
-                        accent.copy(alpha = if (ttsState.isPlaying) (if (glass.dark) 0.28f else 0.16f) else (if (glass.dark) 0.22f else 0.13f)),
-                    )
+                    .background(glass.solidAccentCard(accent))
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -340,7 +338,7 @@ internal fun ReaderTtsSettingsPanel(
                 modifier = Modifier
                     .size(width = 48.dp, height = 40.dp)
                     .clip(CircleShape)
-                    .background(glass.pill)
+                    .background(glass.solidCard)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -421,7 +419,7 @@ internal fun ReaderTtsSettingsPanel(
                         modifier = Modifier
                             .weight(1f)
                             .clip(CircleShape)
-                            .background(if (selected) accent.copy(alpha = if (glass.dark) 0.24f else 0.14f) else glass.pill)
+                            .background(if (selected) glass.solidAccentCard(accent) else glass.solidCard)
                             .glassPressable(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -473,7 +471,7 @@ internal fun ReaderTtsSettingsPanel(
                         modifier = Modifier
                             .weight(1f)
                             .clip(CircleShape)
-                            .background(if (active) accent.copy(alpha = if (glass.dark) 0.24f else 0.14f) else glass.pill)
+                            .background(if (active) glass.solidAccentCard(accent) else glass.solidCard)
                             .glassPressable(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -518,7 +516,7 @@ internal fun ReaderTtsSettingsPanel(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (isDefault) accent.copy(alpha = if (glass.dark) 0.24f else 0.14f) else glass.pill)
+                            .background(if (isDefault) glass.solidAccentCard(accent) else glass.solidCard)
                             .glassPressable(
                                 onClick = { onSelectVoice(null) },
                                 shape = CircleShape,
@@ -541,7 +539,7 @@ internal fun ReaderTtsSettingsPanel(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (active) accent.copy(alpha = if (glass.dark) 0.24f else 0.14f) else glass.pill)
+                                .background(if (active) glass.solidAccentCard(accent) else glass.solidCard)
                                 .glassPressable(
                                     onClick = { onSelectVoice(voice.name) },
                                     shape = CircleShape,
@@ -576,7 +574,7 @@ internal fun ReaderTtsSettingsPanel(
                 modifier = Modifier
                     .weight(1f)
                     .clip(CircleShape)
-                    .background(glass.pill)
+                    .background(glass.solidCard)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -616,11 +614,12 @@ internal fun ReaderTtsSettingsPanel(
                 }
             }
 
+            val stopDangerRed = Color(0xFFE5484D)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color(0xFFE5484D).copy(alpha = if (glass.dark) 0.22f else 0.13f))
+                    .background(glass.solidAccentCard(stopDangerRed))
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

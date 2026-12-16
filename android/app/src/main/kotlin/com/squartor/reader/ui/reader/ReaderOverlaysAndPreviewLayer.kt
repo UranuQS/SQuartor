@@ -124,6 +124,8 @@ internal class ReaderInteractionState {
     var isSelectionDismissing by mutableStateOf(false)
     var selectionInitialMode by mutableStateOf(SelectionPanelMode.CompactBar)
     var editingAnnotation by mutableStateOf<ReaderAnnotation?>(null)
+    var lastHighlightStyle by mutableStateOf(AnnotationStyle.highlight)
+    var lastHighlightColorArgb by mutableIntStateOf(SquartorHighlightPalette.first().argb)
     var editingCharacterNote by mutableStateOf<CharacterNote?>(null)
     var characterPopoverRect by mutableStateOf<Rect?>(null)
     var characterPopoverNote by mutableStateOf<CharacterNote?>(null)
@@ -989,11 +991,20 @@ internal fun BoxScope.ReaderRecapAndSelectionOverlays(
         }
     }
     if ((activeSelRange != null || activeCharNote != null) && resolvedSelectionRects.isNotEmpty() && resolvedSelectedText.isNotBlank()) {
+        val resolvedExistingAnnotation = interaction.editingAnnotation ?: activeSelRange?.let { range ->
+            interaction.bookAnnotations.firstOrNull { ann ->
+                ann.chapterIndex == pagination.displayChapterIndex &&
+                    ann.startCharOffset == range.first &&
+                    ann.endCharOffset == range.last + 1
+            }
+        }
         ReaderSelectionToolbarOverlay(
             book = book,
             selectedText = resolvedSelectedText,
             selectionRects = resolvedSelectionRects,
-            existingAnnotation = interaction.editingAnnotation,
+            existingAnnotation = resolvedExistingAnnotation,
+            lastHighlightStyle = interaction.lastHighlightStyle,
+            lastHighlightColorArgb = interaction.lastHighlightColorArgb,
             existingCharacterNote = activeCharNote ?: interaction.editingCharacterNote ?: interaction.bookCharacterNotes.firstOrNull {
                 it.name.equals(resolvedSelectedText.trim(), ignoreCase = true)
             },
@@ -1026,6 +1037,8 @@ internal fun BoxScope.ReaderRecapAndSelectionOverlays(
                 }
             },
             onApplyHighlight = { annStyle, colorArgb ->
+                interaction.lastHighlightStyle = annStyle
+                interaction.lastHighlightColorArgb = colorArgb
                 val range = activeSelRange ?: return@ReaderSelectionToolbarOverlay
                 onSaveOrUpdateAnnotation(
                     range,
@@ -1037,6 +1050,8 @@ internal fun BoxScope.ReaderRecapAndSelectionOverlays(
                 )
             },
             onSaveNote = { noteText, annStyle, colorArgb ->
+                interaction.lastHighlightStyle = annStyle
+                interaction.lastHighlightColorArgb = colorArgb
                 val range = activeSelRange ?: return@ReaderSelectionToolbarOverlay
                 onSaveOrUpdateAnnotation(
                     range,

@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -27,10 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.DragIndicator
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,8 +44,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,15 +80,19 @@ internal fun SeriesVolumeGridTile(
     onOpen: (Rect?) -> Unit,
     onToggleSelect: () -> Unit = {},
     onLongPressManage: () -> Unit = {},
+    onOpenMoreMenu: ((Rect?) -> Unit)? = null,
+    moreOrbAlphaProvider: () -> Float = { 1f },
     skipCoverAndAnimationsForClosing: Boolean = false,
 ) {
     val isLight = palette.isLight
     val haptics = LocalHapticFeedback.current
     val progressPct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val moreBtnCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val currentCoverAlphaProvider by rememberUpdatedState(coverAlphaProvider)
     val currentChromeAlphaProvider by rememberUpdatedState(chromeAlphaProvider)
+    val currentMoreOrbAlphaProvider by rememberUpdatedState(moreOrbAlphaProvider)
     // Matches Hero layer [2]'s landing corner (~106.dp * 0.112f clamped to 7..13dp ≈ 12.dp) so the exit lands seamlessly.
     val coverShape = SERIES_TILE_COVER_SHAPE
     val cleanTitle = remember(book.title) { cleanBookTitle(book.title) }
@@ -314,18 +319,68 @@ internal fun SeriesVolumeGridTile(
                 else -> "未读"
             }
             val statusInProgress = !book.isFinished && progressPct in 1..99
-            Text(
-                text = statusText,
-                color = if (statusInProgress) {
-                    accentOnGlass
-                } else {
-                    palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
-                },
-                fontSize = 10.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            val normalMoreVis = if (skipCoverAndAnimationsForClosing) {
+                0f
+            } else {
+                (1f - maxOf(reorderProgress, manageProgress)).coerceIn(0f, 1f)
+            }
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = statusText,
+                    color = if (statusInProgress) {
+                        accentOnGlass
+                    } else {
+                        palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
+                    },
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!skipCoverAndAnimationsForClosing && normalMoreVis > 0.01f && onOpenMoreMenu != null) {
+                    val moreInteraction = remember(book.id) { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                if (coords.isAttached) {
+                                    moreBtnCoordsHolder[0] = coords
+                                }
+                            }
+                            .graphicsLayer {
+                                alpha = (normalMoreVis * currentMoreOrbAlphaProvider()).coerceIn(0f, 1f)
+                                val s = 0.86f + 0.14f * normalMoreVis
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .semantics { contentDescription = "分卷更多操作" }
+                            .then(
+                                if (interactive && !isReorderMode && !isManageMode) {
+                                    Modifier.clickable(
+                                        interactionSource = moreInteraction,
+                                        indication = null,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val anchor = moreBtnCoordsHolder[0]
+                                                ?.takeIf { it.isAttached }
+                                                ?.unclippedBoundsInRoot()
+                                            onOpenMoreMenu(anchor)
+                                        },
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        SeriesVolumeMoreDotsVisual(
+                            isGridMode = true,
+                            iconTint = seriesVolumeMoreIconTint(palette),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -350,18 +405,20 @@ internal fun SeriesVolumeRow(
     onHandlePlaced: ((LayoutCoordinates) -> Unit)? = null,
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onOpen: (Rect?) -> Unit,
-    onEditMeta: () -> Unit,
-    onRemoveFromSeries: () -> Unit,
     onToggleSelect: () -> Unit = {},
     onLongPressManage: () -> Unit = {},
+    onOpenMoreMenu: ((Rect?) -> Unit)? = null,
+    moreOrbAlphaProvider: () -> Float = { 1f },
 ) {
     val isLight = palette.isLight
     val haptics = LocalHapticFeedback.current
     val progressPct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val moreBtnCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val currentCoverAlphaProvider by rememberUpdatedState(coverAlphaProvider)
     val currentChromeAlphaProvider by rememberUpdatedState(chromeAlphaProvider)
+    val currentMoreOrbAlphaProvider by rememberUpdatedState(moreOrbAlphaProvider)
     val rowInteraction = remember { MutableInteractionSource() }
     val rowShape = SERIES_VOLUME_ROW_SHAPE
     val cleanTitle = remember(book.title) { cleanBookTitle(book.title) }
@@ -579,63 +636,44 @@ internal fun SeriesVolumeRow(
                 }
             }
             val normalActionsVisibility = (1f - maxOf(reorderProgress, manageProgress)).coerceIn(0f, 1f)
-            if (normalActionsVisibility > 0.01f) {
-                Row(
-                    modifier = Modifier.graphicsLayer {
-                        alpha = normalActionsVisibility
-                        val s = 0.86f + 0.14f * normalActionsVisibility
-                        scaleX = s
-                        scaleY = s
-                    },
-                    verticalAlignment = Alignment.CenterVertically,
+            if (normalActionsVisibility > 0.01f && onOpenMoreMenu != null) {
+                val moreInteraction = remember(book.id) { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                moreBtnCoordsHolder[0] = coords
+                            }
+                        }
+                        .graphicsLayer {
+                            alpha = (normalActionsVisibility * currentMoreOrbAlphaProvider()).coerceIn(0f, 1f)
+                            val s = 0.86f + 0.14f * normalActionsVisibility
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .semantics { contentDescription = "分卷更多操作" }
+                        .then(
+                            if (interactive && !isReorderMode && !isManageMode) {
+                                Modifier.clickable(
+                                    interactionSource = moreInteraction,
+                                    indication = null,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val anchor = moreBtnCoordsHolder[0]
+                                            ?.takeIf { it.isAttached }
+                                            ?.unclippedBoundsInRoot()
+                                        onOpenMoreMenu(anchor)
+                                    },
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
-                    if (interactive && !isReorderMode && !isManageMode) {
-                        IconButton(
-                            onClick = onEditMeta,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "编辑信息",
-                                tint = palette.text.copy(alpha = 0.68f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = onRemoveFromSeries,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RemoveCircleOutline,
-                                contentDescription = "移出系列",
-                                tint = palette.text.copy(alpha = 0.68f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    } else {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = null,
-                                tint = palette.text.copy(alpha = 0.68f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RemoveCircleOutline,
-                                contentDescription = null,
-                                tint = palette.text.copy(alpha = 0.68f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
+                    SeriesVolumeMoreDotsVisual(
+                        isGridMode = false,
+                        iconTint = seriesVolumeMoreIconTint(palette),
+                    )
                 }
             }
         }

@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.SurfaceMaterialMode
@@ -232,6 +233,7 @@ internal fun VitroGlassPopoverMenuCore(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .zIndex(69f)
             .onGloballyPositioned { coords ->
                 val pos = coords.positionInRoot()
                 if (pos != overlayOriginInRoot) {

@@ -343,9 +343,18 @@ class ShelfScreenComposeTest {
         composeRule.onAllNodesWithText("魔女之旅 01").onFirst().assertIsDisplayed()
         composeRule.onAllNodesWithText("魔女之旅 02").onFirst().assertIsDisplayed()
 
-        composeRule.onNodeWithContentDescription("切换列表视图").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("切换网格视图").assertIsDisplayed()
+        composeRule.onNodeWithText("切换为列表视图").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("切换为网格视图").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("关闭").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(450L)
@@ -393,8 +402,11 @@ class ShelfScreenComposeTest {
         composeRule.waitForIdle()
         assertTrue(drawerOpenState)
 
-        // Toggle drawer grid -> list mode (SeriesVolumeRow) and switch to PowerSave mode
-        composeRule.onNodeWithContentDescription("切换列表视图").performClick()
+        // Toggle drawer grid -> list mode (SeriesVolumeRow) via header `···` menu and switch to PowerSave mode
+        composeRule.onNodeWithContentDescription("系列更多操作").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("切换为列表视图").performClick()
         powerSave = true
         composeRule.mainClock.advanceTimeBy(350L)
         composeRule.waitForIdle()
@@ -701,10 +713,18 @@ class ShelfScreenComposeTest {
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
         assertTrue(sheetOpen)
-        // Toggle animated grid/list orb button inside SeriesModal
-        composeRule.onNodeWithContentDescription("切换列表视图").performClick()
+        // Toggle grid/list mode via SeriesModal header `···` popover
+        composeRule.onNodeWithContentDescription("系列更多操作").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("切换网格视图").performClick()
+        composeRule.onNodeWithText("切换为列表视图").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("系列更多操作").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("切换为网格视图").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
 
         val seriesBNodes = composeRule.onAllNodes(hasText("无职转生 第2卷") and hasClickAction())

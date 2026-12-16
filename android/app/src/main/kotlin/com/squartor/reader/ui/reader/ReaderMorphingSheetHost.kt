@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
@@ -102,6 +103,17 @@ internal const val VITRO_TINT_ALPHA_MULTIPLIER = 0.85f
  * Strictly monotonic C¹-continuous effective opacity curve for Reader overlays across `0%..100%`
  * (eliminating the abrupt 95% -> 100% cliff previously caused by Vitro's 0.85x tint alpha cap).
  */
+internal fun resolveReaderSheetGlassBaseColor(opacity: Float, isDark: Boolean): Color {
+    val op = opacity.coerceIn(0f, 1f)
+    return if (isDark) {
+        lerpColor(Color(0xFF13141B), Color(0xFF16171E), ((op - 0.5f) / 0.5f).coerceIn(0f, 1f))
+    } else {
+        // Cool-silver translucent Liquid Glass (#E3E5ED) over bright paper, converging seamlessly to
+        // Apple's systemGroupedBackground (#F2F2F7) at 100% solid so borderless #FFFFFF cards pop at every opacity.
+        lerpColor(Color(0xFFE3E5ED), Color(0xFFF2F2F7), ((op - 0.5f) / 0.5f).coerceIn(0f, 1f))
+    }
+}
+
 internal fun computeReaderOverlayTargetOpacity(opacity: Float, isDark: Boolean): Float {
     val op = opacity.coerceIn(0f, 1f)
     val opEase = 0.35f * op + 0.65f * op * op
@@ -759,7 +771,12 @@ internal fun ReaderMorphingSheetHost(
         val liveOp = liveOpacityState?.floatValue?.takeIf { !it.isNaN() }
         val op = liveOp ?: style.readerOverlayOpacity
         val targetAlpha = if (op >= 0.995f) 1f else computeReaderOverlayTargetOpacity(op, isPaperDark)
-        sheetBaseTint.copy(alpha = targetAlpha)
+        val baseColor = if (liveOp != null) {
+            resolveReaderSheetGlassBaseColor(op, isPaperDark)
+        } else {
+            sheetBaseTint
+        }
+        baseColor.copy(alpha = targetAlpha)
     }
     val topCapsuleExtraWashAlpha = remember(
         style.glassBlurLevel,
@@ -912,8 +929,10 @@ internal fun ReaderMorphingSheetHost(
                     .drawWithContent {
                         val snap = evaluateSheetSnapshot()
                         val target = morph.targetRectRef[0]
-                        val ghostA = sheetGhostAlphaProvider().coerceIn(0f, 1f)
-                        val curContentAlpha = (snap?.contentAlpha ?: morph.boundsT) * ghostA
+                        // Do NOT multiply slot [2] by sheetGhostAlphaProvider: settings typography drag
+                        // ghosts the outer shadow/glass/scrim/dock while ReaderSettingsFloatingPanel
+                        // selectively fades non-active controls and keeps the active slider crisp at 1f.
+                        val curContentAlpha = snap?.contentAlpha ?: morph.boundsT
                         if (curContentAlpha <= 0.004f) return@drawWithContent
                         val dragShiftY = resolveEffectiveDragY() * 0.85f
                         val clipL: Float
@@ -956,7 +975,6 @@ internal fun ReaderMorphingSheetHost(
                     .graphicsLayer {
                         val snap = evaluateSheetSnapshot()
                         val target = morph.targetRectRef[0]
-                        val ghostA = sheetGhostAlphaProvider().coerceIn(0f, 1f)
                         val dragShiftY = resolveEffectiveDragY() * 0.85f
                         if (snap != null && target != null) {
                             val localL = snap.panelRect.left - target.left
@@ -971,7 +989,7 @@ internal fun ReaderMorphingSheetHost(
                             scaleY = (curH / fullH) * zoom
                             translationX = localL + curW * 0.5f * (1f - zoom)
                             translationY = localT + curH * 0.5f * (1f - zoom) + dragShiftY
-                            alpha = (snap.contentAlpha * ghostA).coerceIn(0f, 1f)
+                            alpha = snap.contentAlpha.coerceIn(0f, 1f)
                             renderEffect = contentBlurCache.resolveBlurEffect(
                                 blurDp = snap.contentBlurDp,
                                 densityVal = this.density,
@@ -980,7 +998,7 @@ internal fun ReaderMorphingSheetHost(
                         } else {
                             transformOrigin = TransformOrigin.Center
                             translationY = dragShiftY
-                            alpha = (morph.boundsT * ghostA).coerceIn(0f, 1f)
+                            alpha = morph.boundsT.coerceIn(0f, 1f)
                             renderEffect = null
                         }
                     },

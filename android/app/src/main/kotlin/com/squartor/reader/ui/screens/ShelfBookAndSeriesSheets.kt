@@ -809,10 +809,12 @@ internal fun BookMetaEditBottomSheet(
             }
             if (target.isFinished && onRestartReading != null) {
                 Spacer(modifier = Modifier.height(4.dp))
+                val restartShape = RoundedCornerShape(16.dp)
+                val actionInk = if (isLight) lerpColor(accent, palette.text, 0.32f) else accent
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 46.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .glassPressable(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -822,23 +824,23 @@ internal fun BookMetaEditBottomSheet(
                                 onRestartReading(target.id)
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = restartShape,
                             tier = GlassPressTier.CapsuleItem,
                             isDarkSurface = !isLight,
                         )
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(restartShape)
                         .background(
-                            if (isLight) {
-                                Color.White
-                            } else {
-                                lerpColor(Color(0xFF1F2026), palette.primary, 0.22f).copy(alpha = 0.92f)
-                            },
+                            if (isLight) Color.White else Color(0xFF242428),
                         )
-                        .padding(horizontal = 15.dp, vertical = 11.dp),
+                        .border(
+                            width = 0.8.dp,
+                            color = actionInk.copy(alpha = if (isLight) 0.42f else 0.50f),
+                            shape = restartShape,
+                        )
+                        .padding(horizontal = 15.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    val actionInk = if (isLight) lerpColor(accent, palette.text, 0.24f) else accent
                     Icon(
                         imageVector = Icons.Rounded.Replay,
                         contentDescription = null,
@@ -849,16 +851,17 @@ internal fun BookMetaEditBottomSheet(
                     Text(
                         text = "重新阅读（清空已读完并回到第 1 页）",
                         color = actionInk,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             } else if (!target.isFinished && onMarkBookFinished != null) {
                 Spacer(modifier = Modifier.height(4.dp))
+                val markFinishedShape = RoundedCornerShape(16.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 46.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .glassPressable(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -868,34 +871,29 @@ internal fun BookMetaEditBottomSheet(
                                 onMarkBookFinished(target.id)
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = markFinishedShape,
                             tier = GlassPressTier.CapsuleItem,
                             isDarkSurface = !isLight,
                         )
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(markFinishedShape)
                         .background(
-                            if (isLight) {
-                                Color.White
-                            } else {
-                                lerpColor(Color(0xFF1F2026), palette.primary, 0.22f).copy(alpha = 0.92f)
-                            },
+                            palette.primary.copy(alpha = if (isLight) 0.94f else 0.90f),
                         )
-                        .padding(horizontal = 15.dp, vertical = 11.dp),
+                        .padding(horizontal = 15.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    val actionInk = if (isLight) lerpColor(accent, palette.text, 0.24f) else accent
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = actionInk,
-                        modifier = Modifier.size(16.dp),
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "标注为已读完",
-                        color = actionInk,
-                        fontSize = 13.5.sp,
+                        color = Color.White,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }

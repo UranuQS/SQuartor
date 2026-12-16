@@ -396,6 +396,7 @@ fun Modifier.glassPressable(
     longPressDelayMs: Long = 400L,
     repeatInitialIntervalMs: Long = 90L,
     repeatMinIntervalMs: Long = 45L,
+    scaleOnPress: Boolean = true,
     onPressStateChanged: ((Boolean) -> Unit)? = null,
 ): Modifier {
     val powerSave = LocalPowerSaveMode.current
@@ -423,11 +424,15 @@ fun Modifier.glassPressable(
     val scaleAnim = remember { Animatable(1f) }
     val haloAnim = remember { Animatable(0f) }
 
-    val pressedScale = when (tier) {
-        GlassPressTier.Orb -> 0.90f
-        GlassPressTier.CapsuleItem -> 0.94f
-        GlassPressTier.Row -> 0.985f
-        GlassPressTier.Stepper -> 0.88f
+    val pressedScale = if (!scaleOnPress) {
+        1f
+    } else {
+        when (tier) {
+            GlassPressTier.Orb -> 0.90f
+            GlassPressTier.CapsuleItem -> 0.94f
+            GlassPressTier.Row -> 0.985f
+            GlassPressTier.Stepper -> 0.88f
+        }
     }
     val pressDownMs = when (tier) {
         GlassPressTier.Orb -> 70

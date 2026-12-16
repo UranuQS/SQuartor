@@ -104,6 +104,11 @@ internal fun lerpReaderGlassColors(
         subtle = lerpColor(light.subtle, dark.subtle, t),
         line = lerpColor(light.line, dark.line, t),
         scrim = lerpColor(light.scrim, dark.scrim, t),
+        solidCard = lerpColor(light.solidCard, dark.solidCard, t),
+        solidHairline = lerpColor(light.solidHairline, dark.solidHairline, t),
+        solidOrb = lerpColor(light.solidOrb, dark.solidOrb, t),
+        solidTrack = lerpColor(light.solidTrack, dark.solidTrack, t),
+        solidActiveThumb = lerpColor(light.solidActiveThumb, dark.solidActiveThumb, t),
     )
 }
 

@@ -3,6 +3,7 @@ package com.squartor.reader.ui.screens
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -99,7 +100,7 @@ import com.squartor.reader.novel.OnlineNovelSummary
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalBookLaunchTracker
+import com.squartor.reader.ui.glass.LocalDirectBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
@@ -150,13 +151,53 @@ internal fun OnlineComicUpdatesFullScreenPage(
     val readingStyle = LocalReadingStyle.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val powerSave = LocalPowerSaveMode.current
-    val fallbackLaunchTracker = LocalBookLaunchTracker.current
+    val fallbackLaunchTracker = LocalDirectBookLaunchTracker.current
     val isDark = !palette.isLight
     val isLight = palette.isLight
     val canvasBg = palette.unifiedCanvasBackground
-    val accent = if (isLight) palette.primary else palette.primarySoft
-    val accentText = if (isLight) palette.accentText else lerpColor(palette.primarySoft, Color.White, 0.20f)
     val dividerColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.09f)
+    var activeNovelDetailLaunch by remember { mutableStateOf<ActiveOnlineComicLaunch?>(null) }
+
+    // Hold theme accent shifts while Detail / Reader covers the frozen Updates backdrop, then smoothly
+    // cross-fade accents over 520ms right as the user returns to Updates (zero jarring post-exit snap).
+    val overlayObscuringUpdates = flipHost.isReaderOpenState.value ||
+        flipHost.detailPageOverlayContentState.value != null ||
+        activeNovelDetailLaunch != null ||
+        flipHost.detailHeroBackdropDepthState.floatValue > 0.004f
+    var committedThemeTriplet by remember(isLight) {
+        mutableStateOf(Triple(palette.primary, palette.primarySoft, palette.accentText))
+    }
+    LaunchedEffect(overlayObscuringUpdates, palette.primary, palette.primarySoft, palette.accentText, isLight) {
+        if (!overlayObscuringUpdates) {
+            committedThemeTriplet = Triple(palette.primary, palette.primarySoft, palette.accentText)
+        }
+    }
+    val themeColorSpec = remember(powerSave) {
+        tween<Color>(durationMillis = if (powerSave) 1 else 520, easing = FastOutSlowInEasing)
+    }
+    val animatedPrimary by animateColorAsState(
+        targetValue = committedThemeTriplet.first,
+        animationSpec = themeColorSpec,
+        label = "updatesThemePrimary",
+    )
+    val animatedPrimarySoft by animateColorAsState(
+        targetValue = committedThemeTriplet.second,
+        animationSpec = themeColorSpec,
+        label = "updatesThemePrimarySoft",
+    )
+    val animatedAccentTextBase by animateColorAsState(
+        targetValue = committedThemeTriplet.third,
+        animationSpec = themeColorSpec,
+        label = "updatesThemeAccentText",
+    )
+    val animatedPalette = remember(palette, animatedPrimary, animatedPrimarySoft) {
+        palette.copy(
+            primary = animatedPrimary,
+            primarySoft = animatedPrimarySoft,
+        )
+    }
+    val accent = if (isLight) animatedPrimary else animatedPrimarySoft
+    val accentText = if (isLight) animatedAccentTextBase else lerpColor(animatedPrimarySoft, Color.White, 0.20f)
 
     val topInset = maxOf(
         WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
@@ -195,7 +236,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
     var selectedMediaTab by remember { mutableStateOf(UpdatesMediaTab.All) }
     var selectedSourceKey by remember { mutableStateOf<String?>(null) }
     var showSourceMenu by remember { mutableStateOf(false) }
-    var activeNovelDetailLaunch by remember { mutableStateOf<ActiveOnlineComicLaunch?>(null) }
 
     fun syncBadgeCount(map: Map<String, OnlineComicUpdateRecord>) {
         flipHost.comicUpdatesCountState.intValue = collectedBooks.count { (map[it.id]?.newChapters ?: 0) > 0 }
@@ -670,10 +710,13 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             }
                             val summary = book.toOnlineComicSummary() ?: return
                             flipHost.pendingOpenDetailSummaryState.value = summary
+                            flipHost.pendingOpenDetailNovelSummaryState.value = null
                             flipHost.pendingOpenDetailOriginRectState.value = rect
                             flipHost.pendingOpenDetailSourceBookIdState.value = book.id
+                            flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.Other
                             flipHost.pendingOpenDetailInitialCoverState.value = bmp
                             flipHost.pendingOpenDetailInstantState.value = false
+                            flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = false
                             flipHost.pendingOpenDetailTokenState.intValue += 1
                         }
 
@@ -734,7 +777,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 trailingStatusColor = if (isChecking) accentText else palette.muted,
                                                 showCheckingBar = hasUpdatedFirst && isChecking,
                                                 checkingProgress = checkProgressFraction,
-                                                palette = palette,
+                                                palette = animatedPalette,
                                                 topPadding = 0.dp,
                                             )
                                         }
@@ -746,7 +789,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 showSourceInMeta = showSourceInMeta,
                                                 showDivider = idx < updatedItems.lastIndex,
                                                 dividerColor = dividerColor,
-                                                palette = palette,
+                                                palette = animatedPalette,
                                                 accentText = accentText,
                                                 powerSave = powerSave,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = true) },
@@ -765,7 +808,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 trailingStatusColor = if (isChecking) accentText else palette.muted,
                                                 showCheckingBar = hasCatchingUpFirst && isChecking,
                                                 checkingProgress = checkProgressFraction,
-                                                palette = palette,
+                                                palette = animatedPalette,
                                                 topPadding = if (hasCatchingUpFirst) 0.dp else 18.dp,
                                             )
                                         }
@@ -777,7 +820,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 showSourceInMeta = showSourceInMeta,
                                                 showDivider = idx < catchingUpItems.lastIndex,
                                                 dividerColor = dividerColor,
-                                                palette = palette,
+                                                palette = animatedPalette,
                                                 accentText = accentText,
                                                 powerSave = powerSave,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
@@ -796,7 +839,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 trailingStatusColor = if (isChecking) accentText else palette.muted,
                                                 showCheckingBar = hasCaughtUpFirst && isChecking,
                                                 checkingProgress = checkProgressFraction,
-                                                palette = palette,
+                                                palette = animatedPalette,
                                                 topPadding = if (hasCaughtUpFirst) 0.dp else 18.dp,
                                             )
                                         }
@@ -808,7 +851,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 showSourceInMeta = showSourceInMeta,
                                                 showDivider = idx < caughtUpItems.lastIndex,
                                                 dividerColor = dividerColor,
-                                                palette = palette,
+                                                palette = animatedPalette,
                                                 accentText = accentText,
                                                 powerSave = powerSave,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
@@ -827,7 +870,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 trailingStatusColor = if (isChecking) accentText else palette.muted,
                                                 showCheckingBar = hasNotStartedFirst && isChecking,
                                                 checkingProgress = checkProgressFraction,
-                                                palette = palette,
+                                                palette = animatedPalette,
                                                 topPadding = if (hasNotStartedFirst) 0.dp else 18.dp,
                                             )
                                         }
@@ -839,7 +882,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 showSourceInMeta = showSourceInMeta,
                                                 showDivider = idx < notStartedItems.lastIndex,
                                                 dividerColor = dividerColor,
-                                                palette = palette,
+                                                palette = animatedPalette,
                                                 accentText = accentText,
                                                 powerSave = powerSave,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
@@ -873,76 +916,37 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp)
                 .height(44.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .drawBehind {
+                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
+                    }
+                    .vitroInteractiveCard(
+                        shape = CircleShape,
+                        variant = Ios27GlassVariant.Chrome,
+                        palette = animatedPalette,
+                        style = readingStyle,
+                        backdrop = isolatedHeaderBackdrop,
+                        disableVitroBackdrop = isolatedHeaderBackdrop == null,
+                        verticalOnly = false,
+                        maxPullDp = 24.dp,
+                        useLayoutOffset = true,
+                        pressScaleTarget = 1.06f,
+                        showFingerHighlight = true,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBack()
+                        },
+                    ),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .drawBehind {
-                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
-                        }
-                        .vitroInteractiveCard(
-                            shape = CircleShape,
-                            variant = Ios27GlassVariant.Chrome,
-                            palette = palette,
-                            style = readingStyle,
-                            backdrop = isolatedHeaderBackdrop,
-                            disableVitroBackdrop = isolatedHeaderBackdrop == null,
-                            verticalOnly = false,
-                            maxPullDp = 24.dp,
-                            useLayoutOffset = true,
-                            pressScaleTarget = 1.06f,
-                            showFingerHighlight = true,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onBack()
-                            },
-                        ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronLeft,
-                        contentDescription = "返回",
-                        tint = palette.text,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .drawBehind {
-                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
-                        }
-                        .vitroInteractiveCard(
-                            shape = CircleShape,
-                            variant = Ios27GlassVariant.Chrome,
-                            palette = palette,
-                            style = readingStyle,
-                            backdrop = isolatedHeaderBackdrop,
-                            disableVitroBackdrop = isolatedHeaderBackdrop == null,
-                            verticalOnly = false,
-                            maxPullDp = 24.dp,
-                            useLayoutOffset = true,
-                            pressScaleTarget = 1.06f,
-                            showFingerHighlight = true,
-                            onClick = null,
-                        )
-                        .padding(horizontal = 16.dp),
-                ) {
-                    Text(
-                        text = "追更",
-                        color = palette.text,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        maxLines = 1,
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronLeft,
+                    contentDescription = "返回",
+                    tint = animatedPalette.text,
+                    modifier = Modifier.size(22.dp),
+                )
             }
 
             Box(
@@ -1056,7 +1060,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                 }
                             }
                         },
-                        palette = palette,
+                        palette = animatedPalette,
                         backdrop = isolatedBottomBackdrop,
                         dotIndices = unreadDotIndices,
                         slotWidth = 64.dp,
@@ -1186,7 +1190,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 visible = showSourceMenu && sourceMenuItems.isNotEmpty(),
                 anchorBoundsInRoot = sourceAnchorBounds,
                 items = sourceMenuItems,
-                palette = palette,
+                palette = animatedPalette,
                 onDismiss = { showSourceMenu = false },
                 backdrop = effectiveBackdrop,
                 width = 218.dp,
@@ -1234,7 +1238,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 if (onOpenBook != null) {
                     onOpenBook(entry, detailCoverRect)
                 } else {
-                    fallbackLaunchTracker?.invoke(entry, detailCoverRect, HeroLandingSlotKind.Other)
+                    fallbackLaunchTracker?.invoke(entry, detailCoverRect, HeroLandingSlotKind.ComicDetailCover)
                 }
             }
         },
@@ -1246,7 +1250,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 if (onOpenBook != null) {
                     onOpenBook(entry, detailCoverRect)
                 } else {
-                    fallbackLaunchTracker?.invoke(entry, detailCoverRect, HeroLandingSlotKind.Other)
+                    fallbackLaunchTracker?.invoke(entry, detailCoverRect, HeroLandingSlotKind.ComicDetailCover)
                 }
             }
         },

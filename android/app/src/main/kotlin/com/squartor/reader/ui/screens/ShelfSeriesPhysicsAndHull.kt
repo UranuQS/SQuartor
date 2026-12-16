@@ -604,10 +604,10 @@ internal class SeriesMorphState(
         val boundsT = maxOf(safeW.coerceIn(0f, 1f), safeH.coerceIn(0f, 1f))
         val panelBottom = hullState.panelTop + hullState.panelH
 
-        // 1. Glasmio-unified Liquid Glass container bloom (~2.4% crisp liquid overshoot, zero wobble)
-        val shapedW = if (safeW > 1f) 1f + (safeW - 1f) * 0.62f else safeW
-        val shapedH = if (safeH > 1f) 1f + (safeH - 1f) * 0.62f else safeH
-        val shapedC = if (safeC > 1f) 1f + (safeC - 1f) * 0.62f else safeC
+        // 1. Lively Glasmio Q-elastic Liquid Glass container bloom (~4% crisp spring overshoot, zero wobble)
+        val shapedW = if (safeW > 1f) 1f + (safeW - 1f) * 0.86f else safeW
+        val shapedH = if (safeH > 1f) 1f + (safeH - 1f) * 0.86f else safeH
+        val shapedC = if (safeC > 1f) 1f + (safeC - 1f) * 0.86f else safeC
         val panelCx = hullState.panelLeft + hullState.panelW * 0.5f
         val panelCy = hullState.panelTop + hullState.panelH * 0.5f
         val originCx = hullState.originLeft + hullState.originW * 0.5f
@@ -731,9 +731,9 @@ internal class SeriesMorphState(
             val baseW = lerpSeriesFloat(originR.width, targetW, u)
             val baseH = lerpSeriesFloat(originR.height, targetH, u)
             val popScaleMul = if (stackIdx == 0) {
-                1f + overshoot * 0.22f + 0.014f * sinArc * arcEnv
+                1f + overshoot * 0.26f + 0.016f * sinArc * arcEnv
             } else {
-                1f + overshoot * 0.28f + 0.020f * sinArc * u * arcEnv
+                1f + overshoot * 0.34f + 0.024f * sinArc * u * arcEnv
             }
             val w = (baseW * popScaleMul).coerceAtLeast(4f)
             val h = (baseH * popScaleMul).coerceAtLeast(4f)

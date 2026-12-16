@@ -23,8 +23,9 @@
   - 书源设置中的漫画源与轻小说源统一采用单行 `60.dp` 列表项：左侧展示书源名 + 能力副标题与内联登录态（已登录显示 `6.dp` 翡翠绿点 `emeraldCol` + `已登录`，未登录显示 `· 未登录`），右侧统一为 `30.dp` `[···]` 圆形操作球 + `Ios27GlassToggle`；点击整行或 `[···]` 弹出 `VitroGlassPopoverMenu` 统一承接「登录账号 / 账号管理」「修改源地址 / 源设置」「移除书源」，严禁在书源行下方另起一行堆叠静态登录按钮。
 - **居中封面光晕区（涉书操作适用）**：
   - 在顶栏下方居中展示书籍/系列封面缩略预览，底层叠加柔和主题色径向光晕（Radial Aura），封面带轻阴影与细描边；若支持更换封面，点击封面或下方轻胶囊即可直接调起系统选图并即时预览。
-- **全宽圆角磨砂输入槽**：
-  - 最小高度 `48.dp`、圆角 `16.dp`，浅色下 `Black 5.5%`、深色下 `White 8.8%` 底色；聚焦时浮现 `1.dp` 主题强调色描边；输入非空时右侧内置 `24.dp` 圆形 `[×]` 清空按钮。
+- **全宽圆角磨砂输入槽与主行动按钮**：
+  - 输入槽与列表行在液态玻璃抽屉内部统一采用**实心高对比表面**（浅色 `#FFFFFF`、深色 `#1F2026 92%` / `#242428`），聚焦时浮现 `1.dp` 主题强调色描边；输入非空时右侧内置 `24.dp` 圆形 `[×]` 清空按钮。
+  - 底部主行动按钮（如「标注为已读完」）统一采用与顶栏右侧「保存」按钮一致的**大块主题实色胶囊**（`palette.primary` 94%/90% + 纯白图标与文字 `Color.White`，高 `48.dp`），确保浅/深色液态玻璃上均清晰醒目。
 - **键盘抬升与玻璃折射坐标锁定**：
   - 软键盘弹出时通过 `imePadding()` 顺滑上移，**玻璃/磨砂背景折射采样层必须随屏幕坐标变更实时失效重绘**，严禁携带抬升前的旧坐标缓存导致“窗内透出下方错位残影”。
 
@@ -125,11 +126,28 @@ SQuartor 的全站统一视觉语言由 **「一个视觉主角 + 一种克制�
    - 设置主目录、所有二级设置子页（含书源设置、书源账号登录、WebView 登录、WebDAV 云同步、下拉选项菜单）及业务页的所有 `InWindowVitroBottomSheet`、`InWindowVitroModal`、`VitroGlassPopoverMenu`、`VitroGlassMorphingPanel`，**严禁**写死 `backdrop = null` 或 `preferOpaqueIosSheet = true`（仅省电/无实时材质模式回退）；
    - 所在页面必须在外层同级内容区挂载 `.glassBackdrop(sheetPageBackdrop)` 并将该 `backdrop` 传给同级外部的弹窗层（保持严格同级隔离、杜绝自引用环），确保弹窗背景呈现真实模糊与边缘折射，绝不允许底层锐利文字无模糊直接透出；
    - 当悬浮形变面板（如在线漫画「分类与排行」）覆盖在彩色高饱和封面网格上方时，必须采用**高磨砂柔光液态玻璃底色**（浅色约 `86%~88%` 乳白微透 + 实体微浮白胶囊、深色约 `86%` 深墨微透 + 柔光玻璃胶囊）与适度压暗幕布，兼顾液态玻璃折射质感与清晰易读性；且严禁在 3×3 漫画网格上方额外插入挤占高度的第 3 行筛选栏破坏底栏对齐。
+   - **液态玻璃大列表与表单浮层「Apple iOS 26 无描边 Inset Grouped」铁律（对齐 `InWindowVitroBottomSheet` 与 Apple iOS 26 `Form`/`List` + `.scrollContentBackground(.hidden)`）**：
+     - **外层玻璃与背景反差**：外层容器保留通透实时液态玻璃（浅色微凉银透底 `#E3E5ED` → 100% 实心收敛至 Apple `systemGroupedBackground` `#F2F2F7`；深色深邃墨透底 `#13141B`），大浮层展开时底层叠加柔和压暗幕布（浅色 `Black 14%` / 深色 `Black 30%`；排版滑块拖动实时预览期间自动淡出至 `0%`），确保哪怕背后是纯白阅读纸张，外层玻璃也能自然托起纯白卡片；
+     - **内部全套「无描边」实心分组表面**：
+       - **严禁**把列表项逐行包成一排排带灰色/棕色描边的零碎方框；**严禁**给 `[×]`/`[‹]`/`[-]`/`[+]`、开关行、翻页瓷砖或导航行套硬边框；
+       - 浅色常规卡片/行/圆球：纯白 `#FFFFFF`（`alpha = 1f`，**0 描边**）；深色：`#25252A`（圆球 `#2C2C32`，**0 描边**）；
+       - 同组多行内容（如阅读器目录、按章归组的搜索结果、`版式精调 + 文本与交互` 导航组）合并为**整块无描边 Inset Grouped 大圆角卡片（`18.dp~20.dp`）**，行间仅以 `0.5.dp` 内缩发丝线分隔（`Black 6.5%` / `White 8%`），组与组之间与四周留白透出外层液态玻璃；
+       - **阅读目录实机对标（Apple Books iOS 26）与防穿帮铁律**：多卷/可折叠目录统一收容在**一整张连续 Inset Grouped 卡片**内（严禁把折叠后的每卷拆成彼此分离的圆角白胶囊）；可折叠卷头与子章节幕布包裹在同一个圆角裁切容器内，展开/收起采用纯实心卡片高度展开（**严禁**对白色卡片底色叠加 `fadeIn/fadeOut` 透明淡化，也严禁在幕布尚为 0px 时抢先插入 `tailChildren` 导致后段章节穿插闪现）；白色 Inset Grouped 列表的静止当前项**保持纯白卡面与正常细分割线**，以**主题色 SemiBold 标题 + 主题色微点 / 右侧 `✓` 勾选**标识（严禁用一整条全宽直角彩色色带拦腰切断纯白卡片，全宽灰底仅用于瞬时按压态 `glassPressable(scaleOnPress = false)`）；带固定顶栏的表单二级页（如阅读设置 `版式精调 / 文本与交互`）严禁在底部控件上叠加 `ScrollEdgeTokens.SheetBottom` 渐进模糊遮挡末行滑块或引发切页后延迟闪现；
+       - 分段控件轨道采用 Apple `quaternarySystemFill`（浅色 `Color(0x1F767680)` / 深色 `Color(0x3D767680)`，**0 外描边**）配纯白轻影滑块；
+       - 选中态通过**无描边不透明柔和主题底色** `solidAccentCard(accent)`（浅色 `lerp(#FFFFFF, accent, 12%)` / 深色 `lerp(#25252A, accent, 24%)`）+ 主题色图标/文字区分（仅多选胶囊标签或聚焦态输入框例外）。
+   - **阅读器顶栏搜索态图标克制约定与全屏浮层跳转收起锚点铁律**：
+     - 阅读器右上角三联液态玻璃胶囊内的搜索按钮在处于搜索会话态时，**仅将搜索图标变色为主题强调色**，严禁额外叠加圆形按钮底色块；
+     - 凡顶部胶囊展开的浮层（搜索 / 插图 / 漫画章节目录）在点击跳转直接收起至纯阅读态（`ReaderOverlayState.None`）时，顶栏必须保持挂载直到浮层完整落位回静止态顶部胶囊后再滑出屏幕，同时冻结退出期 `onCapsulePlaced` 坐标回写并抑制侧边圆球与底栏闪现，严禁浮层追随离屏胶囊飘出屏幕上边界；
+     - **阅读器内小气泡浮层（注释 `ReaderFootnoteGlassPopup`、划词标注 `ReaderSelectionToolbarOverlay`）与排版滑块透视铁律**：
+       - 注释气泡与划词标注浮层必须统一接入 `rememberLiquidGlassPopupDriver(Grow)` + `SinglePassAgslPopoverGlassLayer`（API 33+ 单层真折射，严禁 `ios27GlassSurface(ReaderSheet, disableAcrossBlur)` 再叠 `postVitroVeilAlpha` 产生双层外框与飞行期硬关模糊穿底），支持 2D `tanh` 橡皮筋微拖、手指高光、拖离关闭与落地回弹；其中注释气泡展开时**页面不变暗**（零暗化幕布，仅保留透明点击外部关闭层）；
+       - 划词标注 `panelMode` 严禁以 `existingAnnotation?.id` 作为 `remember` 键（否则首次点「● 划线」写入标注后下一帧会被重置回紧凑条）；样式色珠条顶行仅保留 `‹` 返回球 + 3 颗独立纯图标无文字线型胶囊（风格同插图页 `全部/彩页/插图`，无灰轨道包框、不重复放「想法」按钮）+ 删除球，底行 5 颗莫兰迪色珠标签统一 2 字精简（`金句 / 共鸣 / 伏笔 / 喜爱 / 存疑`）；
+       - 书籍系列弹窗顶栏常态仅保留 **`···`（液态玻璃更多菜单，收纳视图切换/排序/批量选择/重命名）+ `×`** 两颗圆钮；系列弹窗内所有 `VitroGlassPopoverMenu`（顶栏 `···` 与单卷 `···`）必须经由系列复合画布的 `SharedPreBlurredVitroBackdrop`（`bakeFromLayer` + `LocalPreBlurredVitroBackdrops`）走单通道 `SinglePassAgslPopoverGlassLayer`（严格遵守 Apple iOS 26 实时高斯模糊，严禁落入无模糊单盒 fallback）；对于此类非实时液态玻璃触发源（实体圆钮或无底框三点图标），须与 `SettingsPickerRow` 1:1 对齐：传入与静止态完全一致的 `anchorContent`、完整按钮外框 `anchorBoundsInRoot`、`anchorCornerDp = 16.dp` 与 `tintOverride = Color.Unspecified`，并由 `onOrbVisibilityChanged` 直接控制整块静止触发按钮的 `alpha`（收起时玻璃壳顺 `openProgress` 柔和融散，同时 `anchorContent` 零像素位移回落归位，杜绝冻结圆底、针尖坍缩与光面突变）；每本分卷在网格封面下方「已读完」状态行右侧与列表行尾均放置无背景纯 `···` 图标按钮（`Icons.Rounded.MoreHoriz`），点击原位展开仅含单卷 3 项（`编辑信息 / 从头阅读 / 移出系列`，不放多选入口）的液态玻璃菜单，长按单卷与书架主网格一致直接进入批量选择；批量选择态顶栏仅留 `全选` + `完成`、底部改为卡片内悬浮圆角胶囊条；系列打开/收起采用灵动 Q 弹弹簧并支持顶栏微拖/下拉关闭；
+       - 阅读版式拖动排版滑块进入实时预览时，`sheetGhostAlphaProvider` 仅淡出外层玻璃壳/阴影/压暗幕布与底栏，严禁乘到内容容器整体 `alpha` 上把当前正在拖动的滑块和进度条一并藏没。
 7. **顶栏液态玻璃胶囊与独立悬浮球标准交互及防投影裁切规范（严禁自造非标控件）**：
    - **强制复用标准顶栏交互修饰符**：`SharedTopChromeBar` 内的所有顶栏液态玻璃胶囊与独立圆形悬浮球（左侧标题胶囊、单源搜索钻取独立 `[ ‹ ]` 返回球、右侧功能胶囊），**严禁**私自用 `.glassPressable(...)` 或普通 `.clickable(...)` 替代；必须统一挂载 `Modifier.sharedTopRightCapsuleInteractive(maxPullDp = 24.dp, pressScaleTarget = 1.06f, ...)` 且严格置于 `.ios27GlassSurface(...)` **之前**，保证全站顶栏控件具备 100% 一致的 2D 橡皮筋阻尼拖拽（`24.dp`）、弹簧回弹、按压微放大（`1.06f`）与手指高光（`vitroFingerSpotlight`）。
    - **纯展示态胶囊必须保留拖拽手感（`enabled = true` + `clickEnabled = false`）**：当顶栏标题胶囊处于不可点击的纯展示态（如设置页、全源搜索页、单源搜索详情页）时，**严禁**传入 `enabled = false`（会把 2D 橡皮筋拖拽与手指高光一并禁掉）；必须保持 `enabled = true` 并设 `clickEnabled = false`，仅关闭点击回调、震动反馈与无障碍按钮语义，完整保留果冻拖拽物理手感。
    - **严禁对带外投影的液态玻璃胶囊/圆球使用 `AnimatedVisibility(fadeIn/fadeOut)` 或矩形 `clip = true`**：`AnimatedVisibility` 的 `expand*`/`shrink*` 默认 `clip = true` 会裁切外投影，更隐蔽的是其内置 `fadeIn`/`fadeOut` 使用默认 **`CompositingStrategy.Auto`** 的 `graphicsLayer(alpha < 1f)`，在 Android HWUI 下会为子树分配严格按布局框裁切的矩形离屏 FBO，导致动画全程出现灰色直角方块阴影、最后一帧 `alpha == 1f` 时突然弹回正常；凡带外投影的液态玻璃胶囊/圆球显隐过渡，必须改用 `animateFloatAsState` 驱动占位宽度与 `wrapContentSize(unbounded = true)`，并在 `graphicsLayer` 上**显式指定 `compositingStrategy = CompositingStrategy.ModulateAlpha`**（配合同步过渡 `shadowScale`）。
-   - **二级全屏页顶栏左上角「返回球与标题胶囊分离」统一规范**：凡带返回的二级全屏页与单源钻取页（单源搜索详情、最近阅读、追更等），顶栏左上角**严禁**把返回箭头与页面标题塞进同一颗长胶囊（如 `[ ← 追更 ]`）；统一拆分为 **左侧 `44×44.dp` 独立正圆液态玻璃返回球 `[ ‹ ]`（`Icons.Rounded.ChevronLeft`，`22.dp`）+ `8.dp` 间距 + 右侧独立标题胶囊 `[ 标题 ]`**（`padding(horizontal = 16.dp)`、`18.sp` Bold、纯展示不可点击但保留 `24.dp` 2D 橡皮筋拖拽与手指高光）。
+   - **二级全屏页顶栏左上角规范**：「单源搜索详情」等需标明来源的二级钻取页采用**左侧 `44×44.dp` 独立正圆液态玻璃返回球 `[ ‹ ]` + `8.dp` 间距 + 右侧纯展示标题胶囊**；「最近阅读」「追更」等由内容分组头即可自明身份的页面顶栏左上角**仅保留独立 `44×44.dp` 圆形返回球 `[ ‹ ]`**（去掉多余标题胶囊）；其中「最近阅读」卡片仅展示封面与书名（不展示阅读进度条与百分比），「追更」页在阅读返回主题色变化时须等待浮层退去后执行 `520ms` `animateColorAsState` 主题强调色平滑过渡，严禁瞬跳突变。
    - **底部双胶囊小 Dock 整体严格水平居中红线**：当 `StandaloneFloatingSegmentedMiniDock`（内置 `MINI_DOCK_OVERFLOW_PAD = 18.dp` 液滴溢出留白）与其他液态玻璃胶囊并排组成底部悬浮组时，**严禁**直接放进居中 `Row`（会导致左侧多出 `18.dp` 隐形留白、整体右偏且中间间距虚胖）；必须用 `Box(Modifier.width(visualPillWidth).height(MINI_DOCK_HEIGHT))` 包裹并给 `StandaloneFloatingSegmentedMiniDock` 传入 `Modifier.wrapContentSize(unbounded = true)`，确保组合体距屏幕左右边距严格相等、间距精准为 `8.dp`。
 
 ---
@@ -187,7 +205,7 @@ SQuartor 的全站统一视觉语言由 **「一个视觉主角 + 一种克制�
 
 - **复用统一几何与投影管线**：直接复用 `HeroFrameGeometry` + `computeHeroCoverBoxFrameState`、零分配 `HeroDynamicCoverRectShape`、预烘焙 9-patch 外投影 `HeroBackdropPrebakedShadowLayer`，以及底层 `MainHeroUnifiedBlurFreezeContainer` 的 1/4 分辨率 3 级预烘焙高斯模糊 + `5.5%` 景深退后缩放 + 物理 R 角。
 - **等比封面展示与独立溶出曲线**：封面按原始宽高比居中放大（禁止非等比拉伸变形），复用 `computeNonSeamlessLoadingAwareCoverAlpha` / `computeNonSeamlessHeroCoverAlpha`；内容层使用 `minOf(cardW / w, cardH / h)` 居中缩放并走独立 `revealAnim`（打开 `24ms` 延迟挂载 + `28ms` 保持 + `180ms` 溶入；关闭复用 `computeNonSeamlessReaderContentAlpha` 在 `0.88 → 0.48` 先溶出内容，再由等比封面在 `0.72 → 0.36` 溶回缩槽）。
-- **动画期性能优化红线**：开合动画期间暂停实时 Vitro 离屏玻璃重录，网络/解析延后到弹簧接近落位后执行，禁止在形变卡片外缘叠加白色线框描边。
+- **动画期性能优化与暗色边角防闪白红线**：开合动画期间暂停实时 Vitro 离屏玻璃重录，网络/解析延后到弹簧接近落位后执行，禁止在形变卡片外缘叠加白色线框描边；详情页解除物理 R 角裁切的阈值必须与 `MainHeroUnifiedBlurFreezeContainer` 隐藏底层的 `HeroMotionSpec.FULLY_EXPANDED_THRESHOLD`（`0.998f`）严格一致（严禁详情页晚于底层用 `0.9995f` 解除裁切导致深色模式下四角透出系统浅色 `windowBackground` 闪白），且 `MainSystemBarsAndThemeController` 同步将 `window.decorView` 背景色对齐当前深/浅主题画布色。
 
 ---
 

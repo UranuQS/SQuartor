@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -87,6 +89,8 @@ private sealed interface SearchResultRowItem {
     data class HitEntry(
         val hit: BookSearchHit,
         val flatIndex: Int,
+        val isFirstInChapter: Boolean,
+        val isLastInChapter: Boolean,
     ) : SearchResultRowItem {
         override val key: String = "hit_${hit.chapterIndex}_${hit.charOffset}_$flatIndex"
     }
@@ -149,7 +153,14 @@ internal fun ReaderSearchOverlaySheet(
                     ),
                 )
                 for (k in idx until end) {
-                    out.add(SearchResultRowItem.HitEntry(hit = hits[k], flatIndex = k))
+                    out.add(
+                        SearchResultRowItem.HitEntry(
+                            hit = hits[k],
+                            flatIndex = k,
+                            isFirstInChapter = k == idx,
+                            isLastInChapter = k == end - 1,
+                        ),
+                    )
                 }
                 idx = end
             }
@@ -271,11 +282,14 @@ internal fun ReaderSearchOverlaySheet(
                     }
 
                     else -> {
-                        val rowShape = RoundedCornerShape(14.dp)
+                        val cardRadius = 18.dp
+                        val cardFullShape = remember { RoundedCornerShape(cardRadius) }
+                        val cardTopShape = remember { RoundedCornerShape(topStart = cardRadius, topEnd = cardRadius) }
+                        val cardBottomShape = remember { RoundedCornerShape(bottomStart = cardRadius, bottomEnd = cardRadius) }
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 64.dp, bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 64.dp, bottom = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .scrollEdgeVeil(
@@ -292,7 +306,7 @@ internal fun ReaderSearchOverlaySheet(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 4.dp),
+                                                .padding(start = 8.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
                                         ) {
                                             Text(
                                                 text = item.chapterTitle,
@@ -316,10 +330,11 @@ internal fun ReaderSearchOverlaySheet(
 
                                     is SearchResultRowItem.HitEntry -> {
                                         val isActive = item.flatIndex == activeHitIndex
-                                        val rowBg = if (isActive) {
-                                            selectedAccent.copy(alpha = if (glass.dark) 0.16f else 0.11f)
-                                        } else {
-                                            glass.innerCard.copy(alpha = if (glass.dark) 0.05f else 0.48f)
+                                        val segmentShape = when {
+                                            item.isFirstInChapter && item.isLastInChapter -> cardFullShape
+                                            item.isFirstInChapter -> cardTopShape
+                                            item.isLastInChapter -> cardBottomShape
+                                            else -> RectangleShape
                                         }
                                         val beforeClean = stripSearchEllipsis(item.hit.beforeText)
                                         val matchClean = stripSearchEllipsis(item.hit.matchText)
@@ -346,25 +361,51 @@ internal fun ReaderSearchOverlaySheet(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(rowShape)
-                                                .background(rowBg)
-                                                .glassPressable(
-                                                    onClick = { onSelectHit(item.hit, item.flatIndex) },
-                                                    shape = rowShape,
-                                                    tier = GlassPressTier.Row,
-                                                    haptic = HapticFeedbackType.TextHandleMove,
-                                                    isDarkSurface = glass.dark,
-                                                )
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                .clip(segmentShape)
+                                                .background(glass.solidCard),
                                         ) {
-                                            Text(
-                                                text = annotated,
-                                                fontSize = 13.5.sp,
-                                                lineHeight = 20.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .glassPressable(
+                                                        onClick = { onSelectHit(item.hit, item.flatIndex) },
+                                                        shape = RectangleShape,
+                                                        tier = GlassPressTier.Row,
+                                                        haptic = HapticFeedbackType.TextHandleMove,
+                                                        isDarkSurface = glass.dark,
+                                                        scaleOnPress = false,
+                                                    )
+                                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                            ) {
+                                                Text(
+                                                    text = annotated,
+                                                    fontSize = 13.5.sp,
+                                                    lineHeight = 20.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (isActive) {
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "当前命中",
+                                                        tint = selectedAccent,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                            if (!item.isFirstInChapter) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopCenter)
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 14.dp)
+                                                        .height(0.5.dp)
+                                                        .background(glass.solidHairline),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -387,7 +428,7 @@ internal fun ReaderSearchOverlaySheet(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(glass.pill)
+                            .background(glass.solidOrb)
                             .glassPressable(
                                 onClick = onClose,
                                 shape = CircleShape,
@@ -413,7 +454,7 @@ internal fun ReaderSearchOverlaySheet(
                             .weight(1f)
                             .height(40.dp)
                             .clip(CircleShape)
-                            .background(glass.innerCard)
+                            .background(glass.solidCard)
                             .padding(horizontal = 12.dp),
                     ) {
                         Icon(

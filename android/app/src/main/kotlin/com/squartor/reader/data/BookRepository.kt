@@ -645,11 +645,11 @@ class BookRepository(internal val context: Context) {
         internal const val COLOR_SEMANTICS_FILE_NAME = "color_semantics.json"
 
         val DEFAULT_COLOR_SEMANTICS: Map<Int, String> = linkedMapOf(
-            0xFFE8B04B.toInt() to "金句摘录",
-            0xFF7CB88E.toInt() to "人物描写",
-            0xFF6FA8DC.toInt() to "伏笔线索",
-            0xFFE07A7A.toInt() to "核心冲突",
-            0xFFA98CD8.toInt() to "个人感想",
+            0xFFE8B04B.toInt() to "金句",
+            0xFF8DB580.toInt() to "共鸣",
+            0xFF6FA8DC.toInt() to "伏笔",
+            0xFFE39AAE.toInt() to "喜爱",
+            0xFFA59BD8.toInt() to "存疑",
         )
 
         internal fun newBookId(): String {
