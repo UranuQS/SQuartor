@@ -72,7 +72,7 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
 
 /**
@@ -659,8 +659,8 @@ internal fun ShelfSeriesSubModalsHost(
     seriesDrawerGridMode: Boolean,
     onToggleGridMode: () -> Unit,
     seriesDialogBackdropActive: Boolean,
-    seriesDialogCompositeBackdrop: GlassBackdrop?,
-    activeScreenBackdrop: GlassBackdrop?,
+    seriesDialogCompositeBackdrop: GlassSceneBackdrop?,
+    activeScreenBackdrop: GlassSceneBackdrop?,
     activeSeriesBlockKeyState: MutableState<String?>,
     palette: AppPalette,
     onEditBook: (BookEntry) -> Unit,

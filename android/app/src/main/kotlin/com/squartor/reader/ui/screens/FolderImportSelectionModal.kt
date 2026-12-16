@@ -120,8 +120,8 @@ import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.state.FolderScanCandidate
 import com.squartor.reader.ui.state.FolderScanPreviewState
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -241,7 +241,7 @@ internal fun FolderImportSelectionModal(
     anchorBoundsInRoot: Rect?,
     palette: AppPalette,
     style: ReadingStyle,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onPresentingChanged: (Boolean) -> Unit,
     onOrbVisibilityChanged: (Float) -> Unit = {},
     onDismiss: () -> Unit,
@@ -700,7 +700,7 @@ internal fun FolderImportSelectionModal(
                     CompositionLocalProvider(
                         LocalVitroBackdrop provides null,
                         LocalKyantBackdrop provides null,
-                        LocalGlassDarkTheme provides isDark,
+                        LocalGlassSurfaceDark provides isDark,
                     ) {
                         Box(
                             modifier = Modifier.fillMaxSize(),

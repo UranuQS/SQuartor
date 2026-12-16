@@ -83,8 +83,8 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -386,7 +386,7 @@ internal fun SubPageScaffold(
 
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
     val useTopChromeLiveBackdrop = !isRobolectric
-    val subPageContentBackdrop = rememberGlassBackdrop()
+    val subPageContentBackdrop = rememberGlassSceneBackdrop()
     val canScroll by remember {
         derivedStateOf {
             scrollState.maxValue > 0
@@ -425,7 +425,7 @@ internal fun SubPageScaffold(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (useTopChromeLiveBackdrop) Modifier.glassBackdrop(subPageContentBackdrop) else Modifier),
+                    .then(if (useTopChromeLiveBackdrop) Modifier.glassSceneBackdrop(subPageContentBackdrop) else Modifier),
             ) {
                 if (useTopChromeLiveBackdrop) {
                     SettingsThemeAtmosphereGlow(

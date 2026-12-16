@@ -54,13 +54,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -85,7 +83,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
-import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.data.AudiobookPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
@@ -93,28 +90,14 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27ContrastBorderColor
-import com.squartor.reader.ui.glass.isBackdropLayerPreBlurred
-import com.squartor.reader.ui.glass.rememberIos27Glass
-import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
-import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
+import com.squartor.reader.ui.glass.liquidGlassDockMiniBarSurface
 import com.squartor.reader.ui.glass.rubberBand2D
-import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
-import com.squartor.reader.ui.glass.withCleanDockFrostedLook
-import io.github.itshedimisawi.vitro.Glass
-import io.github.itshedimisawi.vitro.GlassAppearance
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassEffect
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -150,7 +133,7 @@ data class AudiobookHostBridge(
     val onStop: () -> Unit,
     val onIdleSheetClosed: () -> Unit = {},
     val sourceCapsuleAlphaState: State<Float>? = null,
-    val activeReaderBackdropState: MutableState<GlassBackdrop?>? = null,
+    val activeReaderBackdropState: MutableState<GlassSceneBackdrop?>? = null,
     val activeReaderPaperDarkState: MutableState<Boolean>? = null,
     val expandProgressState: MutableFloatState? = null,
     val anchorCoverBoundsState: MutableState<Rect?>? = null,
@@ -217,7 +200,7 @@ fun GlobalAudiobookMiniBar(
     modifier: Modifier = Modifier,
     onExpandPlayerWithBounds: ((Rect?) -> Unit)? = null,
     onCoverBoundsChanged: ((Rect) -> Unit)? = null,
-    backdrop: GlassBackdrop? = null,
+    backdrop: GlassSceneBackdrop? = null,
     compactProgress: Float = 0f,
     compactProgressProvider: (() -> Float)? = null,
     handoffAlphaProvider: (() -> Float)? = null,
@@ -261,43 +244,6 @@ fun GlobalAudiobookMiniBar(
         derivedStateOf { resolveHandoffAlpha() <= 0.01f }
     }
 
-    val effectiveBackdrop = backdrop ?: LocalVitroBackdrop.current
-    val preBlurredLayers = LocalPreBlurredVitroLayers.current
-    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val preBlurredHolder = remember(effectiveBackdrop, preBlurredBackdrops) {
-        findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops)
-    }
-    val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
-    val capsuleGlassState = rememberSafeGlassEffectState(active = isolatedBackdrop != null)
-
-    // 100% identical glass tint & optical rim formula to LiquidNavigationDock (Main Dock)
-    val dockAppearance = if (isLight) GlassAppearance.Light else GlassAppearance.Dark
-    val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-    val miniBarDockTint = remember(isLight, blurLevel) {
-        val ease = 0.25f * blurLevel + 0.75f * blurLevel * blurLevel
-        if (!isLight) {
-            Color.Black.copy(alpha = (ease * 0.26f).coerceIn(0f, 0.28f))
-        } else {
-            Color.White.copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
-        }
-    }
-    val rawMiniBarGlass = rememberIos27Glass(
-        style = readingStyle,
-        palette = palette,
-        variant = Ios27GlassVariant.Chrome,
-        isInteractive = false,
-        appearanceOverride = dockAppearance,
-        tintOverride = miniBarDockTint,
-    )
-    val backdropPreBlurred = remember(effectiveBackdrop, preBlurredLayers, preBlurredHolder) {
-        preBlurredHolder != null || isBackdropLayerPreBlurred(effectiveBackdrop, preBlurredLayers)
-    }
-    val miniBarGlass = remember(rawMiniBarGlass, isLight, blurLevel, backdropPreBlurred) {
-        val base = rawMiniBarGlass.withCleanDockFrostedLook(isLight = isLight, blurLevel = blurLevel)
-        if (backdropPreBlurred) base.copy(blurRadius = 0.dp) else base
-    }
-    val fallbackBg = if (isLight) Color(0xFFFAFBFD).copy(alpha = 0.96f) else Color(0xFF1E2028).copy(alpha = 0.95f)
-    val fallbackBorder = ios27ContrastBorderColor(palette = palette)
     val titleHalo = remember(isLight) {
         glassLegibleTextShadow(isLight = isLight, subtle = true)
     }
@@ -508,31 +454,6 @@ fun GlobalAudiobookMiniBar(
                         }
                     }
                     .then(miniBarDragModifier)
-                    .drawBehind {
-                        val handoffA = resolveHandoffAlpha()
-                        val useLiveVitroBar = isolatedBackdrop != null
-                        // Live Vitro renders native single-layer SDF shadow; only draw PrebakedOuterShadow on fallback.
-                        if (!useLiveVitroBar &&
-                            isLight &&
-                            handoffA > 0.01f &&
-                            size.width > 1f &&
-                            size.height > 1f &&
-                            drawContext.canvas.nativeCanvas.isHardwareAccelerated
-                        ) {
-                            val r = size.height * 0.5f
-                            PrebakedOuterShadow.draw(
-                                scope = this,
-                                left = dragOffsetX.floatValue,
-                                top = dragOffsetY.floatValue,
-                                width = size.width,
-                                height = size.height,
-                                spreadPx = 12.dp.toPx(),
-                                tint = Color.Black,
-                                alpha = 0.085f * handoffA,
-                                cornerRadiusPx = r,
-                            )
-                        }
-                    }
                     .graphicsLayer {
                         alpha = resolveHandoffAlpha()
                         val tx = dragOffsetX.floatValue
@@ -554,28 +475,16 @@ fun GlobalAudiobookMiniBar(
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached) barCoords = coords
                     }
-                    .drawBehind {
-                        if (isolatedBackdrop != null) {
-                            syncVitroBackdropCoordinates(
-                                from = effectiveBackdrop,
-                                to = isolatedBackdrop,
-                            )
-                        }
-                    }
-                    .then(
-                        if (isolatedBackdrop != null) {
-                            Modifier.glassEffect(
-                                backdrop = isolatedBackdrop,
-                                glass = if (handoffHidden) Glass.Identity else miniBarGlass,
-                                shape = barShape,
-                                state = capsuleGlassState,
-                            )
-                        } else {
-                            Modifier
-                                .clip(barShape)
-                                .background(fallbackBg)
-                                .border(width = 0.5.dp, color = fallbackBorder, shape = barShape)
-                        },
+                    .liquidGlassDockMiniBarSurface(
+                        shape = barShape,
+                        palette = palette,
+                        style = readingStyle,
+                        backdrop = backdrop,
+                        isLight = isLight,
+                        hidden = handoffHidden,
+                        handoffAlphaProvider = resolveHandoffAlpha,
+                        dragOffsetXProvider = { dragOffsetX.floatValue },
+                        dragOffsetYProvider = { dragOffsetY.floatValue },
                     )
                     .vitroFingerSpotlight(
                         shape = barShape,

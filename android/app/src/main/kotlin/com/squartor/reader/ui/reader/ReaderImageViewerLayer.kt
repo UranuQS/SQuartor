@@ -93,10 +93,10 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.glassEffectContainer
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneEffectContainer
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -319,10 +319,10 @@ internal fun FullscreenReaderImageViewer(
         }
     }
 
-    val viewerBackdrop = rememberGlassBackdrop()
+    val viewerBackdrop = rememberGlassSceneBackdrop()
 
     CompositionLocalProvider(
-        LocalGlassDarkTheme provides true,
+        LocalGlassSurfaceDark provides true,
         LocalVitroBackdrop provides viewerBackdrop,
         LocalKyantBackdrop provides null,
         LocalReadingStyle provides style,
@@ -434,7 +434,7 @@ internal fun FullscreenReaderImageViewer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .glassBackdrop(viewerBackdrop)
+                    .glassSceneBackdrop(viewerBackdrop)
                     .drawBehind {
                         val rawP = expandProgress.value
                         val clampedP = rawP.coerceIn(0f, 1f)
@@ -919,7 +919,7 @@ internal fun FullscreenReaderImageViewer(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = (safeBottom - 6.dp).coerceAtLeast(0.dp))
                         .graphicsLayer { alpha = computeControlsAlpha() }
-                        .glassEffectContainer(spacing = 8.dp)
+                        .glassSceneEffectContainer(spacing = 8.dp)
                         .padding(16.dp),
                 ) {
                     Row(

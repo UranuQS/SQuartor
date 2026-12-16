@@ -48,7 +48,7 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassToggle
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 
 @Composable
 internal fun VeneraImportSheet(
@@ -72,7 +72,7 @@ internal fun VeneraImportSheet(
     onStartImport: () -> Unit,
     onDismiss: () -> Unit,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
 ) {
     val isDark = !palette.isLight
     val accent = if (palette.isLight) palette.primary else palette.primarySoft

@@ -92,9 +92,9 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.scrollEdgeVeil
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 
 /**
  * Full-Library Bookmarks & Annotations Statistics Wall (`全书书签与标注统计墙`):
@@ -120,7 +120,7 @@ internal fun StatsAnnotationsWallContent(
     nowMillis: Long = System.currentTimeMillis(),
     topBarPadding: Dp = 0.dp,
     bottomDockPadding: Dp = 0.dp,
-    backdrop: GlassBackdrop? = null,
+    backdrop: GlassSceneBackdrop? = null,
     colorSemantics: Map<Int, String> = emptyMap(),
     resolveMangaBookmarkThumb: (suspend (book: BookEntry, chapterIndex: Int, pageIndex: Int) -> ImageBitmap?)? = null,
     onCopySnippet: ((StatsAnnotationWallItem) -> Unit)? = null,
@@ -137,7 +137,7 @@ internal fun StatsAnnotationsWallContent(
 ) {
     val isDark = !palette.isLight
     val sharedTopChromeHost = LocalSharedTopChromeHost.current
-    val localContentBackdrop = rememberGlassBackdrop()
+    val localContentBackdrop = rememberGlassSceneBackdrop()
     val effectiveBackdrop = backdrop ?: localContentBackdrop
     val context = LocalContext.current
     val clipboardManager = remember(context) {
@@ -401,7 +401,7 @@ internal fun StatsAnnotationsWallContent(
             }
         }
         val stableAnnotSecondaryBarSlot = remember(sharedTopChromeHost) {
-            @Composable { livePalette: AppPalette, liveBackdrop: GlassBackdrop?, liveSuspended: Boolean ->
+            @Composable { livePalette: AppPalette, liveBackdrop: GlassSceneBackdrop?, liveSuspended: Boolean ->
                 val (curKind, curSummary) = latestSecondaryProps.value
                 StatsAnnotationsFilterCapsuleTrack(
                     selectedKind = curKind,
@@ -490,7 +490,7 @@ internal fun StatsAnnotationsWallContent(
                 .then(
                     if (recordLocalBackdrop) {
                         Modifier
-                            .glassBackdrop(localContentBackdrop)
+                            .glassSceneBackdrop(localContentBackdrop)
                             .background(annotationsCanvasBg)
                     } else {
                         Modifier

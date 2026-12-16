@@ -47,7 +47,7 @@ import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassCapsule
 import com.squartor.reader.ui.glass.LiquidGlassOrb
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 
 internal fun Modifier.readerRightEdgeFadeMask(
     enabled: Boolean = true,
@@ -137,7 +137,7 @@ internal fun ReaderBottomDockBar(
     book: BookEntry,
     style: ReadingStyle,
     isPaperDark: Boolean,
-    backdrop: GlassBackdrop,
+    backdrop: GlassSceneBackdrop,
     effectiveGlassPalette: AppPalette,
     chapterTitle: String,
     progress: Float,
@@ -415,7 +415,7 @@ internal fun ReaderDockActionOrb(
     style: ReadingStyle,
     isPaperDark: Boolean,
     @Suppress("UNUSED_PARAMETER") isLight: Boolean,
-    backdrop: GlassBackdrop,
+    backdrop: GlassSceneBackdrop,
     effectiveGlassPalette: AppPalette,
     lightDockTintOverride: Color,
     dockInteractive: Boolean,
@@ -483,7 +483,7 @@ internal fun ReaderAppleMusicBookCapsule(
     style: ReadingStyle,
     isPaperDark: Boolean,
     isLight: Boolean,
-    backdrop: GlassBackdrop,
+    backdrop: GlassSceneBackdrop,
     effectiveGlassPalette: AppPalette,
     activeTint: Color,
     chapterTitleInk: Color,

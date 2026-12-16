@@ -82,8 +82,8 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.CoverAssetCache
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
@@ -292,7 +292,7 @@ internal fun BoxScope.PdfReaderStageLayer(
     readerPaper: ReaderPalette,
     effectiveGlassPalette: AppPalette,
     isPaperDark: Boolean,
-    activeReaderBackdrop: GlassBackdrop?,
+    activeReaderBackdrop: GlassSceneBackdrop?,
     paperWipeState: ReaderPaperWipeState? = null,
     immersiveReady: Boolean,
     isClosing: Boolean,
@@ -597,7 +597,7 @@ internal fun BoxScope.PdfReaderStageLayer(
                             drawContent()
                             onPostBackdropDraw?.invoke(this)
                         }
-                        .glassBackdrop(activeReaderBackdrop)
+                        .glassSceneBackdrop(activeReaderBackdrop)
                         .readerPaperWipeStage(paperWipeState)
                         .background(readerPaper.background)
                 } else {

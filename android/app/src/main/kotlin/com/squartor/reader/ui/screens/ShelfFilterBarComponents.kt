@@ -104,7 +104,7 @@ import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.ios27GlassSurface
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
@@ -118,7 +118,7 @@ internal fun ShelfFilterCapsuleTrack(
     books: List<BookEntry>,
     palette: AppPalette,
     accentOnGlass: Color,
-    tabPillBackdrop: GlassBackdrop?,
+    tabPillBackdrop: GlassSceneBackdrop?,
     suspendBlurState: State<Boolean>,
     onSelectTab: (String) -> Unit,
     onRequestDeleteShelf: (String) -> Unit,
@@ -127,12 +127,9 @@ internal fun ShelfFilterCapsuleTrack(
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val kyantBackdrop = LocalKyantBackdrop.current
     val scope = rememberCoroutineScope()
-    val useKyant = !suspendBlurState.value &&
-        kyantBackdrop != null
 
-    // Unified iOS 27 Kyant0 Liquid Glass Segmented Capsule aligned with header left/right edges (16.dp)
+    // Unified iOS 27 Liquid Glass Segmented Capsule aligned with header left/right edges (16.dp)
     val isDarkGlass = !palette.isLight
     // 选中滑块与底部 Dock 栏静止选区（LiquidNavigationDock.atRestCapsuleFill）使用同一套无边框磨砂熏色配方
     val dockBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
@@ -538,7 +535,7 @@ internal fun ShelfSearchFilterSlot(
     focusRequester: FocusRequester,
     palette: AppPalette,
     accentOnGlass: Color,
-    headerBackdrop: GlassBackdrop?,
+    headerBackdrop: GlassSceneBackdrop?,
     suspendBlurState: State<Boolean>,
 ) {
     val readingStyle = LocalReadingStyle.current

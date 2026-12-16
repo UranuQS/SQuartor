@@ -84,7 +84,7 @@ import com.squartor.reader.ui.glass.ScrollEdgeSpec
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 import com.squartor.reader.ui.state.BookImportArrival
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -1191,7 +1191,7 @@ internal class TransitionGatedListPrefetchStrategy(
 @Composable
 internal fun EmptyShelfPlaceholder(
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     isAllShelf: Boolean,
     hasSearchQuery: Boolean,
     onClearSearch: () -> Unit,

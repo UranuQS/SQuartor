@@ -102,12 +102,9 @@ import com.squartor.reader.model.CloudSyncSettings
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.ui.glass.CoverAssetCache
-import com.squartor.reader.ui.glass.trueRefractionAgslLiquidGlass
-import io.github.itshedimisawi.vitro.Glass
-import io.github.itshedimisawi.vitro.GlassAppearance
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.glassEffect
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.liquidGlassCrystalPlate
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -220,7 +217,7 @@ internal fun MainSettingsCatalog(
     }
 
     val heroCardShape = RoundedCornerShape(22.dp)
-    val heroArtBackdrop = rememberGlassBackdrop()
+    val heroArtBackdrop = rememberGlassSceneBackdrop()
     val heroMaxPullPx = with(density) { 12.dp.toPx().coerceAtLeast(1f) }
     var heroPressed by remember { mutableStateOf(false) }
     val heroDragOffsetX = remember { mutableFloatStateOf(0f) }
@@ -343,28 +340,6 @@ internal fun MainSettingsCatalog(
                 ),
             )
         }
-    }
-    val heroCrystalGlass = remember(palette.isLight) {
-        // Real 0-blur Vitro crystal cover plate: keeps artwork razor-sharp while bending all 4 edges
-        // with the exact same -45° Fresnel specular highlights as the Liquid Glass Bento cards below.
-        Glass.Regular.copy(
-            blurRadius = 0.dp,
-            refractionHeight = 12.dp,
-            refractionAmount = 24.dp,
-            dispersion = 0f,
-            magnification = 1.0f,
-            saturation = if (palette.isLight) 1.02f else 1.06f,
-            brightness = 0.04f,
-            appearance = if (palette.isLight) GlassAppearance.Light else GlassAppearance.Dark,
-            tint = Color.Transparent,
-            dimming = 0f,
-            lightAngle = -45f,
-            highlightIntensity = if (palette.isLight) 1.06f else 1.02f,
-            shadowRadius = 0.dp,
-            shadowOffset = 0.dp,
-            shadowOpacity = 0f,
-            isInteractive = false,
-        )
     }
     // 方案 1A：SQ 直接与全页强调色同源，uartor 由同一封面主题色相派生深暖墨色，0 阴影、0 蒙版。
     // 头图只承载品牌字标（艺术封面），版本号全页唯一保留在顶栏左胶囊 `• 设置 | vX.Y.Z`。
@@ -544,7 +519,7 @@ internal fun MainSettingsCatalog(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .glassBackdrop(heroArtBackdrop),
+                                            .glassSceneBackdrop(heroArtBackdrop),
                                     ) {
                                         Image(
                                             painter = heroPainter,
@@ -555,23 +530,16 @@ internal fun MainSettingsCatalog(
                                         )
                                     }
 
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .liquidGlassCrystalPlate(
+                                                shape = heroCardShape,
+                                                backdrop = heroArtBackdrop,
+                                                isLight = palette.isLight,
+                                            ),
+                                    )
                                     if (palette.isLight) {
-                                        // Light mode uses the already-warm single-pass AGSL crystal
-                                        // refraction shader instead of Vitro's multi-loop GlassNode,
-                                        // eliminating the 22ms+17ms FillRRectOp shader_compile stall.
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .trueRefractionAgslLiquidGlass(
-                                                    shape = heroCardShape,
-                                                    holder = null,
-                                                    directBackdrop = heroArtBackdrop,
-                                                    glass = heroCrystalGlass,
-                                                    isDarkSurface = false,
-                                                    shadowScale = 0f,
-                                                    fallbackColorProvider = { Color.Transparent },
-                                                ),
-                                        )
                                         // Keep the complete Hero artwork visible above the light
                                         // crystal plate while retaining its refracted rim/glint.
                                         Image(
@@ -581,16 +549,6 @@ internal fun MainSettingsCatalog(
                                             alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
                                             alpha = 0.94f,
                                             modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .glassEffect(
-                                                    backdrop = heroArtBackdrop,
-                                                    glass = heroCrystalGlass,
-                                                    shape = heroCardShape,
-                                                ),
                                         )
                                     }
 

@@ -86,9 +86,9 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.screens.TabularNumStyle
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -391,7 +391,7 @@ fun AudiobookPlayerFullScreenOverlay(
     onSelectVoice: (String?) -> Unit,
     onSetFollowHighlight: (Boolean) -> Unit,
     sourceCapsuleAlphaState: MutableFloatState? = null,
-    backdrop: GlassBackdrop? = null,
+    backdrop: GlassSceneBackdrop? = null,
     originStyle: AudiobookMorphOriginStyle = AudiobookMorphOriginStyle.HomeMiniBar,
     originIsLight: Boolean = palette.isLight,
     modifier: Modifier = Modifier,
@@ -627,7 +627,7 @@ fun AudiobookPlayerFullScreenOverlay(
     // Internal Vitro backdrop attached ONLY when a tray popover is actively open (0 fullscreen FBOs during flight/idle!)
     val attachPlayerBackdrop = !isTransitioning &&
         activeTray != AudiobookPlayerTray.None
-    val playerBackdrop = rememberGlassBackdrop()
+    val playerBackdrop = rememberGlassSceneBackdrop()
 
     // Translucent Liquid Glass morph shell base tint (matches ReaderDock / HomeMiniBar crystal look
     // instead of a 97% solid dark brick crushing the underlying ReaderDock!)
@@ -925,7 +925,7 @@ fun AudiobookPlayerFullScreenOverlay(
                     }
                     .then(
                         if (attachPlayerBackdrop) {
-                            Modifier.glassBackdrop(playerBackdrop)
+                            Modifier.glassSceneBackdrop(playerBackdrop)
                         } else {
                             Modifier
                         },

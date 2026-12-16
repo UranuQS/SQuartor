@@ -118,7 +118,7 @@ import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.scrollEdgeVeil
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -668,7 +668,7 @@ internal fun ReaderQuoteCardPreviewOverlay(
     readerPaper: ReaderPalette,
     palette: AppPalette,
     glass: ReaderGlassColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onSaveToGallery: (ByteArray, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1041,7 +1041,7 @@ internal fun ReaderRecapFloatingCard(
     palette: AppPalette,
     style: ReadingStyle,
     glass: ReaderGlassColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     safeTop: Dp,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,

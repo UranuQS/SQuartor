@@ -107,8 +107,8 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -313,7 +313,7 @@ internal fun AboutSubPage(
     // Full-page opaque backdrop ONLY while the update modal sheet is actually open; keeping
     // Modifier.glassBackdrop attached unconditionally breaks Android 16 HWUI Offscreen capture
     // when SettingsScreen records subPageFrozenLayer on close (producing a solid black frame).
-    val sheetPageBackdrop = rememberGlassBackdrop()
+    val sheetPageBackdrop = rememberGlassSceneBackdrop()
     val useUpdateSheetBackdrop = updateSheetResult != null
     val resolvedSheetBackdrop = if (useUpdateSheetBackdrop) sheetPageBackdrop else null
 
@@ -360,11 +360,11 @@ internal fun AboutSubPage(
                         drawContent()
                     }
                 }
-                .then(if (useUpdateSheetBackdrop) Modifier.glassBackdrop(sheetPageBackdrop) else Modifier)
+                .then(if (useUpdateSheetBackdrop) Modifier.glassSceneBackdrop(sheetPageBackdrop) else Modifier)
                 .then(if (suppressHeroCanopy) Modifier else Modifier.background(canvasBg)),
         ) {
             val sharedBackdrop = LocalVitroBackdrop.current
-            val aboutOrbBackdrop = rememberGlassBackdrop()
+            val aboutOrbBackdrop = rememberGlassSceneBackdrop()
             val useAboutOrbBackdrop = !suppressHeroCanopy
 
             BoxWithConstraints(
@@ -383,7 +383,7 @@ internal fun AboutSubPage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (useAboutOrbBackdrop) Modifier.glassBackdrop(aboutOrbBackdrop) else Modifier)
+                    .then(if (useAboutOrbBackdrop) Modifier.glassSceneBackdrop(aboutOrbBackdrop) else Modifier)
                     .then(if (useAboutOrbBackdrop) Modifier.background(canvasBg) else Modifier)
                     .verticalScroll(aboutScrollState),
             ) {

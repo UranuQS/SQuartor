@@ -315,7 +315,7 @@ internal fun ComicLiquidPaginationBar(
     hasNextPage: Boolean,
     isLoading: Boolean,
     palette: AppPalette,
-    backdrop: io.github.itshedimisawi.vitro.GlassBackdrop?,
+    backdrop: com.squartor.reader.ui.glass.GlassSceneBackdrop?,
     suspendBlur: Boolean,
     categoryLabel: String = "分类",
     categoryActive: Boolean = false,

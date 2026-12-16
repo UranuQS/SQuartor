@@ -53,7 +53,7 @@ import com.squartor.reader.ui.glass.drawDualFaceFlipTopSkylight
 import com.squartor.reader.ui.glass.dualFace3DFlipAnimationSpec
 import com.squartor.reader.ui.glass.dualFaceFlipParkWhenHidden
 import com.squartor.reader.ui.glass.washLegibleTextShadow
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
 
 internal const val READING_NOW_FILTER_BADGE_LABEL = "背景滤镜"
@@ -63,8 +63,8 @@ internal fun ReadingNowStylePopoverMenu(
     showStyleSheet: Boolean,
     onDismissStyleSheet: () -> Unit,
     isLightTheme: Boolean,
-    rootVitroBackdrop: GlassBackdrop?,
-    effectiveHomeBackdrop: GlassBackdrop?,
+    rootVitroBackdrop: GlassSceneBackdrop?,
+    effectiveHomeBackdrop: GlassSceneBackdrop?,
     readingStyle: ReadingStyle,
     palette: AppPalette,
     leftAnchorBounds: Rect?,
@@ -356,7 +356,7 @@ internal fun ReadingNowSharedTopBarBridge(
     collapseThresholdPx: Float,
     isCompactScroll: Boolean,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     accentColor: Color,
     heroBook: BookEntry?,
     readingCount: Int,

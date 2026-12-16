@@ -71,23 +71,36 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.backdrops.layerBackdrop
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.ui.glass.DiscoveryMiniDockInnerRow
 import com.squartor.reader.ui.glass.DockBatchedGlassGeometry
 import com.squartor.reader.ui.glass.DockSpring
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.MINI_DOCK_DARK_INACTIVE_INK
+import com.squartor.reader.ui.glass.MINI_DOCK_HEIGHT
+import com.squartor.reader.ui.glass.MINI_DOCK_LIGHT_INACTIVE_INK
+import com.squartor.reader.ui.glass.MINI_DOCK_OVERFLOW_PAD
+import com.squartor.reader.ui.glass.MINI_DOCK_PAD
+import com.squartor.reader.ui.glass.MiniDockLiftedPrismDropletOverlay
+import com.squartor.reader.ui.glass.MiniDockScrubSession
+import com.squartor.reader.ui.glass.MiniDockSegmentedInnerTrack
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
+import com.squartor.reader.ui.glass.glassLayerBackdrop
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
 import com.squartor.reader.ui.glass.ios27DockMilkyTintColor
 import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.miniDockSegmentedScrubGesture
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
+import com.squartor.reader.ui.glass.rememberMiniDockBubblePhysics
+import com.squartor.reader.ui.glass.rememberMiniDockDropletScratch
+import com.squartor.reader.ui.glass.resolveDiscoveryMiniDockSegmentWidths
 import com.squartor.reader.ui.glass.trueRefractionFusedDockGlass
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
@@ -140,12 +153,6 @@ private val POSTER_MINI_LABELS = listOf("周", "月", "年", "全部")
 
 private val ANNOT_MINI_LABELS = listOf("书签", "划线", "想法")
 
-internal val MINI_DOCK_HEIGHT = 44.dp
-
-internal val MINI_DOCK_PAD = 4.dp
-
-internal val MINI_DOCK_OVERFLOW_PAD = 18.dp
-
 private val MINI_DOCK_MAX_WIDTH = 248.dp
 
 internal val MINI_DOCK_NEXT_ORB_SIZE = 44.dp
@@ -187,10 +194,6 @@ internal fun computeMiniDockNextOrbLayout(
     )
 }
 
-internal val MINI_DOCK_LIGHT_INACTIVE_INK = Color(0xFF4A4D57)
-
-internal val MINI_DOCK_DARK_INACTIVE_INK = Color(0xFF8C909E)
-
 private fun smoothStep(x: Float): Float {
     val t = x.coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
@@ -221,7 +224,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     readerFullyOpaque: Boolean,
     appPalette: AppPalette,
     style: ReadingStyle,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     dockBottom: Dp,
     // Discovery (Tab 0 Back)
     discoveryVisible: Boolean,
@@ -1221,7 +1224,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                             activeSegLens.value
                         }
                     }
-                    .layerBackdrop(dropletScratch.kyantBackdrop),
+                    .glassLayerBackdrop(dropletScratch.kyantBackdrop),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,

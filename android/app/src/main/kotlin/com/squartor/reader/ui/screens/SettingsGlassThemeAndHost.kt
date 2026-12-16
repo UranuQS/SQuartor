@@ -76,8 +76,7 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop
 import com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.Glass
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -266,7 +265,7 @@ internal fun rememberSettingsHeroPainter(resId: Int): Painter {
     }
 }
 
-internal val LocalSettingsModalBackdrop = androidx.compose.runtime.staticCompositionLocalOf<GlassBackdrop?> { null }
+internal val LocalSettingsModalBackdrop = androidx.compose.runtime.staticCompositionLocalOf<GlassSceneBackdrop?> { null }
 
 /**
  * 设置页全统一单趟真实液态玻璃 / 磨砂玻璃 / 纯净模式背景宿主：
@@ -282,7 +281,7 @@ internal class SettingsSharedSubPagePreBlurHost(
 )
 
 internal class SettingsCatalogGlassEnv {
-    var backdrop by mutableStateOf<GlassBackdrop?>(null)
+    var backdrop by mutableStateOf<GlassSceneBackdrop?>(null)
     var preBlurredBackdrops by mutableStateOf<List<com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop>>(emptyList())
     var preBlurredLayers by mutableStateOf<List<androidx.compose.ui.graphics.layer.GraphicsLayer>>(emptyList())
     var heroPrimaryColor by mutableStateOf(SettingsHeroTheme.primary)
@@ -727,7 +726,7 @@ internal fun SettingsNestedCardTransformOverlay(
     palette: AppPalette,
     style: ReadingStyle,
     heroAccentColor: Color,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     preBlurredBackdrops: List<com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop>,
     preBlurredLayers: List<GraphicsLayer>,
     originShellLayer: GraphicsLayer,

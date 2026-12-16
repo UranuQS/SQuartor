@@ -66,7 +66,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.kyant.backdrop.Backdrop
+import com.squartor.reader.ui.glass.GlassLayerBackdrop
 import com.squartor.reader.HomeShelfMorphState
 import com.squartor.reader.SharedTopChromeHost
 import com.squartor.reader.model.AppPalette
@@ -82,14 +82,14 @@ import com.squartor.reader.ui.glass.LocalTabOvershootFractionState
 import com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.state.BookImportArrival
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.roundToInt
 
 @Composable
 internal fun ShelfSharedTopChromeBridgeSection(
     sharedTopChromeHost: SharedTopChromeHost,
-    rootVitroBackdrop: GlassBackdrop?,
-    activeScreenBackdrop: GlassBackdrop?,
+    rootVitroBackdrop: GlassSceneBackdrop?,
+    activeScreenBackdrop: GlassSceneBackdrop?,
     tabs: List<String>,
     selectedTab: String,
     onSelectTab: (String) -> Unit,
@@ -98,9 +98,8 @@ internal fun ShelfSharedTopChromeBridgeSection(
     accentOnGlass: Color,
     shelfPreBlurredHolders: List<SharedPreBlurredVitroBackdrop>,
     shelfPreBlurredLayers: List<GraphicsLayer>,
-    useKyantShelfChrome: Boolean,
-    rootKyantBackdropForChrome: Backdrop?,
-    effectiveShelfKyantBackdrop: Backdrop?,
+    rootKyantBackdropForChrome: GlassLayerBackdrop?,
+    effectiveShelfKyantBackdrop: GlassLayerBackdrop?,
     shelfEffectiveSuspendBlurState: State<Boolean>,
     searchExpandAnim: Animatable<Float, AnimationVector1D>,
     searchSlotHeightDp: Dp,
@@ -130,10 +129,10 @@ internal fun ShelfSharedTopChromeBridgeSection(
     palette: AppPalette,
     topPillHeight: Dp,
     shelfHomeMorphState: HomeShelfMorphState?,
-    shelfChromeVitroBackdrop: GlassBackdrop?,
-    renderSeriesModal: @Composable (GlassBackdrop?) -> Unit,
-    renderShelfDialogs: @Composable (GlassBackdrop?) -> Unit,
-    renderSecondaryChrome: @Composable (GlassBackdrop?, Backdrop?) -> Unit,
+    shelfChromeVitroBackdrop: GlassSceneBackdrop?,
+    renderSeriesModal: @Composable (GlassSceneBackdrop?) -> Unit,
+    renderShelfDialogs: @Composable (GlassSceneBackdrop?) -> Unit,
+    renderSecondaryChrome: @Composable (GlassSceneBackdrop?, GlassLayerBackdrop?) -> Unit,
 ) {
     val chromeVitro = rootVitroBackdrop ?: activeScreenBackdrop
     val latestRenderSeriesModal = rememberUpdatedState(renderSeriesModal)
@@ -223,7 +222,7 @@ internal fun ShelfSharedTopChromeBridgeSection(
     ) {
         renderSecondaryChrome(
             shelfChromeVitroBackdrop,
-            if (useKyantShelfChrome) (rootKyantBackdropForChrome ?: effectiveShelfKyantBackdrop) else null,
+            rootKyantBackdropForChrome ?: effectiveShelfKyantBackdrop,
         )
     }
 }
@@ -238,7 +237,7 @@ internal fun ShelfStandaloneTopBarSection(
     selectedShelfLabel: String,
     accentOnGlass: Color,
     palette: AppPalette,
-    headerBackdrop: GlassBackdrop?,
+    headerBackdrop: GlassSceneBackdrop?,
     shelfEffectiveSuspendBlurState: State<Boolean>,
     leftShelfPillHidden: Boolean,
     leftShelfPillVisibilityProvider: () -> Float,
@@ -248,11 +247,10 @@ internal fun ShelfStandaloneTopBarSection(
     wholeActionPillVisibilityProvider: () -> Float,
     actionPillHidden: Boolean,
     onWholeActionPillPlaced: (LayoutCoordinates) -> Unit,
-    useKyantShelfChrome: Boolean,
-    effectiveShelfKyantBackdrop: Backdrop?,
+    effectiveShelfKyantBackdrop: GlassLayerBackdrop?,
     useWashInk: Boolean = false,
     washPalette: com.squartor.reader.ui.glass.LightColorWashPalette? = null,
-    renderSecondaryChrome: @Composable (GlassBackdrop?, Backdrop?) -> Unit,
+    renderSecondaryChrome: @Composable (GlassSceneBackdrop?, GlassLayerBackdrop?) -> Unit,
 ) {
     val standalonePrimaryInk = if (useWashInk && washPalette != null) washPalette.inkPrimary else palette.text
     val standaloneSubInk = if (useWashInk && washPalette != null) {
@@ -378,7 +376,7 @@ internal fun ShelfStandaloneTopBarSection(
     }
     renderSecondaryChrome(
         headerBackdrop,
-        if (useKyantShelfChrome) effectiveShelfKyantBackdrop else null,
+        effectiveShelfKyantBackdrop,
     )
 }
 

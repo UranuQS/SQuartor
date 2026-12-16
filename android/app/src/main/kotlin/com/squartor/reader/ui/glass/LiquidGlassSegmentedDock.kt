@@ -1,4 +1,4 @@
-package com.squartor.reader.ui.screens
+package com.squartor.reader.ui.glass
 
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.view.Choreographer
@@ -86,39 +86,18 @@ import com.kyant.backdrop.highlight.Highlight
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.ui.glass.AGSL_KYANT_DOCK_PRISM_DISPERSION_SHADER
-import com.squartor.reader.ui.glass.DockActiveIconsBackdrop
-import com.squartor.reader.ui.glass.DockSpring
-import com.squartor.reader.ui.glass.DockSpringLoopState
-import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.JELLY_BRAKE
-import com.squartor.reader.ui.glass.JELLY_SPEED
-import com.squartor.reader.ui.glass.JELLY_SQUASH
-import com.squartor.reader.ui.glass.JELLY_STRETCH
-import com.squartor.reader.ui.glass.LIFT_RELEASE
-import com.squartor.reader.ui.glass.LIFT_SNAP
-import com.squartor.reader.ui.glass.PULL_LIMIT
-import com.squartor.reader.ui.glass.followSpring
-import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27DockMilkyTintColor
-import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
-import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.jellySpring
-import com.squartor.reader.ui.glass.liftDownSpring
-import com.squartor.reader.ui.glass.liftUpSpring
-import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
-import com.squartor.reader.ui.glass.pressSpring
-import com.squartor.reader.ui.glass.rubberBand
-import com.squartor.reader.ui.glass.saturate
-import com.squartor.reader.ui.glass.trackSpring
-import com.squartor.reader.ui.glass.travelSpring
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
+
+internal val MINI_DOCK_HEIGHT = 44.dp
+internal val MINI_DOCK_PAD = 4.dp
+internal val MINI_DOCK_OVERFLOW_PAD = 18.dp
+internal val MINI_DOCK_LIGHT_INACTIVE_INK = Color(0xFF4A4D57)
+internal val MINI_DOCK_DARK_INACTIVE_INK = Color(0xFF8C909E)
 
 internal class MiniDockBubblePhysics(
     val liftSpring: DockSpring = DockSpring(0f),
@@ -1072,16 +1051,16 @@ internal fun DiscoveryMiniDockInnerRow(
  * calibrated `44dp` Kyant0 7-band prism dispersion droplet, and Vitro Liquid Glass styling.
  */
 @Composable
-internal fun StandaloneFloatingSegmentedMiniDock(
+fun LiquidGlassSegmentedDock(
     labels: List<String>,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     modifier: Modifier = Modifier,
     dotIndices: Set<Int> = emptySet(),
     slotWidth: Dp = 68.dp,
-    style: ReadingStyle = com.squartor.reader.ui.glass.LocalReadingStyle.current,
+    style: ReadingStyle = LocalReadingStyle.current,
     isHidden: Boolean = false,
     suspendVitroBlur: Boolean = false,
     touchEnabled: Boolean = true,
@@ -1122,7 +1101,7 @@ internal fun StandaloneFloatingSegmentedMiniDock(
         if (selectedInkOverride != Color.Unspecified) {
             selectedInkOverride
         } else if (isLight) {
-            buildAdaptiveGlassPalette(palette, isLightSurface = true).accentText
+            palette.accentText
         } else {
             lerpColor(palette.primarySoft, Color.White, 0.26f)
         }

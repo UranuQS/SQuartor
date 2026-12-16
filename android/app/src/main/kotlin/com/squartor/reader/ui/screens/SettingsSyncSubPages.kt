@@ -61,7 +61,7 @@ import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.InWindowVitroModal
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 
 @Composable
 internal fun HyperOsStorageLegendItem(
@@ -512,7 +512,7 @@ internal fun WebDavConfigBottomSheet(
     visible: Boolean,
     cloudSync: CloudSyncSettings,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     isSyncing: Boolean,
     onDismiss: () -> Unit,
     onSave: (CloudSyncSettings) -> Unit,

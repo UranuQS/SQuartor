@@ -100,9 +100,9 @@ import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27ElevatedDockSurface
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -497,7 +497,7 @@ internal fun HonestLiquidGlassLivePreview(
     onTogglePreviewTheme: () -> Unit,
 ) {
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val artworkBackdrop = rememberGlassBackdrop()
+    val artworkBackdrop = rememberGlassSceneBackdrop()
     val previewPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
         blurLevel = previewStyle.glassBlurLevel.coerceAtLeast(0.05f),
         liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
@@ -568,7 +568,7 @@ internal fun HonestLiquidGlassLivePreview(
     }
 
     CompositionLocalProvider(
-        LocalGlassDarkTheme provides previewIsDark,
+        LocalGlassSurfaceDark provides previewIsDark,
         LocalReadingStyle provides previewStyle,
         LocalVitroBackdrop provides null,
         LocalKyantBackdrop provides null,
@@ -635,7 +635,7 @@ internal fun HonestLiquidGlassLivePreview(
                                 if (usePreviewPreBlur) {
                                     Modifier
                                 } else {
-                                    Modifier.glassBackdrop(artworkBackdrop)
+                                    Modifier.glassSceneBackdrop(artworkBackdrop)
                                 },
                             ),
                     ) {

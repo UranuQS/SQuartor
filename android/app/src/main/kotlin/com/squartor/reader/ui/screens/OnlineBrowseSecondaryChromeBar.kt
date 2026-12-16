@@ -71,7 +71,7 @@ import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.roundToInt
 
 /**
@@ -98,7 +98,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
     searchSlotFullHeightDp: Dp,
     recentStripFullHeightDp: Dp,
     focusRequester: FocusRequester,
-    effectiveWallBackdrop: GlassBackdrop?,
+    effectiveWallBackdrop: GlassSceneBackdrop?,
     suspendLocalGlass: Boolean,
     t2sEnabled: Boolean,
     activeExploreSource: VeneraSourceRecord?,

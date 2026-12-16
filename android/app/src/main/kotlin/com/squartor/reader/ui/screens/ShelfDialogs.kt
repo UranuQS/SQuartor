@@ -86,7 +86,7 @@ import com.squartor.reader.ui.glass.InWindowVitroModal
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.delay
 
 @Composable
@@ -111,7 +111,7 @@ internal fun ShelfManagementDialogsAndSheets(
     customShelves: List<String>,
     palette: AppPalette,
     accentOnGlass: Color,
-    activeScreenBackdrop: GlassBackdrop?,
+    activeScreenBackdrop: GlassSceneBackdrop?,
     onUpdateBookMeta: (String, String, String, File?) -> Unit,
     onAddShelf: (String) -> Unit,
     onDeleteShelf: (String) -> Unit,

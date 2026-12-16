@@ -88,8 +88,8 @@ import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberLiquidGlassPopupDriver
 import com.squartor.reader.ui.glass.scrollEdgeVeil
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -120,7 +120,7 @@ internal fun ReaderFootnoteGlassPopup(
     glass: ReaderGlassColors,
     isPaperDark: Boolean,
     footnoteAccentArgb: Int,
-    readerBackdrop: GlassBackdrop?,
+    readerBackdrop: GlassSceneBackdrop?,
     view: View,
     onPresentingChanged: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
@@ -516,7 +516,7 @@ internal fun ReaderFootnoteGlassPopup(
                         CompositionLocalProvider(
                             LocalVitroBackdrop provides null,
                             LocalKyantBackdrop provides null,
-                            LocalGlassDarkTheme provides isPaperDark,
+                            LocalGlassSurfaceDark provides isPaperDark,
                         ) {
                             val noteScrollState = rememberScrollState()
                             Column(

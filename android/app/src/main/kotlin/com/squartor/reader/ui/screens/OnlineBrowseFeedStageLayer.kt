@@ -48,8 +48,8 @@ import com.squartor.reader.novel.LegadoBookSource
 import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -160,7 +160,7 @@ internal fun OnlineBrowseFeedStageLayer(
     onlinePreBlurDp: Float,
     onlinePreBlurScale: Float,
     onlineTopPreBlur: SharedPreBlurredVitroBackdrop,
-    localWallBackdrop: GlassBackdrop,
+    localWallBackdrop: GlassSceneBackdrop,
     needLocalWallBackdrop: Boolean,
     canvasBg: Color,
     browseMode: OnlineBrowseMode,
@@ -269,7 +269,7 @@ internal fun OnlineBrowseFeedStageLayer(
                     )
                 }
             }
-            .then(if (needLocalWallBackdrop) Modifier.glassBackdrop(localWallBackdrop) else Modifier)
+            .then(if (needLocalWallBackdrop) Modifier.glassSceneBackdrop(localWallBackdrop) else Modifier)
             .drawBehind {
                 if (needLocalWallBackdrop) {
                     drawRect(canvasBg)

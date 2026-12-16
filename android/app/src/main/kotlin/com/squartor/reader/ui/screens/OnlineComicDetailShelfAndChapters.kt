@@ -305,7 +305,7 @@ internal fun OnlineComicMultiShelfSheet(
     coverBitmap: Bitmap?,
     auraColor: Color,
     palette: AppPalette,
-    backdrop: io.github.itshedimisawi.vitro.GlassBackdrop?,
+    backdrop: com.squartor.reader.ui.glass.GlassSceneBackdrop?,
     libraryBooks: List<BookEntry>,
     availableShelves: List<String>,
     existingBook: BookEntry?,

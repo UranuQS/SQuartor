@@ -72,8 +72,8 @@ import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.scrollEdgeVeil
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 
 private sealed interface SearchResultRowItem {
     val key: String
@@ -111,7 +111,7 @@ internal fun ReaderSearchOverlaySheet(
     palette: AppPalette,
     readerPalette: ReaderPalette,
     style: ReadingStyle,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onSelectHit: (BookSearchHit, Int) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -210,7 +210,7 @@ internal fun ReaderSearchOverlaySheet(
         CompositionLocalProvider(
             LocalVitroBackdrop provides null,
             LocalKyantBackdrop provides null,
-            LocalGlassDarkTheme provides glass.dark,
+            LocalGlassSurfaceDark provides glass.dark,
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // Body: Full-bleed under floating search header so ScrollEdgeTokens.TocSheet fades content

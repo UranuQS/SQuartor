@@ -57,13 +57,15 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.MINI_DOCK_DARK_INACTIVE_INK
+import com.squartor.reader.ui.glass.MINI_DOCK_LIGHT_INACTIVE_INK
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 
 /**
  * Lightweight state bridge connecting [OnlineComicDetailMainBody]'s lower tab pager and scroll
@@ -92,7 +94,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     topInset: Dp,
     navBottom: Dp,
     palette: AppPalette,
-    effectiveDetailBackdrop: GlassBackdrop?,
+    effectiveDetailBackdrop: GlassSceneBackdrop?,
     suspendDetailGlass: Boolean,
     showCollapsedBarTitle: Boolean,
     isClosing: Boolean,

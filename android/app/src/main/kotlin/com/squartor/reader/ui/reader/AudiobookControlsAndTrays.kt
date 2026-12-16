@@ -87,7 +87,7 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.screens.TabularNumStyle
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -104,7 +104,7 @@ internal fun AudiobookControlsAndTraysSection(
     state: AudiobookPlaybackState,
     palette: AppPalette,
     colors: AudioPlayerThemeColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     lyricsMode: Boolean,
     activeTray: AudiobookPlayerTray,
     onActiveTrayChange: (AudiobookPlayerTray) -> Unit,
@@ -296,7 +296,7 @@ internal fun AudiobookElasticProgressBar(
     state: AudiobookPlaybackState,
     palette: AppPalette,
     colors: AudioPlayerThemeColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onSeekSentence: (Int) -> Unit,
 ) {
     val total = state.sentences.size
@@ -661,7 +661,7 @@ internal fun AudiobookFramelessBottomActionButton(
 private fun AudiobookLiquidGlassCard(
     palette: AppPalette,
     colors: AudioPlayerThemeColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     cornerRadius: Dp = 22.dp,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -716,7 +716,7 @@ private fun SpeedLiquidGlassPopover(
     currentRate: Float,
     palette: AppPalette,
     colors: AudioPlayerThemeColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onSelect: (Float) -> Unit,
 ) {
     val presets = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
@@ -770,7 +770,7 @@ private fun SleepTimerLiquidGlassPopover(
     atChapterEnd: Boolean,
     palette: AppPalette,
     colors: AudioPlayerThemeColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onSelect: (Int?, Boolean) -> Unit,
 ) {
     val options: List<Triple<String, Int?, Boolean>> = listOf(
@@ -828,7 +828,7 @@ private fun VoiceLiquidGlassPopover(
     state: AudiobookPlaybackState,
     palette: AppPalette,
     colors: AudioPlayerThemeColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onSelectVoice: (String?) -> Unit,
     onSetFollowHighlight: (Boolean) -> Unit,
 ) {

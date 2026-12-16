@@ -59,7 +59,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.resolveThemeReaderPalette
 import com.squartor.reader.ui.glass.ios27BaseTintAlpha
 import com.squartor.reader.ui.glass.ios27ChromeTint
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.delay
 
 @Composable
@@ -76,7 +76,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     glass: ReaderGlassColors,
     isPaperDark: Boolean,
     chromeDarkFraction: Float = if (isPaperDark) 1f else 0f,
-    readerBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
     readerRootCoordsHolder: Array<LayoutCoordinates?>,
     safeTop: Dp,
     dockBottomDp: Dp,

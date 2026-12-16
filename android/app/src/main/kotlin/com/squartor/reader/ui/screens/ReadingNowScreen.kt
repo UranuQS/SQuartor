@@ -132,11 +132,11 @@ import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.glassEffectContainer
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneEffectContainer
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -165,7 +165,7 @@ fun ReadingNowScreen(
     isActiveState: State<Boolean>? = null,
     isVisible: Boolean = true,
     isVisibleState: State<Boolean>? = null,
-    sharedBackdrop: GlassBackdrop? = null,
+    sharedBackdrop: GlassSceneBackdrop? = null,
     onScrolledOverDockChanged: (Boolean) -> Unit = {},
     onRecentRowDragLockChanged: (Boolean) -> Unit = {},
     onVisualStateChanged: () -> Unit = {},
@@ -320,7 +320,7 @@ fun ReadingNowScreen(
     val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBarBottom)
     val recentBottomToScreenBottom = dockBottom * 2 + 62.dp
 
-    val homeBackdrop = sharedBackdrop ?: rememberGlassBackdrop()
+    val homeBackdrop = sharedBackdrop ?: rememberGlassSceneBackdrop()
     val scrollState = rememberScrollState()
     val hasScrolledOverDock by remember(scrollState) {
         derivedStateOf { scrollState.value > 0 }
@@ -447,7 +447,7 @@ fun ReadingNowScreen(
         val tabOvershootFractionState = LocalTabOvershootFractionState.current
         val homeShelfMorphState = LocalHomeShelfMorphState.current
         val homeDockBackdrop = if (rootHandlesBottomAmbient) null else homeBackdrop
-        val cardBlurBackdrop = rememberGlassBackdrop()
+        val cardBlurBackdrop = rememberGlassSceneBackdrop()
         val effectiveHomeBackdrop = if (rootHandlesTopWaterfall && sharedWaterfallVitroBackdrop != null) {
             sharedWaterfallVitroBackdrop
         } else {
@@ -458,7 +458,7 @@ fun ReadingNowScreen(
         val recentCardsBackdrop = if (rootHandlesTopWaterfall) {
             null
         } else {
-            rememberGlassBackdrop()
+            rememberGlassSceneBackdrop()
         }
         val ambientSource = LocalReadingStyle.current.ambientGlowSource
         val secondaryBook = if (heroBook?.coverPath != null) {
@@ -728,7 +728,7 @@ fun ReadingNowScreen(
 
         CompositionLocalProvider(
             LocalVitroBackdrop provides effectiveHomeBackdrop,
-            LocalGlassDarkTheme provides !isLightTheme,
+            LocalGlassSurfaceDark provides !isLightTheme,
             LocalOverscrollFactory provides null,
         ) {
             Box(
@@ -998,7 +998,7 @@ fun ReadingNowScreen(
                                 }
                                 .then(
                                     if (recentCardsBackdrop != null) {
-                                        Modifier.glassBackdrop(recentCardsBackdrop)
+                                        Modifier.glassSceneBackdrop(recentCardsBackdrop)
                                     } else {
                                         Modifier
                                     },
@@ -1280,7 +1280,7 @@ fun ReadingNowScreen(
                                     )
                                     .then(
                                         if (isolatedRecentPillBackdrop != null) {
-                                            Modifier.glassEffectContainer(spacing = 0.dp)
+                                            Modifier.glassSceneEffectContainer(spacing = 0.dp)
                                         } else {
                                             Modifier
                                         },
@@ -1422,7 +1422,7 @@ fun ReadingNowScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .glassBackdrop(effectiveHomeBackdrop),
+                                        .glassSceneBackdrop(effectiveHomeBackdrop),
                                 ) {
                                     Box(
                                         modifier = Modifier

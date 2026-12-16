@@ -2,9 +2,10 @@ package com.squartor.reader.ui.screens
 
 import android.os.Build
 import android.util.LruCache
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.squartor.reader.ui.glass.glassLayerBackdrop
+import com.squartor.reader.ui.glass.rememberGlassLayerBackdrop
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
+import com.squartor.reader.ui.glass.MINI_DOCK_HEIGHT
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -106,9 +107,9 @@ import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -155,7 +156,7 @@ fun ShelfScreen(
     isActiveState: State<Boolean>? = null,
     isVisible: Boolean = true,
     isVisibleState: State<Boolean>? = null,
-    sharedBackdrop: GlassBackdrop? = null,
+    sharedBackdrop: GlassSceneBackdrop? = null,
     requireDockBackdrop: Boolean = false,
     requireDockBackdropState: State<Boolean>? = null,
     onRegisterBoundsResolver: (((String) -> Rect?) -> Unit)? = null,
@@ -198,7 +199,7 @@ fun ShelfScreen(
     val focusManager = LocalFocusManager.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
-    val screenBackdrop = sharedBackdrop ?: rememberGlassBackdrop()
+    val screenBackdrop = sharedBackdrop ?: rememberGlassSceneBackdrop()
 
     var selectedShelf by rememberSaveable { mutableStateOf(DEFAULT_SHELF_NAME) }
     var selectedTab by rememberSaveable { mutableStateOf("在读") }
@@ -1071,7 +1072,7 @@ fun ShelfScreen(
 
     CompositionLocalProvider(
         LocalVitroBackdrop provides (rootVitroBackdrop ?: activeScreenBackdrop),
-        LocalGlassDarkTheme provides !palette.isLight,
+        LocalGlassSurfaceDark provides !palette.isLight,
     ) {
         val isAmbientAnimatingState = remember(
             resolvedIsActiveState,
@@ -1299,7 +1300,7 @@ fun ShelfScreen(
             }
         }
         val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
-        val renderSeriesModal: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
+        val renderSeriesModal: @Composable (GlassSceneBackdrop?) -> Unit = { modalBackdrop ->
             ShelfSeriesModalOverlay(
                 activeSeriesBlockState = activeSeriesBlockState,
                 retainedSeriesBlockState = retainedSeriesBlockState,
@@ -1334,7 +1335,7 @@ fun ShelfScreen(
                 onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
             )
         }
-        val renderShelfDialogs: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
+        val renderShelfDialogs: @Composable (GlassSceneBackdrop?) -> Unit = { modalBackdrop ->
             ShelfManagementDialogsAndSheets(
                 editingBook = editingBook,
                 onEditingBookChange = { editingBook = it },
@@ -1391,7 +1392,7 @@ fun ShelfScreen(
                     }
                 },
         ) {
-            val shelfKyantBackdrop = rememberLayerBackdrop()
+            val shelfKyantBackdrop = rememberGlassLayerBackdrop()
             val effectiveShelfKyantBackdrop = shelfKyantBackdrop
             val shelfCanvasBackground = palette.unifiedCanvasBackground
             // 1. 书架舞台级 Vitro Backdrop（CompositingStrategy.Auto 零额外 VRAM FBO）+ 顶区专属硬件预模糊：
@@ -1463,7 +1464,7 @@ fun ShelfScreen(
                 skipCornerGlowAndIsolation = false,
                 skipTopBackgroundFill = true,
                 fillFullHeightBackdropAlpha = { 0f },
-                modifier = (if (needLocalShelfKyant) Modifier.layerBackdrop(shelfKyantBackdrop) else Modifier)
+                modifier = (if (needLocalShelfKyant) Modifier.glassLayerBackdrop(shelfKyantBackdrop) else Modifier)
                     .onGloballyPositioned { coords ->
                         shelfStageCoordsRef[0] = coords
                     }
@@ -1912,7 +1913,7 @@ fun ShelfScreen(
                     }
                     val leftShelfPillHidden = showShelfMenu || showCreateShelfDialog || shelfPopoverPresenting
                     val actionPillHidden = showSortMenu || sortPopoverPresenting || showMoreMenu || morePopoverPresenting
-                    val renderSecondaryChrome: @Composable (GlassBackdrop?, com.kyant.backdrop.Backdrop?) -> Unit = { vitroBg, kyantBg ->
+                    val renderSecondaryChrome: @Composable (GlassSceneBackdrop?, com.squartor.reader.ui.glass.GlassLayerBackdrop?) -> Unit = { vitroBg, kyantBg ->
                         CompositionLocalProvider(
                             LocalKyantBackdrop provides kyantBg,
                             com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides shelfPreBlurredHolders,
@@ -1957,7 +1958,6 @@ fun ShelfScreen(
                             accentOnGlass = shelfAccentOnGlass,
                             shelfPreBlurredHolders = shelfPreBlurredHolders,
                             shelfPreBlurredLayers = shelfPreBlurredLayers,
-                            useKyantShelfChrome = true,
                             rootKyantBackdropForChrome = rootKyantBackdropForChrome,
                             effectiveShelfKyantBackdrop = effectiveShelfKyantBackdrop,
                             shelfEffectiveSuspendBlurState = shelfEffectiveSuspendBlurState,
@@ -2014,7 +2014,6 @@ fun ShelfScreen(
                             wholeActionPillVisibilityProvider = wholeActionPillVisibilityProvider,
                             actionPillHidden = actionPillHidden,
                             onWholeActionPillPlaced = onWholeActionPillPlaced,
-                            useKyantShelfChrome = true,
                             effectiveShelfKyantBackdrop = effectiveShelfKyantBackdrop,
                             useWashInk = useShelfWashInk,
                             washPalette = shelfWashPalette,

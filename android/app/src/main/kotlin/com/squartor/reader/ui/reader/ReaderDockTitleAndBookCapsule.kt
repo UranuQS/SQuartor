@@ -83,7 +83,7 @@ import com.squartor.reader.ui.glass.LiquidGlassCapsule
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -458,7 +458,7 @@ internal fun ReaderChapterTitleStrip(
     isLight: Boolean,
     isPaperDark: Boolean,
     style: ReadingStyle,
-    backdrop: GlassBackdrop,
+    backdrop: GlassSceneBackdrop,
     effectiveGlassPalette: AppPalette,
     lightDockTintOverride: Color,
     dockInteractive: Boolean,

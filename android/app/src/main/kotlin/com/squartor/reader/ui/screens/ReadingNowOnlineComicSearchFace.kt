@@ -70,8 +70,8 @@ import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.computeMainDockBottomDp
 import com.squartor.reader.ui.glass.displayAppZh
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,8 +107,8 @@ internal fun ReadingNowOnlineComicSearchFace(
     // CRITICAL: Do NOT sample `LocalVitroBackdrop.current` here — `ReadingNowScreen` overrides it with Tab 0's
     // front-face diagonal waterfall! Use the Comic face's own `popoverBackdrop` (wrapping Layer 1 + Layer 2)
     // so popovers refract ONLY the Comic face with ZERO front-waterfall bleed-through!
-    val localWallBackdrop = rememberGlassBackdrop()
-    val popoverBackdrop = rememberGlassBackdrop()
+    val localWallBackdrop = rememberGlassSceneBackdrop()
+    val popoverBackdrop = rememberGlassSceneBackdrop()
     // CRITICAL: Keep as State (do NOT delegate `by`) so toggling flip state NEVER recomposes this
     // 2595-line composable on Frame 1 or settle; read `.value` strictly inside draw phase / fallback.
     val isFlippingNowState = remember(flipHost) {
@@ -1811,7 +1811,7 @@ internal fun ReadingNowOnlineComicSearchFace(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .then(if (anyPopoverBackdropActive) Modifier.glassBackdrop(popoverBackdrop) else Modifier)
+            .then(if (anyPopoverBackdropActive) Modifier.glassSceneBackdrop(popoverBackdrop) else Modifier)
             .drawBehind {
                 if (anyPopoverBackdropActive) {
                     drawRect(canvasBg)

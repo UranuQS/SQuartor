@@ -113,8 +113,8 @@ import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.isRobolectricRuntime
 import com.squartor.reader.ui.glass.scrollEdgeVeil
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -203,7 +203,7 @@ internal fun ReaderImagesGallerySheet(
     palette: AppPalette,
     readerPalette: ReaderPalette,
     style: ReadingStyle,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onOpenImage: (BookImageItem, Int, Rect?) -> Unit,
     onJumpToImageLocation: (BookImageItem) -> Unit,
     onClose: () -> Unit,
@@ -257,7 +257,7 @@ internal fun ReaderImagesGallerySheet(
         CompositionLocalProvider(
             LocalVitroBackdrop provides null,
             LocalKyantBackdrop provides null,
-            LocalGlassDarkTheme provides glass.dark,
+            LocalGlassSurfaceDark provides glass.dark,
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // Content: Full-bleed under floating header + filter row so ScrollEdgeTokens fades cards

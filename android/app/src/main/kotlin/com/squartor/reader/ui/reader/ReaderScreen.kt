@@ -68,8 +68,8 @@ import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -265,7 +265,7 @@ fun ReaderScreen(
             pageAccentPalette.accentText.toArgb()
         }
     }
-    val readerBackdrop = rememberGlassBackdrop()
+    val readerBackdrop = rememberGlassSceneBackdrop()
     val readerRootCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var showEditBookMetaSheet by remember(book.id) { mutableStateOf(false) }
 
@@ -1209,7 +1209,7 @@ fun ReaderScreen(
 
         val liveOverlayOpacityState = remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }
         CompositionLocalProvider(
-            LocalGlassDarkTheme provides isChromeDark,
+            LocalGlassSurfaceDark provides isChromeDark,
             LocalVitroBackdrop provides effectiveReaderGlassBackdrop,
             com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides readerPreBlurredLayers,
             com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides readerPreBlurredHolders,

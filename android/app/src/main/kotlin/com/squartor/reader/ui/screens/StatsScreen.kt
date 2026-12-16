@@ -86,8 +86,8 @@ import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -106,7 +106,7 @@ fun StatsScreen(
     onOpenBook: (BookEntry) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenDetail: () -> Unit,
     onSavePosterImage: ((ByteArray, String) -> Unit)? = null,
-    sharedBackdrop: GlassBackdrop? = null,
+    sharedBackdrop: GlassSceneBackdrop? = null,
     @Suppress("UNUSED_PARAMETER") requireDockBackdrop: Boolean = false,
     isVisible: Boolean = true,
     isVisibleState: State<Boolean>? = null,
@@ -654,7 +654,7 @@ fun StatsScreen(
     val activeMiniDockBottomDp = if (isPureAllShowcase) pureAllMiniDockBottom else (mainDockTopFromBottom + dockGapDp)
     val activeMiniDockTopClearanceDp = activeMiniDockBottomDp + miniDockHeightDp + dockGapDp
 
-    val vitroBackdrop = sharedBackdrop ?: rememberGlassBackdrop()
+    val vitroBackdrop = sharedBackdrop ?: rememberGlassSceneBackdrop()
     val effectiveBackdrop = vitroBackdrop
     val statsBackdropLayer = remember(effectiveBackdrop) {
         com.squartor.reader.extractVitroBackdropLayer(effectiveBackdrop)
@@ -1669,10 +1669,8 @@ fun StatsScreen(
             },
             selectGranularity = selectGranularity,
             showMiniDockState = showMiniDockState,
-            effectiveMiniDockIsLight = effectiveMiniDockIsLight,
             miniDockGlassPalette = miniDockGlassPalette,
             miniDockOuterBottomPad = miniDockOuterBottomPad,
-            miniDockZoneLumState = miniDockZoneLumState,
             posterFeedbackToast = posterFeedbackToast,
             isDark = isDark,
             showExportMenu = showExportMenu,

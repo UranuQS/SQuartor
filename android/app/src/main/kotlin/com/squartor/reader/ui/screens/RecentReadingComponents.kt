@@ -72,7 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.displayAppZh
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 
 /**
  * 最近阅读顶栏的原位液态形变胶囊：
@@ -82,7 +82,7 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 internal fun RecentMorphingGlassCapsule(
     selectionMode: Boolean,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     height: Dp,
     wholePillVisibility: () -> Float = { 1f },
     wholePillHidden: Boolean = false,

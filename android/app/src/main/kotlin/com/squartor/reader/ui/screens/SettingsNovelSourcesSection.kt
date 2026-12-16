@@ -81,7 +81,7 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import kotlinx.coroutines.launch
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -96,7 +96,7 @@ internal fun SettingsNovelInstalledSourcesContent(
     loginStateVersion: Int,
     reorderMode: Boolean = false,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onOpenLogin: (LegadoBookSource) -> Unit,
     onEditUrl: (LegadoBookSource) -> Unit,
     onRemoveSource: (LegadoBookSource) -> Unit,
@@ -686,7 +686,7 @@ internal fun SettingsNovelSourceModalsHost(
     loginTargetSource: LegadoBookSource?,
     editUrlTargetSource: LegadoBookSource?,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onSourceUrlUpdated: (LegadoBookSource) -> Unit,
     onLoginSuccess: (String) -> Unit,
     onLoginStateCleared: () -> Unit,
@@ -721,7 +721,7 @@ private fun LegadoSourceUrlEditSheet(
     visible: Boolean,
     source: LegadoBookSource?,
     palette: AppPalette,
-    backdrop: io.github.itshedimisawi.vitro.GlassBackdrop?,
+    backdrop: com.squartor.reader.ui.glass.GlassSceneBackdrop?,
     onSave: (LegadoBookSource, String) -> Unit,
     onDismiss: () -> Unit,
 ) {

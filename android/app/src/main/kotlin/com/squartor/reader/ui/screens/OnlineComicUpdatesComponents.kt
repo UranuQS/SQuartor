@@ -101,7 +101,10 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalDirectBookLaunchTracker
+import com.squartor.reader.ui.glass.LiquidGlassSegmentedDock
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.MINI_DOCK_HEIGHT
+import com.squartor.reader.ui.glass.MINI_DOCK_PAD
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
 import com.squartor.reader.ui.glass.PopoverAnchorPortal
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
@@ -117,8 +120,8 @@ import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -341,7 +344,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
         label = "comicUpdateCheckProgress",
     )
 
-    val pageBackdrop = rememberGlassBackdrop()
+    val pageBackdrop = rememberGlassSceneBackdrop()
     val isRobolectric = remember { Build.FINGERPRINT.contains("robolectric", ignoreCase = true) }
     val pagePreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
         blurLevel = readingStyle.glassBlurLevel,
@@ -555,7 +558,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         }
                     }
                 }
-                .glassBackdrop(pageBackdrop)
+                .glassSceneBackdrop(pageBackdrop)
                 .background(canvasBg),
         ) {
             if (collectedBooks.isEmpty()) {
@@ -1031,7 +1034,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
                         },
                 ) {
-                    StandaloneFloatingSegmentedMiniDock(
+                    LiquidGlassSegmentedDock(
                         labels = updatesMiniDockLabels,
                         selectedIndex = activeTabIdx,
                         onSelectIndex = { idx ->

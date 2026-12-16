@@ -82,8 +82,8 @@ import com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.writeAttachedVitroBackdropCoordinates
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
@@ -120,7 +120,7 @@ internal fun ShelfSeriesModalOverlay(
     sortedBlocks: List<ShelfBookBlock>,
     resolvedAccelerateSeriesCloseState: State<Boolean>,
     resolvedIsReaderOverlayActiveState: State<Boolean>,
-    activeScreenBackdrop: GlassBackdrop?,
+    activeScreenBackdrop: GlassSceneBackdrop?,
     palette: AppPalette,
     accentOnGlass: Color,
     topInset: Dp,
@@ -563,7 +563,7 @@ internal fun ShelfSeriesModalOverlay(
                 val minHeightPx = with(density) { 200.dp.roundToPx() }
                 val fallbackCoverWPx = with(density) { 104.dp.toPx() }
 
-                val modalGlassBackdrop: GlassBackdrop? = activeScreenBackdrop
+                val modalGlassBackdrop: GlassSceneBackdrop? = activeScreenBackdrop
                 val isolatedSheetBackdrop = rememberIsolatedVitroBackdrop(modalGlassBackdrop)
                 val seriesSheetTint = remember(palette.isLight, readingStyle.glassBlurLevel) {
                     val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
@@ -1001,7 +1001,7 @@ private fun ShelfSeriesModalPanelContent(
     // Series header + volume grid/list
     CompositionLocalProvider(
         LocalVitroBackdrop provides null,
-        LocalGlassDarkTheme provides !palette.isLight,
+        LocalGlassSurfaceDark provides !palette.isLight,
     ) {
         val reorderState = rememberSeriesDragReorderState(
             drawerBlockKey = drawerBlock.key,

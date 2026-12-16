@@ -86,7 +86,7 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberLiquidGlassPopupDriver
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -422,8 +422,8 @@ private fun ReaderMorphGlassShell(
     sheetGeom: ReaderSheetPanelGeometry,
     style: ReadingStyle,
     isPaperDark: Boolean,
-    readerBackdrop: GlassBackdrop,
-    isolatedSheetBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
+    isolatedSheetBackdrop: GlassSceneBackdrop,
     effectiveGlassPalette: AppPalette,
     sheetBaseTint: Color,
     dockOrbChromeTint: Color,
@@ -589,7 +589,7 @@ internal class MorphSheetHostEnv(
     val dockBottomDp: Dp,
     val style: ReadingStyle,
     val isPaperDark: Boolean,
-    val readerBackdrop: GlassBackdrop,
+    val readerBackdrop: GlassSceneBackdrop,
     val effectiveGlassPalette: AppPalette,
     val sheetBaseTint: Color,
     val dockOrbChromeTint: Color,
@@ -680,7 +680,7 @@ internal fun ReaderMorphingSheetHost(
     dockBottomDp: Dp,
     style: ReadingStyle,
     isPaperDark: Boolean,
-    readerBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
     effectiveGlassPalette: AppPalette,
     sheetBaseTint: Color,
     dockOrbChromeTint: Color,

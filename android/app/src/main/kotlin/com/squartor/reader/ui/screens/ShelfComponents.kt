@@ -3,7 +3,6 @@ package com.squartor.reader.ui.screens
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.LruCache
-import com.kyant.backdrop.highlight.Highlight
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import androidx.compose.animation.AnimatedContent
@@ -89,7 +88,7 @@ import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.toHardwareBitmapOrSelf
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -815,7 +814,7 @@ internal fun ShelfUnifiedActionPillBar(
     items: List<ShelfActionPillItem>,
     palette: AppPalette,
     height: Dp,
-    vitroBackdrop: GlassBackdrop? = LocalVitroBackdrop.current,
+    vitroBackdrop: GlassSceneBackdrop? = LocalVitroBackdrop.current,
     suspended: Boolean = false,
     wholePillVisibility: () -> Float = AlwaysOneFloatProvider,
     wholePillHidden: Boolean = false,

@@ -73,7 +73,7 @@ import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassToggle
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -85,7 +85,7 @@ internal fun VeneraSourceSettingsSheet(
     source: VeneraSourceRecord?,
     repo: VeneraSourceRepository,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -480,7 +480,7 @@ internal fun VeneraSourceAccountSheet(
     source: VeneraSourceRecord?,
     repo: VeneraSourceRepository,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onOpenWebviewLogin: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -865,7 +865,7 @@ internal fun VeneraWebviewLoginSheet(
     source: VeneraSourceRecord?,
     repo: VeneraSourceRepository,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onSuccess: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {

@@ -87,8 +87,8 @@ import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.scrollEdgeVeil
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -142,7 +142,7 @@ internal fun ReaderBookInfoSheet(
     palette: AppPalette,
     readerPalette: ReaderPalette,
     style: ReadingStyle,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onRatingChange: (Float) -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenSeries: (() -> Unit)?,
@@ -343,7 +343,7 @@ internal fun ReaderBookInfoSheet(
         CompositionLocalProvider(
             LocalVitroBackdrop provides null,
             LocalKyantBackdrop provides null,
-            LocalGlassDarkTheme provides glass.dark,
+            LocalGlassSurfaceDark provides glass.dark,
         ) {
             LazyColumn(
                 state = listState,

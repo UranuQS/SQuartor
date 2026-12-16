@@ -45,7 +45,7 @@ import com.squartor.reader.model.ImportedFont
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -373,7 +373,7 @@ internal fun BoxScope.ReaderChromeMountHost(
     glass: ReaderGlassColors,
     isPaperDark: Boolean,
     chromeDarkFraction: Float = if (isPaperDark) 1f else 0f,
-    readerBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
     readerRootCoordsHolder: Array<LayoutCoordinates?>,
     safeTop: Dp,
     dockBottomDp: Dp,
@@ -882,7 +882,7 @@ internal fun BoxScope.ReaderRecapAndSelectionOverlays(
     readerPaper: ReaderPalette,
     effectiveGlassPalette: AppPalette,
     glass: ReaderGlassColors,
-    activeReaderBackdrop: GlassBackdrop?,
+    activeReaderBackdrop: GlassSceneBackdrop?,
     immersiveReady: Boolean,
     showRecapCard: Boolean,
     daysSinceLastRead: Int,
@@ -1138,8 +1138,8 @@ internal fun BoxScope.ReaderModalPreviewOverlays(
     glass: ReaderGlassColors,
     isPaperDark: Boolean,
     footnoteAccentArgb: Int,
-    readerBackdrop: GlassBackdrop,
-    activeReaderBackdrop: GlassBackdrop?,
+    readerBackdrop: GlassSceneBackdrop,
+    activeReaderBackdrop: GlassSceneBackdrop?,
     readerRootCoordsHolder: Array<LayoutCoordinates?>,
     safeTop: Dp,
     safeBottom: Dp,

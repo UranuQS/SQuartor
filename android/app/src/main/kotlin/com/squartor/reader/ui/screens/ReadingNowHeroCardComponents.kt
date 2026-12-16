@@ -84,7 +84,7 @@ import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.washLegibleTextShadow
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
@@ -93,7 +93,7 @@ import kotlin.math.roundToInt
 internal fun ContinueHeroCard(
     book: BookEntry,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     actionPalette: HeroActionPalette,
     cardHeight: Dp = Dp.Unspecified,
     scale: Float = 1f,
@@ -485,7 +485,7 @@ internal fun ContinueHeroCard(
 @Composable
 internal fun EmptyStageCard(
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     title: String,
     subtitle: String,
     scale: Float = 1f,

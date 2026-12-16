@@ -106,8 +106,8 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -580,14 +580,14 @@ internal fun ComicSourcesSubPage(
         }
     }
 
-    val sheetPageBackdrop = rememberGlassBackdrop()
+    val sheetPageBackdrop = rememberGlassSceneBackdrop()
     val resolvedSheetBackdrop = sheetPageBackdrop
 
     Box(modifier = Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .glassBackdrop(sheetPageBackdrop),
+            .glassSceneBackdrop(sheetPageBackdrop),
     ) {
         Box(
             modifier = Modifier

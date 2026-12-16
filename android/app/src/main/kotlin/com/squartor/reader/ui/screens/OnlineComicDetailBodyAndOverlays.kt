@@ -1548,7 +1548,7 @@ internal fun OnlineComicDetailShelfSheetHost(
     coverBmp: Bitmap?,
     auraPrimary: Color,
     comicPalette: AppPalette,
-    effectiveDetailBackdrop: io.github.itshedimisawi.vitro.GlassBackdrop?,
+    effectiveDetailBackdrop: com.squartor.reader.ui.glass.GlassSceneBackdrop?,
     libraryBooks: List<BookEntry>,
     availableShelves: List<String>,
     existingInShelf: BookEntry?,

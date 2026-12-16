@@ -92,14 +92,15 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LiquidGlassSegmentedDock
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -158,7 +159,7 @@ fun RecentReadingFullScreenPage(
     val isDark = !palette.isLight
     val isLight = palette.isLight
 
-    val pageBackdrop = rememberGlassBackdrop()
+    val pageBackdrop = rememberGlassSceneBackdrop()
     val effectiveBackdrop = pageBackdrop
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
@@ -436,7 +437,7 @@ fun RecentReadingFullScreenPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .glassBackdrop(pageBackdrop)
+                .glassSceneBackdrop(pageBackdrop)
                 .background(canvasBg),
         ) {
             AnimatedContent(
@@ -916,7 +917,7 @@ fun RecentReadingFullScreenPage(
                     syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
                 },
             ) {
-                StandaloneFloatingSegmentedMiniDock(
+                LiquidGlassSegmentedDock(
                     labels = recentMiniDockLabels,
                     selectedIndex = selectedFilter.ordinal,
                     onSelectIndex = { idx ->

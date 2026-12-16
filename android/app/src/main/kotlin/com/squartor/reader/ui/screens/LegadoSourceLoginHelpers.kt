@@ -101,7 +101,7 @@ import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.launch
 
 /**
@@ -116,7 +116,7 @@ internal fun LegadoSourceLoginDialog(
     source: LegadoBookSource?,
     repo: LegadoSourceRepository,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onLoginSuccess: (String) -> Unit,
     onLoginStateCleared: (() -> Unit)? = null,
     onSourceUrlUpdated: ((LegadoBookSource) -> Unit)? = null,

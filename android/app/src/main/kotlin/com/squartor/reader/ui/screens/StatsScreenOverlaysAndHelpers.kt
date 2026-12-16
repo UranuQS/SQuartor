@@ -70,11 +70,12 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.LiquidGlassSegmentedDock
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -101,7 +102,7 @@ internal fun BoxScope.StatsScreenOverlays(
     topGlassPalette: AppPalette,
     palette: AppPalette,
     style: ReadingStyle,
-    effectiveBackdrop: GlassBackdrop?,
+    effectiveBackdrop: GlassSceneBackdrop?,
     leftAnchorBounds: Rect?,
     onLeftAnchorBounds: (Rect) -> Unit,
     toggleActivitySheetAction: () -> Unit,
@@ -135,10 +136,8 @@ internal fun BoxScope.StatsScreenOverlays(
     onSelectAnnotFilterKind: (StatsAnnotationFilterKind) -> Unit,
     selectGranularity: (StatsGranularity) -> Unit,
     showMiniDockState: State<Boolean>,
-    effectiveMiniDockIsLight: Boolean,
     miniDockGlassPalette: AppPalette,
     miniDockOuterBottomPad: Dp,
-    miniDockZoneLumState: MutableFloatState,
     posterFeedbackToast: String?,
     isDark: Boolean,
     showExportMenu: Boolean,
@@ -284,22 +283,22 @@ internal fun BoxScope.StatsScreenOverlays(
         onOrbVisibilityChanged = publishLeftSheetOrbVis,
     )
 
-    // Layer 3: Standalone fallback Mini-Dock (when hosted in MainAppShell, MainStatsMiniDockSlot hosts it strictly BEHIND Main Navigation Dock!)
-    if (sharedTopChromeHost == null) {
-        StatsBottomPeriodCapsule(
-            granularity = granularity,
-            visibleState = showMiniDockState,
-            botIsLight = effectiveMiniDockIsLight,
-            glassPalette = miniDockGlassPalette,
-            style = style,
+    // Layer 3: Standalone fallback Mini-Dock (when hosted in MainAppShell, UnifiedFloatingBottomMiniDock hosts it strictly BEHIND Main Navigation Dock!)
+    if (sharedTopChromeHost == null && showMiniDockState.value) {
+        val statsPeriodLabels = remember { StatsGranularity.entries.map { it.shortLabel } }
+        LiquidGlassSegmentedDock(
+            labels = statsPeriodLabels,
+            selectedIndex = granularity.ordinal,
+            onSelectIndex = { idx ->
+                StatsGranularity.entries.getOrNull(idx)?.let { selectGranularity(it) }
+            },
+            palette = miniDockGlassPalette,
             backdrop = effectiveBackdrop,
-            onSelectGranularity = { next -> selectGranularity(next) },
+            slotWidth = 54.dp,
+            style = style,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = miniDockOuterBottomPad),
-            botLuminanceState = miniDockZoneLumState,
-            appPalette = palette,
-            pureAllShowcaseMode = isPureAllShowcase,
         )
     }
 

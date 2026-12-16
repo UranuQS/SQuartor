@@ -88,14 +88,14 @@ import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 
 @Composable
 internal fun ShelfSeriesVolumeAndRenameDialogs(
     renamingSeriesBlock: ShelfBookBlock?,
     onDismissRename: () -> Unit,
     palette: AppPalette,
-    activeScreenBackdrop: GlassBackdrop?,
+    activeScreenBackdrop: GlassSceneBackdrop?,
     activeSeriesBlockKeyState: MutableState<String?>,
     onGroupSeries: (Set<String>, String) -> Unit,
 ) {
@@ -313,7 +313,7 @@ internal fun BookMetaEditBottomSheet(
     visible: Boolean,
     book: BookEntry?,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     zIndex: Float = 62f,
     onDismiss: () -> Unit,
     onSave: (bookId: String, title: String, author: String, coverFile: File?) -> Unit,

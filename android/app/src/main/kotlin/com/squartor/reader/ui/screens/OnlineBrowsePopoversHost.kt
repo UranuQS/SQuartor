@@ -62,7 +62,7 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.displayAppZh
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 
 /**
  * All floating Vitro Liquid Glass popovers + morphing panels + Legado quick login sheet
@@ -85,7 +85,7 @@ internal fun OnlineBrowsePopoversLayer(
     isShowingSearch: Boolean,
     submittedQuery: String,
     flipHost: HomeSearchFlipHost?,
-    effectivePopoverBackdrop: GlassBackdrop?,
+    effectivePopoverBackdrop: GlassSceneBackdrop?,
     enabledSources: List<VeneraSourceRecord>,
     explorableSources: List<VeneraSourceRecord>,
     selectedSourceKey: String?,

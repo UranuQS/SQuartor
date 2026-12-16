@@ -84,8 +84,8 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -134,7 +134,7 @@ internal fun OnlineComicDetailFullScreenContent(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val detailBackdrop = rememberGlassBackdrop()
+    val detailBackdrop = rememberGlassSceneBackdrop()
     val isDark = !palette.isLight
     val summary = launch.summary
     val novelSummary = launch.novelSummary
@@ -1902,7 +1902,7 @@ internal fun OnlineComicDetailFullScreenContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .glassBackdrop(detailBackdrop)
+                .glassSceneBackdrop(detailBackdrop)
                 .background(canvasBg),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {

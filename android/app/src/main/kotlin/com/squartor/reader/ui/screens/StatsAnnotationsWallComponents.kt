@@ -114,7 +114,7 @@ import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -135,7 +135,7 @@ internal fun StatsAnnotationsFilterCapsuleTrack(
     selectedKind: StatsAnnotationFilterKind,
     summary: StatsAnnotationsSummary,
     palette: AppPalette,
-    tabPillBackdrop: GlassBackdrop?,
+    tabPillBackdrop: GlassSceneBackdrop?,
     suspended: Boolean,
     suppressOuterGlass: Boolean,
     onSelectKind: (StatsAnnotationFilterKind) -> Unit,

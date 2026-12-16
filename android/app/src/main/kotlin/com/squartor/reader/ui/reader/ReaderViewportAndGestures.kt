@@ -51,8 +51,8 @@ import com.squartor.reader.model.CharacterNote
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
 import kotlin.math.hypot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -205,7 +205,7 @@ internal fun BoxScope.ReaderViewportStageLayer(
     readerPaper: ReaderPalette,
     effectiveGlassPalette: AppPalette,
     isPaperDark: Boolean,
-    activeReaderBackdrop: GlassBackdrop?,
+    activeReaderBackdrop: GlassSceneBackdrop?,
     paperWipeState: ReaderPaperWipeState? = null,
     immersiveReady: Boolean,
     isClosing: Boolean,
@@ -388,7 +388,7 @@ internal fun BoxScope.ReaderViewportStageLayer(
                             drawContent()
                             onPostBackdropDraw?.invoke(this)
                         }
-                        .glassBackdrop(activeReaderBackdrop)
+                        .glassSceneBackdrop(activeReaderBackdrop)
                         .readerPaperWipeStage(paperWipeState)
                         .background(readerPaper.background)
                 } else {

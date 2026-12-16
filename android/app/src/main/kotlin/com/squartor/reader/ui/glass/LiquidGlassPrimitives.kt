@@ -10,10 +10,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -31,8 +33,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -361,15 +365,11 @@ private fun LiquidGlassInteractiveShell(
     val haptics = LocalHapticFeedback.current
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
     val resolvedInteraction = interactionSource ?: remember { MutableInteractionSource() }
-    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val preBlurredHolder = remember(backdrop, preBlurredBackdrops) {
-        findPreBlurredBackdrop(backdrop, preBlurredBackdrops)
-    }
-    val supportsDirectSharpAgsl = preBlurredHolder == null &&
-        backdrop != null &&
-        style.glassBlurLevel <= 0.001f &&
-        readVitroBackdropLayer(backdrop) != null
-    val useSinglePassAgsl = preBlurredHolder != null || supportsDirectSharpAgsl
+    val sampling = rememberResolvedLiquidGlassSampling(
+        backdrop = backdrop,
+        blurLevel = style.glassBlurLevel,
+    )
+    val useSinglePassAgsl = sampling.useSinglePassAgsl
     val isolatedBackdrop = if (useSinglePassAgsl) {
         null
     } else {
@@ -790,4 +790,235 @@ private fun LiquidGlassInteractiveShell(
             content(liftProvider, snapshotLiveBounds)
         }
     }
+}
+
+/**
+ * Canonical Liquid Glass card/panel container primitive (#3 of the 5 public primitives).
+ * Wraps unified single-pass AGSL / Vitro surface styling or interactive card drag without exposing
+ * underlying rendering-backend branches to business screens.
+ */
+@Composable
+fun LiquidGlassCard(
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    shape: CornerBasedShape = RoundedCornerShape(24.dp),
+    style: ReadingStyle = LocalReadingStyle.current,
+    variant: Ios27GlassVariant = Ios27GlassVariant.Card,
+    backdrop: GlassSceneBackdrop? = LocalVitroBackdrop.current,
+    darkPaperOverride: Boolean? = null,
+    tintOverride: Color = Color.Unspecified,
+    interactive: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    maxPullDp: Dp = 18.dp,
+    pressScaleTarget: Float = 1.02f,
+    showFingerHighlight: Boolean = interactive,
+    shadowScale: Float = 1f,
+    suspended: Boolean = false,
+    hidden: Boolean = false,
+    contentAlignment: Alignment = Alignment.TopStart,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val surfaceModifier = if (interactive) {
+        Modifier.vitroInteractiveCard(
+            shape = shape,
+            variant = variant,
+            palette = palette,
+            style = style,
+            backdrop = backdrop,
+            disableVitroBackdrop = backdrop == null,
+            isHidden = hidden,
+            suspendVitroBlur = suspended,
+            maxPullDp = maxPullDp,
+            pressScaleTarget = pressScaleTarget,
+            showFingerHighlight = showFingerHighlight,
+            darkPaperOverride = darkPaperOverride,
+            tintOverride = tintOverride,
+            onClick = onClick,
+        )
+    } else {
+        Modifier.ios27GlassSurface(
+            shape = shape,
+            palette = palette,
+            style = style,
+            variant = variant,
+            backdrop = backdrop,
+            tintOverride = tintOverride,
+            darkPaperOverride = darkPaperOverride,
+            shadowScale = shadowScale,
+            isHidden = hidden,
+            suspendVitroBlur = suspended,
+            showFingerHighlight = showFingerHighlight,
+        )
+    }
+    Box(
+        contentAlignment = contentAlignment,
+        modifier = modifier.then(surfaceModifier),
+        content = content,
+    )
+}
+
+/**
+ * Canonical Liquid Glass popover menu primitive (#4a of the 5 public primitives).
+ * Enforces unified Glasmio `Grow` / `Stretch` morph physics via [VitroGlassPopoverMenu].
+ */
+@Composable
+fun LiquidGlassPopover(
+    visible: Boolean,
+    anchorBoundsInRoot: Rect?,
+    items: List<VitroGlassPopoverItem>,
+    palette: AppPalette,
+    onDismiss: () -> Unit,
+    backdrop: GlassSceneBackdrop? = LocalVitroBackdrop.current,
+    width: Dp = 204.dp,
+    anchorCornerDp: Dp = 22.dp,
+    anchorIcon: ImageVector? = null,
+    anchorIconSize: Dp = 20.dp,
+    anchorIconTint: Color = Color.Unspecified,
+    anchorContent: (@Composable () -> Unit)? = null,
+    anchorPortal: PopoverAnchorPortal? = null,
+    tintOverride: Color = Color.Unspecified,
+    anchorTintOverride: Color = Color.Unspecified,
+    isDockAnchorOverride: Boolean? = null,
+    saturationOverride: Float = Float.NaN,
+    textShadow: Shadow? = null,
+    placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+    opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
+    anchorGapDp: Dp = 8.dp,
+    bottomClearanceDp: Dp = 0.dp,
+    neckAnchorCenterXInRoot: Float? = null,
+    onPresentingChanged: ((Boolean) -> Unit)? = null,
+    onOrbVisibilityChanged: ((Float) -> Unit)? = null,
+    onTargetBoundsChanged: ((Rect) -> Unit)? = null,
+) {
+    VitroGlassPopoverMenu(
+        visible = visible,
+        anchorBoundsInRoot = anchorBoundsInRoot,
+        items = items,
+        palette = palette,
+        onDismiss = onDismiss,
+        backdrop = backdrop,
+        width = width,
+        anchorCornerDp = anchorCornerDp,
+        anchorIcon = anchorIcon,
+        anchorIconSize = anchorIconSize,
+        anchorIconTint = anchorIconTint,
+        anchorContent = anchorContent,
+        anchorPortal = anchorPortal,
+        tintOverride = tintOverride,
+        anchorTintOverride = anchorTintOverride,
+        isDockAnchorOverride = isDockAnchorOverride,
+        saturationOverride = saturationOverride,
+        textShadow = textShadow,
+        placement = placement,
+        opening = opening,
+        anchorGapDp = anchorGapDp,
+        bottomClearanceDp = bottomClearanceDp,
+        neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
+        onPresentingChanged = onPresentingChanged,
+        onOrbVisibilityChanged = onOrbVisibilityChanged,
+        onTargetBoundsChanged = onTargetBoundsChanged,
+    )
+}
+
+/**
+ * Canonical Liquid Glass floating bottom sheet primitive (#4b of the 5 public primitives).
+ * Delegates directly to [InWindowVitroBottomSheet] with root-host lifting and iOS opaque-sheet support.
+ */
+@Composable
+fun LiquidGlassSheet(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    palette: AppPalette,
+    backdrop: GlassSceneBackdrop? = LocalVitroBackdrop.current,
+    zIndex: Float = 50f,
+    bottomPadding: Dp = 20.dp,
+    showGrabber: Boolean = true,
+    horizontalPadding: Dp = 20.dp,
+    verticalPadding: Dp = 16.dp,
+    preferOpaqueIosSheet: Boolean = false,
+    tintOverride: Color = Color.Unspecified,
+    enableDragToDismiss: Boolean = true,
+    fillHeightSymmetric: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    InWindowVitroBottomSheet(
+        visible = visible,
+        onDismissRequest = onDismissRequest,
+        palette = palette,
+        backdrop = backdrop,
+        zIndex = zIndex,
+        bottomPadding = bottomPadding,
+        showGrabber = showGrabber,
+        horizontalPadding = horizontalPadding,
+        verticalPadding = verticalPadding,
+        preferOpaqueIosSheet = preferOpaqueIosSheet,
+        tintOverride = tintOverride,
+        enableDragToDismiss = enableDragToDismiss,
+        fillHeightSymmetric = fillHeightSymmetric,
+        content = content,
+    )
+}
+
+/**
+ * Canonical Liquid Glass toggle switch primitive (#5b alongside [LiquidGlassSegmentedDock]).
+ */
+@Composable
+fun LiquidGlassToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isDarkOverride: Boolean? = null,
+) {
+    Ios27GlassToggle(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        palette = palette,
+        modifier = modifier,
+        enabled = enabled,
+        isDarkOverride = isDarkOverride,
+    )
+}
+
+/**
+ * Canonical Liquid Glass precision slider primitive (#5c alongside [LiquidGlassSegmentedDock]).
+ */
+@Composable
+fun LiquidGlassSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null,
+    accentColor: Color = palette.primary,
+    step: Float = 0f,
+    hapticOnStep: Boolean = false,
+    continuousWhileDragging: Boolean = false,
+    onDragStart: (() -> Unit)? = null,
+    isDarkOverride: Boolean? = null,
+    pulseToken: Int = 0,
+    endpointBounceToken: Int = 0,
+    endpointBounceDirection: Int = 0,
+    compactTrackPadding: Boolean = false,
+) {
+    Ios27PrecisionSlider(
+        value = value,
+        onValueChange = onValueChange,
+        palette = palette,
+        modifier = modifier,
+        valueRange = valueRange,
+        onValueChangeFinished = onValueChangeFinished,
+        accentColor = accentColor,
+        step = step,
+        hapticOnStep = hapticOnStep,
+        continuousWhileDragging = continuousWhileDragging,
+        onDragStart = onDragStart,
+        isDarkOverride = isDarkOverride,
+        pulseToken = pulseToken,
+        endpointBounceToken = endpointBounceToken,
+        endpointBounceDirection = endpointBounceDirection,
+        compactTrackPadding = compactTrackPadding,
+    )
 }

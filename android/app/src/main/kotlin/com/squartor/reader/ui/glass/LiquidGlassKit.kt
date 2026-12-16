@@ -1112,18 +1112,16 @@ fun Modifier.ios27GlassSurface(
         }
     }
 
-    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
-    val preBlurredHolder = remember(effectiveBackdrop, preBlurredBackdrops) {
-        findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops)
-    }
-    val useDirectSharpAgsl = preBlurredHolder == null &&
-        blur <= 0.001f &&
-        readVitroBackdropLayer(effectiveBackdrop) != null
+    val sampling = rememberResolvedLiquidGlassSampling(
+        backdrop = effectiveBackdrop,
+        blurLevel = blur,
+    )
+    val preBlurredHolder = sampling.preBlurredHolder
     val useSinglePassAgslLiquid = !isInteractive &&
         state == null &&
         !forceHeroFastFrostedBlit &&
         !forceNativeFrostedBlit &&
-        (preBlurredHolder != null || useDirectSharpAgsl)
+        sampling.useSinglePassAgsl
     if (useSinglePassAgslLiquid) {
         val sheetExtraBlurDp = if (!extraBlurDpOverride.isNaN()) {
             extraBlurDpOverride.coerceAtLeast(0f)

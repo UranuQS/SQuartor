@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.screens
 
-import com.kyant.backdrop.effects.blur
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -93,7 +92,7 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.delay
 
 @Composable
@@ -133,7 +132,7 @@ internal fun ShelfHeaderMenus(
     onMoreOrbVisibilityChanged: (Float) -> Unit,
     accentOnGlass: Color,
     palette: AppPalette,
-    activeScreenBackdrop: GlassBackdrop?,
+    activeScreenBackdrop: GlassSceneBackdrop?,
     useWashInk: Boolean = false,
     washSeedColor: Color = palette.primary,
 ) {

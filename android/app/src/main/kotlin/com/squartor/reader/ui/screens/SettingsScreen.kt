@@ -101,10 +101,9 @@ import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.state.AppViewModel
-import io.github.itshedimisawi.vitro.Glass
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.time.Instant
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -137,7 +136,7 @@ fun SettingsScreen(
     isSyncing: Boolean = false,
     syncFeedbackMessage: String? = null,
     onDismissSyncFeedback: () -> Unit = {},
-    sharedBackdrop: GlassBackdrop? = null,
+    sharedBackdrop: GlassSceneBackdrop? = null,
     requireDockBackdrop: Boolean = false,
     isVisible: Boolean = true,
     isVisibleState: State<Boolean>? = null,
@@ -763,12 +762,12 @@ fun SettingsScreen(
         val shadowWidthDp = 16.dp
         val shadowWidthPx = with(density) { shadowWidthDp.toPx() }
         val useSettingsSheetBackdrop = showWebDavConfigSheet
-        val settingsModalSheetBackdrop = rememberGlassBackdrop()
+        val settingsModalSheetBackdrop = rememberGlassSceneBackdrop()
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (useSettingsSheetBackdrop) Modifier.glassBackdrop(settingsModalSheetBackdrop) else Modifier)
+                .then(if (useSettingsSheetBackdrop) Modifier.glassSceneBackdrop(settingsModalSheetBackdrop) else Modifier)
                 .drawBehind {
                     if (useSettingsSheetBackdrop) {
                         drawRect(palette.unifiedCanvasBackground)

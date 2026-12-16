@@ -80,13 +80,13 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.state.ImportActivity
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
-import io.github.itshedimisawi.vitro.ScrollEdgeEffectStyle
-import io.github.itshedimisawi.vitro.glassBackdrop
-import io.github.itshedimisawi.vitro.glassEffectContainer
-import io.github.itshedimisawi.vitro.rememberGlassBackdrop
-import io.github.itshedimisawi.vitro.scrollEdgeEffect
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
+import com.squartor.reader.ui.glass.GlassScrollEdgeStyle
+import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneEffectContainer
+import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
+import com.squartor.reader.ui.glass.glassScrollEdgeEffect
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -105,7 +105,7 @@ fun ImportBooksScreen(
     val isLight = palette.isLight
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val importBackdrop = rememberGlassBackdrop()
+    val importBackdrop = rememberGlassSceneBackdrop()
     val scrollState = rememberScrollState()
     val isScrolled by remember { derivedStateOf { scrollState.value > 20 } }
 
@@ -126,7 +126,7 @@ fun ImportBooksScreen(
 
     CompositionLocalProvider(
         LocalVitroBackdrop provides importBackdrop,
-        LocalGlassDarkTheme provides !isLight,
+        LocalGlassSurfaceDark provides !isLight,
     ) {
         Box(
             modifier = modifier
@@ -137,7 +137,7 @@ fun ImportBooksScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .glassBackdrop(importBackdrop)
+                    .glassSceneBackdrop(importBackdrop)
                     .background(palette.background),
             ) {
                 AmbientSubpageBackground(
@@ -150,10 +150,10 @@ fun ImportBooksScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .scrollEdgeEffect(
+                    .glassScrollEdgeEffect(
                         top = topBarClearance,
                         bottom = navBottom + 24.dp,
-                        style = ScrollEdgeEffectStyle.Soft,
+                        style = GlassScrollEdgeStyle.Soft,
                         color = palette.background,
                         isTopHidden = !scrollState.canScrollBackward,
                         isBottomHidden = !scrollState.canScrollForward,
@@ -402,7 +402,7 @@ fun ImportBooksScreen(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .padding(start = 18.dp, top = topInset + 10.dp, end = 18.dp)
-                    .glassEffectContainer(spacing = 10.dp),
+                    .glassSceneEffectContainer(spacing = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -495,7 +495,7 @@ private fun ImportOptionHeroCard(
     badges: List<String>,
     icon: ImageVector,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     accentOnGlass: Color,
     highlighted: Boolean,
     onClick: () -> Unit,
@@ -612,7 +612,7 @@ private fun ImportOptionHeroCard(
 private fun ImportStatusGlassCard(
     activity: ImportActivity,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     accentOnGlass: Color,
     onGoToShelf: () -> Unit,
 ) {
@@ -764,7 +764,7 @@ internal fun CreateShelfQuickDialog(
     visible: Boolean,
     palette: AppPalette,
     accentOnGlass: Color,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {

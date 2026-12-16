@@ -78,7 +78,7 @@ import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.isRobolectricRuntime
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -652,7 +652,7 @@ internal fun ReaderTtsMiniFloatingCapsule(
     palette: AppPalette,
     style: ReadingStyle,
     isPaperDark: Boolean,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     onTogglePlayPause: () -> Unit,
     onStopTts: () -> Unit,
     onRestoreHud: () -> Unit,
@@ -681,11 +681,7 @@ internal fun ReaderTtsMiniFloatingCapsule(
         label = "ttsMiniCapsuleWidth",
     )
     val inkColor = if (isPaperDark) Color.White.copy(alpha = 0.88f) else Color(0xFF1F1E24)
-    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val miniGlassTint = rememberReaderDockGlassTint(isLight = !isPaperDark, blurLevel = style.glassBlurLevel)
-    val useAgslLiquidMini = backdrop != null &&
-        findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
-    val useLiveVitroMini = backdrop != null && !useAgslLiquidMini
 
     Box(
         contentAlignment = Alignment.Center,
@@ -698,10 +694,10 @@ internal fun ReaderTtsMiniFloatingCapsule(
                 variant = READER_HUD_GLASS_VARIANT,
                 backdrop = backdrop,
                 tintOverride = miniGlassTint,
-                isInteractive = useLiveVitroMini,
+                isInteractive = false,
                 showContrastBorder = false,
                 darkPaperOverride = isPaperDark,
-                shadowScale = if (useLiveVitroMini || useAgslLiquidMini) 1f else 0f,
+                shadowScale = if (backdrop != null) 1f else 0f,
                 showFingerHighlight = false,
             )
             .clip(CircleShape)

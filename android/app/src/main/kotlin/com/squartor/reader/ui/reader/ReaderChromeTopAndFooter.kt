@@ -79,7 +79,7 @@ import com.squartor.reader.ui.glass.LiquidGlassCapsule
 import com.squartor.reader.ui.glass.LiquidGlassOrb
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.delay
 
 internal class ChromeTopCapsuleMorphState(
@@ -185,7 +185,7 @@ internal fun BoxScope.ChromeTopBarHost(
     glass: ReaderGlassColors,
     dockActiveTint: Color,
     isPaperDark: Boolean,
-    readerBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
     readerHudLightTint: Color,
     topCapsuleMorphState: ChromeTopCapsuleMorphState,
     view: View,
@@ -373,7 +373,7 @@ private fun ChromeTopCloseOrb(
     sideOrbsAlphaProvider: () -> Float,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
-    readerBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
     readerHudLightTint: Color,
     isPaperDark: Boolean,
     iconTint: Color,
@@ -422,7 +422,7 @@ private fun ChromeTopSearchQuickJumpPill(
     sideOrbsAlphaProvider: () -> Float,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
-    readerBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
     readerHudLightTint: Color,
     isPaperDark: Boolean,
     dockActiveTint: Color,
@@ -550,7 +550,7 @@ private fun ChromeTopBookmarkOrb(
     sideOrbsAlphaProvider: () -> Float,
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
-    readerBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
     readerHudLightTint: Color,
     isPaperDark: Boolean,
     dockActiveTint: Color,
@@ -649,7 +649,7 @@ internal fun BoxScope.ChromeBottomTtsMiniSlot(
     effectiveGlassPalette: AppPalette,
     style: ReadingStyle,
     isPaperDark: Boolean,
-    readerBackdrop: GlassBackdrop,
+    readerBackdrop: GlassSceneBackdrop,
     onTogglePlayPause: () -> Unit,
     onStopTts: () -> Unit,
     onRestoreHud: () -> Unit,

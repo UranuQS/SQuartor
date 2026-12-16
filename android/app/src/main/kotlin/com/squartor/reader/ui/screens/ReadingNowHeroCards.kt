@@ -73,8 +73,8 @@ import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.washLegibleTextShadow
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassEffectContainer
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneEffectContainer
 
 @Composable
 internal fun ReadingNowTopBarOverlay(
@@ -82,7 +82,7 @@ internal fun ReadingNowTopBarOverlay(
     collapseThresholdPx: Float,
     isCompactScroll: Boolean,
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     accentColor: Color,
     heroBook: BookEntry?,
     readingCount: Int,
@@ -146,7 +146,7 @@ internal enum class ThemeOrbIconMode {
 @Composable
 internal fun ReadingNowTopBar(
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     accentColor: Color = palette.accentText,
     heroBook: BookEntry?,
     readingCount: Int,
@@ -268,7 +268,7 @@ internal fun ReadingNowTopBar(
                 .size(44.dp)
                 .then(
                     if (backdrop != null) {
-                        Modifier.glassEffectContainer(spacing = 0.dp)
+                        Modifier.glassSceneEffectContainer(spacing = 0.dp)
                     } else {
                         Modifier
                     },
@@ -356,7 +356,7 @@ internal fun ReadingNowTopBar(
 @Composable
 internal fun TopReadingFootprintCard(
     palette: AppPalette,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     accentColor: Color = if (palette.isLight) {
         lerpColor(palette.accentText, Color.Black, 0.20f)
     } else {

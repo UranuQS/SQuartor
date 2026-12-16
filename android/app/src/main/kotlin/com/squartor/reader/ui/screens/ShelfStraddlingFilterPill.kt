@@ -33,10 +33,14 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.DEFAULT_SHELF_LABEL
 import com.squartor.reader.model.DEFAULT_SHELF_NAME
+import com.squartor.reader.ui.glass.LiquidGlassSegmentedDock
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.MINI_DOCK_HEIGHT
+import com.squartor.reader.ui.glass.MINI_DOCK_OVERFLOW_PAD
+import com.squartor.reader.ui.glass.MINI_DOCK_PAD
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.roundToInt
 
 internal val SHELF_FILTER_EXPANDED_HEIGHT_DP = MINI_DOCK_HEIGHT
@@ -114,7 +118,7 @@ internal fun ShelfStraddlingStickyFilterPill(
     maxShelfBookCount: Int = displayedBookCount,
     palette: AppPalette,
     washSeedColor: Color,
-    headerBackdrop: GlassBackdrop?,
+    headerBackdrop: GlassSceneBackdrop?,
     suspendBlurState: State<Boolean>,
     headerScrollState: ShelfHeaderScrollState,
     expandedTopDp: Dp,
@@ -275,7 +279,7 @@ internal fun ShelfStraddlingStickyFilterPill(
                 } else {
                     Color.Unspecified
                 }
-                StandaloneFloatingSegmentedMiniDock(
+                LiquidGlassSegmentedDock(
                     labels = labels,
                     selectedIndex = selectedIdx,
                     onSelectIndex = { idx ->

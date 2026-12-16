@@ -103,7 +103,7 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.isRobolectricRuntime
 import com.squartor.reader.ui.screens.TabularNumStyle
-import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -1030,7 +1030,7 @@ internal fun ColumnScope.AudiobookPlayerContentBody(
     state: AudiobookPlaybackState,
     palette: AppPalette,
     colors: AudioPlayerThemeColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     lyricsMode: Boolean,
     activeTray: AudiobookPlayerTray,
     swipeDownDismissModifier: Modifier,

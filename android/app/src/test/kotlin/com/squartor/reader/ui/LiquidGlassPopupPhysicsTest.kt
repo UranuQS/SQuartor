@@ -949,7 +949,7 @@ class LiquidGlassPopupPhysicsTest {
             Triple("最新更新", "12/120 页", true),
         )
         for ((cat, pageLabel, hasMax) in cases) {
-            val (leftW, rightW) = com.squartor.reader.ui.screens.resolveDiscoveryMiniDockSegmentWidths(
+            val (leftW, rightW) = com.squartor.reader.ui.glass.resolveDiscoveryMiniDockSegmentWidths(
                 categoryLabel = cat,
                 pageText = pageLabel,
                 hasMaxPage = hasMax,

@@ -85,8 +85,8 @@ import com.squartor.reader.ui.glass.SinglePassAgslPopoverGlassLayer
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberLiquidGlassPopupDriver
-import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -193,7 +193,7 @@ internal fun ReaderSelectionToolbarOverlay(
     readerPaper: ReaderPalette,
     style: ReadingStyle,
     glass: ReaderGlassColors,
-    backdrop: GlassBackdrop?,
+    backdrop: GlassSceneBackdrop?,
     safeTop: Dp,
     safeBottom: Dp,
     onRequestDictionaryLookup: (String) -> Unit,
@@ -784,7 +784,7 @@ internal fun ReaderSelectionToolbarOverlay(
                         CompositionLocalProvider(
                             LocalVitroBackdrop provides null,
                             LocalKyantBackdrop provides null,
-                            LocalGlassDarkTheme provides glass.dark,
+                            LocalGlassSurfaceDark provides glass.dark,
                         ) {
                             AnimatedContent(
                                 targetState = panelMode,
