@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -190,7 +189,6 @@ fun FusedGlassCapsule(
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !powerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         findPreBlurredBackdrop(effectiveSourceBackdrop, preBlurredBackdrops) != null
     val useLiveVitroSingleLayer = !disableVitro &&
         surfaceMaterial.usesOpticalRefraction &&
@@ -453,7 +451,6 @@ fun GlassOrb44(
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !powerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
     val useLiveVitroSingleLayer = isolatedBackdrop != null &&
         surfaceMaterial.usesOpticalRefraction &&

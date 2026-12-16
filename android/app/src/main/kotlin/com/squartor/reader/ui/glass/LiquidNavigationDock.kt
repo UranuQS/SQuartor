@@ -505,8 +505,7 @@ fun LiquidNavigationDock(
     }
 
     val enableDropletShaders = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        surfaceMaterial.usesDynamicDropletShaders
     val lensContentShader = remember(enableDropletShaders) {
         if (enableDropletShaders) {
             try {
@@ -736,8 +735,7 @@ fun LiquidNavigationDock(
         dockPreBlurredHolder != null
     val useSinglePassAgslDock = surfaceMaterial == com.squartor.reader.model.SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
-        dockPreBlurredHolder != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        dockPreBlurredHolder != null
     val dockBackdropPreBlurred = remember(vitroBackdrop, preBlurredLayers, dockPreBlurredHolder) {
         dockPreBlurredHolder != null || isBackdropLayerPreBlurred(vitroBackdrop, preBlurredLayers)
     }
@@ -1225,8 +1223,7 @@ fun LiquidNavigationDock(
             )
         }
         val useKyantDockDroplet = useVitroDroplet &&
-            !powerSave &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            !powerSave
 
         val orbDragX = remember { Animatable(0f) }
         val orbDragY = remember { Animatable(0f) }

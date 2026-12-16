@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.screens
 
-import android.os.Build
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
@@ -1095,8 +1094,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     val useSinglePassAgslMini = !powerSave &&
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
-        dockPreBlurredHolder != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        dockPreBlurredHolder != null
     val agslHolder = if (useSinglePassAgslMini) dockPreBlurredHolder else null
     val isolatedFallbackBackdrop = rememberIsolatedVitroBackdrop(if (agslHolder != null) null else backdrop)
 
@@ -1188,8 +1186,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     }
 
     val useKyantDroplet = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        surfaceMaterial.usesDynamicDropletShaders
     // Match LiquidNavigationDock 1:1: always record miniDockKyantBackdrop with Auto compositing so HWUI never
     // wipes the RenderNode across width transitions, and composite active labels into the SAME 7-band prism pass!
     val miniDockKyantBackdrop = rememberLayerBackdrop {

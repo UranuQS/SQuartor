@@ -227,7 +227,7 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
 ): Modifier = composed {
     val powerSave = LocalPowerSaveMode.current
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val useShader = !powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val useShader = !powerSave
     val shader = remember(useShader) {
         if (useShader) RuntimeShader(AGSL_UNIFIED_SCROLL_EDGE_VEIL) else null
     }
@@ -272,7 +272,6 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
             // a 10.4MB 1080x2400 offscreen RenderEffect FBO on every 144Hz scroll/flip frame.
             val useBandSplit = shader != null &&
                 !isRobolectric &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 offsetYPx == 0f &&
                 enabled &&
                 h > 1f &&
@@ -280,7 +279,7 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
             if (!needFade || useBandSplit) {
                 renderEffect = null
                 compositingStrategy = CompositingStrategy.Auto
-            } else if (shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            } else if (shader != null) {
                 val tEn = if (enableTop) 1f else 0f
                 val bEn = if (enableBottom) 1f else 0f
                 val topQuant = (topStrength * 40f).roundToInt().coerceIn(0, 40)
@@ -338,7 +337,6 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
             val botBandNeedPx = if (botActive) (h - rawBotStart) + blurPadPx.toFloat() else 0f
             val canBandSplit = shader != null &&
                 !isRobolectric &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 offsetYPx == 0f &&
                 enabled &&
                 h > 2f &&
@@ -562,7 +560,7 @@ internal fun Modifier.heroSeriesModalEdgeBlurFade(
     expandAverageProgressProvider: () -> Float,
 ): Modifier = composed {
     val powerSave = LocalPowerSaveMode.current
-    val useShader = !powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val useShader = !powerSave
     val shader = remember(useShader) {
         if (useShader) RuntimeShader(AGSL_UNIFIED_SCROLL_EDGE_VEIL) else null
     }
@@ -580,8 +578,7 @@ internal fun Modifier.heroSeriesModalEdgeBlurFade(
             (topEn || botEn) &&
             modalRect.height > 20f &&
             strength > 0.01f &&
-            shader != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            shader != null
         if (!needEffect) {
             renderEffect = null
             compositingStrategy = CompositingStrategy.Auto
@@ -722,7 +719,6 @@ private class HorizontalScrollEdgeEffectCache {
         rightStrengthQuant: Int,
         quantRightStrength: Float,
     ): RenderEffect? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
         val same = effect != null &&
             abs(this.width - width) <= 0.5f &&
             this.leftEnabled == leftEnabled &&
@@ -781,7 +777,7 @@ internal fun Modifier.horizontalScrollEdgeBlurFade(
     keepEffectMounted: Boolean = false,
 ): Modifier = composed {
     val powerSave = LocalPowerSaveMode.current
-    val useShader = !powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val useShader = !powerSave
     val shader = remember(useShader) {
         if (useShader) RuntimeShader(AGSL_HORIZONTAL_SCROLL_EDGE_VEIL) else null
     }
@@ -791,7 +787,7 @@ internal fun Modifier.horizontalScrollEdgeBlurFade(
         val lStr = if (enableLeft) (leftStrengthProvider?.invoke() ?: 1f).coerceIn(0f, 1f) else 0f
         val rStr = if (enableRight) (rightStrengthProvider?.invoke() ?: 1f).coerceIn(0f, 1f) else 0f
         val active = (lStr > 0.01f || rStr > 0.01f) || (keepEffectMounted && shader != null)
-        if (!active || shader == null || size.width <= 4f || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        if (!active || shader == null || size.width <= 4f) {
             renderEffect = null
             compositingStrategy = CompositingStrategy.Auto
         } else {

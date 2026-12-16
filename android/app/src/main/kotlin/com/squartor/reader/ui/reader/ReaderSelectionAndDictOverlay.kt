@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -317,8 +316,7 @@ internal fun ReaderSelectionToolbarOverlay(
     val agslHolder = remember(backdrop, preBlurredBackdrops, powerSave, surfaceMaterial) {
         if (!powerSave &&
             surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-            RenderPerfLabState.singlePassAgslGlass &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            RenderPerfLabState.singlePassAgslGlass
         ) {
             findPreBlurredBackdrop(backdrop, preBlurredBackdrops)
         } else {

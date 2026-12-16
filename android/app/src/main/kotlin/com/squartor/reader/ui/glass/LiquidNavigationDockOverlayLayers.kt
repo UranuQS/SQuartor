@@ -2,7 +2,6 @@ package com.squartor.reader.ui.glass
 
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
-import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -540,7 +539,6 @@ internal fun LiquidDockExpandedTabsOverlay(
                             .then(
                                 if (!useKyantDockDroplet &&
                                     !powerSave &&
-                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                     lensContentShader != null &&
                                     isDragScrubbing
                                 ) {
@@ -590,7 +588,6 @@ internal fun LiquidDockExpandedTabsOverlay(
                                         }
                                         .graphicsLayer {
                                             val useAgslZoom = !powerSave &&
-                                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                                 (useKyantDockDroplet || (lensContentShader != null && isDragScrubbing))
                                             val magnifyScale = if (useAgslZoom) {
                                                 1f

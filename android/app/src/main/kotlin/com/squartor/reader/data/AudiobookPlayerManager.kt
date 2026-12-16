@@ -968,11 +968,7 @@ class AudiobookPlayerManager(
         if (noisyReceiverRegistered || isRobolectric) return
         runCatching {
             val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                appContext.registerReceiver(noisyReceiver, filter)
-            }
+            appContext.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             noisyReceiverRegistered = true
         }
     }

@@ -4,7 +4,6 @@ import android.graphics.LinearGradient as AndroidLinearGradient
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RuntimeShader
 import android.graphics.Shader as AndroidShader
-import android.os.Build
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -349,7 +348,7 @@ fun rememberWaterfallTransitionShader(
     enabled: Boolean,
     darkFloorColor: Color = Color(0xFF0A0B0F),
 ): OrganicDissolveShaderState? {
-    if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+    if (!enabled) return null
     if (transitionStyle != com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave) return null
     val cBridge = wash.dissolveBridge
     val cFloor = if (isLight) Color.White else darkFloorColor

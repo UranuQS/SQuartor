@@ -8,7 +8,6 @@ import android.graphics.Matrix
 import android.graphics.Rect as AndroidRect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
@@ -267,7 +266,7 @@ internal fun rememberThemeCircularRevealState(
     val oldSnapshotLayer = rememberGraphicsLayer()
     val revealClipPath = remember { Path() }
     val revealRuntimeShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        runCatching {
             RuntimeShader(
                 """
                 uniform shader image;
@@ -281,12 +280,10 @@ internal fun rememberThemeCircularRevealState(
                 }
                 """.trimIndent(),
             )
-        } else {
-            null
-        }
+        }.getOrNull()
     }
     val revealShaderBrush = remember(revealRuntimeShader) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && revealRuntimeShader != null) {
+        if (revealRuntimeShader != null) {
             object : ShaderBrush() {
                 override fun createShader(size: Size): Shader = revealRuntimeShader
             }
@@ -295,11 +292,7 @@ internal fun rememberThemeCircularRevealState(
         }
     }
     val prewarmTransparentBitmap = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-        } else {
-            null
-        }
+        runCatching { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }.getOrNull()
     }
     val revealShaderMatrix = remember { Matrix() }
     val state = remember(
@@ -320,8 +313,7 @@ internal fun rememberThemeCircularRevealState(
         )
     }
     LaunchedEffect(isRobolectric, isPowerSave, state) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !isRobolectric &&
+        if (!isRobolectric &&
             !isPowerSave &&
             !state.revealShaderPrewarmed
         ) {
@@ -372,7 +364,6 @@ internal fun MainThemeCircularRevealOverlay(
             .drawWithContent {
                 if (revealState.runRevealShaderPrewarm &&
                     !revealState.revealShaderPrewarmed &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     revealState.revealRuntimeShader != null &&
                     revealState.revealShaderBrush != null &&
                     cachedPrewarmShader != null
@@ -396,8 +387,7 @@ internal fun MainThemeCircularRevealOverlay(
                         val endRadius = (hypot(maxDx, maxDy) / 0.85f).coerceAtLeast(startRadius + 1f)
                         val currentRadius = startRadius + (endRadius - startRadius) * p
                         val bmp = revealState.frozenOldRevealAndroidBitmap
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            revealState.revealRuntimeShader != null &&
+                        if (revealState.revealRuntimeShader != null &&
                             revealState.revealShaderBrush != null &&
                             cachedRevealBitmapShader != null &&
                             bmp != null &&

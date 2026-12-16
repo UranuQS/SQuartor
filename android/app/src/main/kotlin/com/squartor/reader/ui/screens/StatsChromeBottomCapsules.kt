@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.screens
 
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -365,8 +364,7 @@ internal fun StatsBottomPeriodCapsule(
     }
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val useKyantDroplet = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        surfaceMaterial.usesDynamicDropletShaders
     val miniDockFreezeLayer = rememberGraphicsLayer()
     val miniDockRecordTracker = remember {
         object {

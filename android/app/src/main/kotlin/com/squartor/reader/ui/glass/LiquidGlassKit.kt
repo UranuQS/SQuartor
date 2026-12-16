@@ -3,7 +3,6 @@ package com.squartor.reader.ui.glass
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Shader as AndroidShader
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
@@ -113,18 +112,14 @@ data class LiquidGlassBackdropData(
         AndroidShader.TileMode.CLAMP,
         AndroidShader.TileMode.CLAMP,
     ).apply {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            filterMode = BitmapShader.FILTER_MODE_LINEAR
-        }
+        filterMode = BitmapShader.FILTER_MODE_LINEAR
     }
     val hazeShader: BitmapShader = BitmapShader(
         hazeScreenBitmap,
         AndroidShader.TileMode.CLAMP,
         AndroidShader.TileMode.CLAMP,
     ).apply {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            filterMode = BitmapShader.FILTER_MODE_LINEAR
-        }
+        filterMode = BitmapShader.FILTER_MODE_LINEAR
     }
 }
 
@@ -1285,8 +1280,7 @@ fun Modifier.ios27GlassSurface(
         state == null &&
         !forceHeroFastFrostedBlit &&
         !forceNativeFrostedBlit &&
-        (preBlurredHolder != null || useDirectSharpAgsl) &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        (preBlurredHolder != null || useDirectSharpAgsl)
     if (useSinglePassAgslLiquid) {
         val sheetExtraBlurDp = when {
             powerSave -> 0f

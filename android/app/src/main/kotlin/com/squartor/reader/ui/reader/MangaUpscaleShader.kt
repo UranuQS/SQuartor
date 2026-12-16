@@ -3,7 +3,6 @@ package com.squartor.reader.ui.reader
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -206,7 +205,6 @@ half4 main(float2 fragCoord) {
 }
 """
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private class MangaUpscaleRenderEffectCache {
     var lastStrengthQuant = -1
     var lastThinningQuant = -1
@@ -280,7 +278,7 @@ fun Modifier.mangaRealtimeEnhance(
         )
     }
 
-    if (!params.active || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+    if (!params.active) {
         this
     } else {
         val shader = remember {

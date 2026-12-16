@@ -908,7 +908,7 @@ internal fun SQuartorRootApp(
         LocalPreBlurredVitroLayers provides preBlurredVitroLayers,
         LocalPreBlurredVitroBackdrops provides preBlurredVitroHolders,
         LocalKyantBackdrop provides (
-            if (useRealtimeBackdrop && effectiveSurfaceMaterial.usesDynamicDropletShaders && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (useRealtimeBackdrop && effectiveSurfaceMaterial.usesDynamicDropletShaders) {
                 rootKyantBackdrop
             } else {
                 null

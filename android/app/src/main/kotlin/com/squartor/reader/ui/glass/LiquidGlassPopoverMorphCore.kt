@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -255,8 +254,7 @@ internal fun VitroGlassMorphingPanelCore(
     val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {
         if (!powerSave &&
             surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-            RenderPerfLabState.singlePassAgslGlass &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            RenderPerfLabState.singlePassAgslGlass
         ) {
             findPreBlurredBackdrop(backdrop, preBlurredBackdropsRoot)
         } else {

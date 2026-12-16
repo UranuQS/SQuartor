@@ -7,7 +7,6 @@ import android.graphics.Matrix as AndroidMatrix
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RuntimeShader
 import android.graphics.Shader as AndroidShader
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -984,7 +983,7 @@ fun Modifier.liquidGlassCard(
     var cardOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val agslShader = remember(powerSave) {
-        if (!powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (!powerSave) {
             try {
                 RuntimeShader(AGSL_IOS26_SCREEN_REFRACT_SHADER)
             } catch (_: Throwable) {
@@ -1062,7 +1061,6 @@ fun Modifier.liquidGlassCard(
 
             // 1. 绘制液态玻璃基底（Android 13+ 使用 AGSL 1:1 屏幕坐标折射 + Haze 漫射着色器）
             if (!powerSave &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 agslShader != null &&
                 w > 0f &&
                 h > 0f &&

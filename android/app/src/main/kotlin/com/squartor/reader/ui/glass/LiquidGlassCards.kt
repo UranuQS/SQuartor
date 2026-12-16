@@ -129,8 +129,7 @@ fun Ios27PrecisionSlider(
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val useKyantGlass = !powerSave &&
         surfaceMaterial.usesDynamicDropletShaders &&
-        !isRobolectric &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        !isRobolectric
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
@@ -616,8 +615,7 @@ fun Modifier.vitroInteractiveCard(
                 )
         val preserveOuterAgslShadow = !powerSave &&
             showFloatingCapsuleShadow &&
-            agslSurfaceActive &&
-            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+            agslSurfaceActive
         Modifier.drawWithContent {
             val maxW = size.width.coerceAtLeast(1f)
             val visW = clipVisibleWidthPxProvider().coerceIn(1f, maxW)

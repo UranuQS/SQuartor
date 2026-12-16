@@ -68,7 +68,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
@@ -692,7 +691,6 @@ internal fun ReaderTtsMiniFloatingCapsule(
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !powerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitroMini = backdrop != null && surfaceMaterial.usesOpticalRefraction && !powerSave && !useAgslLiquidMini
 

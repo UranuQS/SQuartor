@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.reader
 
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -533,7 +532,6 @@ internal fun ReaderDockActionOrb(
     val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !dockPowerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid
     val glassState = rememberSafeGlassEffectState(
@@ -782,7 +780,6 @@ internal fun ReaderAppleMusicBookCapsule(
     val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !dockPowerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid
     val pillShape = remember(barHeight) { RoundedCornerShape(barHeight * 0.5f) }

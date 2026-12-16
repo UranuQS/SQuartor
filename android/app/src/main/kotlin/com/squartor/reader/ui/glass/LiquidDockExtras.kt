@@ -2,7 +2,6 @@ package com.squartor.reader.ui.glass
 
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RuntimeShader
-import android.os.Build
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.runtimeShaderEffect
@@ -177,8 +176,7 @@ internal fun BoxScope.LiquidDockDropletOverlay(
 ) {
     val rootKyantBackdrop = LocalKyantBackdrop.current
     val useKyantDroplet = dockKyantBackdrop != null &&
-        !powerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        !powerSave
     if (useVitroDroplet && dockSceneBackdrop != null) {
         Box(
             modifier = Modifier
@@ -239,8 +237,7 @@ internal fun BoxScope.LiquidDockDropletOverlay(
     if (!useKyantDroplet &&
         useVitroDroplet &&
         lensShellShader != null &&
-        !powerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        !powerSave
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val batchFade = (1f - batchProgressState.value.coerceIn(0f, 1f))
@@ -389,7 +386,7 @@ internal fun DockLiftedGlassDroplet(
     distortionLevel: Float,
     appearance: GlassAppearance,
 ) {
-    if (dockKyantBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (dockKyantBackdrop != null) {
         val density = androidx.compose.ui.platform.LocalDensity.current
         val latestSuspended = rememberUpdatedState(isDockGlassSuspended)
         val latestPillWidthDpProvider = rememberUpdatedState(pillWidthDpProvider)
@@ -646,7 +643,6 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiftedDropletS
     glowReachPx: Float,
     shellScale: Float,
 ) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     shader.setFloatUniform("uLensOrigin", lensRectPx.left, lensRectPx.top)
     shader.setFloatUniform("uLensSize", lensRectPx.width, lensRectPx.height)
     shader.setFloatUniform("uLift", lift)

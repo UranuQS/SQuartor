@@ -2,7 +2,6 @@ package com.squartor.reader.ui.glass
 
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
-import android.os.Build
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -300,14 +299,12 @@ private object SharedAgslRuntimeShaderPool {
     private var fusedDualShader: RuntimeShader? = null
 
     fun single(): RuntimeShader? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
         return singleShader ?: runCatching { RuntimeShader(TRUE_REFRACTION_SINGLE_AGSL) }
             .getOrNull()
             ?.also { singleShader = it }
     }
 
     fun fusedDual(): RuntimeShader? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
         return fusedDualShader ?: runCatching { RuntimeShader(TRUE_REFRACTION_FUSED_DUAL_AGSL) }
             .getOrNull()
             ?.also { fusedDualShader = it }
@@ -621,7 +618,6 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
             val customRectProvider = latestSampleRectProvider
             val sourceReady = if (h != null) h.hasBaked else (sourceLayer != null)
             val canRefract = shader != null &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !latestSuspended &&
                 sourceReady &&
                 sourceLayer != null &&
@@ -678,7 +674,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 1f
             }
 
-            if (sampledRel != null && sourceLayer != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (sampledRel != null && sourceLayer != null && shader != null) {
                 val g = latestGlass
                 val sScale = latestShadowScale
                 val shadowOp = (g.shadowOpacity * sScale).coerceIn(0f, 1f)
@@ -1266,7 +1262,6 @@ internal fun Modifier.trueRefractionFusedDockGlass(
             val h = latestHolder
             val bCoords = h.sourceCoords
             val canRefract = shader != null &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !latestSuspended &&
                 h.hasBaked &&
                 bCoords != null &&
@@ -1279,7 +1274,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 null
             }
 
-            if (rowRelInBackdrop != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (rowRelInBackdrop != null && shader != null) {
                 val blur = latestBlurLevel
                 val orbFullHalfPx = (geometry.zeroLayoutOrbFullRadiusDp + 2f).dp.toPx().coerceAtLeast(1f)
                 val orbSizeFrac = if (!hasOrb) {

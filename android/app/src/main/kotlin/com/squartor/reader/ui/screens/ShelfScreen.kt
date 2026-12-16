@@ -1409,8 +1409,7 @@ fun ShelfScreen(
             val shelfKyantBackdrop = rememberLayerBackdrop()
             val effectiveShelfKyantBackdrop = shelfKyantBackdrop
             val useKyantShelfChrome = !powerSave &&
-                surfaceMaterial.usesDynamicDropletShaders &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                surfaceMaterial.usesDynamicDropletShaders
             val shelfCanvasBackground = palette.unifiedCanvasBackground
             // 1. 书架舞台级 Vitro Backdrop（CompositingStrategy.Auto 零额外 VRAM FBO）+ 顶区专属硬件预模糊：
             //    始终绑定书架自身画布与滚动封面，供页内内联分段筛选栏与搜索栏走单趟 AGSL/毛玻璃渲染

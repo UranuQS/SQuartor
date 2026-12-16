@@ -2,7 +2,6 @@ package com.squartor.reader.ui.glass
 
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
-import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -281,7 +280,6 @@ private object SharedPopoverAgslShaderPool {
     private var shader: RuntimeShader? = null
 
     fun get(): RuntimeShader? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
         return shader ?: runCatching { RuntimeShader(TRUE_REFRACTION_POPOVER_AGSL) }
             .getOrNull()
             ?.also { shader = it }
@@ -496,7 +494,6 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 val oCoords = overlayCoordsRef[0]?.takeIf { it.isAttached }
                 val bCoords = h.sourceCoords?.takeIf { it.isAttached }
                 val overlayRelInBackdrop = if (shader != null &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     h.hasBaked &&
                     oCoords != null &&
                     bCoords != null &&
@@ -508,7 +505,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     null
                 }
 
-                if (overlayRelInBackdrop != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (overlayRelInBackdrop != null && shader != null) {
                     val panelShadowSpreadPx = 15.dp.toPx()
                     val panelShadowOffYPx = 6.dp.toPx()
                     val panelShadowOp = if (latestIsDark) 0.34f else 0.15f

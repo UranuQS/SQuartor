@@ -3,7 +3,6 @@ package com.squartor.reader.data
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.CharacterNote
 import com.squartor.reader.model.DictionaryLookupResult
@@ -149,15 +148,10 @@ object ReaderDictionaryEngine {
         return runCatching {
             val pm = context.packageManager ?: return emptyList()
             val queryIntent = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
-            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(
-                    queryIntent,
-                    android.content.pm.PackageManager.ResolveInfoFlags.of(0L),
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                pm.queryIntentActivities(queryIntent, 0)
-            }
+            val resolved = pm.queryIntentActivities(
+                queryIntent,
+                android.content.pm.PackageManager.ResolveInfoFlags.of(0L),
+            )
             resolved.mapNotNull { info ->
                 val act = info.activityInfo ?: return@mapNotNull null
                 if (act.packageName == context.packageName) return@mapNotNull null

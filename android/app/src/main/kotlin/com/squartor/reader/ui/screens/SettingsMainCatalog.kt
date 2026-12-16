@@ -595,7 +595,7 @@ internal fun MainSettingsCatalog(
                                     }
 
                                     if (useHeroCrystalRefraction) {
-                                        if (palette.isLight && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        if (palette.isLight) {
                                             // Light mode uses the already-warm single-pass AGSL crystal
                                             // refraction shader instead of Vitro's multi-loop GlassNode,
                                             // eliminating the 22ms+17ms FillRRectOp shader_compile stall.

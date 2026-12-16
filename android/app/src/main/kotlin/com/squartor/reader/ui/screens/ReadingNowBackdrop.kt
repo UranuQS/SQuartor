@@ -557,8 +557,7 @@ internal fun ReadingNowTopWaterfallAmbient(
     }
 
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val useAgslObsidianSkylight = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        !isRobolectric &&
+    val useAgslObsidianSkylight = !isRobolectric &&
         !isLight &&
         filterMode == LightWaterfallFilter.obsidianSkylight
     val obsidianEffectCache = remember { WaterfallObsidianSkylightEffectCache() }
@@ -574,7 +573,7 @@ internal fun ReadingNowTopWaterfallAmbient(
                 .fillMaxWidth()
                 .fillMaxHeight(layer1HeightFrac)
                 .graphicsLayer {
-                    if (!useAgslObsidianSkylight || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    if (!useAgslObsidianSkylight) {
                         renderEffect = null
                         return@graphicsLayer
                     }
@@ -687,7 +686,7 @@ internal fun ReadingNowTopWaterfallAmbient(
                 }
             }
 
-            if (transitionShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (transitionShader != null) {
                 transitionShader.shader.setFloatUniform(
                     "iRes",
                     size.width.coerceAtLeast(1f),

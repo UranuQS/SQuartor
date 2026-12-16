@@ -597,8 +597,7 @@ fun Ios27GlassToggle(
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val useKyantGlass = !powerSave &&
         surfaceMaterial.usesDynamicDropletShaders &&
-        !isRobolectric &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        !isRobolectric
     val currentChecked by rememberUpdatedState(checked)
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
 

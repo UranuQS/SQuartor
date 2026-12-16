@@ -197,8 +197,7 @@ internal fun ReaderFootnoteGlassPopup(
     val agslHolder = remember(readerBackdrop, preBlurredBackdrops, powerSave, surfaceMaterial) {
         if (!powerSave &&
             surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
-            RenderPerfLabState.singlePassAgslGlass &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            RenderPerfLabState.singlePassAgslGlass
         ) {
             findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops)
         } else {

@@ -9,7 +9,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.text.LineBreakConfig
 import android.graphics.text.LineBreaker
-import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -666,18 +665,16 @@ internal object NativeLayoutPaintAndCache {
         val shouldJustify = !isTitle && alignment == Layout.Alignment.ALIGN_NORMAL
         applyBreakStrategyAndJustification(builder, shouldJustify)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val wordStyle = if (isTitle) {
-                LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
-            } else {
-                LineBreakConfig.LINE_BREAK_WORD_STYLE_NONE
-            }
-            val lineBreakConfig = LineBreakConfig.Builder()
-                .setLineBreakStyle(LineBreakConfig.LINE_BREAK_STYLE_STRICT)
-                .setLineBreakWordStyle(wordStyle)
-                .build()
-            builder.setLineBreakConfig(lineBreakConfig)
+        val wordStyle = if (isTitle) {
+            LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
+        } else {
+            LineBreakConfig.LINE_BREAK_WORD_STYLE_NONE
         }
+        val lineBreakConfig = LineBreakConfig.Builder()
+            .setLineBreakStyle(LineBreakConfig.LINE_BREAK_STYLE_STRICT)
+            .setLineBreakWordStyle(wordStyle)
+            .build()
+        builder.setLineBreakConfig(lineBreakConfig)
 
         return builder.build()
     }

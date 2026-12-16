@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.screens
 
-import android.os.Build
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberCoroutineScope
@@ -235,8 +234,7 @@ internal fun ShelfFilterCapsuleTrack(
     val scope = rememberCoroutineScope()
     val useKyant = !powerSave &&
         !suspendBlurState.value &&
-        kyantBackdrop != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        kyantBackdrop != null
 
     // Unified iOS 27 Kyant0 Liquid Glass Segmented Capsule aligned with header left/right edges (16.dp)
     val isDarkGlass = !palette.isLight

@@ -12,7 +12,6 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect as AndroidRect
 import android.graphics.Shader as AndroidShader
-import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -830,9 +829,7 @@ internal object AmbientWaterfallRenderer {
                 skipFullClear = false,
             )
             val shader = BitmapShader(bmp, AndroidShader.TileMode.CLAMP, AndroidShader.TileMode.CLAMP).apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    filterMode = BitmapShader.FILTER_MODE_LINEAR
-                }
+                filterMode = BitmapShader.FILTER_MODE_LINEAR
             }
             val dynamicFrame = LiquidGlassDynamicFrame(bmp, shader)
             lastCompactIsLight = isLight

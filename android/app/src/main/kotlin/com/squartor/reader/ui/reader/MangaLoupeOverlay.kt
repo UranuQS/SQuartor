@@ -3,7 +3,6 @@ package com.squartor.reader.ui.reader
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -247,7 +246,6 @@ half4 main(float2 fragCoord) {
 }
 """
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private class MangaLoupeBevelEffectCache {
     var lastRadiusPx = -1f
     var effect: RenderEffect? = null
@@ -318,17 +316,16 @@ fun MangaLoupeLensOverlay(
 
     val useLiquidBevelShader = surfaceMaterial.usesOpticalRefraction &&
         !powerSave &&
-        !isRobolectric &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        !isRobolectric
     val bevelShader = remember(useLiquidBevelShader) {
-        if (useLiquidBevelShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (useLiquidBevelShader) {
             runCatching { RuntimeShader(AGSL_MANGA_LOUPE_BEVEL_SHADER) }.getOrNull()
         } else {
             null
         }
     }
     val bevelCache = remember(useLiquidBevelShader) {
-        if (useLiquidBevelShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (useLiquidBevelShader) {
             MangaLoupeBevelEffectCache()
         } else {
             null
@@ -368,8 +365,7 @@ fun MangaLoupeLensOverlay(
         val bevelEffect = if (
             useLiquidBevelShader &&
             bevelShader != null &&
-            bevelCache != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            bevelCache != null
         ) {
             bevelCache.getOrCreate(bevelShader, lensRadiusPx)
         } else {

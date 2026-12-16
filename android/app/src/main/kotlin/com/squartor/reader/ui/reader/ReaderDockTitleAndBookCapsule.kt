@@ -90,7 +90,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.data.TtsPlaybackState
@@ -532,7 +531,6 @@ internal fun ReaderChapterTitleStrip(
     val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !dockPowerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
     val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid
     val stripInteractiveNow = dockInteractive && !audiobookPlayerExpanded && handoffAllowInput

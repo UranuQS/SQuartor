@@ -2,7 +2,6 @@ package com.squartor.reader.ui.glass
 
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RuntimeShader
-import android.os.Build
 import com.kyant.backdrop.Backdrop
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -557,8 +556,7 @@ internal fun LiquidDockPillBase(
                 if (lensShellShader != null &&
                     hwAccel &&
                     !isDockGlassSuspended &&
-                    !powerSave &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    !powerSave
                 ) {
                     drawLiftedDropletShell(
                         shader = lensShellShader,

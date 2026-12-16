@@ -678,8 +678,7 @@ internal fun ShelfAdaptiveHeaderBackdrop(
     val maxFeatherBlurDp = 16.dp
     val featherEffectCache = remember { ShelfHeaderFeatherEffectCache() }
     val useAgslProgressiveFeather = !powerSave &&
-        !isRobolectric &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        !isRobolectric
 
     Box(
         modifier = modifier
@@ -700,7 +699,6 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                 .fillMaxSize()
                 .graphicsLayer {
                     if (!useAgslProgressiveFeather ||
-                        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                         size.height <= 4f
                     ) {
                         renderEffect = null
@@ -1031,8 +1029,7 @@ private fun ShelfTiltedCoverWaterfallCanvas(
 ) {
     val isLight = palette.isLight
     val waterfallTick = CoverAssetCache.waterfallVersionTick
-    val useAgslObsidianSkylight = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        !isRobolectric &&
+    val useAgslObsidianSkylight = !isRobolectric &&
         !isLight &&
         filterMode == LightWaterfallFilter.obsidianSkylight
     val obsidianEffectCache = remember { ShelfObsidianSkylightEffectCache() }
@@ -1055,7 +1052,7 @@ private fun ShelfTiltedCoverWaterfallCanvas(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                if (!useAgslObsidianSkylight || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                if (!useAgslObsidianSkylight) {
                     renderEffect = null
                     return@graphicsLayer
                 }
@@ -1362,8 +1359,7 @@ private fun ShelfFewBooksBreathingWaterfallCanvas(
 ) {
     val isLight = palette.isLight
     val waterfallTick = CoverAssetCache.waterfallVersionTick
-    val useAgslObsidianSkylight = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        !isRobolectric &&
+    val useAgslObsidianSkylight = !isRobolectric &&
         !isLight &&
         filterMode == LightWaterfallFilter.obsidianSkylight
     val obsidianEffectCache = remember { ShelfObsidianSkylightEffectCache() }
@@ -1402,7 +1398,7 @@ private fun ShelfFewBooksBreathingWaterfallCanvas(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                if (!useAgslObsidianSkylight || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                if (!useAgslObsidianSkylight) {
                     renderEffect = null
                     return@graphicsLayer
                 }

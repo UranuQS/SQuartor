@@ -1148,8 +1148,7 @@ internal fun SharedTopLeftTitlePill(
 
     val leftGlassClipPath = remember { Path() }
     val preserveLeftOuterAgslShadow = !powerSave &&
-        LocalSurfaceMaterialMode.current.usesOpticalRefraction &&
-        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+        LocalSurfaceMaterialMode.current.usesOpticalRefraction
 
     Box(
         modifier = Modifier

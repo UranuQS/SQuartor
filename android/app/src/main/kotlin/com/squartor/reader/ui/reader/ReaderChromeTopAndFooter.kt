@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.reader
 
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
@@ -452,7 +451,6 @@ private fun ChromeTopCloseOrb(
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !chromePowerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
     val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid
     val closeInteraction = remember { MutableInteractionSource() }
@@ -578,7 +576,6 @@ private fun ChromeTopSearchQuickJumpPill(
             surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
             RenderPerfLabState.singlePassAgslGlass &&
             !chromePowerSave &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
         val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid
         val quickJumpGlassState = rememberSafeGlassEffectState(
@@ -740,7 +737,6 @@ private fun ChromeTopBookmarkOrb(
         surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !chromePowerSave &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
     val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave && !useAgslLiquid
     val bookmarkInteraction = remember { MutableInteractionSource() }

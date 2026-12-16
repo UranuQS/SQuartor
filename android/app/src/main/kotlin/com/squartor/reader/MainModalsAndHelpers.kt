@@ -708,8 +708,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     // Capture the bottom Dock into a lightweight GraphicsLayer ONLY on legacy API < 33 / fallback Vitro paths
     // where SinglePassAgslPopoverGlass is unavailable; on API 33+ AGSL, Dock `+` shares activeDockBackdrop
     // directly for 1:1 circular orb optical parity and zero extra offscreen compositing overhead.
-    val useCompositeAddBackdrop = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
-        !com.squartor.reader.ui.glass.RenderPerfLabState.singlePassAgslGlass
+    val useCompositeAddBackdrop = !com.squartor.reader.ui.glass.RenderPerfLabState.singlePassAgslGlass
     val addMenuTargetVisible = showAddBookMenuState.value && !hideDockState.value && !isShelfBatchDockActive
     val addMenuBackdropActive = useCompositeAddBackdrop &&
         (addMenuTargetVisible || addPopoverPresentingState.value || addPopoverRawPresentingState.value)

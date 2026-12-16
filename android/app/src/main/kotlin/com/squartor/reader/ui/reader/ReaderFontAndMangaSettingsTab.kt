@@ -1,7 +1,6 @@
 package com.squartor.reader.ui.reader
 
 import android.graphics.Typeface
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -269,11 +268,7 @@ internal fun ReaderSettingsHomePage(
                         maxLines = 1,
                     )
                     Text(
-                        text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            "Anime4K 实时线条锐化"
-                        } else {
-                            "仅 Android 13+ 支持"
-                        },
+                        text = "Anime4K 实时线条锐化",
                         color = glass.muted,
                         fontSize = 10.5.sp,
                         maxLines = 1,

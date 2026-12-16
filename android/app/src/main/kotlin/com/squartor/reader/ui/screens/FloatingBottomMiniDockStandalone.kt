@@ -1,7 +1,6 @@
 package com.squartor.reader.ui.screens
 
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import android.os.Build
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
@@ -681,8 +680,7 @@ internal fun StandaloneFloatingSegmentedMiniDock(
     val baseInnerH = (barHeightPx - padPx * 2f).coerceAtLeast(1f)
 
     val useKyantDroplet = !powerSave &&
-        surfaceMaterial.usesDynamicDropletShaders &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        surfaceMaterial.usesDynamicDropletShaders
     val kyantBackdrop = rememberLayerBackdrop { drawContent() }
     val activeLabelsLayer = rememberGraphicsLayer()
     val activeLabelsCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }

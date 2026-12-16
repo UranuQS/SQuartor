@@ -737,8 +737,7 @@ internal fun SharedTopRightActionCapsule(
     ) {
         val rightCapsuleShadowScale = 1f
         val preserveRightOuterAgslShadow = !powerSave &&
-            LocalSurfaceMaterialMode.current.usesOpticalRefraction &&
-            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+            LocalSurfaceMaterialMode.current.usesOpticalRefraction
         // Shell 1: Constant-size Wide Vitro Capsule (~134dp × 44dp), pure Canvas clipPath (0 outlineChanged!), 0.00ms GPU on Tab 0!
         val rightWideClipPath = remember { Path() }
         val rightLayer3ClipPath = remember { Path() }
