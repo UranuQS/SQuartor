@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SQuartor — Android 本地阅读器</title>
+  <meta name="description" content="使用 Kotlin 与 Jetpack Compose 开发的 Android 本地阅读器，支持 EPUB、TXT、PDF、MOBI、CBZ，具备液态玻璃质感与深浅双色主题。" />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div class="c nav">
+      <a class="br" href="#"><img src="assets/logo.png" alt="SQuartor" /><span>SQuartor</span></a>
+      <div class="nr">
+        <a class="hsm" href="#preview">界面预览</a>
+        <a class="hsm" href="#features">核心特性</a>
+        <a href="https://github.com/UranuQS/SQuartor" target="_blank" rel="noopener">GitHub</a>
+        <button class="tb" id="themeToggle" type="button" aria-label="切换深浅色"><span id="themeLabel">深色</span></button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="hero">
+      <div class="c">
+        <div class="meta"><span class="dot" aria-hidden="true"></span><span id="versionBadge">v1.1.2</span><span>·</span><span>Android 8.0+</span><span>·</span><span>GPL-3.0 开源</span></div>
+        <h1>为专注阅读而打磨的<br />Android 本地阅读器</h1>
+        <p class="lead">使用 Kotlin 与 Jetpack Compose 原生构建。支持 EPUB、TXT、PDF、MOBI 与 CBZ，融合液态玻璃质感、精致中英文排版与完整的书架统计体验。</p>
+        <div class="ctas">
+          <a class="bp" id="downloadBtn" href="https://github.com/UranuQS/SQuartor/releases/latest" target="_blank" rel="noopener">下载最新 APK</a>
+          <a class="bs" href="https://github.com/UranuQS/SQuartor/releases" target="_blank" rel="noopener">查看全部版本</a>
+          <a class="bs" href="https://github.com/UranuQS/SQuartor" target="_blank" rel="noopener">源码与文档</a>
+        </div>
+        <p class="note" id="releaseMeta">安装包托管于 GitHub Releases · 支持本地备份与 WebDAV 同步</p>
+      </div>
+    </section>
+    <section class="sec" id="preview">
+      <div class="c">
+        <div class="sh"><h2>界面预览</h2><p>切换右上角深浅色主题，可即时对比两种外观表现</p></div>
+        <div class="wide">
+          <img class="wl" src="assets/wide-light.webp" alt="SQuartor 浅色模式预览" loading="eager" />
+          <img class="wd" src="assets/wide-dark.webp" alt="SQuartor 深色模式预览" loading="eager" />
+        </div>
+        <div class="trio">
+          <div class="shot"><figure><img src="assets/card-1.webp" alt="书架系列液态玻璃弹窗" loading="lazy" /><figcaption>多卷系列自动归组与液态玻璃弹窗</figcaption></figure></div>
+          <div class="shot"><figure><img src="assets/card-2.webp" alt="浅色与深色模式对比" loading="lazy" /><figcaption>深浅双色自适应，三种材质自由切换</figcaption></figure></div>
+          <div class="shot"><figure><img src="assets/card-3.webp" alt="阅读版式与液态玻璃浮层" loading="lazy" /><figcaption>细腻阅读排版与轻盈浮层控制</figcaption></figure></div>
+        </div>
+      </div>
+    </section>
+    <section class="sec" id="features">
+      <div class="c">
+        <div class="sh"><h2>核心特性</h2><p>原生性能、无广告、完全离线可用</p></div>
+        <div class="grid">
+          <div class="f"><div class="fk">Formats</div><h3>多格式本地解析</h3><p>支持 EPUB（流式与固定版式）、TXT、PDF、MOBI 与 CBZ，兼顾小说、文献与漫画阅读。</p></div>
+          <div class="f"><div class="fk">Typography</div><h3>精致排版引擎</h3><p>支持横排与竖排（纵中横、右起左翻），提供覆盖、平移、仿真与滚动翻页，自定义字体与简繁转换。</p></div>
+          <div class="f"><div class="fk">Library</div><h3>有序书架管理</h3><p>多卷系列自动归组，支持自定义书架与重命名、网格/列表视图切换以及本地文件夹扫描导入。</p></div>
+          <div class="f"><div class="fk">Annotations</div><h3>笔记与全书检索</h3><p>划词高亮、笔记、书签、人物卡、书内插图库与全书搜索，支持将标注墙导出为 Markdown。</p></div>
+          <div class="f"><div class="fk">Comics &amp; PDF</div><h3>漫画与 PDF 增强</h3><p>提供缩略图目录、日漫右翻模式、长按放大镜与画质增强，翻阅插画与扫图更顺手。</p></div>
+          <div class="f"><div class="fk">Audio</div><h3>沉浸听书</h3><p>接入系统 TTS 与 OpenAI 兼容语音接口，支持后台连续播放与系统锁屏媒体控制。</p></div>
+          <div class="f"><div class="fk">Sync &amp; Insights</div><h3>统计与跨端同步</h3><p>内置阅读统计与封面海报墙，支持本地完整备份与 WebDAV 同步，数据始终掌握在自己手里。</p></div>
+          <div class="f"><div class="fk">Craft</div><h3>液态玻璃外观</h3><p>提供液态玻璃（Android 13+）、毛玻璃与纯净质感三档材质选择，配合丝滑过渡动画。</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="c">
+    <div>SQuartor · 基于 GPL-3.0 协议开源</div>
+    <div class="fl">
+      <a href="https://github.com/UranuQS/SQuartor/releases/latest" target="_blank" rel="noopener">最新版本</a>
+      <a href="https://github.com/UranuQS/SQuartor" target="_blank" rel="noopener">GitHub 仓库</a>
+      <a href="https://github.com/UranuQS/SQuartor/issues" target="_blank" rel="noopener">问题反馈</a>
+      <a href="https://github.com/UranuQS/SQuartor/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0</a>
+    </div>
+  </footer>
+  <script>
+  (function(){
+    var r=document.documentElement,b=document.getElementById("themeToggle"),l=document.getElementById("themeLabel");
+    function setT(t){if(t==="dark"){r.setAttribute("data-theme","dark");l.textContent="浅色"}else{r.removeAttribute("data-theme");l.textContent="深色"}}
+    setT(localStorage.getItem("sq-t")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"));
+    b.onclick=function(){var n=r.getAttribute("data-theme")==="dark"?"light":"dark";localStorage.setItem("sq-t",n);setT(n)};
+    fetch("https://api.github.com/repos/UranuQS/SQuartor/releases/latest").then(function(x){return x.ok?x.json():null}).then(function(d){
+      if(!d||!d.tag_name)return;
+      document.getElementById("versionBadge").textContent=d.tag_name;
+      var apk=(d.assets||[]).find(function(a){return /\.apk$/i.test(a.name)});
+      var btn=document.getElementById("downloadBtn");
+      if(apk&&apk.browser_download_url){btn.href=apk.browser_download_url;btn.textContent="下载 "+d.tag_name+" APK ("+(apk.size/1048576).toFixed(1)+" MB)"}
+      if(d.published_at)document.getElementById("releaseMeta").textContent="最新正式版 "+d.tag_name+"（"+d.published_at.slice(0,10)+"）· 托管于 GitHub Releases";
+    }).catch(function(){});
+  })();
+  </script>
+</body>
+</html>
