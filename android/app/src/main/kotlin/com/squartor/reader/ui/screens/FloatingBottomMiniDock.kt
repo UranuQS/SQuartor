@@ -8,11 +8,15 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -20,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +38,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,6 +53,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -65,6 +72,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -103,6 +111,7 @@ import com.squartor.reader.ui.glass.trueRefractionFusedDockGlass
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -153,7 +162,7 @@ private val POSTER_MINI_LABELS = listOf("周", "月", "年", "全部")
 
 private val ANNOT_MINI_LABELS = listOf("书签", "划线", "想法")
 
-private val MINI_DOCK_MAX_WIDTH = 248.dp
+private val MINI_DOCK_MAX_WIDTH = 260.dp
 
 internal val MINI_DOCK_NEXT_ORB_SIZE = 44.dp
 
@@ -252,6 +261,17 @@ internal fun UnifiedFloatingBottomMiniDock(
     shelfVisible: Boolean,
     shelfSelectedIndex: Int,
     onShelfSelectIndex: (Int) -> Unit,
+    shelfTrailingLabel: String? = null,
+    shelfMaxBookCount: Int = 0,
+    shelfPetReactionKey: Any? = null,
+    shelfPetRelocationEpoch: Int = 0,
+    shelfStraddleDeltaYPx: Float = 0f,
+    shelfStraddleTopInRootPx: Float = 0f,
+    shelfFlightEpoch: Int = 0,
+    shelfFlightToBottom: Boolean = true,
+    shelfFlyingToStraddle: Boolean = false,
+    onShelfFlightToStraddleSettled: () -> Unit = {},
+    onShelfFlightActiveChanged: (Boolean) -> Unit = {},
     // Stats PosterWall (Tab 2 Front)
     posterCameraFocused: Boolean,
     posterGranularity: StatsGranularity,
@@ -268,6 +288,19 @@ internal fun UnifiedFloatingBottomMiniDock(
     val density = LocalDensity.current
     val view = LocalView.current
     val homeSearchFlipHost = LocalHomeSearchFlipHost.current
+    // Persist consumed shelf relocation epoch across UnifiedMiniDockMode.Shelf mount/unmount cycles
+    // so tab switches never replay or invent a vertical relocation fling.
+    // Start at 0 so the very first shelf waterfall <-> collapsed switch (when UnifiedFloatingBottomMiniDock
+    // mounts for the first time) is NEVER skipped as "already consumed", while cold-starting on any shelf has epoch 0.
+    val consumedShelfRelocationEpochRef = remember { intArrayOf(0) }
+    val consumedShelfFlightEpochState = remember { mutableIntStateOf(0) }
+    val shelfRelocationOffsetY = remember { Animatable(0f) }
+    val shelfHandoffAlpha = remember { Animatable(1f) }
+    val shelfHandoffInProgressRef = remember { booleanArrayOf(false) }
+    val shelfHandoffHiddenState = remember { mutableStateOf(false) }
+    val restingBottomPillTopInRootRef = remember { floatArrayOf(0f) }
+    val latestOnShelfFlightToStraddleSettled by rememberUpdatedState(onShelfFlightToStraddleSettled)
+    val latestOnShelfFlightActiveChanged by rememberUpdatedState(onShelfFlightActiveChanged)
     val statsAdaptiveChrome = LocalStatsAdaptiveChromeHost.current
 
     val latestBatchActive by rememberUpdatedState(isShelfBatchDockActive)
@@ -306,9 +339,19 @@ internal fun UnifiedFloatingBottomMiniDock(
     )
     val discoveryWidthDp = (animDiscLeftW + animDiscRightW + 1.dp).coerceAtMost(MINI_DOCK_MAX_WIDTH)
 
+    val hasShelfTrailing = !shelfTrailingLabel.isNullOrBlank()
+    val shelfSlotWidthDp = if (hasShelfTrailing) 58.dp else 64.dp
+    val shelfTrailingSlotWidthDp = if (shelfMaxBookCount >= 1000) 66.dp else 60.dp
+    val shelfSegTrackWidthDp = shelfSlotWidthDp * SHELF_MINI_LABELS.size + MINI_DOCK_PAD * 2
+    val shelfPillWidthDp = if (hasShelfTrailing) {
+        (shelfSegTrackWidthDp + 6.dp + shelfTrailingSlotWidthDp).coerceAtMost(MINI_DOCK_MAX_WIDTH)
+    } else {
+        shelfSegTrackWidthDp
+    }
+
     fun widthDpForMode(mode: UnifiedMiniDockMode): Float = when (mode) {
         UnifiedMiniDockMode.Discovery -> discoveryWidthDp.value
-        UnifiedMiniDockMode.Shelf -> 200f
+        UnifiedMiniDockMode.Shelf -> shelfPillWidthDp.value
         UnifiedMiniDockMode.StatsPoster -> 224f
         UnifiedMiniDockMode.StatsAnnotations -> 200f
         UnifiedMiniDockMode.None -> 200f
@@ -527,16 +570,30 @@ internal fun UnifiedFloatingBottomMiniDock(
                 return@collectLatest
             }
             externalHandoffState.wasExternallyDriven = false
+            val isShelfFlightPendingOrActive =
+                shelfFlightEpoch > consumedShelfFlightEpochState.intValue ||
+                    abs(shelfRelocationOffsetY.value) > 0.5f ||
+                    shelfFlyingToStraddle
             if (show) {
-                internalRevealAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 480f,
-                        visibilityThreshold = 0.002f,
-                    ),
-                )
+                if (shelfHandoffHiddenState.value) {
+                    shelfHandoffHiddenState.value = false
+                }
+                if (isShelfFlightPendingOrActive && mode == UnifiedMiniDockMode.Shelf) {
+                    internalRevealAnim.snapTo(1f)
+                } else {
+                    internalRevealAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 480f,
+                            visibilityThreshold = 0.002f,
+                        ),
+                    )
+                }
             } else {
+                if (shelfHandoffInProgressRef[0]) {
+                    return@collectLatest
+                }
                 if (statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true && mode == UnifiedMiniDockMode.None) {
                     internalRevealAnim.snapTo(0f)
                 } else {
@@ -550,6 +607,73 @@ internal fun UnifiedFloatingBottomMiniDock(
                     )
                 }
             }
+        }
+    }
+
+    // Continuous vertical flight between Shelf mid-screen straddle and bottom floating Mini-Dock (12dp above Main Dock):
+    // MainAppShell temporarily bakes full-screen rootPreBlur while tab1MiniDockFlightActive == true so the glass
+    // capsule never loses its refracted backdrop when gliding across the middle of the screen.
+    LaunchedEffect(shelfFlightEpoch) {
+        if (shelfFlightEpoch <= consumedShelfFlightEpochState.intValue) return@LaunchedEffect
+        consumedShelfFlightEpochState.intValue = shelfFlightEpoch
+        shelfHandoffHiddenState.value = false
+        val exactStartDeltaY = if (restingBottomPillTopInRootRef[0] > 0f && shelfStraddleTopInRootPx > 0f) {
+            (shelfStraddleTopInRootPx - restingBottomPillTopInRootRef[0]).coerceAtMost(0f)
+        } else {
+            shelfStraddleDeltaYPx.coerceAtMost(0f)
+        }
+        if (exactStartDeltaY >= -2f || isTabPagerTransitioningState.value || selectedTabState.value != 1) {
+            shelfHandoffAlpha.snapTo(1f)
+            shelfRelocationOffsetY.snapTo(0f)
+            if (!shelfFlightToBottom) {
+                Snapshot.withMutableSnapshot {
+                    latestOnShelfFlightToStraddleSettled()
+                    shelfHandoffHiddenState.value = true
+                }
+            }
+            latestOnShelfFlightActiveChanged(false)
+            return@LaunchedEffect
+        }
+        latestOnShelfFlightActiveChanged(true)
+        try {
+            if (shelfFlightToBottom) {
+                shelfHandoffAlpha.snapTo(1f)
+                internalRevealAnim.snapTo(1f)
+                shelfRelocationOffsetY.snapTo(exactStartDeltaY)
+                shelfRelocationOffsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = 0.88f,
+                        stiffness = 420f,
+                        visibilityThreshold = 0.5f,
+                    ),
+                )
+                shelfRelocationOffsetY.snapTo(0f)
+            } else {
+                // Upward flight is owned directly by ShelfStraddlingStickyFilterPill: hide bottom dock immediately.
+                shelfHandoffHiddenState.value = true
+                latestOnShelfFlightToStraddleSettled()
+                internalRevealAnim.snapTo(0f)
+                shelfRelocationOffsetY.snapTo(0f)
+                shelfHandoffAlpha.snapTo(1f)
+            }
+        } finally {
+            latestOnShelfFlightActiveChanged(false)
+        }
+    }
+    LaunchedEffect(selectedTabState.value, isTabPagerTransitioningState.value) {
+        if (selectedTabState.value != 1 || isTabPagerTransitioningState.value) {
+            shelfHandoffHiddenState.value = false
+            if (abs(shelfRelocationOffsetY.value) > 0.5f) {
+                shelfRelocationOffsetY.snapTo(0f)
+            }
+            if (shelfHandoffAlpha.value < 0.999f) {
+                shelfHandoffAlpha.snapTo(1f)
+            }
+            if (shelfFlyingToStraddle) {
+                latestOnShelfFlightToStraddleSettled()
+            }
+            latestOnShelfFlightActiveChanged(false)
         }
     }
 
@@ -1045,6 +1169,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         else -> emptyList()
     }
     val activeSegSlotWidthDp = when (activeSegmentedMode) {
+        UnifiedMiniDockMode.Shelf -> shelfSlotWidthDp
         UnifiedMiniDockMode.StatsPoster -> 54.dp
         else -> 64.dp
     }
@@ -1154,16 +1279,38 @@ internal fun UnifiedFloatingBottomMiniDock(
             }
     }
 
+    val stageBoxHeightDp = MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2
     Box(
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.BottomCenter,
         modifier = modifier
             .padding(bottom = miniDockOuterBottomPad)
             .offset {
                 val dropY = (dropDistancePx * dropProgressState.value).roundToInt()
-                IntOffset(0, dropY)
+                val animatedRelocY = shelfRelocationOffsetY.value
+                val consumedEpoch = consumedShelfFlightEpochState.intValue
+                val pendingDownwardStartY = if (
+                    shelfFlightEpoch > consumedEpoch &&
+                    shelfFlightToBottom &&
+                    !isTabPagerTransitioningState.value &&
+                    selectedTabState.value == 1
+                ) {
+                    if (restingBottomPillTopInRootRef[0] > 0f && shelfStraddleTopInRootPx > 0f) {
+                        (shelfStraddleTopInRootPx - restingBottomPillTopInRootRef[0]).coerceAtMost(0f)
+                    } else {
+                        shelfStraddleDeltaYPx.coerceAtMost(0f)
+                    }
+                } else {
+                    animatedRelocY
+                }
+                val relocY = if (curSettledMode == UnifiedMiniDockMode.Shelf || shelfFlyingToStraddle || shelfHandoffInProgressRef[0]) {
+                    pendingDownwardStartY.roundToInt()
+                } else {
+                    0
+                }
+                IntOffset(0, dropY + relocY)
             }
             .width(MINI_DOCK_STAGE_WIDTH + MINI_DOCK_OVERFLOW_PAD * 2)
-            .height(MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2)
+            .height(stageBoxHeightDp + INK_PET_TOP_HEADROOM_DP)
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
                 if (isActiveNowState.value) {
@@ -1177,14 +1324,21 @@ internal fun UnifiedFloatingBottomMiniDock(
                 }
             }
             .drawWithContent {
+                val hideForUpwardTakeover = shelfHandoffHiddenState.value ||
+                    (shelfFlightEpoch > consumedShelfFlightEpochState.intValue && !shelfFlightToBottom)
+                if (hideForUpwardTakeover) return@drawWithContent
                 val p = evalLiveRise()
                 val revealAlpha = computeStatsMiniDockRevealAlpha(p, isBehindMainDockSlot = true)
                 val dropP = dropProgressState.value
                 if (revealAlpha <= 0.004f || (settledModeState.value == UnifiedMiniDockMode.None && dropP > 0.02f && !isTabPagerTransitioningState.value)) {
                     return@drawWithContent
                 }
-                // Clip cleanly at Main Dock's top rim during rise/retract; disable clip when intentionally dropped to Main Dock bottom
-                if (!shouldDropToBottom && dropP < 0.02f) {
+                // Clip cleanly at Main Dock's top rim during rise/retract; disable clip when intentionally dropped to Main Dock bottom or flying vertically
+                val isVerticallyRelocating = abs(shelfRelocationOffsetY.value) > 0.5f ||
+                    shelfFlyingToStraddle ||
+                    shelfHandoffInProgressRef[0] ||
+                    shelfFlightEpoch > consumedShelfFlightEpochState.intValue
+                if (!shouldDropToBottom && dropP < 0.02f && !isVerticallyRelocating) {
                     val clipBottomY = (size.height - dockTopRimOffsetFromBoxBottomPx).coerceAtLeast(0f)
                     if (clipBottomY <= 0.5f) return@drawWithContent
                     clipRect(
@@ -1201,7 +1355,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             },
     ) {
         Box(
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.BottomCenter,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -1211,9 +1365,18 @@ internal fun UnifiedFloatingBottomMiniDock(
                     val riseScale = 0.80f + 0.20f * p.coerceIn(0f, 1.06f)
                     scaleX = riseScale
                     scaleY = riseScale
-                    alpha = revealAlpha.coerceIn(0f, 1f)
+                    val hideForUpwardTakeover = shelfHandoffHiddenState.value ||
+                        (shelfFlightEpoch > consumedShelfFlightEpochState.intValue && !shelfFlightToBottom)
+                    alpha = if (hideForUpwardTakeover) 0f else (revealAlpha * shelfHandoffAlpha.value).coerceIn(0f, 1f)
                 },
         ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .width(MINI_DOCK_STAGE_WIDTH + MINI_DOCK_OVERFLOW_PAD * 2)
+                    .height(stageBoxHeightDp),
+            ) {
             // Layer A: Single Persistent Liquid Glass Shell + Continuous Cross-Morphing Slot Content
             Box(
                 contentAlignment = Alignment.Center,
@@ -1234,6 +1397,18 @@ internal fun UnifiedFloatingBottomMiniDock(
                         .onGloballyPositioned { coords ->
                             pillContainerCoordsRef[0] = coords
                             miniDockGlassGeo.updatePillCoords(coords)
+                            if (coords.isAttached && evalLiveRise() >= 0.98f &&
+                                abs(shelfRelocationOffsetY.value) <= 0.5f &&
+                                !shelfFlyingToStraddle &&
+                                !shelfHandoffInProgressRef[0] &&
+                                shelfFlightEpoch <= consumedShelfFlightEpochState.intValue
+                            ) {
+                                val appliedDropY = dropDistancePx * dropProgressState.value
+                                val restingTop = coords.boundsInRoot().top - appliedDropY
+                                if (restingTop > 0f) {
+                                    restingBottomPillTopInRootRef[0] = restingTop
+                                }
+                            }
                             if (settledModeState.value == UnifiedMiniDockMode.Discovery && !isTabPagerTransitioningState.value) {
                                 publishDiscoveryAnchorIfReady()
                             }
@@ -1497,14 +1672,107 @@ internal fun UnifiedFloatingBottomMiniDock(
                             }
 
                             if (UnifiedMiniDockMode.Shelf in mounted) {
-                                MountedSegmentedTrack(
-                                    mode = UnifiedMiniDockMode.Shelf,
-                                    labels = SHELF_MINI_LABELS,
-                                    selectedIndex = shelfIdx,
-                                    slotWidth = 64.dp,
-                                    lensSpring = shelfLens,
-                                    photoWeightProvider = { 0f },
-                                )
+                                if (hasShelfTrailing) {
+                                    val isPrimary = primaryMode == UnifiedMiniDockMode.Shelf && !isTabPagerTransitioningState.value
+                                    val trailingStyle = remember {
+                                        TextStyle(
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            fontFeatureSettings = "tnum",
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        )
+                                    }
+                                    val dividerColor = if (appPalette.isLight) {
+                                        Color.Black.copy(alpha = 0.18f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.22f)
+                                    }
+                                    val trailingInk = if (appPalette.isLight) {
+                                        MINI_DOCK_LIGHT_INACTIVE_INK
+                                    } else {
+                                        Color.White.copy(alpha = 0.72f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .then(if (!isPrimary) Modifier.clearAndSetSemantics {} else Modifier)
+                                            .graphicsLayer {
+                                                val (a, dxDp) = evalModeVisual(UnifiedMiniDockMode.Shelf)
+                                                val s = physics.swellSpring.value
+                                                val b = physics.buoyancySpring.value
+                                                val zScale = if (isPrimary) 1f - b * 0.028f + s * 0.018f else 1f
+                                                alpha = a
+                                                translationX = dxDp.dp.toPx() + if (isPrimary) physics.stretchSpring.value else 0f
+                                                scaleX = zScale
+                                                scaleY = zScale
+                                            }
+                                            .width(shelfPillWidthDp)
+                                            .height(MINI_DOCK_HEIGHT)
+                                            .padding(MINI_DOCK_PAD),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            MiniDockSegmentedInnerTrack(
+                                                labels = SHELF_MINI_LABELS,
+                                                selectedIndex = shelfIdx,
+                                                slotWidth = shelfSlotWidthDp,
+                                                lensSpring = shelfLens,
+                                                liftSpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) physics.liftSpring else null,
+                                                jellySpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) physics.jellySpring else null,
+                                                useKyantDroplet = activeSegmentedMode == UnifiedMiniDockMode.Shelf,
+                                                growthPx = growthPx,
+                                                barHeightPx = barHeightPx,
+                                                padPx = padPx,
+                                                selectedLabelStyle = selectedLabelStyle,
+                                                unselectedLabelStyle = unselectedLabelStyle,
+                                                restPillFillProvider = {
+                                                    val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
+                                                    lerpColor(darkBaseRestPillFill, lightRestPillFill, lf)
+                                                },
+                                                selectedInkProvider = {
+                                                    lerpColor(Color.White, lightSelectedInk, evalEffectiveLightFrac().coerceIn(0f, 1f))
+                                                },
+                                                inactiveInkProvider = {
+                                                    val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
+                                                    lerpColor(Color.White.copy(alpha = 0.72f), MINI_DOCK_LIGHT_INACTIVE_INK, lf)
+                                                },
+                                                includeOuterPadding = false,
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(14.dp)
+                                                    .background(dividerColor),
+                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .width(shelfTrailingSlotWidthDp)
+                                                    .fillMaxHeight(),
+                                            ) {
+                                                BasicText(
+                                                    text = shelfTrailingLabel.orEmpty(),
+                                                    style = trailingStyle,
+                                                    color = ColorProducer { trailingInk },
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Clip,
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    MountedSegmentedTrack(
+                                        mode = UnifiedMiniDockMode.Shelf,
+                                        labels = SHELF_MINI_LABELS,
+                                        selectedIndex = shelfIdx,
+                                        slotWidth = shelfSlotWidthDp,
+                                        lensSpring = shelfLens,
+                                        photoWeightProvider = { 0f },
+                                    )
+                                }
                             }
 
                             if (UnifiedMiniDockMode.StatsPoster in mounted) {
@@ -1558,7 +1826,11 @@ internal fun UnifiedFloatingBottomMiniDock(
             // Layer B: 1:1 Main-Dock-Parity Lifted 7-Band Prism Chromatic Droplet + Live Active Labels Pass
             if (activeSegmentedMode != null && activeSegLabels.isNotEmpty()) {
                 key(activeSegmentedMode) {
-                    val segPillWidthDp = activeSegSlotWidthDp * activeSegLabels.size + MINI_DOCK_PAD * 2
+                    val segPillWidthDp = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) {
+                        shelfPillWidthDp
+                    } else {
+                        activeSegSlotWidthDp * activeSegLabels.size + MINI_DOCK_PAD * 2
+                    }
                     val segBoxLeftOffsetPx = with(density) {
                         ((MINI_DOCK_STAGE_WIDTH + MINI_DOCK_OVERFLOW_PAD * 2 - segPillWidthDp) * 0.5f).toPx()
                     }
@@ -1589,12 +1861,19 @@ internal fun UnifiedFloatingBottomMiniDock(
 
             // Layer C: Horizontal-only Scrub & Tap Gesture with 1:1 Main Dock VelocityTracker + DockSpring inertia
             if (activeSegmentedMode != null && activeSegLabels.isNotEmpty() && !isTabPagerTransitioningState.value) {
-                val segPillWidthDp = activeSegSlotWidthDp * activeSegLabels.size + MINI_DOCK_PAD * 2
-                val segPillWidthPx = with(density) { segPillWidthDp.toPx() }
+                val segTrackWidthDp = activeSegSlotWidthDp * activeSegLabels.size + MINI_DOCK_PAD * 2
+                val fullActivePillWidthDp = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) {
+                    shelfPillWidthDp
+                } else {
+                    segTrackWidthDp
+                }
+                val gestureShiftXDp = -(fullActivePillWidthDp - segTrackWidthDp) * 0.5f
+                val segPillWidthPx = with(density) { segTrackWidthDp.toPx() }
                 val lastIdx = activeSegLabels.lastIndex
                 Box(
                     modifier = Modifier
-                        .width(segPillWidthDp)
+                        .offset(x = gestureShiftXDp)
+                        .width(segTrackWidthDp)
                         .height(MINI_DOCK_HEIGHT)
                         .miniDockSegmentedScrubGesture(
                             key = activeSegmentedMode,
@@ -1636,6 +1915,40 @@ internal fun UnifiedFloatingBottomMiniDock(
                             swellOnDown = false,
                             verticalYieldMultiplier = 1.0f,
                         ),
+                )
+            }
+            }
+
+            // Shelf bottom Mini-Dock Ink Pet: perched upright on the real Liquid Glass top bezel above `N 本`,
+            // living in the same root chrome layer above MainListBottomScrollEdgeFadeHost.
+            if (UnifiedMiniDockMode.Shelf in mountedModesState.value) {
+                val isShelfPrimary = curSettledMode == UnifiedMiniDockMode.Shelf && !isTabPagerTransitioningState.value
+                val petOffsetXDp = (shelfPillWidthDp * 0.5f - 44.dp).coerceAtLeast(48.dp)
+                val lastShelfPetReactionKeyRef = remember { arrayOf<Any?>(shelfPetReactionKey) }
+                if (shelfPetReactionKey != null) {
+                    lastShelfPetReactionKeyRef[0] = shelfPetReactionKey
+                }
+                val stablePetReactionKey = lastShelfPetReactionKeyRef[0] ?: shelfIdx
+                ShelfMiniDockInkPet(
+                    isLight = appPalette.isLight,
+                    isVisible = isShelfPrimary && evalLiveRise() > 0.35f,
+                    touchEnabled = isShelfPrimary && evalLiveRise() >= 0.5f,
+                    reactionKey = stablePetReactionKey,
+                    selectedTabIndex = shelfIdx,
+                    tabCount = SHELF_MINI_LABELS.size,
+                    scrollYPxProvider = { 0f },
+                    hanging = false,
+                    relocationEpoch = shelfPetRelocationEpoch,
+                    consumedRelocationEpochRef = consumedShelfRelocationEpochRef,
+                    relocationMovingDown = shelfFlightToBottom,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(x = petOffsetXDp, y = 3.12.dp)
+                        .graphicsLayer {
+                            val (a, dxDp) = evalModeVisual(UnifiedMiniDockMode.Shelf)
+                            alpha = a
+                            translationX = dxDp.dp.toPx() + if (isShelfPrimary) physics.stretchSpring.value else 0f
+                        },
                 )
             }
         }

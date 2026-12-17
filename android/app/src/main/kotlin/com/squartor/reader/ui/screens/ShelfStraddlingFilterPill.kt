@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,9 +13,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -26,7 +29,9 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -128,8 +133,14 @@ internal fun ShelfStraddlingStickyFilterPill(
     searchSlotHeightDp: Dp,
     searchExpandAnim: Animatable<Float, AnimationVector1D>,
     isHidden: Boolean = false,
+    snapVisibility: Boolean = false,
     isPetHanging: Boolean = false,
     petReactionKey: Any = selectedTab,
+    petRelocationEpoch: Int = 0,
+    flightFromBottomEpoch: Int = 0,
+    flightFromBottomStartOffsetYPx: Float = 0f,
+    onFlightFromBottomActiveChanged: ((Boolean) -> Unit)? = null,
+    onStraddleCapsuleTopInRoot: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     @Suppress("UNUSED_VARIABLE")
@@ -147,11 +158,16 @@ internal fun ShelfStraddlingStickyFilterPill(
     val fadeSpanPx = with(density) { SHELF_FILTER_FADE_SPAN_DP.toPx() }
     val collapseSpanPx = maxOf(expandedTopPx - stickyTopPx, fadeSpanPx)
 
-    val pillVisibleAlpha by animateFloatAsState(
+    val animatedPillVisibleAlpha by animateFloatAsState(
         targetValue = if (isHidden) 0f else 1f,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "shelfFilterPillVisibility",
     )
+    val pillVisibleAlpha = if (snapVisibility) {
+        if (isHidden) 0f else 1f
+    } else {
+        animatedPillVisibleAlpha
+    }
     val scrollAlphaState = remember(headerScrollState, collapseSpanPx, fadeSpanPx) {
         derivedStateOf {
             if (!headerScrollState.collapsibleHeaderEnabledState.value) {
@@ -169,6 +185,35 @@ internal fun ShelfStraddlingStickyFilterPill(
     }
     val isTouchableState = remember(scrollAlphaState, isHidden) {
         derivedStateOf { !isHidden && scrollAlphaState.value >= 0.25f }
+    }
+
+    val consumedFlightFromBottomEpochState = remember { mutableIntStateOf(flightFromBottomEpoch) }
+    val flightFromBottomOffsetY = remember { Animatable(0f) }
+    val latestOnFlightFromBottomActiveChanged by rememberUpdatedState(onFlightFromBottomActiveChanged)
+    LaunchedEffect(flightFromBottomEpoch) {
+        if (flightFromBottomEpoch <= consumedFlightFromBottomEpochState.intValue) return@LaunchedEffect
+        consumedFlightFromBottomEpochState.intValue = flightFromBottomEpoch
+        val startY = flightFromBottomStartOffsetYPx.coerceAtLeast(0f)
+        if (startY <= 2f) {
+            flightFromBottomOffsetY.snapTo(0f)
+            latestOnFlightFromBottomActiveChanged?.invoke(false)
+            return@LaunchedEffect
+        }
+        latestOnFlightFromBottomActiveChanged?.invoke(true)
+        try {
+            flightFromBottomOffsetY.snapTo(startY)
+            flightFromBottomOffsetY.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.88f,
+                    stiffness = 420f,
+                    visibilityThreshold = 0.5f,
+                ),
+            )
+            flightFromBottomOffsetY.snapTo(0f)
+        } finally {
+            latestOnFlightFromBottomActiveChanged?.invoke(false)
+        }
     }
 
     val isolatedBackdrop = rememberIsolatedVitroBackdrop(headerBackdrop)
@@ -204,9 +249,15 @@ internal fun ShelfStraddlingStickyFilterPill(
                         fadeSpanPx = fadeSpanPx,
                         collapsibleHeaderEnabled = headerScrollState.collapsibleHeaderEnabledState.value,
                     )
+                    val animFlightY = flightFromBottomOffsetY.value
+                    val liveFlightY = if (flightFromBottomEpoch > consumedFlightFromBottomEpochState.intValue) {
+                        flightFromBottomStartOffsetYPx.coerceAtLeast(0f)
+                    } else {
+                        animFlightY
+                    }
                     val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
                     val placeX = ((constraints.maxWidth - placeable.width) * 0.5f).roundToInt().coerceAtLeast(0)
-                    val placeY = (geom.topYPx - overflowPadPx - petHeadroomPx).roundToInt()
+                    val placeY = (geom.topYPx - overflowPadPx - petHeadroomPx + liveFlightY).roundToInt()
                     layout(constraints.maxWidth, (placeY + placeable.height).coerceAtLeast(0)) {
                         if (geom.isVisibleOnScreen) {
                             placeable.placeRelative(placeX, placeY)
@@ -237,10 +288,11 @@ internal fun ShelfStraddlingStickyFilterPill(
             val slotWidthDp = 58.dp
             val totalPillWidthDp = slotWidthDp * labels.size + MINI_DOCK_PAD * 2 + 6.dp + countSlotWidth
             val petOffsetXDp = (totalPillWidthDp * 0.5f - 44.dp).coerceAtLeast(48.dp)
+            val petExtraBottomDp = if (isPetHanging) INK_PET_HANG_EXTRA_BOTTOM_DP else 0.dp
             Box(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier.height(
-                    MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2 + INK_PET_TOP_HEADROOM_DP + INK_PET_HANG_EXTRA_BOTTOM_DP,
+                    MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2 + INK_PET_TOP_HEADROOM_DP + petExtraBottomDp,
                 ),
             ) {
                 val useLightWashStyling = palette.isLight && !isPetHanging
@@ -305,7 +357,17 @@ internal fun ShelfStraddlingStickyFilterPill(
                     dividerColorOverride = dividerColorOverride,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = INK_PET_TOP_HEADROOM_DP),
+                        .padding(top = INK_PET_TOP_HEADROOM_DP)
+                        .onGloballyPositioned { coords ->
+                            val isAtRest = kotlin.math.abs(flightFromBottomOffsetY.value) <= 0.5f &&
+                                flightFromBottomEpoch <= consumedFlightFromBottomEpochState.intValue
+                            if (coords.isAttached && isAtRest && headerScrollState.readScrollYPx(collapseSpanPx) <= 1f && searchExpandAnim.value <= 0.01f) {
+                                val capsuleTop = coords.boundsInRoot().top + overflowPadPx
+                                if (capsuleTop > 0f) {
+                                    onStraddleCapsuleTopInRoot?.invoke(capsuleTop)
+                                }
+                            }
+                        },
                 )
                 ShelfMiniDockInkPet(
                     isLight = palette.isLight,
@@ -316,6 +378,8 @@ internal fun ShelfStraddlingStickyFilterPill(
                     tabCount = labels.size,
                     scrollYPxProvider = { headerScrollState.readScrollYPx(collapseSpanPx) },
                     hanging = isPetHanging,
+                    relocationEpoch = petRelocationEpoch,
+                    relocationMovingDown = false,
                     dockTopDpProvider = { (expandedTopDpProvider?.invoke() ?: expandedTopDp).value },
                     modifier = Modifier
                         .align(Alignment.TopCenter)

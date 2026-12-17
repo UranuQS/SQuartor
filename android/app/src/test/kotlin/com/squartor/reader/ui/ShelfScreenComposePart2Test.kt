@@ -1247,24 +1247,24 @@ class ShelfScreenComposePart2Test {
         }
         composeRule.waitForIdle()
 
-        // 1. Legacy bottom floating Shelf Mini-Dock must be completely disabled
-        assertFalse("Legacy tab1MiniDockVisible must remain false", sharedHost.tab1MiniDockVisible)
+        // 1. When waterfall header is collapsed (few/coverless books), the canonical root bottom Liquid Glass
+        //    Mini-Dock (UnifiedFloatingBottomMiniDock) takes over above MainListBottomScrollEdgeFadeHost!
+        assertTrue("Collapsed-header shelf must enable root tab1MiniDockVisible", sharedHost.tab1MiniDockVisible)
         assertFalse("Legacy tab1ShelfSecondaryBarVisible must remain false", sharedHost.tab1ShelfSecondaryBarVisible)
-
-        // 2. Straddling compact Mini-Dock displays pure-text tabs (`在读` `未读` `全部`) + divider & active count (`| N 本`)
-        composeRule.onNodeWithText("在读").assertIsDisplayed()
-        composeRule.onNodeWithText("未读").assertIsDisplayed()
-        composeRule.onNodeWithText("全部").assertIsDisplayed()
-        composeRule.onNodeWithText("1 本").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("书架墨水小宠").assertIsDisplayed().performClick()
+        assertEquals("Initial tab1MiniDockCountText must show reading count", "1 本", sharedHost.tab1MiniDockCountText)
+        assertEquals("Initial tab1MiniDockSelectedIndex must be 在读 (0)", 0, sharedHost.tab1MiniDockSelectedIndex)
+        assertTrue("tab1MiniDockOnSelectIndex callback must be wired", sharedHost.tab1MiniDockOnSelectIndex != null)
         // All 4 books are coverless TXT -> Plan A collapses waterfall header so tab1WaterfallTopActive is false
         assertFalse("Coverless shelf must collapse waterfall header under Plan A", sharedHost.tab1WaterfallTopActive)
 
-        // 3. Switch to 全部 directly on the straddling compact Mini-Dock and verify count updates + unified metadata
-        composeRule.onNodeWithText("全部").assertIsDisplayed().performClick()
+        // 2. Switch to 全部 via the root bottom Mini-Dock callback and verify count updates + unified metadata
+        composeRule.runOnIdle {
+            sharedHost.tab1MiniDockOnSelectIndex?.invoke(2)
+        }
         composeRule.mainClock.advanceTimeBy(320L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("4 本").assertIsDisplayed()
+        assertEquals("Switching to 全部 must update tab1MiniDockSelectedIndex to 2", 2, sharedHost.tab1MiniDockSelectedIndex)
+        assertEquals("Switching to 全部 must update tab1MiniDockCountText to 4 本", "4 本", sharedHost.tab1MiniDockCountText)
 
         composeRule.onNodeWithText("入间人间 · EPUB").assertIsDisplayed()
         composeRule.onNodeWithText("chameleon麋鹿 · TXT").assertIsDisplayed()
@@ -1410,5 +1410,47 @@ class ShelfScreenComposePart2Test {
         assertTrue("Slime must snap back onto capsule bottom rim: ${hangRig.slimeDropYSpring.value}", hangRig.slimeDropYSpring.value in 39f..44f)
         assertTrue("Slime must flip upside-down on bottom rim: ${hangRig.invertBlend}", hangRig.invertBlend > 0.9f)
         assertTrue("Slime must show cheeky 'survived!' Smug expression after snapping onto rim", sawSmugAfterLanding)
+
+        // 5. Upright vertical relocation fling (mid straddle <-> bottom floating Mini-Dock above Main Dock)
+        for (movingDown in listOf(true, false)) {
+            val relocRig = com.squartor.reader.ui.screens.InkPetRigState()
+            relocRig.triggerDockRelocationFling(movingDown = movingDown)
+            var sawSmugLanding = false
+            var relocDockY = if (movingDown) 320f else 720f
+            repeat(70) {
+                relocDockY = if (movingDown) {
+                    (relocDockY + 18f).coerceAtMost(720f)
+                } else {
+                    (relocDockY - 18f).coerceAtLeast(320f)
+                }
+                relocRig.step(
+                    dtSec = 1f / 60f,
+                    gazeState = null,
+                    eyeCenterRootX = 500f,
+                    eyeCenterRootY = 1600f,
+                    softRadiusPx = 200f,
+                    activeTabFraction = 0f,
+                    scrollYPx = 0f,
+                    densityPxPerDp = 3f,
+                    dockTopDp = relocDockY,
+                )
+                if (!relocRig.flingLandingArmed && relocRig.mood == com.squartor.reader.ui.screens.InkPetMood.Smug) {
+                    sawSmugLanding = true
+                }
+            }
+            assertFalse("Bottom-docked pet must never invert/hang into Main Dock", relocRig.hangTarget || relocRig.restInverted)
+            assertTrue("Relocation fling (movingDown=$movingDown) must stretch upward strands: ${relocRig.peakFlingStrandDp}", relocRig.peakFlingStrandDp >= 12f)
+            assertTrue("Relocation fling (movingDown=$movingDown) must settle upright on top rim: ${relocRig.slimeDropYSpring.value}", relocRig.slimeDropYSpring.value in -2f..0.1f)
+            assertTrue("Relocation fling (movingDown=$movingDown) must stay upright: ${relocRig.invertBlend}", relocRig.invertBlend < 0.05f)
+            if (movingDown) {
+                assertTrue("Relocation fling (movingDown=true) must land with Smug expression", sawSmugLanding)
+            } else {
+                assertEquals(
+                    "Relocation fling (movingDown=false) must settle into Idle for seamless straddle handoff",
+                    com.squartor.reader.ui.screens.InkPetMood.Idle,
+                    relocRig.mood,
+                )
+            }
+        }
     }
 }

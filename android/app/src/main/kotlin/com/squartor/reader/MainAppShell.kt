@@ -1730,7 +1730,7 @@ internal fun SQuartorRootApp(
                                                                 }
                                                             }
                                                         }
-                                                        isTabTransitioning || !isSettledTab0 -> {
+                                                        (isTabTransitioning || !isSettledTab0) && !chromeState.sharedTopChromeHost.tab1MiniDockFlightActive -> {
                                                             // Continuous 185Hz single-atlas top+bottom dual-band hardware blur across
                                                             // both scrolling and tab slides (zero blur jump on tab landing!);
                                                             // during Stats 320ms 3D wall flip, pace dual-band re-bakes to ~40Hz so

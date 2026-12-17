@@ -255,6 +255,7 @@ internal class InkPetRigState {
     val eyePopSpring = Spring1D(1f) // eyes shrink to nothing while liquid, pop back (with overshoot) on landing
     var flingLandingArmed: Boolean = false
     var flingPeakReached: Boolean = false
+    var relocationLandIntoIdle: Boolean = false
     var lastDockTopDp: Float = Float.NaN
     var dockVelDpPerSec: Float = 0f
     var panicBlend: Float = 0f
@@ -356,6 +357,44 @@ internal class InkPetRigState {
         ahogeTipSpring.velocity -= if (target) 8.5f else -8.5f
         dripLStretchSpring.velocity += 5.0f
         dripRStretchSpring.velocity += 4.6f
+    }
+
+    /**
+     * Triggers an upright inertial slime fling when the Bookshelf Mini-Dock relocates vertically
+     * between the mid-screen straddle position and the bottom floating Mini-Dock position (above Main Dock).
+     * Always lands upright on top of the capsule (never hangs underneath into the Main Dock):
+     * - `movingDown = true` (straddle -> bottom): capsule drops away beneath the pet, flinging it upward
+     *   into mid-air on taut vertical slime strands before rubber-banding back onto the top rim.
+     * - `movingDown = false` (bottom -> straddle): capsule surges upward and brakes, squashing then
+     *   launching the pet slightly upward on elastic strands before splatting back onto the top rim.
+     */
+    fun triggerDockRelocationFling(movingDown: Boolean) {
+        hangTarget = false
+        restInverted = false
+        flingLandingArmed = true
+        flingPeakReached = false
+        relocationLandIntoIdle = !movingDown
+        peakFlingStrandDp = 0f
+        idleQuietSec = 0f
+        if (mood == InkPetMood.Sleepy || mood == InkPetMood.Smug) {
+            mood = InkPetMood.Idle
+            moodTimerSec = 0f
+        }
+        if (movingDown) {
+            slimeDropYSpring.velocity = -620f
+            squashSpring.velocity -= 4.2f
+            ahogeBaseSpring.velocity -= 5.5f
+            ahogeTipSpring.velocity += 8.5f
+            dripLStretchSpring.velocity += 5.0f
+            dripRStretchSpring.velocity += 4.6f
+        } else {
+            slimeDropYSpring.velocity = -480f
+            squashSpring.velocity += 5.4f
+            ahogeBaseSpring.velocity += 4.8f
+            ahogeTipSpring.velocity -= 7.2f
+            dripLStretchSpring.velocity += 4.4f
+            dripRStretchSpring.velocity += 4.0f
+        }
     }
 
     fun onDirectPressDown() {
@@ -620,8 +659,14 @@ internal class InkPetRigState {
                     ahogeBaseSpring.velocity -= 4.2f
                     ahogeTipSpring.velocity += 7.2f
                     leanSpring.velocity -= 2.2f
-                    mood = InkPetMood.Smug
-                    moodTimerSec = 0f
+                    if (relocationLandIntoIdle) {
+                        relocationLandIntoIdle = false
+                        mood = InkPetMood.Idle
+                        moodTimerSec = 0f
+                    } else {
+                        mood = InkPetMood.Smug
+                        moodTimerSec = 0f
+                    }
                 }
             }
         } else {
@@ -639,14 +684,21 @@ internal class InkPetRigState {
         val targetInvert = if (restInverted) 1f else 0f
         invertBlend += (targetInvert - invertBlend) * (dt * 24f).coerceIn(0f, 1f)
 
-        // Paint-splat morph: dome melts into a faceless pouch at fling start; at landing the pouch contracts into the
-        // dome and the eyes pop back out (spring overshoot)
-        val liquidTarget = if (flingLandingArmed) 1f else 0f
-        liquidBlend += (liquidTarget - liquidBlend) * (dt * (if (liquidTarget > liquidBlend) 30f else 17f)).coerceIn(0f, 1f)
-        if (liquidTarget > 0.5f) {
-            eyePopSpring.step(0f, stiffness = 520f, damping = 44f, dt = dt)
+        // Paint-splat morph: dome melts into a viscous pouch at fling start; for upright dock relocation,
+        // continuously reform dome + eyes proportional to remaining strand stretch on the return stroke
+        // so landing never pops abruptly in a single frame.
+        val liquidTarget = when {
+            !flingLandingArmed -> 0f
+            !hangTarget && !restInverted && flingPeakReached ->
+                ((metrics.strandLenDp - 2.5f) / 14f).coerceIn(0f, 1f)
+            else -> 1f
+        }
+        liquidBlend += (liquidTarget - liquidBlend) * (dt * (if (liquidTarget > liquidBlend) 28f else 11f)).coerceIn(0f, 1f)
+        val eyeTarget = (1f - liquidBlend * 1.15f).coerceIn(0f, 1f)
+        if (eyeTarget < 0.15f) {
+            eyePopSpring.step(0f, stiffness = 420f, damping = 38f, dt = dt)
         } else {
-            eyePopSpring.step(1f, stiffness = 300f, damping = 11.5f, dt = dt)
+            eyePopSpring.step(eyeTarget, stiffness = 240f, damping = 15f, dt = dt)
         }
 
         // Wide-eyed terrified panic while flying across the glass or dangling on stretched slime strands
@@ -880,6 +932,9 @@ internal fun ShelfMiniDockInkPet(
     tabCount: Int = 3,
     scrollYPxProvider: (() -> Float)? = null,
     hanging: Boolean = false,
+    relocationEpoch: Int = 0,
+    consumedRelocationEpochRef: IntArray? = null,
+    relocationMovingDown: Boolean = true,
     dockTopDpProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -923,6 +978,23 @@ internal fun ShelfMiniDockInkPet(
     LaunchedEffect(hanging, isRobolectric, isVisible) {
         rig.setHangTarget(hanging, snap = isRobolectric || !isVisible)
         frameTick.longValue += 1L
+    }
+
+    // Only fire an inertial vertical relocation fling when `relocationEpoch` explicitly advances
+    // (i.e. Bookshelf actually switched between waterfall straddle <-> bottom Mini-Dock).
+    // Tab switches (Reading/Stats/Settings -> Shelf) keep `relocationEpoch` unchanged, so pet stays calm.
+    val localConsumedRelocationEpochRef = remember { intArrayOf(relocationEpoch) }
+    val activeConsumedRelocationEpochRef = consumedRelocationEpochRef ?: localConsumedRelocationEpochRef
+    LaunchedEffect(relocationEpoch, isVisible, isRobolectric) {
+        if (!isVisible) return@LaunchedEffect
+        val lastConsumed = activeConsumedRelocationEpochRef[0]
+        if (relocationEpoch > lastConsumed) {
+            activeConsumedRelocationEpochRef[0] = relocationEpoch
+            if (!isRobolectric) {
+                rig.triggerDockRelocationFling(movingDown = relocationMovingDown)
+                frameTick.longValue += 1L
+            }
+        }
     }
 
     LaunchedEffect(isVisible, isRobolectric, gazeState) {
@@ -1045,8 +1117,8 @@ private fun DrawScope.drawLivingInkPet(
     val orientSign = if (rig.restInverted) -1f else 1f // resting dome: +1 upright, -1 hanging (dome down)
     val pouchOrient = if (rig.hangTarget) -1f else 1f // liquid paint blob always flows toward its target side
     val liquid = rig.liquidBlend.coerceIn(0f, 1f)
-    val pouchVis = popSmooth(0.05f, 0.6f, liquid)
-    val domeVis = 1f - popSmooth(0.2f, 0.9f, liquid)
+    val pouchVis = popSmooth(0.08f, 0.72f, liquid)
+    val domeVis = 1f - popSmooth(0.18f, 0.88f, liquid)
     val eyePop = rig.eyePopSpring.value.coerceIn(0f, 1.3f)
 
     val flingMetrics = computeInkPetFlingMetrics(rig.slimeDropYSpring.value, INK_PET_DOCK_BELLY_SPAN_DP)

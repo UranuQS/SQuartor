@@ -40,8 +40,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,12 +107,17 @@ internal fun ShelfSharedTopChromeBridgeSection(
     searchSlotHeightDp: Dp,
     hasActiveShelfDialog: Boolean,
     isSelectionMode: Boolean,
+    hasWaterfallHeader: Boolean = true,
+    straddleDeltaYPx: Float = 0f,
+    straddleTopInRootPx: Float = 0f,
     isWaterfallTopActive: Boolean = false,
     waterfallTopFracProvider: (() -> Float)? = null,
     washSeedColor: Color = Color.Unspecified,
     searchExpanded: Boolean,
     browseMode: ShelfBrowseMode,
     filteredBooksCount: Int,
+    miniDockBookCount: Int = filteredBooksCount,
+    petReactionKey: Any? = null,
     selectedShelf: String,
     selectedShelfLabel: String,
     selectedBookIdsCount: Int,
@@ -149,6 +156,28 @@ internal fun ShelfSharedTopChromeBridgeSection(
         }
     }
     val shelfMiniDockSelectedIdx = tabs.indexOf(selectedTab).coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+    var prevHasWaterfallHeader by remember { mutableStateOf(hasWaterfallHeader) }
+    LaunchedEffect(hasWaterfallHeader) {
+        if (prevHasWaterfallHeader != hasWaterfallHeader) {
+            sharedTopChromeHost.tab1MiniDockStraddleDeltaYPx = straddleDeltaYPx
+            sharedTopChromeHost.tab1MiniDockStraddleTopInRootPx = straddleTopInRootPx
+            if (prevHasWaterfallHeader && !hasWaterfallHeader) {
+                sharedTopChromeHost.tab1MiniDockFlightToBottom = true
+                sharedTopChromeHost.tab1MiniDockFlyingToStraddle = false
+                sharedTopChromeHost.tab1MiniDockFlightActive = straddleDeltaYPx < -2f
+                sharedTopChromeHost.tab1MiniDockFlightEpoch += 1
+                sharedTopChromeHost.tab1MiniDockRelocationEpoch += 1
+            } else {
+                // Upward flight (collapsed -> waterfall) is driven directly by ShelfStraddlingStickyFilterPill
+                // so it lands on its own glass shader with ZERO post-landing handoff or brightness jump.
+                sharedTopChromeHost.tab1MiniDockFlightToBottom = false
+                sharedTopChromeHost.tab1MiniDockFlyingToStraddle = false
+                sharedTopChromeHost.tab1MiniDockFlightActive = false
+                sharedTopChromeHost.tab1MiniDockFlightEpoch += 1
+            }
+            prevHasWaterfallHeader = hasWaterfallHeader
+        }
+    }
     LaunchedEffect(selectedTab, searchExpanded, isSelectionMode, browseMode) {
         if (sharedTopChromeHost.mainDockScrollHidden) {
             sharedTopChromeHost.mainDockScrollHidden = false
@@ -179,10 +208,27 @@ internal fun ShelfSharedTopChromeBridgeSection(
         sharedTopChromeHost.tab1ShelfSecondaryBarContent = null
         sharedTopChromeHost.tab1ShelfSecondaryBarVisible = false
         sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = null
-        // Old bottom floating filter pill removed: replaced by straddling-to-sticky top Liquid Glass filter pill
-        sharedTopChromeHost.tab1MiniDockVisible = false
+        // 书籍较少（无瀑布流头图）或正在向中段骑跨位回飞时，由根壳统一底部液态玻璃小 Dock（UnifiedFloatingBottomMiniDock）接管，
+        // 位于 MainListBottomScrollEdgeFadeHost 之上、主 Dock 上方 12dp，与发现页/统计页 1:1 同材质同位置。
+        sharedTopChromeHost.tab1MiniDockStraddleDeltaYPx = straddleDeltaYPx
+        sharedTopChromeHost.tab1MiniDockStraddleTopInRootPx = straddleTopInRootPx
+        val showBottomMiniDock = (!hasWaterfallHeader || sharedTopChromeHost.tab1MiniDockFlyingToStraddle) && !isSelectionMode
+        sharedTopChromeHost.tab1MiniDockVisible = showBottomMiniDock
         sharedTopChromeHost.tab1MiniDockSelectedIndex = shelfMiniDockSelectedIdx
-        sharedTopChromeHost.tab1MiniDockOnSelectIndex = null
+        sharedTopChromeHost.tab1MiniDockCountText = "$miniDockBookCount 本"
+        sharedTopChromeHost.tab1MiniDockMaxCount = maxOf(shelfScopedBooks.size, miniDockBookCount)
+        sharedTopChromeHost.tab1MiniDockPetReactionKey = petReactionKey
+        sharedTopChromeHost.tab1MiniDockOnSelectIndex = if (showBottomMiniDock) {
+            { idx ->
+                tabs.getOrNull(idx)?.let { target ->
+                    if (selectedTab != target) {
+                        onSelectTab(target)
+                    }
+                }
+            }
+        } else {
+            null
+        }
         sharedTopChromeHost.tab1FilterContentSignature =
             (((((selectedShelf.hashCode() * 31 + selectedTab.hashCode()) * 31 + shelfScopedBooks.size) * 31 + tabs.size) * 31) +
                 if (palette.isLight) 1 else 0) * 31 + accentOnGlass.toArgb()
@@ -202,6 +248,11 @@ internal fun ShelfSharedTopChromeBridgeSection(
             sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = null
             sharedTopChromeHost.tab1MiniDockVisible = false
             sharedTopChromeHost.tab1MiniDockOnSelectIndex = null
+            sharedTopChromeHost.tab1MiniDockCountText = null
+            sharedTopChromeHost.tab1MiniDockMaxCount = 0
+            sharedTopChromeHost.tab1MiniDockPetReactionKey = null
+            sharedTopChromeHost.tab1MiniDockFlyingToStraddle = false
+            sharedTopChromeHost.tab1MiniDockFlightActive = false
             sharedTopChromeHost.tab1SeriesModalContent = null
             sharedTopChromeHost.tab1DialogsContent = null
             sharedTopChromeHost.tab1HasActiveDialog = false

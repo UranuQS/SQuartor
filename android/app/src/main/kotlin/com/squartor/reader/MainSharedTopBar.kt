@@ -135,10 +135,24 @@ internal class SharedTopChromeHost {
     var tab1ShelfSecondaryBarContent by mutableStateOf<(@Composable (AppPalette, GlassBackdrop?, Boolean) -> Unit)?>(null)
     var tab1ShelfSecondaryBarVisible by mutableStateOf(false)
     var tab1ShelfSecondaryBarOffsetYDpProvider by mutableStateOf<(() -> Float)?>(null)
-    // Tab 1（书架页）底部悬浮小 Dock（[ 在读 | 未读 | 全部 ]）
+    // Tab 1（书架页）底部悬浮小 Dock（[ 在读 | 未读 | 全部 | N 本 ] + 墨水小宠，书籍较少无瀑布流头图时启用）
     var tab1MiniDockVisible by mutableStateOf(false)
     var tab1MiniDockSelectedIndex by mutableIntStateOf(0)
     var tab1MiniDockOnSelectIndex by mutableStateOf<((Int) -> Unit)?>(null)
+    var tab1MiniDockCountText by mutableStateOf<String?>(null)
+    var tab1MiniDockMaxCount by mutableIntStateOf(0)
+    var tab1MiniDockPetReactionKey by mutableStateOf<Any?>(null)
+    // 仅在书架内部由「有瀑布流头图 <-> 无瀑布流头图（少书）」切换时自增，驱动根壳真液态玻璃小 Dock 垂直滑移与小宠惯性弹跳，
+    // 避免从在读/统计/设置等其他 Tab 切回书架时误触发起跳。
+    var tab1MiniDockRelocationEpoch by mutableIntStateOf(0)
+    var tab1MiniDockStraddleDeltaYPx by mutableFloatStateOf(0f)
+    var tab1MiniDockStraddleTopInRootPx by mutableFloatStateOf(0f)
+    var tab1MiniDockFlightEpoch by mutableIntStateOf(0)
+    var tab1MiniDockFlightToBottom by mutableStateOf(true)
+    var tab1MiniDockFlyingToStraddle by mutableStateOf(false)
+    // 书架小 Dock 跨屏垂直滑移期间为 true：让 MainAppShell 临时切换全屏 rootPreBlur.bakeFrom，
+    // 防止真液态玻璃飞离底部预模糊带后变透明。
+    var tab1MiniDockFlightActive by mutableStateOf(false)
     // 发现页 / 书架页连续滚动下滑自动收起主 Dock 并将小 Dock 下沉至主 Dock 槽位（统计页不触发）
     var mainDockScrollHidden by mutableStateOf(false)
     var tab1SeriesModalContent by mutableStateOf<(@Composable () -> Unit)?>(null)
