@@ -519,7 +519,7 @@ internal fun VitroGlassMorphingPanelCore(
                 // [2] Interactive custom panel content anchored at targetRect & clipped to live glass rect.
                 // During close (`!visible`), freeze into a touchless layer and park live content offscreen
                 // so rapid taps on the underlying Mini-Dock / TopBar trigger immediately interrupt & reopen!
-                val panelContentBlurCache = remember { PopoverBlurEffectCache() }
+                val panelContentOpticalCache = remember { PopoverContentOpticalEffectCache() }
                 val panelLiveClipPath = remember { Path() }
                 val panelCloseFreezeLayer = rememberGraphicsLayer()
                 val panelCloseFreezeReady = remember { mutableStateOf(false) }
@@ -588,15 +588,27 @@ internal fun VitroGlassMorphingPanelCore(
                                     val fullW = size.width.coerceAtLeast(1f)
                                     val fullH = size.height.coerceAtLeast(1f)
                                     transformOrigin = TransformOrigin(0f, 0f)
-                                    scaleX = (curW / fullW) * snap.contentZoom
-                                    scaleY = (curH / fullH) * snap.contentZoom
+                                    val liveScaleX = (curW / fullW) * snap.contentZoom
+                                    val liveScaleY = (curH / fullH) * snap.contentZoom
+                                    scaleX = liveScaleX
+                                    scaleY = liveScaleY
                                     translationX = localL + curW * 0.5f * (1f - snap.contentZoom)
                                     translationY = localT + curH * 0.5f * (1f - snap.contentZoom)
                                     alpha = snap.contentAlpha
-                                    renderEffect = panelContentBlurCache.resolveBlurEffect(
+                                    renderEffect = panelContentOpticalCache.resolveEffect(
                                         blurDp = snap.contentBlurDp,
                                         densityVal = this.density,
-                                        enabled = true,
+                                        lensHeightPx = snap.morphLensHeightPx,
+                                        lensAmountPx = snap.morphLensAmountPx,
+                                        viewWidthPx = fullW,
+                                        viewHeightPx = fullH,
+                                        scaleX = liveScaleX,
+                                        scaleY = liveScaleY,
+                                        panelWidthPx = curW,
+                                        panelHeightPx = curH,
+                                        radiusXPx = snap.panelRadiusXPx,
+                                        radiusYPx = snap.panelRadiusYPx,
+                                        enableMeniscusLens = snap.opening == LiquidGlassPopupOpening.Grow,
                                     )
                                 } else if (snap.opening == LiquidGlassPopupOpening.Grow) {
                                     transformOrigin = TransformOrigin(snap.contentOriginX, snap.contentOriginY)
@@ -605,10 +617,20 @@ internal fun VitroGlassMorphingPanelCore(
                                     translationX = snap.contentShiftX
                                     translationY = snap.contentShiftY
                                     alpha = snap.contentAlpha
-                                    renderEffect = panelContentBlurCache.resolveBlurEffect(
+                                    renderEffect = panelContentOpticalCache.resolveEffect(
                                         blurDp = snap.contentBlurDp,
                                         densityVal = this.density,
-                                        enabled = true,
+                                        lensHeightPx = 0f,
+                                        lensAmountPx = 0f,
+                                        viewWidthPx = size.width,
+                                        viewHeightPx = size.height,
+                                        scaleX = 1f,
+                                        scaleY = 1f,
+                                        panelWidthPx = size.width,
+                                        panelHeightPx = size.height,
+                                        radiusXPx = snap.panelRadiusXPx,
+                                        radiusYPx = snap.panelRadiusYPx,
+                                        enableMeniscusLens = false,
                                     )
                                 } else {
                                     transformOrigin = TransformOrigin(snap.contentOriginX, snap.contentOriginY)

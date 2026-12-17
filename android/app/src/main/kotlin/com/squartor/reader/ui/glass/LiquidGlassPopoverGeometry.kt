@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.glass
 
 import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.RuntimeShader
 import android.graphics.Shader as AndroidShader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -75,15 +76,20 @@ internal class PopoverBlurEffectCache {
             }
             return null
         }
-        // Fine sub-pixel quantization below 3px avoids any abrupt 1.5px -> 0px focus snap on text settle.
+        // Fine sub-pixel quantization below 3px avoids any abrupt focus snap on text settle, while
+        // stepping smoothly up to 48px (supports full 8dp Glasmio optical defocus on high-DPI displays).
         val clampedPx = rawPx.coerceAtMost(48f)
-        val q = if (clampedPx < 3f) {
-            (clampedPx * 4f).roundToInt().coerceAtLeast(1)
-        } else {
-            12 + ((clampedPx - 3f) * 2f).roundToInt().coerceAtLeast(0)
+        val q = when {
+            clampedPx < 3f -> (clampedPx * 4f).roundToInt().coerceAtLeast(1)
+            clampedPx < 12f -> 12 + ((clampedPx - 3f) * 2f).roundToInt().coerceAtLeast(0)
+            else -> 30 + (clampedPx - 12f).roundToInt().coerceAtLeast(0)
         }
         if (q != lastQuant || effect == null) {
-            val rPx = if (q <= 12) q * 0.25f else 3f + (q - 12) * 0.5f
+            val rPx = when {
+                q <= 12 -> q * 0.25f
+                q <= 30 -> 3f + (q - 12) * 0.5f
+                else -> 12f + (q - 30).toFloat()
+            }
             effect = runCatching {
                 AndroidRenderEffect
                     .createBlurEffect(rPx.coerceAtLeast(0.12f), rPx.coerceAtLeast(0.12f), AndroidShader.TileMode.DECAL)
@@ -92,6 +98,140 @@ internal class PopoverBlurEffectCache {
             lastQuant = q
         }
         return effect
+    }
+}
+
+/**
+ * Foreground curved-meniscus lens refraction AGSL shader (ported from Glasmio's quarter-circle
+ * morph lens profile, Apache 2.0). Applied ONLY during the ~200ms active Grow morph window when
+ * `morphLensHeightPx > 0.5f`, bending interior menu glyphs organically along the rounded glass
+ * droplet rim before chaining with native Glasmio `contentBlur + portalBlur`. Automatically
+ * returns `null` (0 GPU cost) at rest.
+ */
+private const val FOREGROUND_MORPH_LENS_AGSL = """
+uniform shader content;
+uniform float2 uViewSize;
+uniform float2 uScale;
+uniform float2 uHalfScreen;
+uniform float2 uRadiiScreen;
+uniform float2 uLens;
+
+half4 main(float2 coord) {
+    float2 pScreen = (coord - uViewSize * 0.5) * uScale;
+    float2 r = clamp(uRadiiScreen, float2(1.0), max(uHalfScreen, float2(1.0)));
+    float rMin = min(r.x, r.y);
+    float2 invAxis = rMin / r;
+    float2 q = abs(pScreen * invAxis) - (uHalfScreen * invAxis) + rMin;
+    float sdIso = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rMin;
+    float2 posN = max(q, 0.0);
+    float posLen = length(posN);
+    float2 nIso = posLen > 0.0001 ? (posN / posLen) : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+    nIso *= float2(pScreen.x < 0.0 ? -1.0 : 1.0, pScreen.y < 0.0 ? -1.0 : 1.0);
+    float2 grad = nIso * invAxis;
+    float gradLen = max(length(grad), 0.0001);
+    float sd = sdIso / gradLen;
+    float2 dir = grad / gradLen;
+
+    float inset = max(-sd, 0.0);
+    float mu = clamp(inset / max(uLens.x, 1.0), 0.0, 1.0);
+    float mProf = 1.0 - sqrt(max(mu * (2.0 - mu), 0.0));
+    float2 shiftScreen = -dir * (uLens.y * mProf);
+    float2 sampleCoord = clamp(coord + shiftScreen / max(uScale, float2(0.05)), float2(0.0), uViewSize);
+    return content.eval(sampleCoord);
+}
+"""
+
+internal class PopoverContentOpticalEffectCache {
+    private val blurCache = PopoverBlurEffectCache()
+    private var lensShader: RuntimeShader? = null
+    private var lensShaderFailed = false
+    private var lastBlurQuant = 0
+    private var lastBlurEffect: AndroidRenderEffect? = null
+
+    fun resolveEffect(
+        blurDp: Float,
+        densityVal: Float,
+        lensHeightPx: Float,
+        lensAmountPx: Float,
+        viewWidthPx: Float,
+        viewHeightPx: Float,
+        scaleX: Float,
+        scaleY: Float,
+        panelWidthPx: Float,
+        panelHeightPx: Float,
+        radiusXPx: Float,
+        radiusYPx: Float,
+        enableMeniscusLens: Boolean,
+    ): androidx.compose.ui.graphics.RenderEffect? {
+        val useLens = enableMeniscusLens &&
+            !lensShaderFailed &&
+            lensHeightPx > 0.75f &&
+            lensAmountPx > 0.25f &&
+            viewWidthPx > 2f &&
+            viewHeightPx > 2f &&
+            scaleX > 0.05f &&
+            scaleY > 0.05f &&
+            panelWidthPx > 4f &&
+            panelHeightPx > 4f
+
+        if (!useLens) {
+            return blurCache.resolveBlurEffect(blurDp = blurDp, densityVal = densityVal, enabled = true)
+        }
+
+        val shader = lensShader ?: runCatching { RuntimeShader(FOREGROUND_MORPH_LENS_AGSL) }
+            .onFailure { lensShaderFailed = true }
+            .getOrNull()
+            ?.also { lensShader = it }
+            ?: return blurCache.resolveBlurEffect(blurDp = blurDp, densityVal = densityVal, enabled = true)
+
+        val rawBlurPx = (blurDp * densityVal).coerceAtMost(48f)
+        val blurEff: AndroidRenderEffect? = if (rawBlurPx.isFinite() && rawBlurPx > 0.12f) {
+            val q = when {
+                rawBlurPx < 3f -> (rawBlurPx * 4f).roundToInt().coerceAtLeast(1)
+                rawBlurPx < 12f -> 12 + ((rawBlurPx - 3f) * 2f).roundToInt().coerceAtLeast(0)
+                else -> 30 + (rawBlurPx - 12f).roundToInt().coerceAtLeast(0)
+            }
+            if (q != lastBlurQuant || lastBlurEffect == null) {
+                val rPx = when {
+                    q <= 12 -> q * 0.25f
+                    q <= 30 -> 3f + (q - 12) * 0.5f
+                    else -> 12f + (q - 30).toFloat()
+                }
+                lastBlurEffect = runCatching {
+                    AndroidRenderEffect.createBlurEffect(
+                        rPx.coerceAtLeast(0.12f),
+                        rPx.coerceAtLeast(0.12f),
+                        AndroidShader.TileMode.DECAL,
+                    )
+                }.getOrNull()
+                lastBlurQuant = q
+            }
+            lastBlurEffect
+        } else {
+            if (lastBlurQuant != 0) {
+                lastBlurQuant = 0
+                lastBlurEffect = null
+            }
+            null
+        }
+
+        return runCatching {
+            val fgLensAmount = (lensAmountPx * 1.45f).coerceAtMost(15f * densityVal)
+            shader.setFloatUniform("uViewSize", viewWidthPx, viewHeightPx)
+            shader.setFloatUniform("uScale", scaleX, scaleY)
+            shader.setFloatUniform("uHalfScreen", panelWidthPx * 0.5f, panelHeightPx * 0.5f)
+            shader.setFloatUniform("uRadiiScreen", radiusXPx.coerceAtLeast(1f), radiusYPx.coerceAtLeast(1f))
+            shader.setFloatUniform("uLens", lensHeightPx, fgLensAmount)
+            val lensEff = AndroidRenderEffect.createRuntimeShaderEffect(shader, "content")
+            val combined = if (blurEff != null) {
+                AndroidRenderEffect.createChainEffect(lensEff, blurEff)
+            } else {
+                lensEff
+            }
+            combined.asComposeRenderEffect()
+        }.getOrElse {
+            blurCache.resolveBlurEffect(blurDp = blurDp, densityVal = densityVal, enabled = true)
+        }
     }
 }
 

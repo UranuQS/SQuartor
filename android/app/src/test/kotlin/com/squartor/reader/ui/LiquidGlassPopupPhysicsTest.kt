@@ -578,7 +578,7 @@ class LiquidGlassPopupPhysicsTest {
             steps++
         }
         assertTrue("Morph lens displacement must stay <= 9dp (got $maxLensAmountDp)", maxLensAmountDp <= 9.05f)
-        assertTrue("Content blur must stay <= 2.6dp (got $maxContentBlurDp)", maxContentBlurDp <= 2.65f)
+        assertTrue("Native Glasmio additive content blur must reach >= 4.5dp and stay <= 8.0dp (got $maxContentBlurDp)", maxContentBlurDp in 4.5f..8.05f)
         assertTrue("Source blur must stay <= 2.6dp (got $maxSourceBlurDp)", maxSourceBlurDp <= 2.65f)
 
         driver.requestGoal(goalOpen = false)

@@ -396,7 +396,7 @@ internal fun VitroPopoverParentMenuContent(
     val parentMaxCornerPx = with(parentClipDensity) { 24.dp.toPx() }
     val parentLiveClipPath = remember { Path() }
     val parentChildCutoutPath = remember { Path() }
-    val contentBlurCache = remember { PopoverBlurEffectCache() }
+    val contentOpticalCache = remember { PopoverContentOpticalEffectCache() }
     Box(
         modifier = Modifier
             .drawWithContent {
@@ -511,15 +511,27 @@ internal fun VitroPopoverParentMenuContent(
                     val fullW = size.width.coerceAtLeast(1f)
                     val fullH = size.height.coerceAtLeast(1f)
                     transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = (curW / fullW) * snap.contentZoom
-                    scaleY = (curH / fullH) * snap.contentZoom
+                    val liveScaleX = (curW / fullW) * snap.contentZoom
+                    val liveScaleY = (curH / fullH) * snap.contentZoom
+                    scaleX = liveScaleX
+                    scaleY = liveScaleY
                     translationX = localL + curW * 0.5f * (1f - snap.contentZoom)
                     translationY = localT + curH * 0.5f * (1f - snap.contentZoom)
                     alpha = snap.contentAlpha
-                    renderEffect = contentBlurCache.resolveBlurEffect(
+                    renderEffect = contentOpticalCache.resolveEffect(
                         blurDp = snap.contentBlurDp,
                         densityVal = this.density,
-                        enabled = true,
+                        lensHeightPx = snap.morphLensHeightPx,
+                        lensAmountPx = snap.morphLensAmountPx,
+                        viewWidthPx = fullW,
+                        viewHeightPx = fullH,
+                        scaleX = liveScaleX,
+                        scaleY = liveScaleY,
+                        panelWidthPx = curW,
+                        panelHeightPx = curH,
+                        radiusXPx = snap.panelRadiusXPx,
+                        radiusYPx = snap.panelRadiusYPx,
+                        enableMeniscusLens = snap.opening == LiquidGlassPopupOpening.Grow,
                     )
                 } else if (snap != null && snap.opening == LiquidGlassPopupOpening.Grow) {
                     transformOrigin = TransformOrigin(snap.contentOriginX, snap.contentOriginY)
@@ -528,10 +540,20 @@ internal fun VitroPopoverParentMenuContent(
                     translationX = snap.contentShiftX
                     translationY = snap.contentShiftY
                     alpha = snap.contentAlpha
-                    renderEffect = contentBlurCache.resolveBlurEffect(
+                    renderEffect = contentOpticalCache.resolveEffect(
                         blurDp = snap.contentBlurDp,
                         densityVal = this.density,
-                        enabled = true,
+                        lensHeightPx = 0f,
+                        lensAmountPx = 0f,
+                        viewWidthPx = size.width,
+                        viewHeightPx = size.height,
+                        scaleX = 1f,
+                        scaleY = 1f,
+                        panelWidthPx = size.width,
+                        panelHeightPx = size.height,
+                        radiusXPx = snap.panelRadiusXPx,
+                        radiusYPx = snap.panelRadiusYPx,
+                        enableMeniscusLens = false,
                     )
                 } else if (snap != null) {
                     transformOrigin = TransformOrigin.Center

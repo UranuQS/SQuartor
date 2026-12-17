@@ -836,7 +836,7 @@ internal class LiquidGlassPopupDriver(
         } else {
             1f
         }
-        val maxLensHeightDp = if (largeSheetMode) 14f else 28f
+        val maxLensHeightDp = if (largeSheetMode) 14f else 44f
         val maxLensAmountDp = if (largeSheetMode) 4.2f else 9f
         val lensHeightPx = (f.lensHeight * transitionOptics).coerceAtMost(maxLensHeightDp * d)
         val lensAmountPx = (lensHeightPx * 0.22f).coerceAtMost(maxLensAmountDp * d)
@@ -899,11 +899,17 @@ internal class LiquidGlassPopupDriver(
         } else {
             0f
         }
-        // Keep optical defocus restrained (<= 2.6dp) instead of stacking 4dp + 4dp = 8dp fog, and
-        // clear source blur smoothly while still gliding into place (sourceOpacity 0.78 -> 0.90) so
-        // HWUI never snaps from offscreen blur RenderEffect to direct draw on a stationary pill.
+        // Keep optical defocus restrained (<= 2.6dp) on large Reader sheets, while compact Grow menus
+        // restore native Glasmio additive `contentBlur + portalBlur` (4dp + 4dp = 8dp) liquid optical
+        // defocus on both opening emergence and closing absorption; clear source blur early before handoff.
         val portalBlurPx = f.portalBlur * transitionOptics
-        val contentBlurDp = (maxOf(f.contentBlur, portalBlurPx * 0.55f) / d).coerceIn(0f, 2.6f)
+        val contentBlurDp = if (largeSheetMode) {
+            (maxOf(f.contentBlur, portalBlurPx * 0.55f) / d).coerceIn(0f, 2.6f)
+        } else if (f.contentProgress <= 0.002f) {
+            0f
+        } else {
+            ((f.contentBlur + portalBlurPx) / d).coerceIn(0f, 8.0f)
+        }
         val rawSourceBlurDp = (maxOf(f.sourceBlur, portalBlurPx * 0.55f) / d).coerceIn(0f, 2.6f)
         val sourceBlurSettleGate = (1f - ((f.sourceOpacity - 0.78f) / 0.12f).coerceIn(0f, 1f))
         val sourceBlurDp = rawSourceBlurDp * sourceBlurSettleGate
