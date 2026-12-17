@@ -1,10 +1,10 @@
-# SQuartor 交接板（唯一动态交接文档 · 2026-12-16）
+# SQuartor 交接板（唯一动态交接文档 · 2026-12-18）
 
 > 静态规范、真机纪律、签名流程与提交前自检门禁统一见 [AGENTS.md](../AGENTS.md) 与 [UI_DESIGN_SPEC.md](UI_DESIGN_SPEC.md)，本文只维护当前基线、阶段交接、防回归护栏与活跃待办。
 
 ## 1. 当前基线与分支状态
 - 仓库：`/home/Uranu_QS/workspace/squartor`（WSL2 Ubuntu），Android 工程根在 `android/`。
-- 主开发分支：`main`（已完成 12 月 16 日 Rounds 1–4 视觉与动效精修、`minSdk = 33` / 纯 `arm64-v8a` 收敛、Phase B2 三轮瘦身（净删 3,141 行）与 **Phase B3 液态玻璃架构大统一 + 废弃分支清理**（4 步累计净删 **~3,050 行**）并完成完整 R8 正式包验签）。
+- 主开发分支：`main`（已完成 12 月 16 日 Rounds 1–4 视觉与动效精修、`minSdk = 33` / 纯 `arm64-v8a` 收敛、Phase B2 三轮瘦身、Phase B3 液态玻璃架构大统一，并已合入 `48a7567` 标注页 Bento/Zoom + 顶部冷黑 + 全站 iOS HIG Popover 图标、`6c3daa3` 少书书架底部 Mini-Dock 双向零闪飞行与墨水小宠落地连续变形及后续精简清理）。
 - 沙盒与归档分支：
   - `ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。
   - `legacy/minsdk-26` + Tag `archive/minsdk-26-v1.1.2`（基于 `d6c65b6` 冻结的 Android 8–12 兼容版本快照）。
@@ -44,6 +44,9 @@
    - `944fc1b`（B3-2）：新增 `ui/glass/LiquidGlassPrimitives.kt`（`LiquidGlassOrb`、`LiquidGlassCapsule`）与 `LiquidGlassPrimitivesTest.kt`，将单趟 AGSL 折射、按压膨胀、2D 双曲阻尼拖拽回弹、触控流光与 `liveBoundsInRoot()` 交接原子绑定；全面接管阅读器顶栏（`FusedGlassCapsule`、关闭球、搜索快跳胶囊、书签球）与底栏（`ReaderDockActionOrb`、`ReaderAppleMusicBookCapsule`、`ReaderChapterTitleStrip`），根治顶栏无法拖动并净删 451 行生产代码（清掉未用旧 `GlassOrb44` 与 3 份重复 70 行拖拽样板）。
    - `bc2a587`（B3-3 · 方案 A）：新增 `ui/glass/GlassBackdropFacade.kt` 统一门面与 `rememberResolvedLiquidGlassSampling`（合拢 `0%` 直采与 `>0%` 预模糊入口）；在 `ui/glass/` 完整落地 5 个对外原语（`LiquidGlassOrb`、`LiquidGlassCapsule`、`LiquidGlassCard`、`LiquidGlassPopover`/`LiquidGlassSheet`、`LiquidGlassSegmentedDock` + `LiquidGlassToggle`/`LiquidGlassSlider`）；将 Kyant0 彩虹水滴胶囊迁入 `ui/glass/LiquidGlassSegmentedDock.kt` 并删除 952 行冗余 `StatsChromeBottomCapsules.kt`；`ui/screens/` 与 `ui/reader/` 全面切换至 `ui/glass` 门面，实现 **0 直接 `vitro.*` / `kyant.*` 导入**（75 文件，净删 610 行；100% 保留阅读器 `largeSheetMode` 低惯性收起阻尼）。
    - B3-4：在 `AGENTS.md` §6 与 `docs/UI_DESIGN_SPEC.md` §3/§4 固化防乱写门禁，并新增 `GlassArchitectureGuardrailTest.kt` 在单测中自动化拦截业务层 Vitro/Kyant/手写拖拽回归。
+8. **标注页与书架小 Dock 双向零闪飞行精修（2026-12-17–18）**
+   - `48a7567`：标注页 Bento 布局与缩放动画收口、顶部冷黑氛围校准，以及全站 Popover 菜单图标统一对齐 Apple iOS HIG 语义风格。
+   - `6c3daa3` + 精简清理：少书书架切换为根壳 `UnifiedFloatingBottomMiniDock` 接管，实现瀑布流 ↔ 少书双向零闪跨屏飞行（向下由底部 Mini-Dock 承接、向上由 `ShelfStraddlingStickyFilterPill` 直接从底部起飞，消除落位玻璃材质跳变）与墨水小宠落地连续变形；随后清理旧版向上交接残留死状态、规范化 `ShelfScreen` 组合期状态派生与 `SideEffect` 提交，并校准 `FloatingBottomMiniDock` 增高小宠顶留白后的 `TransformOrigin` 缩放锚点。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **非玻璃触发源（实体圆钮 / 无底框文字或图标）展开 `VitroGlassPopoverMenu` 统一复用 `SettingsPickerRow` 模板**：传入与静止态完全一致的 `anchorContent`、完整按钮外框 `anchorBoundsInRoot`、`anchorCornerDp = 16.dp`、`tintOverride = Color.Unspecified`，并用 `onOrbVisibilityChanged` 直接隐藏/回切整块静止触发 `Box`，且确保上下文提供 `SharedPreBlurredVitroBackdrop`。

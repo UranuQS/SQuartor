@@ -1125,17 +1125,25 @@ fun ShelfScreen(
         val hasWaterfallHeader = remember(shelfScopedBooks, readingStyle.hideR18InWaterfall) {
             shouldShowShelfWaterfallHeader(shelfScopedBooks, readingStyle.hideR18InWaterfall)
         }
-        var prevWaterfallForStraddleFlight by remember { mutableStateOf(hasWaterfallHeader) }
-        var straddleFlightFromBottomEpoch by remember { mutableIntStateOf(0) }
+        val prevWaterfallForStraddleFlightRef = remember { booleanArrayOf(hasWaterfallHeader) }
+        val committedStraddleFlightEpochRef = remember { intArrayOf(0) }
         var straddleFlightFromBottomActive by remember { mutableStateOf(false) }
-        if (prevWaterfallForStraddleFlight != hasWaterfallHeader) {
-            if (!prevWaterfallForStraddleFlight && hasWaterfallHeader && straddleToBottomDeltaYPx < -2f) {
-                straddleFlightFromBottomEpoch += 1
-                straddleFlightFromBottomActive = true
-            } else if (!hasWaterfallHeader) {
-                straddleFlightFromBottomActive = false
+        val startingStraddleFlightFromBottom =
+            !prevWaterfallForStraddleFlightRef[0] && hasWaterfallHeader && straddleToBottomDeltaYPx < -2f
+        val straddleFlightFromBottomEpoch =
+            committedStraddleFlightEpochRef[0] + if (startingStraddleFlightFromBottom) 1 else 0
+        val effectiveStraddleFlightFromBottomActive =
+            (straddleFlightFromBottomActive && hasWaterfallHeader) || startingStraddleFlightFromBottom
+        SideEffect {
+            if (prevWaterfallForStraddleFlightRef[0] != hasWaterfallHeader) {
+                if (startingStraddleFlightFromBottom) {
+                    committedStraddleFlightEpochRef[0] = straddleFlightFromBottomEpoch
+                    straddleFlightFromBottomActive = true
+                } else if (!hasWaterfallHeader) {
+                    straddleFlightFromBottomActive = false
+                }
+                prevWaterfallForStraddleFlightRef[0] = hasWaterfallHeader
             }
-            prevWaterfallForStraddleFlight = hasWaterfallHeader
         }
         val effectiveBottomClearanceDp = if (hasWaterfallHeader) {
             bottomClearanceDp
@@ -1505,7 +1513,7 @@ fun ShelfScreen(
                             val searchOpenFrac = searchExpandAnim.value.coerceIn(0f, 1f)
                             val searchBackdropActive = targetSearchVisible || searchOpenFrac > 0.004f
                             val topRegionFraction = when {
-                                straddleFlightFromBottomActive -> 1.0f
+                                effectiveStraddleFlightFromBottomActive -> 1.0f
                                 searchBackdropActive -> 0.54f
                                 else -> 0.48f
                             }
@@ -1531,7 +1539,7 @@ fun ShelfScreen(
                             val forceImmediate = shelfRootPagerTransState?.value == true ||
                                 !resolvedIsVisibleState.value ||
                                 searchOpenFrac in 0.005f..0.995f ||
-                                straddleFlightFromBottomActive
+                                effectiveStraddleFlightFromBottomActive
                             val isScrollingNow = scrollPxNow > 1f
                             shelfTopPreBlur.bakeTopRegion(
                                 drawScope = this,
@@ -1752,11 +1760,14 @@ fun ShelfScreen(
 
             // 1.8 骑跨式 → 瘦身吸顶液态玻璃筛选胶囊（独立 16dp 边距，实时折射上方瀑布羽化带与下方滚动书封）
             val hideStraddleForBottomDock = sharedTopChromeHost != null && !hasWaterfallHeader
-            var lastStraddleHiddenBySelection by remember { mutableStateOf(false) }
-            if (isSelectionMode) {
-                lastStraddleHiddenBySelection = true
-            } else if (hideStraddleForBottomDock) {
-                lastStraddleHiddenBySelection = false
+            val lastStraddleHiddenBySelectionRef = remember { booleanArrayOf(false) }
+            val effectiveHiddenBySelection = when {
+                isSelectionMode -> true
+                hideStraddleForBottomDock -> false
+                else -> lastStraddleHiddenBySelectionRef[0]
+            }
+            SideEffect {
+                lastStraddleHiddenBySelectionRef[0] = effectiveHiddenBySelection
             }
             CompositionLocalProvider(
                 LocalKyantBackdrop provides effectiveShelfKyantBackdrop,
@@ -1786,7 +1797,7 @@ fun ShelfScreen(
                     searchSlotHeightDp = searchSlotHeightDp,
                     searchExpandAnim = searchExpandAnim,
                     isHidden = isSelectionMode || hideStraddleForBottomDock,
-                    snapVisibility = !isSelectionMode && !lastStraddleHiddenBySelection,
+                    snapVisibility = !effectiveHiddenBySelection,
                     isPetHanging = !hasWaterfallHeader && sharedTopChromeHost == null,
                     petReactionKey = Triple(selectedShelf, selectedTab, sortMode),
                     petRelocationEpoch = straddleFlightFromBottomEpoch,

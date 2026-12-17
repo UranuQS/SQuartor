@@ -149,7 +149,6 @@ internal class SharedTopChromeHost {
     var tab1MiniDockStraddleTopInRootPx by mutableFloatStateOf(0f)
     var tab1MiniDockFlightEpoch by mutableIntStateOf(0)
     var tab1MiniDockFlightToBottom by mutableStateOf(true)
-    var tab1MiniDockFlyingToStraddle by mutableStateOf(false)
     // 书架小 Dock 跨屏垂直滑移期间为 true：让 MainAppShell 临时切换全屏 rootPreBlur.bakeFrom，
     // 防止真液态玻璃飞离底部预模糊带后变透明。
     var tab1MiniDockFlightActive by mutableStateOf(false)

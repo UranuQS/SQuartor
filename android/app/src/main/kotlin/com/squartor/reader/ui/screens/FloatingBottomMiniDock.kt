@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -111,7 +112,6 @@ import com.squartor.reader.ui.glass.trueRefractionFusedDockGlass
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -269,8 +269,6 @@ internal fun UnifiedFloatingBottomMiniDock(
     shelfStraddleTopInRootPx: Float = 0f,
     shelfFlightEpoch: Int = 0,
     shelfFlightToBottom: Boolean = true,
-    shelfFlyingToStraddle: Boolean = false,
-    onShelfFlightToStraddleSettled: () -> Unit = {},
     onShelfFlightActiveChanged: (Boolean) -> Unit = {},
     // Stats PosterWall (Tab 2 Front)
     posterCameraFocused: Boolean,
@@ -295,11 +293,8 @@ internal fun UnifiedFloatingBottomMiniDock(
     val consumedShelfRelocationEpochRef = remember { intArrayOf(0) }
     val consumedShelfFlightEpochState = remember { mutableIntStateOf(0) }
     val shelfRelocationOffsetY = remember { Animatable(0f) }
-    val shelfHandoffAlpha = remember { Animatable(1f) }
-    val shelfHandoffInProgressRef = remember { booleanArrayOf(false) }
     val shelfHandoffHiddenState = remember { mutableStateOf(false) }
     val restingBottomPillTopInRootRef = remember { floatArrayOf(0f) }
-    val latestOnShelfFlightToStraddleSettled by rememberUpdatedState(onShelfFlightToStraddleSettled)
     val latestOnShelfFlightActiveChanged by rememberUpdatedState(onShelfFlightActiveChanged)
     val statsAdaptiveChrome = LocalStatsAdaptiveChromeHost.current
 
@@ -572,8 +567,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             externalHandoffState.wasExternallyDriven = false
             val isShelfFlightPendingOrActive =
                 shelfFlightEpoch > consumedShelfFlightEpochState.intValue ||
-                    abs(shelfRelocationOffsetY.value) > 0.5f ||
-                    shelfFlyingToStraddle
+                    abs(shelfRelocationOffsetY.value) > 0.5f
             if (show) {
                 if (shelfHandoffHiddenState.value) {
                     shelfHandoffHiddenState.value = false
@@ -591,9 +585,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                     )
                 }
             } else {
-                if (shelfHandoffInProgressRef[0]) {
-                    return@collectLatest
-                }
                 if (statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true && mode == UnifiedMiniDockMode.None) {
                     internalRevealAnim.snapTo(0f)
                 } else {
@@ -623,13 +614,9 @@ internal fun UnifiedFloatingBottomMiniDock(
             shelfStraddleDeltaYPx.coerceAtMost(0f)
         }
         if (exactStartDeltaY >= -2f || isTabPagerTransitioningState.value || selectedTabState.value != 1) {
-            shelfHandoffAlpha.snapTo(1f)
             shelfRelocationOffsetY.snapTo(0f)
             if (!shelfFlightToBottom) {
-                Snapshot.withMutableSnapshot {
-                    latestOnShelfFlightToStraddleSettled()
-                    shelfHandoffHiddenState.value = true
-                }
+                shelfHandoffHiddenState.value = true
             }
             latestOnShelfFlightActiveChanged(false)
             return@LaunchedEffect
@@ -637,7 +624,6 @@ internal fun UnifiedFloatingBottomMiniDock(
         latestOnShelfFlightActiveChanged(true)
         try {
             if (shelfFlightToBottom) {
-                shelfHandoffAlpha.snapTo(1f)
                 internalRevealAnim.snapTo(1f)
                 shelfRelocationOffsetY.snapTo(exactStartDeltaY)
                 shelfRelocationOffsetY.animateTo(
@@ -652,10 +638,8 @@ internal fun UnifiedFloatingBottomMiniDock(
             } else {
                 // Upward flight is owned directly by ShelfStraddlingStickyFilterPill: hide bottom dock immediately.
                 shelfHandoffHiddenState.value = true
-                latestOnShelfFlightToStraddleSettled()
                 internalRevealAnim.snapTo(0f)
                 shelfRelocationOffsetY.snapTo(0f)
-                shelfHandoffAlpha.snapTo(1f)
             }
         } finally {
             latestOnShelfFlightActiveChanged(false)
@@ -666,12 +650,6 @@ internal fun UnifiedFloatingBottomMiniDock(
             shelfHandoffHiddenState.value = false
             if (abs(shelfRelocationOffsetY.value) > 0.5f) {
                 shelfRelocationOffsetY.snapTo(0f)
-            }
-            if (shelfHandoffAlpha.value < 0.999f) {
-                shelfHandoffAlpha.snapTo(1f)
-            }
-            if (shelfFlyingToStraddle) {
-                latestOnShelfFlightToStraddleSettled()
             }
             latestOnShelfFlightActiveChanged(false)
         }
@@ -1280,6 +1258,9 @@ internal fun UnifiedFloatingBottomMiniDock(
     }
 
     val stageBoxHeightDp = MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2
+    val totalStageHeightDp = stageBoxHeightDp + INK_PET_TOP_HEADROOM_DP
+    val capsuleCenterPivotY =
+        (INK_PET_TOP_HEADROOM_DP.value + stageBoxHeightDp.value * 0.5f) / totalStageHeightDp.value
     Box(
         contentAlignment = Alignment.BottomCenter,
         modifier = modifier
@@ -1302,7 +1283,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                 } else {
                     animatedRelocY
                 }
-                val relocY = if (curSettledMode == UnifiedMiniDockMode.Shelf || shelfFlyingToStraddle || shelfHandoffInProgressRef[0]) {
+                val relocY = if (curSettledMode == UnifiedMiniDockMode.Shelf) {
                     pendingDownwardStartY.roundToInt()
                 } else {
                     0
@@ -1310,7 +1291,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                 IntOffset(0, dropY + relocY)
             }
             .width(MINI_DOCK_STAGE_WIDTH + MINI_DOCK_OVERFLOW_PAD * 2)
-            .height(stageBoxHeightDp + INK_PET_TOP_HEADROOM_DP)
+            .height(totalStageHeightDp)
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
                 if (isActiveNowState.value) {
@@ -1335,8 +1316,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                 }
                 // Clip cleanly at Main Dock's top rim during rise/retract; disable clip when intentionally dropped to Main Dock bottom or flying vertically
                 val isVerticallyRelocating = abs(shelfRelocationOffsetY.value) > 0.5f ||
-                    shelfFlyingToStraddle ||
-                    shelfHandoffInProgressRef[0] ||
                     shelfFlightEpoch > consumedShelfFlightEpochState.intValue
                 if (!shouldDropToBottom && dropP < 0.02f && !isVerticallyRelocating) {
                     val clipBottomY = (size.height - dockTopRimOffsetFromBoxBottomPx).coerceAtLeast(0f)
@@ -1363,11 +1342,12 @@ internal fun UnifiedFloatingBottomMiniDock(
                     val revealAlpha = computeStatsMiniDockRevealAlpha(p, isBehindMainDockSlot = true)
                     translationY = (1f - p) * riseOffsetPx
                     val riseScale = 0.80f + 0.20f * p.coerceIn(0f, 1.06f)
+                    transformOrigin = TransformOrigin(0.5f, capsuleCenterPivotY)
                     scaleX = riseScale
                     scaleY = riseScale
                     val hideForUpwardTakeover = shelfHandoffHiddenState.value ||
                         (shelfFlightEpoch > consumedShelfFlightEpochState.intValue && !shelfFlightToBottom)
-                    alpha = if (hideForUpwardTakeover) 0f else (revealAlpha * shelfHandoffAlpha.value).coerceIn(0f, 1f)
+                    alpha = if (hideForUpwardTakeover) 0f else revealAlpha.coerceIn(0f, 1f)
                 },
         ) {
             Box(
@@ -1399,8 +1379,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                             miniDockGlassGeo.updatePillCoords(coords)
                             if (coords.isAttached && evalLiveRise() >= 0.98f &&
                                 abs(shelfRelocationOffsetY.value) <= 0.5f &&
-                                !shelfFlyingToStraddle &&
-                                !shelfHandoffInProgressRef[0] &&
                                 shelfFlightEpoch <= consumedShelfFlightEpochState.intValue
                             ) {
                                 val appliedDropY = dropDistancePx * dropProgressState.value

@@ -173,8 +173,6 @@ internal fun BoxScope.MainStatsMiniDockSlot(
         shelfStraddleTopInRootPx = sharedTopChromeHost.tab1MiniDockStraddleTopInRootPx,
         shelfFlightEpoch = sharedTopChromeHost.tab1MiniDockFlightEpoch,
         shelfFlightToBottom = sharedTopChromeHost.tab1MiniDockFlightToBottom,
-        shelfFlyingToStraddle = sharedTopChromeHost.tab1MiniDockFlyingToStraddle,
-        onShelfFlightToStraddleSettled = { sharedTopChromeHost.tab1MiniDockFlyingToStraddle = false },
         onShelfFlightActiveChanged = { active -> sharedTopChromeHost.tab1MiniDockFlightActive = active },
         posterCameraFocused = sharedTopChromeHost.tab2CameraFocused,
         posterGranularity = sharedTopChromeHost.tab2Granularity,

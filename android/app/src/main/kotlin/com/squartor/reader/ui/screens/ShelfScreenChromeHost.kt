@@ -163,7 +163,6 @@ internal fun ShelfSharedTopChromeBridgeSection(
             sharedTopChromeHost.tab1MiniDockStraddleTopInRootPx = straddleTopInRootPx
             if (prevHasWaterfallHeader && !hasWaterfallHeader) {
                 sharedTopChromeHost.tab1MiniDockFlightToBottom = true
-                sharedTopChromeHost.tab1MiniDockFlyingToStraddle = false
                 sharedTopChromeHost.tab1MiniDockFlightActive = straddleDeltaYPx < -2f
                 sharedTopChromeHost.tab1MiniDockFlightEpoch += 1
                 sharedTopChromeHost.tab1MiniDockRelocationEpoch += 1
@@ -171,7 +170,6 @@ internal fun ShelfSharedTopChromeBridgeSection(
                 // Upward flight (collapsed -> waterfall) is driven directly by ShelfStraddlingStickyFilterPill
                 // so it lands on its own glass shader with ZERO post-landing handoff or brightness jump.
                 sharedTopChromeHost.tab1MiniDockFlightToBottom = false
-                sharedTopChromeHost.tab1MiniDockFlyingToStraddle = false
                 sharedTopChromeHost.tab1MiniDockFlightActive = false
                 sharedTopChromeHost.tab1MiniDockFlightEpoch += 1
             }
@@ -208,11 +206,11 @@ internal fun ShelfSharedTopChromeBridgeSection(
         sharedTopChromeHost.tab1ShelfSecondaryBarContent = null
         sharedTopChromeHost.tab1ShelfSecondaryBarVisible = false
         sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = null
-        // 书籍较少（无瀑布流头图）或正在向中段骑跨位回飞时，由根壳统一底部液态玻璃小 Dock（UnifiedFloatingBottomMiniDock）接管，
+        // 书籍较少（无瀑布流头图）时，由根壳统一底部液态玻璃小 Dock（UnifiedFloatingBottomMiniDock）接管，
         // 位于 MainListBottomScrollEdgeFadeHost 之上、主 Dock 上方 12dp，与发现页/统计页 1:1 同材质同位置。
         sharedTopChromeHost.tab1MiniDockStraddleDeltaYPx = straddleDeltaYPx
         sharedTopChromeHost.tab1MiniDockStraddleTopInRootPx = straddleTopInRootPx
-        val showBottomMiniDock = (!hasWaterfallHeader || sharedTopChromeHost.tab1MiniDockFlyingToStraddle) && !isSelectionMode
+        val showBottomMiniDock = !hasWaterfallHeader && !isSelectionMode
         sharedTopChromeHost.tab1MiniDockVisible = showBottomMiniDock
         sharedTopChromeHost.tab1MiniDockSelectedIndex = shelfMiniDockSelectedIdx
         sharedTopChromeHost.tab1MiniDockCountText = "$miniDockBookCount 本"
@@ -251,7 +249,6 @@ internal fun ShelfSharedTopChromeBridgeSection(
             sharedTopChromeHost.tab1MiniDockCountText = null
             sharedTopChromeHost.tab1MiniDockMaxCount = 0
             sharedTopChromeHost.tab1MiniDockPetReactionKey = null
-            sharedTopChromeHost.tab1MiniDockFlyingToStraddle = false
             sharedTopChromeHost.tab1MiniDockFlightActive = false
             sharedTopChromeHost.tab1SeriesModalContent = null
             sharedTopChromeHost.tab1DialogsContent = null
