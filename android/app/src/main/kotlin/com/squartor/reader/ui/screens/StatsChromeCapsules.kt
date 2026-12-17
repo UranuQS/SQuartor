@@ -32,7 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -101,7 +100,7 @@ internal fun StatsIos27TopHeader(
     activeSeriesTitle: String?,
     activeSeriesVolumeCount: Int,
     canExport: Boolean,
-    activityExpanded: Boolean,
+    @Suppress("UNUSED_PARAMETER") activityExpanded: Boolean,
     leftPillPresenting: Boolean,
     leftPillVisibilityProvider: () -> Float,
     exportMenuPresenting: Boolean,
@@ -176,11 +175,6 @@ internal fun StatsIos27TopHeader(
             )
         }
     }
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (activityExpanded) 180f else 0f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-        label = "statsTopChevronRot",
-    )
 
     // Left capsule landing recoil bounce matching SharedTopLeftTitlePill in MainSharedTopBar.kt 1:1
     val leftLandBounceScale = remember { Animatable(1f) }
@@ -222,7 +216,7 @@ internal fun StatsIos27TopHeader(
 
     val latestInSeriesDrillDown by rememberUpdatedState(activeSeriesTitle != null)
     val latestIsAnnotationsWall by rememberUpdatedState(isAnnotationsWall)
-    val latestOnToggleActivity by rememberUpdatedState(onToggleActivitySheet)
+    @Suppress("UNUSED_VARIABLE") val latestOnToggleActivity by rememberUpdatedState(onToggleActivitySheet)
     val latestOnExitSeries by rememberUpdatedState(onExitSeriesDrillDown)
     val latestOnToggleWallFace by rememberUpdatedState(onToggleWallFace)
     val stableLeftClick = remember(scope) {
@@ -240,8 +234,6 @@ internal fun StatsIos27TopHeader(
                     )
                 }
                 latestOnExitSeries()
-            } else {
-                latestOnToggleActivity()
             }
         }
     }
@@ -298,7 +290,7 @@ internal fun StatsIos27TopHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxHeight()
-                        .padding(start = 15.dp, end = 11.dp),
+                        .padding(start = 15.dp, end = if (isAnnotationsWall || activeSeriesTitle != null) 11.dp else 15.dp),
                 ) {
                     if (isAnnotationsWall) {
                         Box(
@@ -412,15 +404,6 @@ internal fun StatsIos27TopHeader(
                             overflow = TextOverflow.Ellipsis,
                             style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         )
-                        Spacer(Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "展开阅读活跃与时间段",
-                            tint = subInk.copy(alpha = 0.85f),
-                            modifier = Modifier
-                                .size(16.dp)
-                                .graphicsLayer { rotationZ = chevronRotation },
-                        )
                     }
                 }
             }
@@ -502,7 +485,7 @@ internal fun StatsIos27TopHeader(
                                 interactionSource = seriesInteraction,
                                 indication = null,
                                 role = Role.Button,
-                                onClickLabel = if (isAnnotationsWall) "切回海报墙" else if (groupBySeries) "按系列合并" else "按单本展示",
+                                onClickLabel = if (isAnnotationsWall) "切回海报墙" else if (groupBySeries) "系列合并" else "单本展示",
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
@@ -562,7 +545,7 @@ internal fun StatsIos27TopHeader(
                                         modifier = Modifier.size(14.5.dp),
                                     )
                                     Text(
-                                        text = if (isSeries) "按系列" else "按单本",
+                                        text = if (isSeries) "系列" else "单本",
                                         color = if (isSeries) Color.White else primaryInk,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold,

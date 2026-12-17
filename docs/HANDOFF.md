@@ -80,7 +80,7 @@
   TID="$(timeout 10s adb devices -l | awk '/device .*model:MEIZU_20/ { for(i=1;i<=NF;i++) if($i ~ /^transport_id:/){sub(/^transport_id:/,"",$i); print $i; exit} }')"
   timeout 45s adb -t "$TID" install -r /home/Uranu_QS/workspace/squartor/build/app/outputs/apk/devRelease/app-devRelease.apk
   ```
-- **免 LocalSend 直拉魅族 20 最新截屏/录屏（仅在用户当轮明确要求时执行，纯只读不碰屏幕/相机相册，配合只读子代理看图防主上下文爆满）**：
+- **免 LocalSend 直拉魅族 20 最新截屏/录屏（仅在用户当轮明确要求时执行，纯只读不碰屏幕/相机相册，主会话 `ffmpeg` 拼图后直接看图，不再委派子代理）**：
   ```bash
   ./scripts/pull_review_media.sh --screenshots 2        # 拉最新 2 张 Squartor 截屏（加 --any-app 可含非 Squartor/涂鸦图）
   ./scripts/pull_review_media.sh --videos 1             # 拉最新 1 段系统录屏

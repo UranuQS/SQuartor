@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,6 +80,7 @@ import com.squartor.reader.ui.glass.rememberDualFaceFlipCacheController
 import com.squartor.reader.ui.glass.rememberDualFaceFlipCardShape
 import com.squartor.reader.ui.glass.rememberDualFaceFlipVisuals
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.DarkCoolEdgeBlack
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
@@ -654,8 +656,10 @@ fun StatsScreen(
     val activeMiniDockBottomDp = if (isPureAllShowcase) pureAllMiniDockBottom else (mainDockTopFromBottom + dockGapDp)
     val activeMiniDockTopClearanceDp = activeMiniDockBottomDp + miniDockHeightDp + dockGapDp
 
+    val rootVitroBackdrop = LocalVitroBackdrop.current
     val vitroBackdrop = sharedBackdrop ?: rememberGlassSceneBackdrop()
     val effectiveBackdrop = vitroBackdrop
+    val popoverBackdrop = rootVitroBackdrop ?: effectiveBackdrop
     val statsBackdropLayer = remember(effectiveBackdrop) {
         com.squartor.reader.extractVitroBackdropLayer(effectiveBackdrop)
     }
@@ -860,11 +864,47 @@ fun StatsScreen(
     }
     val miniDockGlassPalette = topGlassPalette
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
-    val targetPanelGlassTint = if (!effectiveTopIsLight) {
-        Color(0xFF141722).copy(alpha = (0.56f + blurLevel * 0.24f).coerceIn(0.56f, 0.80f))
+    val liveTopLum = sharedTopChromeHost?.tab2TopLumState?.floatValue ?: topZoneLumState.floatValue
+    val restingStatsVeil = if (!effectiveTopIsLight) {
+        Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+            appIsLight = palette.isLight,
+            blurLevel = blurLevel,
+            lightFrac = 0f,
+            luminance = liveTopLum,
+            standaloneNeutralVitro = false,
+        )
     } else {
-        val lightEase = 0.12f * blurLevel + 0.28f * blurLevel * blurLevel + 0.60f * blurLevel * blurLevel * blurLevel
-        Color(0xFFF9FAFD).copy(alpha = (0.44f + lightEase * 0.36f).coerceIn(0.44f, 0.80f))
+        Color.Transparent
+    }
+    val restingStatsCapsuleTint = if (!effectiveTopIsLight && restingStatsVeil.alpha > 0.005f) {
+        com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
+            appIsLight = palette.isLight,
+            blurLevel = blurLevel,
+            veilColor = restingStatsVeil,
+        )
+    } else {
+        Color.Unspecified
+    }
+    val exportPopoverPalette = remember(palette, effectiveTopIsLight) {
+        // Keep `palette.isLight` identical to the resting capsule's AGSL shader polarity (UI_DESIGN_SPEC §2.3)
+        // so specular, brightness, and outer shadow match 1:1 on close handoff; only override ink to crisp white.
+        if (!effectiveTopIsLight && palette.isLight) {
+            palette.copy(
+                text = Color.White,
+                muted = Color.White.copy(alpha = 0.78f),
+            )
+        } else {
+            palette
+        }
+    }
+    val exportPopoverGlassTint = if (!effectiveTopIsLight) {
+        com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
+            appIsLight = palette.isLight,
+            blurLevel = blurLevel,
+            veilColor = Color(0xFF191D2A).copy(alpha = (restingStatsVeil.alpha + 0.18f).coerceIn(0.48f, 0.72f)),
+        )
+    } else {
+        Color.Unspecified
     }
     // Panel glass tint animation is scoped strictly inside Layer 2b when the Dashboard sheet is active,
     // preventing 240ms (160+ frames) of full 1,556-line StatsScreen recompositions on every wall flip.
@@ -875,14 +915,6 @@ fun StatsScreen(
     val toggleActivitySheetAction = {
         if (isAnnotationsWall) {
             showAnnotFilterMenu = !showAnnotFilterMenu
-        } else {
-            dismissCameraFocusNonce++
-            val nextOpen = !showActivitySheet
-            if (!nextOpen) {
-                selectedSpineIndex = null
-                isScrubbing = false
-            }
-            showActivitySheet = nextOpen
         }
     }
     val exitSeriesDrillDownAction = {
@@ -1108,6 +1140,21 @@ fun StatsScreen(
         }
     }
     val annotationsCanvasBg = if (isDark) palette.unifiedDarkCanvas else palette.background
+    val annotationsDarkTopCoolBlackHeightPx = (topInset.value + 148f) * density
+    val annotationsDarkTopCoolBlackBrush = remember(isDark, annotationsDarkTopCoolBlackHeightPx) {
+        if (!isDark || annotationsDarkTopCoolBlackHeightPx <= 1f) {
+            null
+        } else {
+            Brush.verticalGradient(
+                0.00f to DarkCoolEdgeBlack,
+                0.42f to DarkCoolEdgeBlack.copy(alpha = 0.94f),
+                0.72f to DarkCoolEdgeBlack.copy(alpha = 0.42f),
+                1.00f to Color.Transparent,
+                startY = 0f,
+                endY = annotationsDarkTopCoolBlackHeightPx,
+            )
+        }
+    }
 
     val latestOnOpenBookCb by rememberUpdatedState(onOpenBook)
     val latestOnOpenAnnotationCb by rememberUpdatedState(onOpenAnnotation)
@@ -1479,6 +1526,12 @@ fun StatsScreen(
                                         val restFlipT = wallFlipProgressState.value.coerceIn(0f, 1f)
                                         if (restFlipT > DUAL_FACE_FLIP_REST_HIGH) {
                                             drawRect(statsCanvasBg)
+                                            if (annotationsDarkTopCoolBlackBrush != null) {
+                                                drawRect(
+                                                    brush = annotationsDarkTopCoolBlackBrush,
+                                                    size = Size(size.width, annotationsDarkTopCoolBlackHeightPx),
+                                                )
+                                            }
                                             drawDualFaceFlipTopSkylight(flipVisuals)
                                             drawDualFaceFlipBottomGlow(flipVisuals)
                                         }
@@ -1495,6 +1548,12 @@ fun StatsScreen(
                                             visuals = flipVisuals,
                                         ) {
                                             drawRect(statsCanvasBg)
+                                            if (annotationsDarkTopCoolBlackBrush != null) {
+                                                drawRect(
+                                                    brush = annotationsDarkTopCoolBlackBrush,
+                                                    size = Size(size.width, annotationsDarkTopCoolBlackHeightPx),
+                                                )
+                                            }
                                             drawDualFaceFlipTopSkylight(flipVisuals)
                                             drawDualFaceFlipBottomGlow(flipVisuals)
                                         }
@@ -1524,7 +1583,7 @@ fun StatsScreen(
                                     backFaceCache.nowMillis = annotationsNowMillis
                                 }
                                 val annotationsPopoverBackdrop = if (com.squartor.reader.ui.glass.LocalVitroPopoverHost.current != null) {
-                                    effectiveBackdrop
+                                    popoverBackdrop
                                 } else {
                                     null
                                 }
@@ -1607,15 +1666,8 @@ fun StatsScreen(
             activeSeriesTitle = activeSeriesTitle,
             activeUnits = activeUnits,
             canExportPoster = activeUnits.isNotEmpty() && onSavePosterImage != null,
-            showActivitySheet = showActivitySheet,
-            onDismissActivitySheet = {
-                showActivitySheet = false
-                selectedSpineIndex = null
-                isScrubbing = false
-            },
             leftSheetCommittedPresenting = leftSheetCommittedPresenting,
             leftSheetCommittedOrbVisState = leftSheetCommittedOrbVisState,
-            leftSheetRawPresentingState = leftSheetRawPresentingState,
             exportCommittedPresenting = exportCommittedPresenting,
             exportCommittedOrbVisState = exportCommittedOrbVisState,
             effectiveTopIsLight = effectiveTopIsLight,
@@ -1623,6 +1675,7 @@ fun StatsScreen(
             palette = palette,
             style = style,
             effectiveBackdrop = effectiveBackdrop,
+            popoverBackdrop = popoverBackdrop,
             leftAnchorBounds = leftAnchorBounds,
             onLeftAnchorBounds = { leftAnchorBounds = it },
             toggleActivitySheetAction = toggleActivitySheetAction,
@@ -1635,31 +1688,12 @@ fun StatsScreen(
             annotationsSummaryBadgeNow = annotationsSummaryBadgeNow,
             toggleWallFaceLocal = toggleWallFaceLocal,
             stableExportAnnotationsAction = stableExportAnnotationsAction,
-            activeSeriesDrillDownId = activeSeriesDrillDownId,
-            targetPanelGlassTint = targetPanelGlassTint,
+            restingStatsCapsuleTint = restingStatsCapsuleTint,
+            exportPopoverPalette = exportPopoverPalette,
+            exportPopoverGlassTint = exportPopoverGlassTint,
             publishLeftSheetPresenting = publishLeftSheetPresenting,
             publishLeftSheetOrbVis = publishLeftSheetOrbVis,
             granularity = granularity,
-            periodOffset = periodOffset,
-            today = today,
-            selectedSpineIndex = selectedSpineIndex,
-            isScrubbing = isScrubbing,
-            navigatePeriod = navigatePeriod,
-            onSelectPeriodOffset = { off ->
-                if (off != periodOffset) {
-                    selectedSpineIndex = null
-                    isScrubbing = false
-                    dismissCameraFocusNonce++
-                    periodOffset = off
-                }
-            },
-            onSpineSelectionChanged = { idx, scrubbing ->
-                selectedSpineIndex = idx
-                isScrubbing = scrubbing
-            },
-            view = view,
-            requestSeriesFlip = requestSeriesFlip,
-            onSelectSingleBookUnit = { pendingFocusUnitId = it },
             showAnnotFilterMenu = showAnnotFilterMenu,
             onDismissAnnotFilterMenu = { showAnnotFilterMenu = false },
             annotFilterKind = annotFilterKind,

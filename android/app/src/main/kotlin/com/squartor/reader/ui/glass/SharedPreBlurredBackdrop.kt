@@ -312,6 +312,14 @@ internal class SharedPreBlurredVitroBackdrop(
     private var needsReadyNotifyOnNextBake: Boolean = false
     private var bakedFullResBlurPx: Float = -1f
     private var bakedDownsampleScale: Float = -1f
+    private var lastDualOutW: Int = -1
+    private var lastDualOutH: Int = -1
+    private var lastDualTopH: Int = -1
+    private var lastDualBotH: Int = -1
+    private var lastDualDsW: Int = -1
+    private var lastDualDsTopH: Int = -1
+    private var lastDualDsBotH: Int = -1
+    private var lastDualGutterPx: Int = -1
 
     fun matchesBlurConfig(fullResBlurPx: Float, downsampleScale: Float): Boolean =
         hasBaked &&
@@ -352,6 +360,14 @@ internal class SharedPreBlurredVitroBackdrop(
         bakedFullResBlurPx = -1f
         bakedDownsampleScale = -1f
         bakedHeroPatchSignature = 0L
+        lastDualOutW = -1
+        lastDualOutH = -1
+        lastDualTopH = -1
+        lastDualBotH = -1
+        lastDualDsW = -1
+        lastDualDsTopH = -1
+        lastDualDsBotH = -1
+        lastDualGutterPx = -1
     }
 
     /**
@@ -740,6 +756,7 @@ internal class SharedPreBlurredVitroBackdrop(
 
         val invSx = wPx.toFloat() / dsW.toFloat()
         val invSy = regionHPx.toFloat() / dsH.toFloat()
+        lastDualOutW = -1
         outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
         with(drawScope) {
             outputLayer.record(size = IntSize(wPx, hPx)) {
@@ -1100,23 +1117,43 @@ internal class SharedPreBlurredVitroBackdrop(
             val invSx = wPx.toFloat() / dsW.toFloat()
             val invSyTop = topH.toFloat() / dsTopH.toFloat()
             val invSyBot = botH.toFloat() / dsBotH.toFloat()
-            outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
-            with(drawScope) {
-                outputLayer.record(size = IntSize(wPx, hPx)) {
-                    withTransform({
-                        clipRect(left = 0f, top = 0f, right = wPx.toFloat(), bottom = topH.toFloat())
-                        scale(scaleX = invSx, scaleY = invSyTop, pivot = Offset.Zero)
-                    }) {
-                        drawLayer(bakedLayer)
-                    }
-                    withTransform({
-                        clipRect(left = 0f, top = bottomTop, right = wPx.toFloat(), bottom = hPx.toFloat())
-                        translate(left = 0f, top = bottomTop - botAtlasY * invSyBot)
-                        scale(scaleX = invSx, scaleY = invSyBot, pivot = Offset.Zero)
-                    }) {
-                        drawLayer(bakedLayer)
+            val dualOutputLayoutMatches = hasBaked &&
+                !lastCompositeWasTab0 &&
+                lastDualOutW == wPx &&
+                lastDualOutH == hPx &&
+                lastDualTopH == topH &&
+                lastDualBotH == botH &&
+                lastDualDsW == dsW &&
+                lastDualDsTopH == dsTopH &&
+                lastDualDsBotH == dsBotH &&
+                lastDualGutterPx == gutterPx
+            if (!dualOutputLayoutMatches) {
+                outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                with(drawScope) {
+                    outputLayer.record(size = IntSize(wPx, hPx)) {
+                        withTransform({
+                            clipRect(left = 0f, top = 0f, right = wPx.toFloat(), bottom = topH.toFloat())
+                            scale(scaleX = invSx, scaleY = invSyTop, pivot = Offset.Zero)
+                        }) {
+                            drawLayer(bakedLayer)
+                        }
+                        withTransform({
+                            clipRect(left = 0f, top = bottomTop, right = wPx.toFloat(), bottom = hPx.toFloat())
+                            translate(left = 0f, top = bottomTop - botAtlasY * invSyBot)
+                            scale(scaleX = invSx, scaleY = invSyBot, pivot = Offset.Zero)
+                        }) {
+                            drawLayer(bakedLayer)
+                        }
                     }
                 }
+                lastDualOutW = wPx
+                lastDualOutH = hPx
+                lastDualTopH = topH
+                lastDualBotH = botH
+                lastDualDsW = dsW
+                lastDualDsTopH = dsTopH
+                lastDualDsBotH = dsBotH
+                lastDualGutterPx = gutterPx
             }
             bakedInvSx = invSx
             bakedInvSy = invSyTop

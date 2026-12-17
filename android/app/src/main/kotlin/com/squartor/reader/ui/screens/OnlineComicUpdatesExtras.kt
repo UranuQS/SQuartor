@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -170,6 +171,7 @@ internal fun ComicUpdateListRow(
     palette: AppPalette,
     accentText: Color,
     onOpen: (Rect, Bitmap?) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
     val isDark = !palette.isLight
@@ -178,7 +180,7 @@ internal fun ComicUpdateListRow(
     val coverShape = remember { RoundedCornerShape(coverCorner) }
     val rimColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.085f)
     val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
-    val heroSlotAlpha = LocalHeroBookSlotAlpha.current(book.id)
+    val heroSlotAlphaProvider = LocalHeroBookSlotAlpha.current
 
     val coverRectRef = remember(book.id) { arrayOf(Rect.Zero) }
     val coverTick = CoverAssetCache.observeBookVersion(book.id)
@@ -266,7 +268,7 @@ internal fun ComicUpdateListRow(
         }
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         // 1:1 OnlineComicListRow / RecentReadingListRow: ZERO card box, ZERO gray press rectangle!
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -277,7 +279,12 @@ internal fun ComicUpdateListRow(
                     indication = null,
                 ) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpen(coverRectRef[0], rawBmp)
+                    val launchBmp = thumb?.asAndroidBitmap()?.takeIf { !it.isRecycled }
+                        ?: book.coverPath?.takeIf { it.isNotBlank() }?.let {
+                            CoverBitmapCache.get(it)?.asAndroidBitmap()?.takeIf { b -> !b.isRecycled }
+                        }
+                        ?: rawBmp?.takeIf { !it.isRecycled }
+                    onOpen(coverRectRef[0], launchBmp)
                 }
                 .padding(vertical = 10.dp),
         ) {
@@ -290,7 +297,7 @@ internal fun ComicUpdateListRow(
                         scaleY = s
                     }
                     .drawBehind {
-                        val gAlpha = heroSlotAlpha.coerceIn(0f, 1f)
+                        val gAlpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f)
                         if (gAlpha > 0.002f) {
                             drawShelfLeadCoverRestingShadow(
                                 left = 0f,
@@ -312,7 +319,7 @@ internal fun ComicUpdateListRow(
                         .onGloballyPositioned { coords ->
                             if (coords.isAttached) coverRectRef[0] = coords.boundsInRoot()
                         }
-                        .graphicsLayer { alpha = heroSlotAlpha }
+                        .graphicsLayer { alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f) }
                         .clip(coverShape)
                         .background(placeholderBg)
                         .border(0.6.dp, rimColor, coverShape),

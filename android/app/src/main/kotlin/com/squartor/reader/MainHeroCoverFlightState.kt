@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
@@ -628,6 +629,65 @@ internal fun HeroCoverFlightDisplayLayer(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 100% solid native iOS UINavigationController-style horizontal Push transition for launching
+ * Reader from deep scrolled Detail chapters when the top cover is off-screen:
+ * slides cleanly from `+screenW -> 0` on open (`0 -> +screenW` on close) with a crisp 24dp
+ * physical left-edge drop shadow and zero mid-air translucency/ghosting.
+ */
+@Composable
+internal fun HeroIosPushReaderTransitionLayer(
+    screenW: Float,
+    rootDensity: Density,
+    heroExpandX: Animatable<Float, AnimationVector1D>,
+    readerPaperBgState: State<Color>,
+    content: @Composable () -> Unit,
+) {
+    val edgeShadowWidthPx = with(rootDensity) { 24.dp.toPx().coerceAtLeast(1f) }
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Soft physical page-edge shadow riding strictly along the incoming Reader's left rim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val p = heroExpandX.value.coerceIn(0f, 1f)
+                    if (p <= 0.004f || p >= 0.996f) return@drawBehind
+                    val slideX = (1f - p) * screenW
+                    val edgeVis = (minOf(p / 0.12f, (1f - p) / 0.12f)).coerceIn(0f, 1f)
+                    val shadowLeft = slideX - edgeShadowWidthPx
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.65f to Color.Black.copy(alpha = 0.09f * edgeVis),
+                                1.0f to Color.Black.copy(alpha = 0.24f * edgeVis),
+                            ),
+                            startX = shadowLeft,
+                            endX = slideX,
+                        ),
+                        topLeft = Offset(shadowLeft, 0f),
+                        size = Size(edgeShadowWidthPx, size.height),
+                    )
+                },
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = heroExpandX.value.coerceIn(0f, 1f)
+                    translationX = if (p >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) 0f else (1f - p) * screenW
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind { drawRect(color = readerPaperBgState.value) },
+            )
+            content()
         }
     }
 }

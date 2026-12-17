@@ -177,7 +177,11 @@ internal fun OnlineComicDetailFullScreenHost(
         bridge.cachedReverseChapters = false
         bridge.cachedSelectedGroupIndex = 0
         bridge.cachedSelectedRangeIndex = 0
-    } else if (bridge.cachedCover == null && launch?.initialCoverBitmap != null) {
+    } else if (launch?.initialCoverBitmap != null &&
+        (bridge.cachedCover == null || launch.sourceBookId != null)
+    ) {
+        // Always honor the live library slot's exact cover bitmap so Detail & close-landing
+        // never swap to a differently-cropped Explore network thumbnail on Shelf exit.
         bridge.cachedCover = launch.initialCoverBitmap
     }
     bridge.flipHost = flipHost

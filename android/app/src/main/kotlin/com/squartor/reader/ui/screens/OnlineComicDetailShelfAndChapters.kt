@@ -62,7 +62,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -91,10 +90,24 @@ import com.squartor.reader.ui.glass.glassPressable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
+internal fun formatEditorialMangaChapterLabel(
+    rawTitle: String,
+    fallbackIndex: Int,
+): String {
+    val trimmed = rawTitle.trim()
+    if (trimmed.isEmpty()) {
+        return "第 ${fallbackIndex + 1} 话"
+    }
+    if (trimmed.all { it.isDigit() }) {
+        return "第 $trimmed 话"
+    }
+    return trimmed
+}
+
 /**
- * Ultra-lightweight skippable chapter tile leaf composable:
- * replaces 3x per-tile `animateColorAsState` + per-tile `glassPressable` (250 Animatables &
- * 50 CoroutineScopes per 50-chapter page) with zero-Animatable tactile press scaling.
+ * Editorial two-column hairline chapter row (Plan 3: 0 border, 0 repetitive boxed tiles, 0 duplicate index):
+ * displays clean chapter title separated by a subtle 0.5dp column hairline, with a crisp 3dp left
+ * vertical accent bar and compact "在读" tag solely on the active chapter.
  */
 @Composable
 internal fun OnlineComicChapterTile(
@@ -102,96 +115,116 @@ internal fun OnlineComicChapterTile(
     resolvedChIdx: Int,
     summaryKey: String,
     isCurrent: Boolean,
+    isRead: Boolean,
+    showTopDivider: Boolean,
+    dividerColor: Color,
     heroSettled: Boolean,
     accentOnGlass: Color,
     textColorNormal: Color,
-    chipGlassBg: Color,
-    rimCol: Color,
-    tileCurrentFill: Color,
     tileActiveBg: Color,
-    tileActiveBorder: Color,
     heroAnnotationSlotAlpha: (String) -> Float,
     onMeasuredBounds: (Int, Rect) -> Unit,
-    onTileClick: (Int, Rect?, com.squartor.reader.ui.glass.AnnotationHeroCardSpec) -> Unit,
+    onTileClick: (Int, Rect?, com.squartor.reader.ui.glass.AnnotationHeroCardSpec?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tileHeroKey = "comic_chapter_${summaryKey}_${resolvedChIdx}"
-    val rawLabel = ch.title.ifBlank { "第 ${ch.index + 1} 话" }
-    val tileLabel = rawLabel.displayAppZh()
-    val tileBoundsRef = remember(tileHeroKey) { arrayOf<Rect?>(null) }
+    val formattedTitle = remember(ch.title, ch.index) {
+        formatEditorialMangaChapterLabel(ch.title, ch.index)
+    }
+    val tileLabel = formattedTitle.displayAppZh()
     val interactionSource = remember(tileHeroKey) { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val tileShape = remember { RoundedCornerShape(13.dp) }
+    val pressShape = remember { RoundedCornerShape(8.dp) }
 
     Box(
-        contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(41.dp)
+            .height(48.dp)
             .onGloballyPositioned { coords ->
                 if (heroSettled && coords.isAttached) {
                     val bounds = coords.boundsInRoot()
-                    tileBoundsRef[0] = bounds
                     onMeasuredBounds(resolvedChIdx, bounds)
                 }
             }
             .graphicsLayer {
-                alpha = heroAnnotationSlotAlpha(tileHeroKey).coerceIn(0f, 1f)
-                val s = if (isPressed) 0.965f else 1f
+                val s = if (isPressed) 0.97f else 1f
                 scaleX = s
                 scaleY = s
             }
-            .clip(tileShape)
-            .background(if (isCurrent) tileCurrentFill else chipGlassBg, tileShape)
-            .border(
-                width = if (isCurrent) 0.9.dp else 0.6.dp,
-                color = if (isCurrent) tileActiveBorder else rimCol,
-                shape = tileShape,
+            .background(
+                color = if (isPressed) textColorNormal.copy(alpha = 0.06f) else Color.Transparent,
+                shape = pressShape,
             )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
             ) {
-                val tileSpec = com.squartor.reader.ui.glass.AnnotationHeroCardSpec(
-                    key = tileHeroKey,
-                    cardBgColor = tileActiveBg,
-                    cardBorderColor = tileActiveBorder,
-                    showBorder = true,
-                    borderWidthDp = 0.9.dp,
-                    cornerDp = 13.dp,
-                    centerContentVertically = true,
-                    renderContent = {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(tileActiveBg, tileShape)
-                                .padding(horizontal = 8.dp),
-                        ) {
-                            Text(
-                                text = tileLabel,
-                                color = accentOnGlass,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    },
-                )
-                onTileClick(resolvedChIdx, tileBoundsRef[0], tileSpec)
-            }
-            .padding(horizontal = 8.dp),
+                // Plan A: borderless editorial chapter row routes through cover Hero when the
+                // top cover is visible on screen, or 100% solid native iOS Push when scrolled past.
+                onTileClick(resolvedChIdx, null, null)
+            },
     ) {
-        Text(
-            text = tileLabel,
-            color = if (isCurrent) accentOnGlass else textColorNormal,
-            fontSize = 12.5.sp,
-            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+        if (showTopDivider) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = dividerColor,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 2.dp),
+        ) {
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(18.dp)
+                        .clip(CircleShape)
+                        .background(accentOnGlass),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = tileLabel,
+                    color = accentOnGlass,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "在读",
+                    color = accentOnGlass,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    style = androidx.compose.ui.text.TextStyle(
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            } else {
+                Text(
+                    text = tileLabel,
+                    color = if (isRead) textColorNormal.copy(alpha = 0.44f) else textColorNormal,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }
 
@@ -220,10 +253,6 @@ internal fun OnlineComicDetailChapterCloseRetargetRegistration(
 ) {
     val latestVisibleChapters by rememberUpdatedState(visibleChapters)
     val latestChapterIndexLookup by rememberUpdatedState(chapterIndexLookup)
-    val latestAccent by rememberUpdatedState(accent)
-    val latestAccentOnGlass by rememberUpdatedState(accentOnGlass)
-    val latestCanvasBg by rememberUpdatedState(canvasBg)
-    val latestIsDark by rememberUpdatedState(isDark)
 
     if (flipHost == null || launchedOverReader) return
 
@@ -244,41 +273,15 @@ internal fun OnlineComicDetailChapterCloseRetargetRegistration(
                         rect.top < windowHeightPx - 8f
                     if (chapter != null && isOnScreen) {
                         val tileHeroKey = "comic_chapter_${summaryKey}_${closingChIdx}"
-                        val rawTileLabel = chapter.title.ifBlank { "第 ${chapter.index + 1} 话" }
-                        val darkNow = latestIsDark
-                        val accentNow = latestAccent
-                        val accentOnGlassNow = latestAccentOnGlass
-                        val tileActiveBg = accentNow
-                            .copy(alpha = if (darkNow) 0.24f else 0.14f)
-                            .compositeOver(latestCanvasBg)
-                        val tileActiveBorder = accentNow.copy(alpha = if (darkNow) 0.56f else 0.42f)
                         val spec = com.squartor.reader.ui.glass.AnnotationHeroCardSpec(
                             key = tileHeroKey,
-                            cardBgColor = tileActiveBg,
-                            cardBorderColor = tileActiveBorder,
-                            showBorder = true,
-                            borderWidthDp = 0.9.dp,
-                            cornerDp = 13.dp,
+                            cardBgColor = Color.Transparent,
+                            cardBorderColor = Color.Transparent,
+                            showBorder = false,
+                            borderWidthDp = 0.dp,
+                            cornerDp = 16.dp,
                             centerContentVertically = true,
-                            renderContent = {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(tileActiveBg, RoundedCornerShape(13.dp))
-                                        .padding(horizontal = 8.dp),
-                                ) {
-                                    Text(
-                                        text = rawTileLabel.displayAppZh(),
-                                        color = accentOnGlassNow,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            },
+                            renderContent = {},
                         )
                         rect to spec
                     } else {

@@ -36,11 +36,18 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.DarkMode as RoundedDarkMode
+import androidx.compose.material.icons.rounded.LightMode as RoundedLightMode
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -274,6 +281,14 @@ internal fun AppearanceAndGlassSubPage(
                 selected = style.brightnessMode,
                 palette = palette,
                 openCanvas = false,
+                optionIconProvider = { mode ->
+                    when (mode) {
+                        AppBrightnessMode.system -> Icons.Rounded.SettingsBrightness
+                        AppBrightnessMode.light -> Icons.Rounded.RoundedLightMode
+                        AppBrightnessMode.dark -> Icons.Rounded.RoundedDarkMode
+                        AppBrightnessMode.scheduled -> Icons.Rounded.Schedule
+                    }
+                },
                 onSelect = { nextMode ->
                     if (nextMode != currentStyle.brightnessMode) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -320,6 +335,13 @@ internal fun AppearanceAndGlassSubPage(
                 leadingSwatchColor = activeSeedPreview,
                 palette = palette,
                 openCanvas = false,
+                optionIconProvider = { src ->
+                    when (src) {
+                        ThemeColorSource.bookCover -> Icons.Rounded.AutoStories
+                        ThemeColorSource.wallpaper -> Icons.Rounded.Wallpaper
+                        ThemeColorSource.custom -> Icons.Rounded.Palette
+                    }
+                },
                 onSelect = { src ->
                     if (src != currentStyle.themeColorSource) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

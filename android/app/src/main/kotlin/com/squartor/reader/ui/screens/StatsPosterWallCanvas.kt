@@ -399,7 +399,11 @@ internal fun FullUncroppedPinchCanvas(
             val prevFrozenUnitMap = focusLayoutFreezeHolder.frozenUnitMap
             val prevFrozenThumbs = focusLayoutFreezeHolder.frozenThumbs
             focusLayoutFreezeHolder.clear()
-            if (prevFrozenLayout != null && prevFrozenLabels != null && prevFrozenLayout !== canvasLayout) {
+            if (prevFrozenLayout != null && prevFrozenLabels != null &&
+                (prevFrozenLayout.macroWidth != canvasLayout.macroWidth ||
+                    prevFrozenLayout.macroHeight != canvasLayout.macroHeight ||
+                    prevFrozenLayout.macroTiles != canvasLayout.macroTiles)
+            ) {
                 val mergedPrevUnits = if (prevFrozenUnitMap != null) {
                     HashMap<String, PosterWallBookUnit>(prevFrozenUnitMap.size + wallUnitById.size).apply {
                         putAll(prevFrozenUnitMap)
@@ -480,7 +484,17 @@ internal fun FullUncroppedPinchCanvas(
         val latestEffectiveRestingCameraState = rememberUpdatedState(effectiveRestingCamera)
         val latestEffectiveUnitByIdState = rememberUpdatedState(effectiveWallUnitById)
 
-        // Full-HD cover ONLY for the single camera-zoomed book (loaded lazily when focused!)
+        // Full-HD cover ONLY for the single camera-zoomed book (loads crisp raw HD on IO when focused!)
+        val focusedLeadBook = physics.activeFocus?.unit?.leadBook
+        LaunchedEffect(focusedLeadBook?.id, focusedLeadBook?.coverPath) {
+            val fBook = focusedLeadBook ?: return@LaunchedEffect
+            if (fBook.format != BookFormat.txt &&
+                !fBook.coverPath.isNullOrBlank() &&
+                CoverAssetCache.getRawCoverBitmap(fBook.id)?.takeIf { !it.isRecycled } == null
+            ) {
+                CoverAssetCache.ensureLoaded(fBook)
+            }
+        }
         val focusedRawCover = remember(physics.activeFocus?.unit?.id, coverTick, palette.primary, t2sEnabled) {
             val fBook = physics.activeFocus?.unit?.leadBook
             if (fBook != null && fBook.format != BookFormat.txt && !fBook.coverPath.isNullOrBlank()) {
@@ -533,7 +547,7 @@ internal fun FullUncroppedPinchCanvas(
 
         // External dismiss request (BackHandler / top controls / tier switch)
         LaunchedEffect(dismissFocusNonce) {
-            if (dismissFocusNonce > 0 && physics.activeFocus != null) {
+            if (dismissFocusNonce > 0 && physics.activeFocus != null && !physics.isReleasingFocus) {
                 physics.releaseCameraFocus(scope, latestOnCameraFocusedChangedState.value)
             }
         }

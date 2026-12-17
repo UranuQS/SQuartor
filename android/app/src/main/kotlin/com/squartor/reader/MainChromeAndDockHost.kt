@@ -317,6 +317,9 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 !chromeState.showStatsDetailState.value &&
                 !chromeState.showImportPageState.value &&
                 retainedReaderBookIdState.value == null &&
+                !readerFullyOpaqueState.value &&
+                chromeState.homeSearchFlipHost.detailPageOverlayContentState.value == null &&
+                chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value == null &&
                 !isThemeRevealingState.value &&
                 !tabTransitionCoordinator.isTransitioningState.value &&
                 !chromeState.showAddBookMenuState.value &&
@@ -1056,14 +1059,44 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         if (!prevRecorded || prevLight != palette.isLight || prevWash != nextWash || prevFilter != nextFilter) {
                             waterfallSlideCache.sharedRecordTick.intValue++
                         }
-                        val curSettledFlow = sharedFlowSecondsState.floatValue
-                        waterfallSlideCache.sharedFlowSec = curSettledFlow
-                        val flowNeedsImmediateSync = materialReentryTracker.lastBakedFlowSec.isNaN() ||
-                            abs(materialReentryTracker.lastBakedFlowSec - curSettledFlow) > 0.35f
-                        val forceFirstFrameBake = materialReentryTracker.pendingForceBakeOnTab0 ||
-                            (useSharedPreBlur && (!waterfallPreBlur.hasBaked || flowNeedsImmediateSync))
-                        val heroFreezeCapturing = retainedReaderBookIdState?.value != null && !isTabPagerTransitioningState.value
-                        if (useSharedPreBlur && !isTabPagerTransitioningState.value && !(heroFreezeCapturing && waterfallPreBlur.hasBaked)) {
+                        val heroOrReaderActive = readerFullyOpaqueState.value ||
+                            retainedReaderBookIdState?.value != null
+                        val heroFreezeCapturing = heroOrReaderActive && !isTabPagerTransitioningState.value
+                        if (!heroFreezeCapturing) {
+                            val curSettledFlow = sharedFlowSecondsState.floatValue
+                            waterfallSlideCache.sharedFlowSec = curSettledFlow
+                            val flowNeedsImmediateSync = materialReentryTracker.lastBakedFlowSec.isNaN() ||
+                                abs(materialReentryTracker.lastBakedFlowSec - curSettledFlow) > 0.35f
+                            val forceFirstFrameBake = materialReentryTracker.pendingForceBakeOnTab0 ||
+                                (useSharedPreBlur && (!waterfallPreBlur.hasBaked || flowNeedsImmediateSync))
+                            if (useSharedPreBlur && !isTabPagerTransitioningState.value) {
+                                val wfStaticSig = ((((if (palette.isLight) 1L else 0L) * 31L +
+                                    palette.primary.toArgb().toLong()) * 31L +
+                                    waterfallSlideCache.sharedFilterOrd.toLong()) * 31L +
+                                    waterfallSlideCache.sharedTick.toLong()) * 31L +
+                                    (sharedPreBlurFullResDp * 100f).roundToInt().toLong()
+                                waterfallPreBlur.bakeTopRegion(
+                                    drawScope = this,
+                                    sourceBackdrop = sharedWaterfallVitroBackdrop,
+                                    fullResBlurPx = sharedPreBlurFullResDp.dp.toPx(),
+                                    downsampleScale = sharedPreBlurDownsampleScale,
+                                    heightFraction = 0.68f,
+                                    sourceCoords = sharedWaterfallCoordsState.value,
+                                    minBakeIntervalMs = if (forceFirstFrameBake) 0L else WATERFALL_MIN_BAKE_INTERVAL_MS,
+                                    contentSignature = wfStaticSig,
+                                )
+                                if (waterfallPreBlur.hasBaked) {
+                                    materialReentryTracker.lastBakedFlowSec = curSettledFlow
+                                }
+                                if (materialReentryTracker.pendingForceBakeOnTab0 && waterfallPreBlur.hasBaked) {
+                                    materialReentryTracker.pendingForceBakeOnTab0 = false
+                                    onForceRefreshTab0LayerCache?.invoke()
+                                }
+                            } else if (materialReentryTracker.pendingForceBakeOnTab0 && !isTabPagerTransitioningState.value) {
+                                materialReentryTracker.pendingForceBakeOnTab0 = false
+                                onForceRefreshTab0LayerCache?.invoke()
+                            }
+                        } else if (useSharedPreBlur && !waterfallPreBlur.hasBaked && !readerFullyOpaqueState.value) {
                             val wfStaticSig = ((((if (palette.isLight) 1L else 0L) * 31L +
                                 palette.primary.toArgb().toLong()) * 31L +
                                 waterfallSlideCache.sharedFilterOrd.toLong()) * 31L +
@@ -1076,19 +1109,9 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                                 downsampleScale = sharedPreBlurDownsampleScale,
                                 heightFraction = 0.68f,
                                 sourceCoords = sharedWaterfallCoordsState.value,
-                                minBakeIntervalMs = if (forceFirstFrameBake) 0L else WATERFALL_MIN_BAKE_INTERVAL_MS,
+                                minBakeIntervalMs = 0L,
                                 contentSignature = wfStaticSig,
                             )
-                            if (waterfallPreBlur.hasBaked) {
-                                materialReentryTracker.lastBakedFlowSec = curSettledFlow
-                            }
-                            if (materialReentryTracker.pendingForceBakeOnTab0 && waterfallPreBlur.hasBaked) {
-                                materialReentryTracker.pendingForceBakeOnTab0 = false
-                                onForceRefreshTab0LayerCache?.invoke()
-                            }
-                        } else if (materialReentryTracker.pendingForceBakeOnTab0 && !isTabPagerTransitioningState.value) {
-                            materialReentryTracker.pendingForceBakeOnTab0 = false
-                            onForceRefreshTab0LayerCache?.invoke()
                         }
                     }
                 }
@@ -1107,7 +1130,10 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                 flowTimeProvider = { sharedFlowSecondsState.floatValue },
                 surfaceBgColor = homeStageSurfaceBg,
                 pauseFlowProvider = {
-                    isTabPagerTransitioningState.value || (retainedReaderBookIdState?.value != null)
+                    isTabPagerTransitioningState.value ||
+                        (retainedReaderBookIdState?.value != null) ||
+                        readerFullyOpaqueState.value ||
+                        !showSharedTopWaterfallState.value
                 },
                 glowColorsState = ambientGlowColorsState,
             )

@@ -26,6 +26,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -326,6 +327,7 @@ internal fun MainOnlineComicDetailSlot(
     libraryBooks: List<BookEntry>,
     availableShelves: List<String>,
     selectedTabState: MutableIntState,
+    iosPushParallaxProgressProvider: () -> Float = { 0f },
 ) {
     val content = homeSearchFlipHost.detailPageOverlayContentState.value
     // Root-level guard for system edge-back. The Detail content publishes its animated close
@@ -345,8 +347,21 @@ internal fun MainOnlineComicDetailSlot(
         // Rendered in tree order directly above MainHeroUnifiedBlurFreezeContainer and strictly
         // below MainReaderHeroOverlayHost (which uses default zIndex 0f), so opening a local book
         // Reader Hero always covers a closing online comic detail card cleanly.
+        val pushDimMaxAlpha = if (palette.isLight) 0.16f else 0.24f
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val pushP = iosPushParallaxProgressProvider().coerceIn(0f, 1f)
+                    translationX = if (pushP > 0.001f) -0.24f * size.width * pushP else 0f
+                }
+                .drawWithContent {
+                    drawContent()
+                    val pushP = iosPushParallaxProgressProvider().coerceIn(0f, 1f)
+                    if (pushP > 0.003f) {
+                        drawRect(color = Color.Black.copy(alpha = pushDimMaxAlpha * pushP))
+                    }
+                },
         ) {
             content()
         }
@@ -435,6 +450,16 @@ internal fun MainShelfSeriesModalSlot(
 ) {
     if (shelfSeriesSheetOpenState.value || shelfSeriesSheetRenderedState.value) {
         sharedTopChromeHost.tab1SeriesModalContent?.invoke()
+    }
+}
+
+@Composable
+internal fun MainStatsAnnotationsZoomModalSlot(
+    sharedTopChromeHost: SharedTopChromeHost,
+) {
+    val active = sharedTopChromeHost.tab2AnnotationsZoomModalActive
+    if (active) {
+        sharedTopChromeHost.tab2AnnotationsZoomModalContent?.invoke()
     }
 }
 

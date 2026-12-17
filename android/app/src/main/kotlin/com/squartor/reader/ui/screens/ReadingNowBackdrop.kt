@@ -544,12 +544,14 @@ internal fun ReadingNowTopWaterfallAmbient(
         floatArrayOf(init, init)
     }
     fun resolveWaterfallFlowSeconds(): Float {
+        if (pauseFlowProvider()) {
+            return flowTracker[0]
+        }
         val srcFlow = flowTimeProvider()
-        val paused = pauseFlowProvider()
         val rawDelta = srcFlow - flowTracker[1]
         if (rawDelta != 0f) {
             flowTracker[1] = srcFlow
-            if (!paused && rawDelta in 0f..0.25f) {
+            if (rawDelta in 0f..0.25f) {
                 flowTracker[0] += rawDelta
             }
         }

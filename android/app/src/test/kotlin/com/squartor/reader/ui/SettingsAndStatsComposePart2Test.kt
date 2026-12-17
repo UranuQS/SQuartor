@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -337,7 +338,12 @@ class SettingsAndStatsComposePart2Test {
         composeRule.onNodeWithContentDescription("想法").assertIsDisplayed()
         // KPI strip must NOT duplicate TopRight's "导出 MD" pill
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
+        // Tapping a multi-annotation book card opens the App Store Today Zoom Modal; tapping the quote inside jumps straight to the reader
         composeRule.onNodeWithText("银河车站的清晨静谧而明亮").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("关闭书籍标注卡片").assertIsDisplayed()
+        val modalQuoteNodes = composeRule.onAllNodesWithText("银河车站的清晨静谧而明亮")
+        modalQuoteNodes[modalQuoteNodes.fetchSemanticsNodes().lastIndex].performClick()
         composeRule.waitForIdle()
         assertEquals(Triple(book.id, 1, 88), jumpedTarget)
 
@@ -576,37 +582,42 @@ class SettingsAndStatsComposePart2Test {
         }
         composeRule.waitForIdle()
 
-        // Zero '导出 MD' pill inside wall; UI exposes 3 tabs only (`书签 / 划线 / 想法`, no `全部`), defaulting to `划线`
+        // Zero '导出 MD' pill inside wall; color filter pill row temporarily removed; UI exposes 3 tabs (`书签 / 划线 / 想法`)
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
         composeRule.onAllNodesWithContentDescription("全部").assertCountEquals(0)
-        composeRule.onNodeWithText("全部颜色").assertIsDisplayed()
-        composeRule.onNodeWithText("纯划线句子摘录").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("全部颜色").assertCountEquals(0)
+        // Outer Apple Today Hero card shows book title + lead excerpt (`带想法划线摘录` is newest) & count
         composeRule.onNodeWithText("带想法划线摘录").assertIsDisplayed()
         composeRule.onAllNodesWithText("星光书签摘录").assertCountEquals(0)
 
-        // Switch to '书签' -> slides horizontally, hides color dots, renders bookmark card only
+        // Switch to '书签' -> renders bookmark card only
         composeRule.onNodeWithContentDescription("书签").performClick()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("全部颜色").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("全部颜色").assertCountEquals(0)
         composeRule.onNodeWithText("星光书签摘录").assertIsDisplayed()
         composeRule.onAllNodesWithText("纯划线句子摘录").assertCountEquals(0)
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
 
-        // Switch to '划线' -> shows color dots & both highlights (excluding pure bookmark)
+        // Switch to '划线' -> tapping the Hero book card opens floating Today Zoom Modal listing both highlights
         composeRule.onNodeWithContentDescription("划线").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("全部颜色").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("全部颜色").assertCountEquals(0)
+        composeRule.onNodeWithText("带想法划线摘录").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("纯划线句子摘录").assertIsDisplayed()
-        composeRule.onNodeWithText("带想法划线摘录").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("关闭书籍标注卡片").performClick()
+        composeRule.waitForIdle()
         composeRule.onAllNodesWithText("星光书签摘录").assertCountEquals(0)
 
-        // Switch to '想法' -> keeps 5-color dot filter visible, shows note card only & tap jumps cleanly
+        // Switch to '想法' -> shows note card & opens floating Zoom Modal -> tap item jumps cleanly
         composeRule.onNodeWithContentDescription("想法").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("全部颜色").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("全部颜色").assertCountEquals(0)
         composeRule.onNodeWithText("这是一条深度思考").assertIsDisplayed()
         composeRule.onAllNodesWithText("纯划线句子摘录").assertCountEquals(0)
         composeRule.onNodeWithText("带想法划线摘录").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("带想法划线摘录").onLast().performClick()
         composeRule.waitForIdle()
         assertEquals(Triple(lightNovelWithIllustrations.id, 3, 90), openedJump)
     }
@@ -736,11 +747,13 @@ class SettingsAndStatsComposePart2Test {
         )
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
 
-        // Triggering search action expands the glass search bar cleanly
+        // Triggering search action expands the floating glass search bar cleanly (no duplicate '收起' label; top-right × collapses)
         composeRule.runOnIdle { sharedHost.tab2AnnotationsActionItems.first().onClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("搜索摘录、想法、书名或章节…").assertIsDisplayed()
-        composeRule.onNodeWithText("收起").assertIsDisplayed().performClick()
+        composeRule.onAllNodesWithText("收起").assertCountEquals(0)
+        assertEquals("收起搜索", sharedHost.tab2AnnotationsActionItems.first().contentDescription)
+        composeRule.runOnIdle { sharedHost.tab2AnnotationsActionItems.first().onClick() }
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("搜索摘录、想法、书名或章节…").assertCountEquals(0)
     }

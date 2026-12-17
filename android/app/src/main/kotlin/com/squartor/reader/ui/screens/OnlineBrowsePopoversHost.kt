@@ -20,8 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.GridView
@@ -29,6 +28,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.comic.VeneraCategoryItem
 import com.squartor.reader.comic.VeneraCategorySchema
+import com.squartor.reader.comic.VeneraSearchOptionGroup
 import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.novel.LegadoBookSource
@@ -128,6 +129,8 @@ internal fun OnlineBrowsePopoversLayer(
     singleSearchPage: Int = 1,
     singleSearchHasMore: Boolean = false,
     onSingleSearchGoToPage: (Int) -> Unit = {},
+    activeComicSearchOptions: List<String?> = emptyList(),
+    onApplyComicSearchOptions: (sourceKey: String, options: List<String?>, isDefault: Boolean) -> Unit = { _, _, _ -> },
 ) {
     val haptics = LocalHapticFeedback.current
     val isDark = !palette.isLight
@@ -246,7 +249,6 @@ internal fun OnlineBrowsePopoversLayer(
                 add(
                     VitroGlassPopoverItem(
                         label = "上一页",
-                        icon = Icons.Rounded.ChevronLeft,
                         selected = false,
                         tint = accentOnGlass,
                         onClick = { jumpToPage(activeJumpPage - 1) },
@@ -257,7 +259,6 @@ internal fun OnlineBrowsePopoversLayer(
                 add(
                     VitroGlassPopoverItem(
                         label = "下一页",
-                        icon = Icons.Rounded.ChevronRight,
                         selected = false,
                         tint = accentOnGlass,
                         onClick = { jumpToPage(activeNextRemotePage) },
@@ -636,8 +637,13 @@ internal fun OnlineBrowsePopoversLayer(
                         label = "浏览方式",
                         icon = Icons.Rounded.SwapVert,
                         subItems = OnlineFeedBrowseFlow.entries.map { flow ->
+                            val flowIcon = when (flow) {
+                                OnlineFeedBrowseFlow.Paged -> Icons.Rounded.AutoStories
+                                OnlineFeedBrowseFlow.ContinuousScroll -> Icons.Rounded.ViewStream
+                            }
                             VitroGlassPopoverItem(
                                 label = flow.label,
+                                icon = flowIcon,
                                 selected = feedBrowseFlow == flow,
                                 closeParentOnClick = true,
                                 onClick = {
@@ -672,6 +678,26 @@ internal fun OnlineBrowsePopoversLayer(
         )
 
         // Detect server-side matrix search capability (e.g. ESJ Zone: 4 partitions × 8 server sorts)
+        val drillComicSource = remember(isNovelBrowseNow, expandedSearchSourceKey, enabledSources) {
+            if (isNovelBrowseNow || expandedSearchSourceKey.isNullOrBlank()) {
+                null
+            } else {
+                enabledSources.firstOrNull { it.key == expandedSearchSourceKey }
+            }
+        }
+        val comicSearchGroups = remember(drillComicSource) {
+            drillComicSource?.searchOptions?.filter { it.options.isNotEmpty() }.orEmpty()
+        }
+        val defaultComicSearchOptions = remember(comicSearchGroups) {
+            resolveDefaultComicSearchOptions(comicSearchGroups)
+        }
+        val effectiveComicSearchOptions = remember(activeComicSearchOptions, defaultComicSearchOptions) {
+            if (activeComicSearchOptions.size == defaultComicSearchOptions.size && defaultComicSearchOptions.isNotEmpty()) {
+                activeComicSearchOptions
+            } else {
+                defaultComicSearchOptions
+            }
+        }
         val drillNovelSource = remember(isNovelBrowseNow, expandedSearchSourceKey, enabledNovelSources) {
             if (!isNovelBrowseNow || expandedSearchSourceKey.isNullOrBlank()) {
                 null
@@ -817,6 +843,7 @@ internal fun OnlineBrowsePopoversLayer(
                 palette = palette,
                 accentTint = if (palette.isLight) palette.accentText else lerpColor(palette.primarySoft, Color.White, 0.22f),
             )
+            val hasComicSearchFilter = drillComicSource != null && comicSearchGroups.isNotEmpty()
             val hasWebFilter = drillNovelSource != null && drillWebKinds.size > 1
             val hasMatrixFilter = drillNovelSource != null && drillServerMatrix != null
             Box(
@@ -836,7 +863,59 @@ internal fun OnlineBrowsePopoversLayer(
                             bottom = 18.dp,
                         ),
                 ) {
-                    if (hasWebFilter) {
+                    if (hasComicSearchFilter) {
+                        val targetSrc = drillComicSource
+                        comicSearchGroups.forEachIndexed { grpIdx, grp ->
+                            val grpType = grp.type.lowercase()
+                            val currentRaw = effectiveComicSearchOptions.getOrNull(grpIdx)
+                            val multiSet = if (grpType == "multi-select") {
+                                parseComicMultiSelectValues(currentRaw)
+                            } else {
+                                emptySet()
+                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                AppleSheetSectionLabel(
+                                    text = grp.label.ifBlank { "选项 ${grpIdx + 1}" }.displayAppZh(t2sEnabled),
+                                    colors = colors,
+                                )
+                                AppleCompactFilterPillRow(
+                                    options = grp.options,
+                                    isSelected = { opt ->
+                                        when (grpType) {
+                                            "multi-select" -> opt.value in multiSet
+                                            else -> currentRaw == opt.value
+                                        }
+                                    },
+                                    labelOf = { opt ->
+                                        opt.text.ifBlank { opt.value }.displayAppZh(t2sEnabled)
+                                    },
+                                    colors = colors,
+                                    onSelect = { opt ->
+                                        val nextVal: String? = when (grpType) {
+                                            "multi-select" -> {
+                                                val updated = LinkedHashSet(multiSet)
+                                                if (!updated.add(opt.value)) {
+                                                    updated.remove(opt.value)
+                                                }
+                                                serializeComicMultiSelectValues(updated)
+                                            }
+                                            "dropdown" -> {
+                                                if (currentRaw == opt.value && grp.defaultValue == null) null else opt.value
+                                            }
+                                            else -> opt.value
+                                        }
+                                        val nextList = effectiveComicSearchOptions.toMutableList()
+                                        if (grpIdx in nextList.indices) {
+                                            nextList[grpIdx] = nextVal
+                                        }
+                                        val isDefaultNow = nextList == defaultComicSearchOptions
+                                        flipHost.singleSearchServerFilterActiveState.value = !isDefaultNow
+                                        onApplyComicSearchOptions(targetSrc.key, nextList, isDefaultNow)
+                                    },
+                                )
+                            }
+                        }
+                    } else if (hasWebFilter) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AppleSheetSectionLabel(text = "来源", colors = colors)
                             AppleCompactFilterPillRow(
@@ -973,7 +1052,11 @@ internal fun OnlineBrowsePopoversLayer(
                                     .border(0.6.dp, colors.closeBorder, CircleShape)
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (hasWebFilter) {
+                                        if (hasComicSearchFilter) {
+                                            val targetSrc = drillComicSource
+                                            flipHost.singleSearchServerFilterActiveState.value = false
+                                            onApplyComicSearchOptions(targetSrc.key, defaultComicSearchOptions, true)
+                                        } else if (hasWebFilter) {
                                             applyNovelWebSearchFilter(0, NovelWebFilterState())
                                         } else if (hasMatrixFilter) {
                                             flipHost.singleSearchServerFilterActiveState.value = false
@@ -1048,3 +1131,32 @@ internal fun OnlineBrowsePopoversLayer(
         onDismiss = onDismissNovelLoginDialog,
     )
 }
+
+internal fun resolveDefaultComicSearchOptions(groups: List<VeneraSearchOptionGroup>): List<String?> =
+    groups.map { grp ->
+        when (grp.type.lowercase()) {
+            "multi-select" -> {
+                val def = grp.defaultValue?.trim()
+                if (!def.isNullOrEmpty() && def.startsWith("[")) def else "[]"
+            }
+            "dropdown" -> grp.defaultValue
+            else -> grp.defaultValue ?: grp.options.firstOrNull()?.value.orEmpty()
+        }
+    }
+
+internal fun parseComicMultiSelectValues(raw: String?): Set<String> {
+    val trimmed = raw?.trim().orEmpty()
+    if (!trimmed.startsWith("[")) return emptySet()
+    return runCatching {
+        val arr = org.json.JSONArray(trimmed)
+        buildSet {
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i, "")
+                if (v.isNotEmpty()) add(v)
+            }
+        }
+    }.getOrDefault(emptySet())
+}
+
+internal fun serializeComicMultiSelectValues(values: Set<String>): String =
+    org.json.JSONArray().apply { values.forEach { put(it) } }.toString()

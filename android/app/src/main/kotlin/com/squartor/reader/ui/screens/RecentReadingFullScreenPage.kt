@@ -65,6 +65,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.squartor.reader.ui.glass.BottomMiniDockScrollEdgeFade
+import com.squartor.reader.ui.glass.DarkCoolEdgeBlack
+import com.squartor.reader.ui.glass.DarkTopCoolBlackHeaderBand
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -141,7 +144,7 @@ fun RecentReadingFullScreenPage(
     bookStats: Map<String, Map<String, Int>>,
     palette: AppPalette,
     onBack: () -> Unit,
-    onOpenBook: (BookEntry, Rect?) -> Unit,
+    onOpenBook: (BookEntry, Rect?, com.squartor.reader.ui.glass.HeroLandingSlotKind) -> Unit,
     onRemoveTransientRecent: (String) -> Unit,
     onClearTransientRecent: () -> Unit,
     onRemoveRecentBooks: (Set<String>) -> Unit,
@@ -150,6 +153,7 @@ fun RecentReadingFullScreenPage(
     activeReaderBookId: String? = null,
     retainedReaderBookId: String? = null,
     retiringHeroBookIds: List<String> = emptyList(),
+    hasEarnedTimestampAdvance: (bookId: String, baselineMillis: Long) -> Boolean = { _, _ -> false },
     onCommitPendingReorder: () -> Unit = {},
     onPersistListView: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -240,9 +244,8 @@ fun RecentReadingFullScreenPage(
     //    - Glide directly to slot 0 if already near top of Today on screen 1; OR
     //    - Smoothly dissolve the card IN PLACE (250ms) and keep it hidden until the reordered
     //      list arrives (zero 1-frame pop-back), so every neighbor card visibly glides forward!
-    val readerOrHeroActive = activeReaderBookId != null ||
-        retainedReaderBookId != null ||
-        retiringHeroBookIds.isNotEmpty()
+    val readerSessionActive = activeReaderBookId != null || retainedReaderBookId != null
+    val readerOrHeroActive = readerSessionActive || retiringHeroBookIds.isNotEmpty()
     var lastReturnedBookId by remember { mutableStateOf<String?>(null) }
     var reorderHoldActive by remember { mutableStateOf(false) }
     var dissolvingBookId by remember { mutableStateOf<String?>(null) }
@@ -309,7 +312,8 @@ fun RecentReadingFullScreenPage(
                             isOnShelf = true,
                             isOnlineComic = book.format == BookFormat.webComic ||
                                 book.format == BookFormat.webNovel ||
-                                book.remoteComicMeta != null,
+                                book.remoteComicMeta != null ||
+                                book.remoteNovelMeta != null,
                             timestampMillis = ts,
                             bucket = bucket,
                             totalReadSeconds = totalSec,
@@ -333,7 +337,8 @@ fun RecentReadingFullScreenPage(
                             isOnShelf = false,
                             isOnlineComic = book.format == BookFormat.webComic ||
                                 book.format == BookFormat.webNovel ||
-                                book.remoteComicMeta != null,
+                                book.remoteComicMeta != null ||
+                                book.remoteNovelMeta != null,
                             timestampMillis = ts,
                             bucket = bucket,
                             totalReadSeconds = totalSec,
@@ -353,8 +358,19 @@ fun RecentReadingFullScreenPage(
         val targetId = lastReturnedBookId
         val targetIdx = if (targetId != null) allItems.indexOfFirst { it.book.id == targetId } else -1
         val targetItem = allItems.getOrNull(targetIdx)
+        val liveTargetBook = if (targetId != null) {
+            shelfBooks.firstOrNull { it.id == targetId }
+                ?: recentTransientBooks.firstOrNull { it.id == targetId }
+        } else {
+            null
+        }
+        val liveTargetTs = liveTargetBook?.let { it.lastReadAtMillis ?: it.importedAtMillis } ?: 0L
+        val timestampAdvanced = targetId != null && targetItem != null && (
+            liveTargetTs > targetItem.timestampMillis ||
+                hasEarnedTimestampAdvance(targetId, targetItem.timestampMillis)
+            )
         val alreadyTopToday = targetIdx == 0 && targetItem?.bucket == RecentReadingBucket.Today
-        if (targetId == null || targetItem == null || alreadyTopToday) {
+        if (targetId == null || targetItem == null || alreadyTopToday || !timestampAdvanced) {
             dissolvingBookId = null
             reorderHoldActive = false
             onCommitPendingReorder()
@@ -440,6 +456,11 @@ fun RecentReadingFullScreenPage(
                 .glassSceneBackdrop(pageBackdrop)
                 .background(canvasBg),
         ) {
+            DarkTopCoolBlackHeaderBand(
+                topInset = topInset,
+                isLight = isLight,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
             AnimatedContent(
                 targetState = Pair(isListView, selectedFilter),
                 transitionSpec = {
@@ -627,7 +648,12 @@ fun RecentReadingFullScreenPage(
                                         if (isSelectionMode) {
                                             toggleSelection(model.book.id)
                                         } else {
-                                            onOpenBook(model.book, rect)
+                                            val slotKind = if (listMode) {
+                                                com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingList
+                                            } else {
+                                                com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingGrid
+                                            }
+                                            onOpenBook(model.book, rect, slotKind)
                                         }
                                     }
                                     val onItemLongPress: (Rect?) -> Unit = { rect ->
@@ -671,6 +697,13 @@ fun RecentReadingFullScreenPage(
                     }
                 }
             }
+            BottomMiniDockScrollEdgeFade(
+                bottomInset = navBottom,
+                isLight = isLight,
+                lightColor = canvasBg,
+                visible = !searchExpanded && !isSelectionMode,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         // Layer 1: 状态栏柔和渐隐遮罩（与书架 / 在读页同一条 StatusBarEdgeVeil）
@@ -678,7 +711,7 @@ fun RecentReadingFullScreenPage(
             topInset = topInset,
             palette = palette,
             extraFadeDp = 36.dp,
-            surfaceColor = canvasBg,
+            surfaceColor = if (isLight) canvasBg else DarkCoolEdgeBlack,
             peakAlphaOverride = if (isLight) 0.42f else 0.38f,
             modifier = Modifier.align(Alignment.TopCenter),
         )

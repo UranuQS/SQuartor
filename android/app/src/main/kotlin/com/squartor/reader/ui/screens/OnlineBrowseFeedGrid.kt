@@ -523,6 +523,7 @@ internal fun OnlineBrowseFeedGridView(
         !singleSearchEngineFilter.isNullOrBlank() ||
         !singleSearchTagFilter.isNullOrBlank()
     LaunchedEffect(
+        isContinuousScroll,
         isSingleSearch,
         activeSingleSearchKey,
         hasActiveRefineFilter,
@@ -532,7 +533,8 @@ internal fun OnlineBrowseFeedGridView(
         singleSearchSec?.loadingMore,
     ) {
         val key = activeSingleSearchKey
-        if (isSingleSearch &&
+        if (isContinuousScroll &&
+            isSingleSearch &&
             key != null &&
             hasActiveRefineFilter &&
             refinedSingleSearchComics.size < 8 &&
@@ -557,14 +559,19 @@ internal fun OnlineBrowseFeedGridView(
         else -> false
     }
     val activePageHasNext = when {
-        isNovelSearchTarget -> false
+        isSingleSearch -> activeHasMore
         isNovelTarget -> novelController.exploreHasMore
         isTagCategory -> tagCat.hasMore
-        !isSingleSearch -> exploreHasMore
-        else -> false
+        else -> exploreHasMore
+    }
+    val targetNovelSourceForFeed = if (isNovelSearchTarget && activeSingleSearchKey != null) {
+        novelController.repo.sources.value.firstOrNull { it.bookSourceUrl == activeSingleSearchKey }
+            ?: activeNovelSource
+    } else {
+        activeNovelSource
     }
     val sourceIsLikelyCoverless = isNovelTarget &&
-        activeNovelSource?.let { s ->
+        targetNovelSourceForFeed?.let { s ->
             s.ruleExplore?.coverUrl.isNullOrBlank() && s.ruleSearch?.coverUrl.isNullOrBlank()
         } == true
     val isCoverlessNovelFeed = isNovelTarget && (
@@ -573,8 +580,6 @@ internal fun OnlineBrowseFeedGridView(
         )
     val columnsCount = if (target.viewMode == OnlineComicViewMode.Grid3 && !isCoverlessNovelFeed) 3 else 1
     val useVerticalSnapPager = !isContinuousScroll &&
-        !isSingleSearch &&
-        !isNovelSearchTarget &&
         !activeLoading &&
         activeComics.isNotEmpty()
     val feedGridState = rememberLazyGridState()
@@ -732,10 +737,11 @@ internal fun OnlineBrowseFeedGridView(
             }
     }
 
-    // Seamless infinite scroll for single-source search drill-down (Comic & Light Novel):
+    // Seamless infinite scroll for single-source search drill-down (Comic & Light Novel) in Continuous Scroll mode:
     // auto-prefetch the next page as the user approaches the bottom without any manual button!
     LaunchedEffect(
         feedGridState,
+        isContinuousScroll,
         isSingleSearch,
         isNovelSearchTarget,
         activeHasMore,
@@ -743,7 +749,7 @@ internal fun OnlineBrowseFeedGridView(
         singleSearchSec?.sourceKey,
         activeComics.size,
     ) {
-        if (!isSingleSearch || singleSearchSec == null || !activeHasMore || activeLoadingMore) return@LaunchedEffect
+        if (!isContinuousScroll || !isSingleSearch || singleSearchSec == null || !activeHasMore || activeLoadingMore) return@LaunchedEffect
         val targetSourceKey = singleSearchSec.sourceKey
         snapshotFlow {
             val info = feedGridState.layoutInfo
@@ -937,7 +943,7 @@ internal fun OnlineBrowseFeedGridView(
         ) {
             if (useVerticalSnapPager) {
                 OnlineBrowseVerticalSnapPager(
-                    pagerKey = "${target.tabId}_${columnsCount}_$isCoverlessNovelFeed",
+                    pagerKey = "${target.tabId}_${columnsCount}_${isCoverlessNovelFeed}_${singleSearchRefineResetKey?.hashCode() ?: 0}",
                     activeComics = activeComics,
                     activeNovelSummaries = activeNovelSummaries,
                     novelController = novelController,

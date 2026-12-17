@@ -220,14 +220,6 @@ internal object StatsTypographicCoverCache {
             canvas.drawText(authorEllipsized, padX, authorY, authorPaint)
         }
 
-        // 7) 极轻 1px 内缘高光，纯 TXT 整墙相邻画格也有清晰出版分界
-        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.5f
-            color = 0x16FFFFFF
-        }
-        canvas.drawRect(0.75f, 0.75f, w - 0.75f, h - 0.75f, rimPaint)
-
         return bitmap.asImageBitmap()
     }
 }

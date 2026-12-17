@@ -40,7 +40,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.ui.glass.DarkCoolEdgeBlack
 import com.squartor.reader.ui.glass.UnifiedStatusBarEdgeVeil
+import com.squartor.reader.ui.screens.HomeSearchFlipHost
 import com.squartor.reader.ui.screens.StatsAdaptiveChromeHost
 import com.squartor.reader.ui.screens.StatsWallFace
 import com.squartor.reader.ui.screens.iosSettingsCanvasBackground
@@ -97,7 +99,7 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
             }
             val basePeak = if (isLight) 0.42f else 0.38f
             TabStatusScrimSpec(
-                color = shelfBg,
+                color = if (isLight) shelfBg else DarkCoolEdgeBlack,
                 peakAlpha = basePeak * (1f - wf),
                 extraFadeDp = lerp(36f, 14f, wf),
             )
@@ -105,7 +107,7 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
         2 -> {
             val flipP = statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
             val annAlpha = if (isLight) 0.78f else 0.72f
-            val annBg = if (isLight) palette.background else palette.unifiedDarkCanvas
+            val annBg = if (isLight) palette.background else DarkCoolEdgeBlack
             val posterActive = statsAdaptiveChromeHost.statusBarIsLightOverrideState.value == false ||
                 statsAdaptiveChromeHost.dockZoneLuminanceState.floatValue >= 0f
             val posterColor = if (posterActive) Color.Black else annBg
@@ -188,11 +190,12 @@ internal fun MainListBottomScrollEdgeFadeHost(
     showStatsDetailState: State<Boolean>,
     showImportPageState: State<Boolean>,
     settingsSubPageOpenState: State<Boolean>,
+    homeSearchFlipHost: HomeSearchFlipHost? = null,
     modifier: Modifier = Modifier,
 ) {
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val shelfBg = palette.unifiedCanvasBackground
-    val darkCoolEdgeBlack = Color(0xFF0C0C11)
+    val darkCoolEdgeBlack = DarkCoolEdgeBlack
     val settingsBg = iosSettingsCanvasBackground(palette)
 
     fun specForTab(tab: Int): Pair<Color, Float> = when (tab) {
@@ -216,6 +219,7 @@ internal fun MainListBottomScrollEdgeFadeHost(
             var color: Color = Color.Unspecified
             var peak: Float = -1f
             var heightPx: Float = -1f
+            var topYPx: Float = -1f
             var isLightMode: Boolean? = null
             val paint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
                 isDither = true
@@ -233,7 +237,13 @@ internal fun MainListBottomScrollEdgeFadeHost(
             .fillMaxWidth()
             .height(bottomInset + 188.dp)
             .drawBehind {
-                if (hideDockState.value ||
+                val isSingleSearchDrill = tabCoord.settledTabState.intValue == 0 &&
+                    homeSearchFlipHost?.isSearchFaceState?.value == true &&
+                    homeSearchFlipHost.isSingleSearchDrillDownState.value &&
+                    !homeSearchFlipHost.showRecentReadingPageState.value &&
+                    !homeSearchFlipHost.showComicUpdatesPageState.value
+                val effectiveHideDock = hideDockState.value && !isSingleSearchDrill
+                if (effectiveHideDock ||
                     readerFullyOpaqueState.value ||
                     showStatsDetailState.value ||
                     showImportPageState.value ||
@@ -258,11 +268,18 @@ internal fun MainListBottomScrollEdgeFadeHost(
                     specForTab(tabCoord.settledTabState.intValue)
                 }
                 if (peak <= 0.004f || size.height <= 1f) return@drawBehind
+                val activeHeightPx = if (isSingleSearchDrill) {
+                    (bottomInset + 136.dp).toPx().coerceAtMost(size.height)
+                } else {
+                    size.height
+                }
+                val topY = (size.height - activeHeightPx).coerceAtLeast(0f)
                 if (ditherPaintCache.paint.shader == null ||
                     ditherPaintCache.color != color ||
                     ditherPaintCache.isLightMode != isLight ||
                     kotlin.math.abs(ditherPaintCache.peak - peak) >= 0.002f ||
-                    kotlin.math.abs(ditherPaintCache.heightPx - size.height) >= 0.5f
+                    kotlin.math.abs(ditherPaintCache.heightPx - activeHeightPx) >= 0.5f ||
+                    kotlin.math.abs(ditherPaintCache.topYPx - topY) >= 0.5f
                 ) {
                     val activeWeights = if (isLight) ditherPaintCache.lightWeights else ditherPaintCache.darkWeights
                     for (i in ditherPaintCache.colors.indices) {
@@ -270,7 +287,7 @@ internal fun MainListBottomScrollEdgeFadeHost(
                     }
                     ditherPaintCache.paint.shader = AndroidLinearGradient(
                         0f,
-                        0f,
+                        topY,
                         0f,
                         size.height,
                         ditherPaintCache.colors,
@@ -279,11 +296,12 @@ internal fun MainListBottomScrollEdgeFadeHost(
                     )
                     ditherPaintCache.color = color
                     ditherPaintCache.peak = peak
-                    ditherPaintCache.heightPx = size.height
+                    ditherPaintCache.heightPx = activeHeightPx
+                    ditherPaintCache.topYPx = topY
                     ditherPaintCache.isLightMode = isLight
                 }
                 drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, ditherPaintCache.paint)
+                    canvas.nativeCanvas.drawRect(0f, topY, size.width, size.height, ditherPaintCache.paint)
                 }
             },
     )

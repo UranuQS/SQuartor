@@ -313,6 +313,12 @@ class UncroppedPosterCanvasLayoutTest {
                 val hero = coreTiles.first { it.rank == 0 }
                 val heroArea = hero.width.toDouble() * hero.height.toDouble()
                 for (t in coreTiles) {
+                    val actualAspect = t.width / t.height.coerceAtLeast(1f)
+                    val minAspect = if (n == 3) 0.42f else 0.48f
+                    assertTrue(
+                        "centerFocus tile #${t.rank} must keep portrait aspect (got $actualAspect, ${t.width}x${t.height}) for n=$n tier=$tier",
+                        actualAspect in minAspect..1.12f,
+                    )
                     if (t.rank > 0) {
                         val area = t.width.toDouble() * t.height.toDouble()
                         assertTrue(
@@ -329,16 +335,17 @@ class UncroppedPosterCanvasLayoutTest {
                         lastArea < heroArea * 0.70,
                     )
                 }
-                val sumMacroArea = coreTiles.sumOf { it.width.toDouble() * it.height.toDouble() }
+                val allCellTiles = coreTiles + res.coreNotchEchoTiles
+                val sumMacroArea = allCellTiles.sumOf { it.width.toDouble() * it.height.toDouble() }
                 val expectedMacroArea = res.macroWidth.toDouble() * res.macroHeight.toDouble()
                 assertTrue(
-                    "centerFocus macro block must have 0px gaps (n=$n tier=$tier: $sumMacroArea vs $expectedMacroArea)",
+                    "centerFocus macro block (colored + notch echo fillers) must have 0px gaps (n=$n tier=$tier: $sumMacroArea vs $expectedMacroArea)",
                     abs(sumMacroArea - expectedMacroArea) / expectedMacroArea.coerceAtLeast(1.0) < 0.005,
                 )
-                for (i in coreTiles.indices) {
-                    val a = coreTiles[i]
-                    for (j in i + 1 until coreTiles.size) {
-                        val b = coreTiles[j]
+                for (i in allCellTiles.indices) {
+                    val a = allCellTiles[i]
+                    for (j in i + 1 until allCellTiles.size) {
+                        val b = allCellTiles[j]
                         val ox = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
                         val oy = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
                         assertTrue(
@@ -347,19 +354,99 @@ class UncroppedPosterCanvasLayoutTest {
                         )
                     }
                 }
-                if (n >= 8) {
+                assertEquals(
+                    "centerFocus width must stay locked to screen width (even int) without horizontal micro-column cramping (n=$n tier=$tier)",
+                    vw,
+                    res.macroWidth,
+                    2f,
+                )
+                if (n >= 16) {
                     val clusterAspect = res.macroWidth / res.macroHeight.coerceAtLeast(1f)
                     assertTrue(
-                        "centerFocus cluster for n=$n tier=$tier should stay compact ~square/circular (W/H=$clusterAspect, ${res.macroWidth}x${res.macroHeight})",
-                        clusterAspect in 0.60f..1.65f,
+                        "Large centerFocus cluster (n=$n tier=$tier) should grow vertically into a phone-friendly portrait rectangle (W/H=$clusterAspect, ${res.macroWidth}x${res.macroHeight})",
+                        clusterAspect < 0.92f,
                     )
                 }
-                if (n == 26) {
-                    val clusterAspect = res.macroWidth / res.macroHeight.coerceAtLeast(1f)
+            }
+        }
+    }
+
+    @Test
+    fun centerFocusCore_proportionalSizingGivesCloseRunnerUpRealAreaShare() {
+        // Real scenario: #1 = 51 min (3060s), #2 = 42 min (2520s, 82% of #1), #3 = 30 min, #4..#12 tail
+        val inputs = listOf(
+            UncroppedPosterInput("b1", 51 * 60, 0.92f),
+            UncroppedPosterInput("b2", 42 * 60, 0.72f),
+            UncroppedPosterInput("b3", 30 * 60, 0.70f),
+            UncroppedPosterInput("b4", 15 * 60, 0.72f),
+            UncroppedPosterInput("b5", 9 * 60, 0.71f),
+            UncroppedPosterInput("b6", 8 * 60, 0.70f),
+            UncroppedPosterInput("b7", 6 * 60, 0.69f),
+            UncroppedPosterInput("b8", 5 * 60, 0.72f),
+            UncroppedPosterInput("b9", 4 * 60, 0.70f),
+            UncroppedPosterInput("b10", 3 * 60, 0.72f),
+            UncroppedPosterInput("b11", 2 * 60, 0.70f),
+            UncroppedPosterInput("b12", 1 * 60, 0.72f),
+        )
+        val res = UncroppedPosterCanvasLayout.layout(
+            items = inputs,
+            granularity = StatsGranularity.Month,
+            viewportWidth = 1080f,
+            viewportHeight = 2400f,
+            layoutMode = com.squartor.reader.model.StatsPosterLayoutMode.centerFocus,
+        )
+        val byId = res.macroTiles.associateBy { it.id }
+        val a1 = byId.getValue("b1").let { it.width * it.height }
+        val a2 = byId.getValue("b2").let { it.width * it.height }
+        val a8 = byId.getValue("b8").let { it.width * it.height }
+        val ratio2 = a2 / a1
+        assertTrue(
+            "42-min runner-up #2 must stay genuinely proportional to 51-min #1 (got ${(ratio2 * 100).toInt()}%, expected 65%..94%)",
+            ratio2 in 0.65f..0.94f,
+        )
+        assertTrue(
+            "5-min tail book #8 ($a8) must be clearly smaller than 42-min #2 ($a2)",
+            a8 < a2 * 0.55f,
+        )
+    }
+
+    @Test
+    fun centerFocusCore_extremeLongTailSecondsNeverProducesSquashedStrips() {
+        // Reproduces real Week screenshot: 51 min hero, 30 min runner-up, medium books, and 4s/3s/1s tail
+        val tailDurations = listOf(
+            51 * 60, 30 * 60, 12 * 60, 9 * 60, 7 * 60, 6 * 60, 5 * 60, 4 * 60,
+            3 * 60, 2 * 60, 95, 70, 55, 42, 35, 28, 22, 18, 15, 12, 9, 7, 5, 4, 3, 2, 1,
+        )
+        for (n in 6..tailDurations.size) {
+            val inputs = (0 until n).map { i ->
+                UncroppedPosterInput(
+                    id = "tail_$i",
+                    seconds = tailDurations[i],
+                    aspectRatio = if (i % 3 == 0) 0.72f else 0.70f,
+                )
+            }
+            for (tier in listOf(StatsGranularity.Week, StatsGranularity.Month, StatsGranularity.Year)) {
+                val res = UncroppedPosterCanvasLayout.layout(
+                    items = inputs,
+                    granularity = tier,
+                    viewportWidth = 1080f,
+                    viewportHeight = 2400f,
+                    layoutMode = com.squartor.reader.model.StatsPosterLayoutMode.centerFocus,
+                )
+                val hero = res.macroTiles.first { it.rank == 0 }
+                val heroArea = hero.width * hero.height
+                for (t in res.macroTiles) {
+                    val aspect = t.width / t.height.coerceAtLeast(1f)
                     assertTrue(
-                        "26-book centerFocus cluster must pack near 1:1 square/circle (W/H=$clusterAspect, ${res.macroWidth}x${res.macroHeight})",
-                        clusterAspect in 0.72f..1.38f,
+                        "Tail tile #${t.rank} (${t.seconds}s) must never be squashed (aspect=$aspect, ${t.width}x${t.height}, n=$n, tier=$tier)",
+                        aspect in 0.48f..1.10f,
                     )
+                    if (t.rank > 0) {
+                        assertTrue(
+                            "Hero must remain largest for n=$n tier=$tier (#${t.rank} area=${t.width * t.height} vs hero=$heroArea)",
+                            heroArea > t.width * t.height * 1.03f,
+                        )
+                    }
                 }
             }
         }

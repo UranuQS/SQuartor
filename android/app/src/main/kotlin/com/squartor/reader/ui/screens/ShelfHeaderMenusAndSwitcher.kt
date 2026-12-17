@@ -27,10 +27,12 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
@@ -38,10 +40,14 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -716,8 +722,15 @@ internal fun ShelfHeaderMenus(
             // 4. 独立窗口内 VitroGlassPopoverMenu 悬浮层（处于滚动容器外部，保持非空 items 以支撑收起形变动画）
             val sortMenuItems = remember(sortMode, haptics) {
                 ShelfSortMode.entries.map { mode ->
+                    val modeIcon = when (mode) {
+                        ShelfSortMode.Recent -> Icons.Rounded.History
+                        ShelfSortMode.Title -> Icons.Rounded.SortByAlpha
+                        ShelfSortMode.Imported -> Icons.Rounded.Schedule
+                        ShelfSortMode.Progress -> Icons.AutoMirrored.Rounded.TrendingUp
+                    }
                     VitroGlassPopoverItem(
                         label = mode.label,
+                        icon = modeIcon,
                         selected = sortMode == mode,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -791,8 +804,13 @@ internal fun ShelfHeaderMenus(
                             label = "浏览方式",
                             icon = Icons.Rounded.SwapVert,
                             subItems = ShelfBrowseMode.entries.map { mode ->
+                                val modeIcon = when (mode) {
+                                    ShelfBrowseMode.PagedFlip -> Icons.Rounded.AutoStories
+                                    ShelfBrowseMode.ContinuousScroll -> Icons.Rounded.ViewStream
+                                }
                                 VitroGlassPopoverItem(
                                     label = mode.label,
+                                    icon = modeIcon,
                                     selected = browseMode == mode,
                                     closeParentOnClick = true,
                                     onClick = {

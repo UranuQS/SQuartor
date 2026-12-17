@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,24 @@ import com.squartor.reader.ui.glass.glassPressable
 import kotlin.math.roundToInt
 
 /**
+ * Lightweight immutable snapshot of the Stats focused card HUD chrome captured on tap of
+ * 「继续阅读」, allowing Online Detail's Hero flight layer to cross-fade the exact white border,
+ * dark vignette, and HUD smoothly `1f -> 0f` on open and `0f -> 1f` on close (0 hard 1-frame cuts).
+ */
+@Immutable
+internal data class StatsFocusedCardChromeSnapshot(
+    val badgeLabel: String,
+    val title: String,
+    val author: String?,
+    val durationLabel: String,
+    val progressPercent: Int,
+    val progressFraction: Float,
+    val ctaButtonColor: Color,
+    val targetWidthPx: Float,
+    val targetHeightPx: Float,
+)
+
+/**
  * Isolated recomposition host for the focused-tile on-cover HUD:
  * reads `physics.activeFocus`, `physics.focusProgressAnim.value`, `heroSlotAlpha`, and
  * `hudPostHeroAlpha` strictly inside its own Composable scope so HUD fade-in / Hero handoff
@@ -80,17 +99,31 @@ internal fun StatsPosterWallFocusedHudHost(
     onDismiss: () -> Unit,
     onOpenBookFromFocusedTile: (BookEntry, Rect?) -> Unit,
 ) {
+    val flipHost = LocalHomeSearchFlipHost.current
     val hudPostHeroAlpha = remember { Animatable(1f) }
     val foc = physics.activeFocus
     val focusedBookIdForHero = foc?.unit?.leadBook?.id
     val isHeroTakingOverFocused = focusedBookIdForHero != null && heroSlotAlpha(focusedBookIdForHero) < 0.5f
+    val isDetailHeroTakingOver = focusedBookIdForHero != null &&
+        flipHost?.detailHeroBookIdState?.value == focusedBookIdForHero
+    val wasTakenOverByDetailRef = remember { booleanArrayOf(false) }
 
-    // Smoothly hide HUD the instant Reader Hero launches, then gently fade HUD back in (180ms) after landing!
-    LaunchedEffect(focusedBookIdForHero, isHeroTakingOverFocused, physics.hudResetTick) {
+    // Smoothly hide HUD the instant local Reader Hero launches, then gently fade HUD back in (180ms) after landing.
+    // For Online Detail Hero, the Detail flight layer already cross-fades the identical HUD smoothly `1 -> 0` on open
+    // and `0 -> 1` BEFORE landing, so hand back at `alpha = 1f` atomically with zero double-fade blink!
+    LaunchedEffect(focusedBookIdForHero, isHeroTakingOverFocused, isDetailHeroTakingOver, physics.hudResetTick) {
         if (focusedBookIdForHero == null) {
+            wasTakenOverByDetailRef[0] = false
+            hudPostHeroAlpha.snapTo(1f)
+        } else if (isDetailHeroTakingOver) {
+            wasTakenOverByDetailRef[0] = true
             hudPostHeroAlpha.snapTo(1f)
         } else if (isHeroTakingOverFocused) {
+            wasTakenOverByDetailRef[0] = false
             hudPostHeroAlpha.snapTo(0f)
+        } else if (wasTakenOverByDetailRef[0]) {
+            wasTakenOverByDetailRef[0] = false
+            hudPostHeroAlpha.snapTo(1f)
         } else if (hudPostHeroAlpha.value < 0.99f) {
             hudPostHeroAlpha.animateTo(
                 targetValue = 1f,
@@ -99,70 +132,164 @@ internal fun StatsPosterWallFocusedHudHost(
         }
     }
 
-    val focT = physics.focusProgressAnim.value.coerceIn(0f, 1f)
-    if (foc != null && focT > 0.25f) {
+    if (foc != null) {
         val liveUnit = unitById[foc.unit.id] ?: foc.unit
         val liveFoc = if (liveUnit === foc.unit) foc else foc.copy(unit = liveUnit)
-        val liveRect = computeFocusedLiveRect(liveFoc, focT)
-        val slotA = heroSlotAlpha(liveFoc.unit.leadBook.id).coerceIn(0f, 1f)
-        val hudAlpha = ((focT - 0.28f) / 0.55f).coerceIn(0f, 1f) * slotA * hudPostHeroAlpha.value.coerceIn(0f, 1f)
-        val liveRectInRoot = Rect(
-            left = stageOriginInRoot.x + liveRect.left,
-            top = stageOriginInRoot.y + liveRect.top,
-            right = stageOriginInRoot.x + liveRect.right,
-            bottom = stageOriginInRoot.y + liveRect.bottom,
-        )
+        val targetW = liveFoc.targetUncroppedW.coerceAtLeast(32f)
+        val targetH = liveFoc.targetUncroppedH.coerceAtLeast(32f)
+        val targetLeft = liveFoc.targetScreenCx - targetW * 0.5f
+        val targetTop = liveFoc.targetScreenCy - targetH * 0.5f
         FocusedTileOnCoverHud(
             focus = liveFoc,
-            screenLeftPx = liveRect.left,
-            screenTopPx = liveRect.top,
-            screenWidthPx = liveRect.width,
-            screenHeightPx = liveRect.height,
-            hudAlpha = hudAlpha,
+            targetLeftPx = targetLeft,
+            targetTopPx = targetTop,
+            targetWidthPx = targetW,
+            targetHeightPx = targetH,
+            focusProgressProvider = { physics.focusProgressAnim.value.coerceIn(0f, 1f) },
+            interactive = !physics.isReleasingFocus,
+            slotAlphaProvider = {
+                heroSlotAlpha(liveFoc.unit.leadBook.id).coerceIn(0f, 1f) *
+                    hudPostHeroAlpha.value.coerceIn(0f, 1f)
+            },
             palette = palette,
             onDismiss = onDismiss,
-            onOpenBook = { onOpenBookFromFocusedTile(liveFoc.unit.leadBook, liveRectInRoot) },
+            onOpenBook = { chromeSnapshot ->
+                flipHost?.pendingOpenDetailStatsChromeSnapshotState?.value = chromeSnapshot
+                val curRect = computeFocusedLiveRect(liveFoc, physics.focusProgressAnim.value.coerceIn(0f, 1f))
+                val liveRectInRoot = Rect(
+                    left = stageOriginInRoot.x + curRect.left,
+                    top = stageOriginInRoot.y + curRect.top,
+                    right = stageOriginInRoot.x + curRect.right,
+                    bottom = stageOriginInRoot.y + curRect.bottom,
+                )
+                onOpenBookFromFocusedTile(liveFoc.unit.leadBook, liveRectInRoot)
+            },
         )
     }
 }
 
 /**
  * Interactive metadata + 「继续阅读」 HUD anchored 1:1 directly over the in-place camera-zoomed book cover.
+ * Laid out once at target bounds and synced purely via GPU `graphicsLayer` (zero mid-flight text squish).
  */
 @Composable
 internal fun FocusedTileOnCoverHud(
     focus: CameraFocusTile,
-    screenLeftPx: Float,
-    screenTopPx: Float,
-    screenWidthPx: Float,
-    screenHeightPx: Float,
-    hudAlpha: Float,
+    targetLeftPx: Float,
+    targetTopPx: Float,
+    targetWidthPx: Float,
+    targetHeightPx: Float,
+    focusProgressProvider: () -> Float,
+    interactive: Boolean,
+    slotAlphaProvider: () -> Float,
     palette: AppPalette,
     onDismiss: () -> Unit,
-    onOpenBook: () -> Unit,
+    onOpenBook: (StatsFocusedCardChromeSnapshot) -> Unit,
 ) {
     val density = LocalDensity.current
     val unit = focus.unit
+    val badgeLabel = when {
+        unit.seconds <= 0 -> "书架藏书 · 本期未读"
+        focus.tile.isEcho || focus.rankInView < 0 -> {
+            val pct = (unit.share * 100f).roundToInt().coerceAtLeast(1)
+            if (focus.isInsideSeriesDrillDown) "系列占比 $pct%" else "占比 $pct%"
+        }
+        else -> {
+            val pct = (unit.share * 100f).roundToInt().coerceAtLeast(1)
+            "#${focus.rankInView + 1} · " + if (focus.isInsideSeriesDrillDown) "系列占比 $pct%" else "占比 $pct%"
+        }
+    }
+    val displayTitle = unit.displayTitle.displayAppZh()
+    val authorText = unit.author.takeIf { it.isNotBlank() && it != "未知作者" }
+    val durationLabel = if (unit.seconds > 0) formatPlainDuration(unit.seconds) else "本期未读"
+    val progressPercent = (unit.avgProgress * 100.0).roundToInt().coerceIn(0, 100)
+    val progressFraction = unit.avgProgress.toFloat().coerceIn(0.03f, 1f)
+    val coverTick = CoverAssetCache.observeBookVersion(unit.leadBook.id)
+    val coverButtonColorTarget = remember(unit.leadBook.id, unit.leadBook.coverPath, coverTick, palette.primary) {
+        val raw = CoverAssetCache.getAmbientColor(unit.leadBook, palette.primary)
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(raw.toArgb(), hsl)
+        // Preserve book cover hue while guaranteeing vibrant legibility behind white CTA text
+        hsl[1] = hsl[1].coerceIn(0.32f, 0.74f)
+        hsl[2] = hsl[2].coerceIn(0.34f, 0.50f)
+        Color(ColorUtils.HSLToColor(hsl))
+    }
+    val coverButtonColor by animateColorAsState(
+        targetValue = coverButtonColorTarget,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "statsFocusedCtaCoverColor",
+    )
+
     Box(
         modifier = Modifier
-            .offset { IntOffset(screenLeftPx.roundToInt(), screenTopPx.roundToInt()) }
+            .offset { IntOffset(targetLeftPx.roundToInt(), targetTopPx.roundToInt()) }
             .size(
-                width = with(density) { screenWidthPx.coerceAtLeast(32f).toDp() },
-                height = with(density) { screenHeightPx.coerceAtLeast(32f).toDp() },
+                width = with(density) { targetWidthPx.coerceAtLeast(32f).toDp() },
+                height = with(density) { targetHeightPx.coerceAtLeast(32f).toDp() },
             )
-            .graphicsLayer { alpha = hudAlpha }
+            .graphicsLayer {
+                val t = focusProgressProvider().coerceIn(0f, 1f)
+                val hudAlpha = ((t - 0.42f) / 0.48f).coerceIn(0f, 1f) * slotAlphaProvider().coerceIn(0f, 1f)
+                alpha = hudAlpha
+                if (hudAlpha > 0.002f) {
+                    val liveRect = computeFocusedLiveRect(focus, t)
+                    scaleX = (liveRect.width / targetWidthPx).coerceIn(0.2f, 1.5f)
+                    scaleY = (liveRect.height / targetHeightPx).coerceIn(0.2f, 1.5f)
+                    translationX = (liveRect.left + liveRect.width * 0.5f) - focus.targetScreenCx
+                    translationY = (liveRect.top + liveRect.height * 0.5f) - focus.targetScreenCy
+                }
+            }
             .padding(16.dp),
     ) {
+        StatsFocusedCardHudOverlayContent(
+            badgeLabel = badgeLabel,
+            title = displayTitle,
+            author = authorText,
+            durationLabel = durationLabel,
+            progressPercent = progressPercent,
+            progressFraction = progressFraction,
+            ctaButtonColor = coverButtonColor,
+            interactive = interactive,
+            onDismiss = onDismiss,
+            onOpenBook = {
+                onOpenBook(
+                    StatsFocusedCardChromeSnapshot(
+                        badgeLabel = badgeLabel,
+                        title = displayTitle,
+                        author = authorText,
+                        durationLabel = durationLabel,
+                        progressPercent = progressPercent,
+                        progressFraction = progressFraction,
+                        ctaButtonColor = coverButtonColor,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                    ),
+                )
+            },
+        )
+    }
+}
+
+/**
+ * Shared 1:1 visual layout for the Stats focused cover HUD, reused directly inside Online Detail's
+ * Hero flight layer so opening & closing cross-fade every badge, title, button, and progress bar
+ * smoothly with zero 1-frame disappearance or pop-back.
+ */
+@Composable
+internal fun StatsFocusedCardHudOverlayContent(
+    badgeLabel: String,
+    title: String,
+    author: String?,
+    durationLabel: String,
+    progressPercent: Int,
+    progressFraction: Float,
+    ctaButtonColor: Color,
+    interactive: Boolean,
+    onDismiss: () -> Unit = {},
+    onOpenBook: () -> Unit = {},
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
         // Top-left rank / share badge
-        val badgeLabel = buildString {
-            append("#${focus.rankInView + 1}")
-            if (unit.seconds > 0) {
-                val pct = (unit.share * 100f).roundToInt().coerceAtLeast(1)
-                append(if (focus.isInsideSeriesDrillDown) " · 系列占比 $pct%" else " · 占比 $pct%")
-            } else {
-                append(" · 本期未读")
-            }
-        }
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -181,21 +308,28 @@ internal fun FocusedTileOnCoverHud(
         }
 
         // Top-right crisp close orb
+        val closeModifier = Modifier
+            .align(Alignment.TopEnd)
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color(0x8A0D0F16))
+            .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+            .let { base ->
+                if (interactive) {
+                    base.glassPressable(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = true,
+                        contentDescription = "关闭封面预览",
+                    )
+                } else {
+                    base
+                }
+            }
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(Color(0x8A0D0F16))
-                .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                .glassPressable(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    tier = GlassPressTier.CapsuleItem,
-                    isDarkSurface = true,
-                    contentDescription = "关闭封面预览",
-                ),
+            modifier = closeModifier,
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
@@ -214,7 +348,7 @@ internal fun FocusedTileOnCoverHud(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = unit.displayTitle.displayAppZh(),
+                    text = title,
                     color = Color.White,
                     fontSize = 19.sp,
                     lineHeight = 23.sp,
@@ -226,10 +360,9 @@ internal fun FocusedTileOnCoverHud(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
-                val authorText = unit.author.takeIf { it.isNotBlank() && it != "未知作者" }
-                if (authorText != null) {
+                if (author != null) {
                     Text(
-                        text = authorText,
+                        text = author,
                         color = Color.White.copy(alpha = 0.82f),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
@@ -248,14 +381,13 @@ internal fun FocusedTileOnCoverHud(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val pct = (unit.avgProgress * 100.0).roundToInt().coerceIn(0, 100)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        text = if (unit.seconds > 0) formatPlainDuration(unit.seconds) else "本期未读",
+                        text = durationLabel,
                         color = Color.White.copy(alpha = 0.96f),
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -270,7 +402,7 @@ internal fun FocusedTileOnCoverHud(
                         fontSize = 12.sp,
                     )
                     Text(
-                        text = "进度 $pct%",
+                        text = "进度 $progressPercent%",
                         color = Color.White.copy(alpha = 0.84f),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
@@ -281,36 +413,28 @@ internal fun FocusedTileOnCoverHud(
                     )
                 }
 
-                val coverTick = CoverAssetCache.observeBookVersion(unit.leadBook.id)
-                val coverButtonColorTarget = remember(unit.leadBook.id, unit.leadBook.coverPath, coverTick, palette.primary) {
-                    val raw = CoverAssetCache.getAmbientColor(unit.leadBook, palette.primary)
-                    val hsl = FloatArray(3)
-                    ColorUtils.colorToHSL(raw.toArgb(), hsl)
-                    // Preserve book cover hue while guaranteeing vibrant legibility behind white CTA text
-                    hsl[1] = hsl[1].coerceIn(0.32f, 0.74f)
-                    hsl[2] = hsl[2].coerceIn(0.34f, 0.50f)
-                    Color(ColorUtils.HSLToColor(hsl))
-                }
-                val coverButtonColor by animateColorAsState(
-                    targetValue = coverButtonColorTarget,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                    label = "statsFocusedCtaCoverColor",
-                )
+                val ctaModifier = Modifier
+                    .clip(CircleShape)
+                    .background(ctaButtonColor.copy(alpha = 0.94f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                    .let { base ->
+                        if (interactive) {
+                            base.glassPressable(
+                                onClick = onOpenBook,
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                haptic = HapticFeedbackType.TextHandleMove,
+                                isDarkSurface = true,
+                            )
+                        } else {
+                            base
+                        }
+                    }
+                    .padding(horizontal = 13.dp, vertical = 7.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(coverButtonColor.copy(alpha = 0.94f))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.30f), CircleShape)
-                        .glassPressable(
-                            onClick = onOpenBook,
-                            shape = CircleShape,
-                            tier = GlassPressTier.CapsuleItem,
-                            haptic = HapticFeedbackType.TextHandleMove,
-                            isDarkSurface = true,
-                        )
-                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    modifier = ctaModifier,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
@@ -338,7 +462,7 @@ internal fun FocusedTileOnCoverHud(
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .fillMaxWidth(unit.avgProgress.toFloat().coerceIn(0.03f, 1f))
+                        .fillMaxWidth(progressFraction)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.94f)),
                 )

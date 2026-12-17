@@ -264,7 +264,7 @@ internal fun SharedTopRightStatsSlot(
                                     interactionSource = seriesInteraction,
                                     indication = null,
                                     role = Role.Button,
-                                    onClickLabel = if (host.tab2GroupBySeries) "按系列合并" else "按单本展示",
+                                    onClickLabel = if (host.tab2GroupBySeries) "系列合并" else "单本展示",
                                     onClick = {
                                         if (visibleState.value && activeChromeTabState.value == 2 && resolveRightTabWeight(2) > 0.6f) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -305,7 +305,7 @@ internal fun SharedTopRightStatsSlot(
                                 modifier = Modifier.size(14.5.dp),
                             )
                             Text(
-                                text = if (isSeries) "按系列" else "按单本",
+                                text = if (isSeries) "系列" else "单本",
                                 color = if (isSeries) Color.White else tab2PrimaryInk,
                                 style = statsToggleTextStyle,
                                 maxLines = 1,

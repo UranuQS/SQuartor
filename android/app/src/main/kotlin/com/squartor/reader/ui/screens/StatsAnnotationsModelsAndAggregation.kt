@@ -9,8 +9,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.key
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.semantics
+import com.squartor.reader.comic.WebComicStreamEngine
 import com.squartor.reader.data.BookMangaDetector
+import com.squartor.reader.data.CbzStreamEngine
 import com.squartor.reader.data.EpubStreamEngine
+import com.squartor.reader.data.MobiStreamEngine
 import com.squartor.reader.model.AnnotationStyle
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
@@ -192,6 +195,83 @@ internal data class StatsAnnotationsAggregation(
     val summary: StatsAnnotationsSummary,
     val availableBooks: List<BookEntry>,
 )
+
+@Immutable
+internal data class StatsAnnotationBookGroup(
+    val book: BookEntry,
+    val bookTitle: String,
+    val isMangaBook: Boolean,
+    val isMangaBookmarkOnly: Boolean,
+    val items: List<StatsAnnotationWallItem>,
+    val latestCreatedAtMillis: Long,
+) {
+    val key: String get() = "book_group_${book.id}"
+}
+
+internal fun groupAnnotationItemsByBook(
+    items: List<StatsAnnotationWallItem>,
+): List<StatsAnnotationBookGroup> {
+    if (items.isEmpty()) return emptyList()
+    val grouped = LinkedHashMap<String, MutableList<StatsAnnotationWallItem>>()
+    for (item in items) {
+        grouped.getOrPut(item.book.id) { ArrayList() }.add(item)
+    }
+    return grouped.values.map { bookItems ->
+        val first = bookItems.first()
+        val latestTs = bookItems.maxOf { it.createdAtMillis }
+        StatsAnnotationBookGroup(
+            book = first.book,
+            bookTitle = first.bookTitle,
+            isMangaBook = first.isMangaBook,
+            isMangaBookmarkOnly = first.isMangaBook && bookItems.all { it.kind == StatsAnnotationItemKind.Bookmark },
+            items = bookItems,
+            latestCreatedAtMillis = latestTs,
+        )
+    }
+}
+
+internal const val STATS_TODAY_BENTO_WIDE_WEIGHT = 0.55f
+internal const val STATS_TODAY_BENTO_NARROW_WEIGHT = 0.45f
+internal const val STATS_TODAY_BENTO_ROW_HEIGHT_DP = 236f
+
+internal data class StatsTodayBentoRow(
+    val rowIndex: Int,
+    val left: StatsAnnotationBookGroup,
+    val right: StatsAnnotationBookGroup?,
+    val leftWeight: Float,
+    val rightWeight: Float,
+)
+
+/**
+ * Arranges grouped book cards into Apple App Store Today's alternating Z-zigzag equal-height
+ * two-column Bento rows (`55:45` on even rows, `45:55` on odd rows).
+ */
+internal fun buildStatsTodayBentoRows(
+    groups: List<StatsAnnotationBookGroup>,
+): List<StatsTodayBentoRow> = groups.chunked(2).mapIndexed { rowIdx, pair ->
+    val leftIsWide = rowIdx % 2 == 0
+    val leftWeight = if (leftIsWide) STATS_TODAY_BENTO_WIDE_WEIGHT else STATS_TODAY_BENTO_NARROW_WEIGHT
+    val rightWeight = if (leftIsWide) STATS_TODAY_BENTO_NARROW_WEIGHT else STATS_TODAY_BENTO_WIDE_WEIGHT
+    StatsTodayBentoRow(
+        rowIndex = rowIdx,
+        left = pair[0],
+        right = pair.getOrNull(1),
+        leftWeight = leftWeight,
+        rightWeight = rightWeight,
+    )
+}
+
+internal fun resolveMangaBookmarkDisplayPageNumber(item: StatsAnnotationWallItem): Int =
+    if (item.pageCount > 1) item.pageIndex + 1 else item.chapterIndex + 1
+
+internal fun formatMangaBookmarkPageLabel(item: StatsAnnotationWallItem): String =
+    "第 ${resolveMangaBookmarkDisplayPageNumber(item)} 页"
+
+internal fun pickBookmarkImageSrc(imageSrcs: List<String>, pageIndex: Int): String? {
+    if (imageSrcs.isEmpty()) return null
+    val idx = pageIndex.coerceAtLeast(0)
+    return imageSrcs.getOrNull(idx) ?: imageSrcs.firstOrNull()
+}
 
 /**
  * Computes the half-open `[startInclusive, endExclusive)` epoch-millisecond window for the given
@@ -601,28 +681,85 @@ internal suspend fun loadStatsColorSemanticsFromDisk(
 }
 
 /**
- * Resolves a real manga page thumbnail for a manga bookmark card via the shared Reader thumbnail caches
- * and EPUB stream engine, returning `null` gracefully if unavailable so the card falls back cleanly.
+ * Resolves the actual bookmarked manga page thumbnail across all supported formats
+ * (`epub`, `cbz`, `webComic`, `pdf`, `mobi`), honoring [pageIndex] for multi-page chapters.
+ * Returns `null` when unavailable so the UI displays a clean page placeholder instead of the cover.
  */
 internal suspend fun resolveStatsMangaBookmarkThumb(
     book: BookEntry,
     chapterIndex: Int,
-    @Suppress("UNUSED_PARAMETER") pageIndex: Int,
+    pageIndex: Int,
 ): ImageBitmap? = withContext(Dispatchers.IO) {
-    if (book.format != BookFormat.epub || book.chapters.isEmpty()) return@withContext null
+    if (book.chapters.isEmpty() && book.format != BookFormat.pdf) return@withContext null
     runCatching {
-        val safeChapter = chapterIndex.coerceIn(0, book.chapters.lastIndex)
-        val imgSrc: String? = ReaderPreloadCache.getBlocks(book.id, safeChapter)
-            ?.firstNotNullOfOrNull { b ->
+        val safeChapter = if (book.chapters.isNotEmpty()) {
+            chapterIndex.coerceIn(0, book.chapters.lastIndex)
+        } else {
+            chapterIndex.coerceAtLeast(0)
+        }
+        if (book.format == BookFormat.pdf) {
+            val chPath = book.chapters.getOrNull(safeChapter)?.filePath?.trim().orEmpty()
+            val pdfUri = when {
+                chPath.startsWith("sq-pdf://", ignoreCase = true) ||
+                    chPath.startsWith("sq-pdf-thumb://", ignoreCase = true) -> chPath
+                else -> {
+                    val src = book.sourceUri?.takeIf { it.isNotBlank() } ?: book.sourcePath
+                    if (src.isBlank()) return@runCatching null
+                    "sq-pdf://$src#$safeChapter"
+                }
+            }
+            return@runCatching ReaderGalleryThumbCache.get(pdfUri)
+                ?: ReaderImageCache.getBitmap(pdfUri)
+                ?: ReaderGalleryThumbCache.load(pdfUri)
+        }
+
+        val ch = book.chapters[safeChapter]
+        val preloadedSrcs = ReaderPreloadCache.getBlocks(book.id, safeChapter)
+            ?.mapNotNull { b ->
                 b.imageSrc?.takeIf { it.isNotBlank() }
                     ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
             }
-            ?: EpubStreamEngine.loadChapterBlocks(book, safeChapter)
-                .firstNotNullOfOrNull { b ->
-                    b.imageSrc?.takeIf { it.isNotBlank() }
-                        ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
+            .orEmpty()
+
+        val imageSrcs: List<String> = if (preloadedSrcs.isNotEmpty()) {
+            preloadedSrcs
+        } else {
+            val rawBlocks = when (book.format) {
+                BookFormat.epub -> {
+                    val managedEpub = book.bookDir.takeIf { it.isNotBlank() }?.let { File(it, "book.epub") }
+                    val fallbackEpub = when {
+                        book.sourcePath.isNotBlank() -> book.sourcePath
+                        !book.sourceUri.isNullOrBlank() -> book.sourceUri
+                        managedEpub?.exists() == true -> managedEpub.absolutePath
+                        else -> ""
+                    }
+                    EpubStreamEngine.readChapterBlocks(
+                        chapter = ch,
+                        fallbackEpubPath = fallbackEpub,
+                    )
                 }
-        if (imgSrc.isNullOrBlank()) return@runCatching null
+                BookFormat.cbz -> CbzStreamEngine.readChapterBlocks(
+                    chapter = ch,
+                    fallbackCbzPath = book.sourcePath,
+                    fallbackBookDir = book.bookDir,
+                    fallbackSourceUri = book.sourceUri,
+                )
+                BookFormat.webComic -> WebComicStreamEngine.readChapterBlocks(book, ch)
+                BookFormat.mobi -> MobiStreamEngine.readChapterBlocks(
+                    chapter = ch,
+                    fallbackMobiPath = book.sourcePath,
+                    fallbackBookDir = book.bookDir,
+                    fallbackSourceUri = book.sourceUri,
+                )
+                else -> emptyList()
+            }
+            rawBlocks.mapNotNull { b ->
+                b.imageSrc?.takeIf { it.isNotBlank() }
+                    ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
+            }
+        }
+
+        val imgSrc = pickBookmarkImageSrc(imageSrcs, pageIndex) ?: return@runCatching null
         ReaderGalleryThumbCache.get(imgSrc)
             ?: ReaderImageCache.getBitmap(imgSrc)
             ?: ReaderGalleryThumbCache.load(imgSrc)

@@ -814,11 +814,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 // variable-width capsule is actively sliding horizontally (> 1.5px/frame at rest)
                 // so horizontal tab slides incur 0 extra Offscreen FBO allocations, while the final
                 // resting frame AND any rotated 3D flip frame ALWAYS bake the real AGSL texture!
-                val isWidthActivelySliding = !isRotatedNow &&
-                    latestVisibleWidthProvider != null &&
-                    !drawCache.uVisW.isNaN() &&
-                    abs(visW - drawCache.uVisW) > 1.5f
-                val canBakeNow = flipCoordCtx != null && !isWidthActivelySliding
+                val canBakeNow = flipCoordCtx != null && isRotatedNow
                 val activeBakedPost = if (canBakeNow) candidateBakedLayer else null
                 if (activeRefractLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
                     activeRefractLayer.compositingStrategy = LayerCompositingStrategy.Auto
@@ -967,9 +963,9 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     }
                     activeBakedPost
                 } else {
-                    if (flipCoordCtx == null && (drawCache.bakedPostValid ||
+                    if (drawCache.bakedPostValid ||
                             bakedPostLayer?.compositingStrategy == LayerCompositingStrategy.Offscreen ||
-                            bakedPostLayerAlt?.compositingStrategy == LayerCompositingStrategy.Offscreen)
+                            bakedPostLayerAlt?.compositingStrategy == LayerCompositingStrategy.Offscreen
                     ) {
                         drawCache.bakedPostValid = false
                         drawCache.bakedSlot0.reset()

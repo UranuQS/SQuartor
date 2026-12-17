@@ -491,7 +491,9 @@ internal fun MainReaderHeroOverlay(
             if (srcRect != null) {
                 when (launchSlotKindState.value) {
                     HeroLandingSlotKind.ShelfGrid3,
+                    HeroLandingSlotKind.RecentReadingGrid,
                     HeroLandingSlotKind.ReadingNowRecent -> 10.dp
+                    HeroLandingSlotKind.RecentReadingList -> 8.dp
                     HeroLandingSlotKind.ShelfList,
                     HeroLandingSlotKind.SeriesGrid -> 12.dp
                     HeroLandingSlotKind.SeriesList -> 7.dp
@@ -1351,6 +1353,27 @@ internal fun MainReaderHeroOverlay(
                             }
                         },
                 )
+            }
+        } else if (isOnlineComicDetailOpenProvider()) {
+            // 方案 A 深目录实心 iOS 原生 Push（已滑过封面无封面锚点时）：100% 不透明右推入 + 左侧柔和投影，
+            // 与底层详情页 `-24%` 视差左移与轻压暗同步联动，零半透明重影、零半空悬浮框。
+            HeroIosPushReaderTransitionLayer(
+                screenW = screenW,
+                rootDensity = rootDensity,
+                heroExpandX = heroExpandX,
+                readerPaperBgState = readerPaperBgState,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    renderReaderWithMissingOverlay(
+                        targetReaderThemePalette,
+                        activeReaderBookIdState.value != null && readerExpandSettledState.value,
+                        activeReaderBookIdState.value == null,
+                        false,
+                        null,
+                        null,
+                        -1,
+                    )
+                }
             }
         } else {
             // 无封面/无起跳矩形回退过渡（底层已由 MainAppShell 统一承担高斯模糊与微缩景深）

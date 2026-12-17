@@ -1017,8 +1017,8 @@ class GlassDockComposePart2Test {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("统计").assertIsDisplayed()
         composeRule.onNodeWithText("本周").assertIsDisplayed()
-        composeRule.onNodeWithText("按单本").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("展开阅读活跃与时间段").assertIsDisplayed()
+        composeRule.onNodeWithText("单本").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("展开阅读活跃与时间段").assertCountEquals(0)
 
         // Flip PosterWall -> AnnotationsWall: commit snapshot synchronously & step to 120ms mid-transition
         // (past 60ms exit & 50ms enter delay, before 190ms settle) to verify atomic switch with zero "标注"+"本周" mix
@@ -1068,7 +1068,7 @@ class GlassDockComposePart2Test {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("统计").assertIsDisplayed()
         composeRule.onNodeWithText("本周").assertIsDisplayed()
-        composeRule.onNodeWithText("按单本").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("展开阅读活跃与时间段").assertIsDisplayed()
+        composeRule.onNodeWithText("单本").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("展开阅读活跃与时间段").assertCountEquals(0)
     }
 }

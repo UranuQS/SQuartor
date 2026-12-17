@@ -470,8 +470,8 @@ internal fun SharedTopLeftTab23BadgeSlots(
 ) {
     val density = LocalDensity.current
     val hasAnnotBadge = tab2AnnotLabelState.primaryBadge.isNotEmpty()
-    // Tab 2 (`统计` / `标注`) badge slot: PosterWall `| 本周 · 48分钟 ⌄`, AnnotationsWall `| 全部 ⌄`（双面均带下拉小三角）
-    val tab2TrailDp = 11.dp
+    // Tab 2 (`统计` / `标注`) badge slot: PosterWall pure display `| 本周 · 48分钟`, AnnotationsWall `| 全部 ⌄`
+    val tab2TrailDp = if (isStatsAnnotationsWall) 11.dp else 15.dp
     val maxStatsBadgeDp = with(density) {
         (maxTab2LeftWidthPx - (15.5.dp + 7.dp + 7.5.dp + titleSlotDp + 8.dp + 1.dp + 8.dp + tab2TrailDp).toPx())
             .coerceAtLeast(48.dp.toPx())
@@ -503,7 +503,7 @@ internal fun SharedTopLeftTab23BadgeSlots(
         Box(
             modifier = Modifier
                 .width(1.dp)
-                .height(13.dp)
+                .height(if (isStatsAnnotationsWall) 11.dp else 13.dp)
                 .graphicsLayer {
                     val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                         ?: if (isStatsAnnotationsWall) 1f else 0f
@@ -548,15 +548,6 @@ internal fun SharedTopLeftTab23BadgeSlots(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(modifier = Modifier.width(2.dp))
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "展开阅读活跃与时间段",
-                    tint = tab2ChevronInk,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .graphicsLayer { rotationZ = statsChevronRotationState.value },
-                )
             }
             if (hasAnnotBadge) {
                 Row(
@@ -574,8 +565,8 @@ internal fun SharedTopLeftTab23BadgeSlots(
                 ) {
                     Text(
                         text = tab2AnnotLabelState.primaryBadge,
-                        color = tab2PrimaryInk,
-                        style = statsPeriodStyle,
+                        color = tab01SubInk,
+                        style = badgeStyle,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
@@ -591,7 +582,7 @@ internal fun SharedTopLeftTab23BadgeSlots(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(modifier = Modifier.width(2.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "切换标注分类",

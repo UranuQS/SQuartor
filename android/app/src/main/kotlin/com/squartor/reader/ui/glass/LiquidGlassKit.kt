@@ -116,6 +116,8 @@ enum class HeroLandingSlotKind {
     ComicDetailCover,
     ShelfList,
     ShelfGrid3,
+    RecentReadingGrid,
+    RecentReadingList,
     SeriesGrid,
     SeriesList,
     StatsPosterTile,
@@ -600,6 +602,37 @@ data class LightColorWashPalette(
 }
 
 /**
+ * Computes the exact single-tint composite equivalent to `SinglePassAgslLiquidGlass` (Chrome frost
+ * in either Light or Dark mode) followed by a post-glass SrcOver `veilColor` (such as `washTint`
+ * or `Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor`), so `SinglePassAgslPopoverGlassLayer`
+ * close handoff matches the resting top-bar capsule bit-for-bit across all blur levels and themes.
+ */
+fun composeChromeVeilAnchorTint(
+    appIsLight: Boolean,
+    blurLevel: Float,
+    veilColor: Color,
+): Color {
+    val b = blurLevel.coerceIn(0f, 1f)
+    val ease = 0.25f * b + 0.75f * b * b
+    val baseColor = if (appIsLight) Color.White else Color(0xFF1E1E28)
+    val aBase = if (appIsLight) {
+        (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f
+    } else {
+        (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f
+    }
+    val aVeil = veilColor.alpha.coerceIn(0f, 0.85f)
+    val aEq = (aBase + aVeil - aBase * aVeil).coerceIn(0f, 0.96f)
+    if (aEq <= 0.001f) return baseColor.copy(alpha = 0f)
+    val baseContrib = aBase * (1f - aVeil)
+    return Color(
+        red = ((baseContrib * baseColor.red + aVeil * veilColor.red) / aEq).coerceIn(0f, 1f),
+        green = ((baseContrib * baseColor.green + aVeil * veilColor.green) / aEq).coerceIn(0f, 1f),
+        blue = ((baseContrib * baseColor.blue + aVeil * veilColor.blue) / aEq).coerceIn(0f, 1f),
+        alpha = aEq,
+    )
+}
+
+/**
  * Computes the exact single-tint composite equivalent to `SinglePassAgslLiquidGlass` (white Chrome
  * frost) followed by `MainTopLeftCapsule` / `MainTopRightCapsule` `washTint`, so popover close
  * handoff matches the resting top-bar capsule's body & outer rim pixel-for-pixel at all blur levels.
@@ -607,21 +640,11 @@ data class LightColorWashPalette(
 internal fun composeLightWashAnchorTint(
     blurLevel: Float,
     washTint: Color,
-): Color {
-    val b = blurLevel.coerceIn(0f, 1f)
-    val ease = 0.25f * b + 0.75f * b * b
-    val aW = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f
-    val aWash = washTint.alpha.coerceIn(0f, 0.72f)
-    val aEq = (aW + aWash - aW * aWash).coerceIn(0f, 0.96f)
-    if (aEq <= 0.001f) return Color.White.copy(alpha = 0f)
-    val whiteContrib = aW * (1f - aWash)
-    return Color(
-        red = ((whiteContrib + aWash * washTint.red) / aEq).coerceIn(0f, 1f),
-        green = ((whiteContrib + aWash * washTint.green) / aEq).coerceIn(0f, 1f),
-        blue = ((whiteContrib + aWash * washTint.blue) / aEq).coerceIn(0f, 1f),
-        alpha = aEq,
-    )
-}
+): Color = composeChromeVeilAnchorTint(
+    appIsLight = true,
+    blurLevel = blurLevel,
+    veilColor = washTint.copy(alpha = washTint.alpha.coerceIn(0f, 0.72f)),
+)
 
 fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
     val (l0, c0, h0) = OklabSpace.colorToOklch(seedColor)

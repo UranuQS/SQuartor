@@ -305,20 +305,6 @@ internal fun SharedTopLeftTitlePill(
     val tab2DividerColor = lerpColor(tab2PosterDividerColor, tab01DividerColor, tab2AnnotFrac)
     val tab2ChevronInk = lerpColor(tab2PosterChevronInk, tab01ChevronInk, tab2AnnotFrac)
     val statsBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-    val lightStatsRimBrush = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.78f),
-            0.38f to Color.Black.copy(alpha = 0.055f),
-            1f to Color.Black.copy(alpha = 0.105f),
-        )
-    }
-    val darkStatsRimBrush = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.28f),
-            0.38f to Color.White.copy(alpha = 0.09f),
-            1f to Color.White.copy(alpha = 0.16f),
-        )
-    }
 
     val defaultIndicatorDot = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
     val tab0DotAccent = host.tab0AccentColor.takeIf { it != Color.Unspecified } ?: defaultIndicatorDot
@@ -369,6 +355,9 @@ internal fun SharedTopLeftTitlePill(
     val tab01Halo = remember(isLight) {
         com.squartor.reader.ui.glass.glassLegibleTextShadow(isLight = isLight, subtle = true)
     }
+    val tab2PosterTitleHalo = remember(tab2LightFrac > 0.5f) {
+        com.squartor.reader.ui.glass.glassLegibleTextShadow(isLight = tab2LightFrac > 0.5f, subtle = true)
+    }
     val tab0TitleStyle = remember(baseTextStyle, tab0Halo) {
         baseTextStyle.merge(
             TextStyle(
@@ -387,6 +376,17 @@ internal fun SharedTopLeftTitlePill(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.4).sp,
                 shadow = tab01Halo,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+    val tab2PosterTitleStyle = remember(baseTextStyle, tab2PosterTitleHalo) {
+        baseTextStyle.merge(
+            TextStyle(
+                fontSize = 19.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp,
+                shadow = tab2PosterTitleHalo,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
         )
@@ -494,7 +494,6 @@ internal fun SharedTopLeftTitlePill(
         val dotClusterPx = with(density) { (7.dp + 7.5.dp).toPx() }
         val dividerClusterPx = with(density) { (8.dp + 1.dp + 8.dp).toPx() }
         val chevronClusterPx = with(density) { (3.dp + 16.dp).toPx() }
-        val statsChevronClusterPx = with(density) { (2.dp + 16.dp).toPx() }
         val endPadPlainPx = with(density) { 15.5.dp.toPx() }
         val endPadChevronPx = with(density) { 11.dp.toPx() }
 
@@ -544,16 +543,16 @@ internal fun SharedTopLeftTitlePill(
         }
         val posterGapPx = if (tab2PosterLabelState.secondaryBadge.isNotEmpty()) with(density) { 3.dp.toPx() } else 0f
         val tab2PosterW = (startPadPx + dotClusterPx + titleSlotW + dividerClusterPx +
-            posterPeriodW + posterGapPx + posterDurW + statsChevronClusterPx + endPadChevronPx + 2f)
+            posterPeriodW + posterGapPx + posterDurW + endPadPlainPx + 2f)
             .coerceIn(minPillPx, maxTab2LeftWidthPx)
         val hasAnnotBadge = tab2AnnotLabelState.primaryBadge.isNotEmpty()
         val annotBadgeW = if (hasAnnotBadge) {
-            textMeasurer.measure(tab2AnnotLabelState.primaryBadge, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+            textMeasurer.measure(tab2AnnotLabelState.primaryBadge, style = badgeStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         } else {
             0f
         }
         val tab2AnnotW = (startPadPx + dotClusterPx + titleSlotW +
-            (if (hasAnnotBadge) dividerClusterPx + annotBadgeW + statsChevronClusterPx else 0f) +
+            (if (hasAnnotBadge) dividerClusterPx + annotBadgeW + chevronClusterPx else 0f) +
             endPadChevronPx + 2f)
             .coerceIn(minPillPx, maxTab2LeftWidthPx)
         val tab2NormalW = if (isStatsAnnotationsWall) tab2AnnotW else tab2PosterW
@@ -997,8 +996,9 @@ internal fun SharedTopLeftTitlePill(
             val tab = activeChromeTabState.value
             val targetW = leftTargetWidthPxState.value
             val hiddenAny = host.tab0LeftPillHidden || host.tab1LeftPillHidden || host.tab2LeftPillHidden
+            val hasTab2Cb = host.tab2OnLeftAnchorBounds != null
             val idleNow = !isTabPagerTransitioningState.value && abs(springDriver.leftWidthPx.value - targetW) <= 1.5f
-            listOf(tab, targetW.roundToInt(), if (hiddenAny) 1 else 0, if (idleNow) 1 else 0)
+            listOf(tab, targetW.roundToInt(), if (hiddenAny) 1 else 0, if (idleNow) 1 else 0, if (hasTab2Cb) 1 else 0)
         }.collectLatest { state ->
             val tab = state[0]
             val idleNow = state[3] == 1
@@ -1060,7 +1060,9 @@ internal fun SharedTopLeftTitlePill(
                             )
                         }
                         host.tab2OnExitSeriesDrillDown?.invoke()
-                    } else {
+                    } else if (statsAdaptiveChrome?.wallFaceState?.value ==
+                        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                    ) {
                         host.tab2OnToggleActivitySheet?.invoke()
                     }
                     3 -> Unit
@@ -1154,7 +1156,10 @@ internal fun SharedTopLeftTitlePill(
                 isDarkSurfaceProvider = { leftSpotIsDarkState.value },
                 alignRight = false,
                 enabled = true,
-                clickEnabled = activeChromeTabState.value != 3 && !isComicDrillMode && !isOnlineMultiSearchMode,
+                clickEnabled = activeChromeTabState.value != 3 &&
+                    !isComicDrillMode &&
+                    !isOnlineMultiSearchMode &&
+                    !(activeChromeTabState.value == 2 && !isStatsAnnotationsWall && !isStatsSeriesMode),
                 suppressVisualsProvider = { resolveLeftPillVis() <= 0.01f },
                 onClick = stableLeftPillClick,
             )
@@ -1356,34 +1361,8 @@ internal fun SharedTopLeftTitlePill(
                     } else {
                         drawLayer(leftFgLayer)
                     }
-                    // Continuous Tab 2 PosterWall optical rim (strictly skipped on AnnotationsWall to match Shelf's pure Vitro sheen 1:1!)
-                    if (photoWallOverlayWeight > 0.005f && size.height > 2f) {
-                        val strokePx = 0.8.dp.toPx()
-                        val half = strokePx * 0.5f
-                        val drawW = (if (isClipped) clampedVisibleW else size.width) - strokePx
-                        val drawH = size.height - strokePx
-                        val r = drawH * 0.5f
-                        if (lf > 0.005f) {
-                            drawRoundRect(
-                                brush = lightStatsRimBrush,
-                                topLeft = Offset(half, half),
-                                size = Size(drawW.coerceAtLeast(1f), drawH.coerceAtLeast(1f)),
-                                cornerRadius = CornerRadius(r, r),
-                                alpha = photoWallOverlayWeight * lf,
-                                style = Stroke(width = strokePx),
-                            )
-                        }
-                        if (1f - lf > 0.005f) {
-                            drawRoundRect(
-                                brush = darkStatsRimBrush,
-                                topLeft = Offset(half, half),
-                                size = Size(drawW.coerceAtLeast(1f), drawH.coerceAtLeast(1f)),
-                                cornerRadius = CornerRadius(r, r),
-                                alpha = photoWallOverlayWeight * (1f - lf),
-                                style = Stroke(width = strokePx),
-                            )
-                        }
-                    }
+                    // Outer rim is rendered natively by SinglePassAgslLiquidGlass (matching SinglePassAgslPopoverGlassLayer
+                    // bit-for-bit on popover close handoff — never paint a second bright Stroke rim over AGSL glass!).
                     // While clipped on legacy Vitro panes (non-AGSL), preserve Vitro's native top/bottom/left
                     // rim and feather ONLY the rightmost 14dp cap; SinglePassAgslLiquidGlass natively draws the
                     // full 360° rim around clampedVisibleW, so skipping avoids a doubled bright right-endcap pop.
@@ -1598,7 +1577,7 @@ internal fun SharedTopLeftTitlePill(
                         Text(
                             text = tab2PosterLabelState.title,
                             color = tab2PrimaryInk,
-                            style = titleStyle,
+                            style = tab2PosterTitleStyle,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier

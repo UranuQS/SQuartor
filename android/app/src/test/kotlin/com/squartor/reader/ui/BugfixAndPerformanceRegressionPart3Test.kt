@@ -1722,4 +1722,95 @@ class BugfixAndPerformanceRegressionPart3Test {
         assertEquals(2, com.squartor.reader.ui.screens.resolveNextExploreRemotePage(1, 1, isContinuousScroll = false))
         assertEquals(2, com.squartor.reader.ui.screens.resolveNextExploreRemotePage(1, 3, isContinuousScroll = true))
     }
+
+    @Test
+    fun formatEditorialMangaChapterLabel_normalizesPureNumericAndPreservesTitledChapters() {
+        assertEquals("第 27 话", com.squartor.reader.ui.screens.formatEditorialMangaChapterLabel("27", fallbackIndex = 26))
+        assertEquals("第 05 话", com.squartor.reader.ui.screens.formatEditorialMangaChapterLabel(" 05 ", fallbackIndex = 4))
+        assertEquals("第1话 初遇", com.squartor.reader.ui.screens.formatEditorialMangaChapterLabel("第1话 初遇", fallbackIndex = 0))
+        assertEquals("番外篇", com.squartor.reader.ui.screens.formatEditorialMangaChapterLabel("番外篇", fallbackIndex = 3))
+        assertEquals("第 1 话", com.squartor.reader.ui.screens.formatEditorialMangaChapterLabel("   ", fallbackIndex = 0))
+    }
+
+    @Test
+    fun comicSearchOptions_defaultsAndMultiSelectSerializationMatchVeneraProtocol() {
+        val groups = listOf(
+            com.squartor.reader.comic.VeneraSearchOptionGroup(
+                label = "排序",
+                type = "select",
+                options = listOf(
+                    com.squartor.reader.comic.VeneraSettingOption("dd", "新到旧"),
+                    com.squartor.reader.comic.VeneraSettingOption("da", "旧到新"),
+                ),
+                defaultValue = "dd",
+            ),
+            com.squartor.reader.comic.VeneraSearchOptionGroup(
+                label = "分类",
+                type = "dropdown",
+                options = listOf(
+                    com.squartor.reader.comic.VeneraSettingOption("all", "全部"),
+                    com.squartor.reader.comic.VeneraSettingOption("action", "动作"),
+                ),
+                defaultValue = null,
+            ),
+            com.squartor.reader.comic.VeneraSearchOptionGroup(
+                label = "标签",
+                type = "multi-select",
+                options = listOf(
+                    com.squartor.reader.comic.VeneraSettingOption("tagA", "标签A"),
+                    com.squartor.reader.comic.VeneraSettingOption("tagB", "标签B"),
+                ),
+                defaultValue = "[\"tagA\"]",
+            ),
+        )
+        val defaults = com.squartor.reader.ui.screens.resolveDefaultComicSearchOptions(groups)
+        assertEquals(listOf("dd", null, "[\"tagA\"]"), defaults)
+
+        val parsed = com.squartor.reader.ui.screens.parseComicMultiSelectValues("[\"tagA\",\"tagB\"]")
+        assertEquals(setOf("tagA", "tagB"), parsed)
+        assertEquals(
+            "[\"tagA\",\"tagB\"]",
+            com.squartor.reader.ui.screens.serializeComicMultiSelectValues(linkedSetOf("tagA", "tagB")),
+        )
+        assertEquals("[]", com.squartor.reader.ui.screens.serializeComicMultiSelectValues(emptySet()))
+    }
+
+    @Test
+    fun computeSquarifiedTreemap_conservesTotalAreaWithoutOverlap() {
+        val weights = listOf(51f, 30f, 9f, 8f, 6f, 5f, 4f, 3f, 2f, 2f)
+        val containerW = 320f
+        val containerH = 400f
+        val rects = com.squartor.reader.ui.screens.computeSquarifiedTreemap(
+            weights = weights,
+            width = containerW,
+            height = containerH,
+        )
+        assertEquals(weights.size, rects.size)
+        val totalWeight = weights.sum()
+        val totalArea = containerW * containerH
+        var coveredArea = 0f
+        rects.forEach { r ->
+            assertTrue("Left bound in range", r.left >= -0.01f)
+            assertTrue("Top bound in range", r.top >= -0.01f)
+            assertTrue("Right bound in range", r.right <= containerW + 0.01f)
+            assertTrue("Bottom bound in range", r.bottom <= containerH + 0.01f)
+            assertTrue("Positive width", r.width > 0.5f)
+            assertTrue("Positive height", r.height > 0.5f)
+            val area = r.width * r.height
+            val expectedArea = (weights[r.index] / totalWeight) * totalArea
+            assertEquals("Brick ${r.index} area matches proportion", expectedArea, area, expectedArea * 0.02f + 1f)
+            coveredArea += area
+        }
+        assertEquals("Total treemap area conserved 100%", totalArea, coveredArea, 2f)
+        // Verify zero pairwise overlap
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                val overlapW = minOf(a.right, b.right) - maxOf(a.left, b.left)
+                val overlapH = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+                assertTrue("No overlap between brick $i and $j", overlapW <= 0.05f || overlapH <= 0.05f)
+            }
+        }
+    }
 }

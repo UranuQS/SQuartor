@@ -409,6 +409,7 @@ internal data class UncroppedPosterCanvasResult(
     val frameRight: Float,
     val frameBottom: Float,
     val echoPatternTiles: List<UncroppedPosterTile> = emptyList(),
+    val coreNotchEchoTiles: List<UncroppedPosterTile> = emptyList(),
     val ambientPoolIds: List<String> = emptyList(),
     val isCenterFocused: Boolean = false,
 )
@@ -560,19 +561,26 @@ internal object UncroppedPosterCanvasLayout {
         }
         val isCenterFocus = layoutMode == com.squartor.reader.model.StatsPosterLayoutMode.centerFocus
         val bestMacroTiles: List<UncroppedPosterTile>
+        val bestCoreNotchEchoTiles: List<UncroppedPosterTile>
         val bestMacroW: Int
         val bestMacroH: Int
         if (isCenterFocus) {
-            val heroTargetW = (viewportWidth.toDouble() * heroWidthFrac.toDouble())
-                .roundToInt()
-                .coerceAtLeast(96)
-            val (cfTiles, cfW, cfH) = buildCenterFocusedCore(
+            val screenMacroW = (((viewportWidth.toDouble() / 2.0).roundToInt().coerceAtLeast(120)) * 2)
+            val maxRowCols = when (granularity) {
+                StatsGranularity.Week -> 5
+                StatsGranularity.Month -> 6
+                StatsGranularity.Year -> 7
+                StatsGranularity.All -> 6
+            }
+            val cfResult = buildCenterFocusedCore(
                 weighted = weighted,
-                heroTargetW = heroTargetW,
+                targetMacroW = screenMacroW,
+                maxRowCols = maxRowCols,
             )
-            bestMacroTiles = cfTiles
-            bestMacroW = cfW
-            bestMacroH = cfH
+            bestMacroTiles = cfResult.coloredTiles
+            bestCoreNotchEchoTiles = cfResult.notchEchoTiles
+            bestMacroW = cfResult.macroW
+            bestMacroH = cfResult.macroH
         } else {
             val heroShareOfMacroW = estimateHeroWidthShareInCore(weighted).coerceIn(0.35, 1.0)
             val rawMacroW = (viewportWidth.toDouble() * heroWidthFrac.toDouble()) / heroShareOfMacroW
@@ -582,6 +590,7 @@ internal object UncroppedPosterCanvasLayout {
                 macroW = resolvedMacroW,
             )
             bestMacroTiles = coreTiles
+            bestCoreNotchEchoTiles = emptyList()
             bestMacroW = resolvedMacroW
             bestMacroH = coreH
         }
@@ -636,6 +645,7 @@ internal object UncroppedPosterCanvasLayout {
             macroHeight = bestMacroH.toFloat(),
             range = initialRange,
             echoPatternTiles = echoPatternTiles,
+            coreNotchEchoTiles = bestCoreNotchEchoTiles,
             ambientPoolIds = resolvedAmbientPool,
         )
 
@@ -661,6 +671,7 @@ internal object UncroppedPosterCanvasLayout {
             frameRight = viewportWidth,
             frameBottom = viewportHeight,
             echoPatternTiles = echoPatternTiles,
+            coreNotchEchoTiles = bestCoreNotchEchoTiles,
             ambientPoolIds = resolvedAmbientPool,
             isCenterFocused = isCenterFocus,
         )
@@ -702,6 +713,7 @@ internal object UncroppedPosterCanvasLayout {
         macroHeight: Float,
         range: InfiniteMacroCellRange,
         echoPatternTiles: List<UncroppedPosterTile> = emptyList(),
+        coreNotchEchoTiles: List<UncroppedPosterTile> = emptyList(),
         ambientPoolIds: List<String> = emptyList(),
     ): List<UncroppedPosterTile> {
         if (macroTiles.isEmpty()) return emptyList()
@@ -715,7 +727,7 @@ internal object UncroppedPosterCanvasLayout {
 
         val cellCount = (range.txMax - range.txMin + 1).coerceAtLeast(0) *
             (range.tyMax - range.tyMin + 1).coerceAtLeast(0)
-        val perCellEst = max(macroTiles.size, activeEchoPattern.size)
+        val perCellEst = max(macroTiles.size + coreNotchEchoTiles.size, activeEchoPattern.size)
         val out = ArrayList<UncroppedPosterTile>(cellCount * perCellEst)
 
         for (tx in range.txMin..range.txMax) {
@@ -734,6 +746,27 @@ internal object UncroppedPosterCanvasLayout {
                                 isEcho = false,
                             ),
                         )
+                    }
+                    if (coreNotchEchoTiles.isNotEmpty()) {
+                        val patternCount = activeEchoPattern.size.coerceAtLeast(1)
+                        val notchBase = if (poolSize > 0) (patternCount * 3) % poolSize else 0
+                        for (idx in coreNotchEchoTiles.indices) {
+                            val t = coreNotchEchoTiles[idx]
+                            val resolvedSourceId = if (poolSize > 0) {
+                                ambientPoolIds[(notchBase + idx) % poolSize]
+                            } else {
+                                t.sourceId
+                            }
+                            out.add(
+                                t.copy(
+                                    id = "core_notch_${idx}_$resolvedSourceId",
+                                    sourceId = resolvedSourceId,
+                                    x = cellLeft + t.x,
+                                    y = cellTop + t.y,
+                                    isEcho = true,
+                                ),
+                            )
+                        }
                     }
                 } else {
                     val mirrorX = ((tx + ty) and 1) != 0 && echoPatternTiles.isNotEmpty()
@@ -855,6 +888,7 @@ internal object UncroppedPosterCanvasLayout {
             macroHeight = result.macroHeight,
             range = range,
             echoPatternTiles = result.echoPatternTiles,
+            coreNotchEchoTiles = result.coreNotchEchoTiles,
             ambientPoolIds = result.ambientPoolIds,
         )
     }

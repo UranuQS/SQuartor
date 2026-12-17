@@ -213,6 +213,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 layer.record(density = rootDensity, layoutDirection = heroLayoutDirection, size = dsSize) {
                     drawLayer(scratch)
                 }
+                scratch.renderEffect = null
             }
             if (!heroUnifiedFreezeState.bakedL3 &&
                 foregroundOpaqueForIdleBakeState.value &&
@@ -323,6 +324,9 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 }
                 val detailBackdropDepth = maxOf(primaryDetailDepth, retiringDetailMaxDepth)
                 val hasActiveDetailDepth = detailBackdropDepth > 0.002f
+                val annotZoomDepth = chromeState.sharedTopChromeHost.tab2AnnotationsZoomDepthState.floatValue.coerceIn(0f, 1f)
+                val hasActiveAnnotZoomDepth = chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive ||
+                    annotZoomDepth > 0.002f
                 val isDetailObscuredNow = hasOpenDetail &&
                     primaryDetailDepth >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                     !isThemeRevealing
@@ -339,7 +343,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     // 0ms live re-record & 0ms Gaussian blur bake!
                     return@drawWithContent
                 }
-                if ((currentBookId != null || hasActiveRetiringDepth || hasActiveDetailDepth) && !isThemeRevealing && !isTabSlidingNow) {
+                if ((currentBookId != null || hasActiveRetiringDepth || hasActiveDetailDepth || hasActiveAnnotZoomDepth) && !isThemeRevealing && !isTabSlidingNow) {
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
                     val seriesOpenNow = chromeState.shelfSeriesSheetOpenState.value
@@ -352,7 +356,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     } else {
                         0f
                     }
-                    val tAvg = maxOf(primaryDepth, retiringMaxDepth, detailBackdropDepth).coerceIn(0f, 1f)
+                    val tAvg = maxOf(primaryDepth, retiringMaxDepth, detailBackdropDepth, annotZoomDepth).coerceIn(0f, 1f)
                     // Fast double-back Series collapse: bypass per-frame full-screen sharp re-record +
                     // dual Gaussian blur re-bakes so the collapsing Series Modal & accelerating Hero run at 144fps!
                     val bypassFreeze = isDoubleBackSeriesCollapsing
@@ -386,6 +390,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                     ?: chromeState.homeSearchFlipHost.activeDetailLaunchIdState.longValue
                                 "detail:$detailId$activeDetailFreezeChSuffix"
                             }
+                            hasActiveAnnotZoomDepth -> "annotZoom:${chromeState.sharedTopChromeHost.tab2AnnotationsZoomSessionIdState.intValue}"
                             else -> heroUnifiedFreezeState.bookId
                         }
                         val hasAnyRetiringNow = retiringList.isNotEmpty() || retiringDetailList.isNotEmpty()
@@ -465,6 +470,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 layer.record(size = dsSizeNow) {
                                     drawLayer(scratch)
                                 }
+                                scratch.renderEffect = null
                             }
                             // 懒烘焙模糊金字塔：首帧 (tAvg <= 0.004f) 仅录 sharp 层；
                             // 关书首帧 (tAvg >= 0.90f) L3 已接近 100% 不透明，先只烘焙 L3，待 tAvg 落入 0.90f 下再错峰烘焙 L2，
@@ -501,15 +507,31 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 val c = v.coerceIn(0f, 1f)
                                 return c * c * (3f - 2f * c)
                             }
-                            // App-launch depth sink-in: background UI smoothly recedes inward (~5.5%) with
-                            // matching physical screen rounded corners (zero sharp 90-degree corners!).
+                            // App-launch depth sink-in: background UI smoothly recedes inward (~5.5%).
+                            // For floating Annotations Today Zoom Modal, fill behind the scaled blur layer
+                            // with the exact canvas color (0px bezel seam!) so the underlying Bento grid
+                            // smoothly breathes in depth (`1.0 <-> 0.945`, matching iOS 26 UIZoomTransition).
+                            val isAnnotZoomOnly = hasActiveAnnotZoomDepth &&
+                                currentBookId == null &&
+                                !hasActiveRetiringDepth &&
+                                !hasActiveDetailDepth
                             val sinkDepth = smooth01(tAvg)
-                            val sinkScale = 1f - 0.055f * sinkDepth
+                            val sinkScale = if (isAnnotZoomOnly) {
+                                1f - com.squartor.reader.ui.screens.Ios26ZoomSpec.COVERED_PAGE_RECESSION_SCALE * sinkDepth
+                            } else {
+                                1f - 0.055f * sinkDepth
+                            }
                             val sinkPivot = Offset(size.width * 0.5f, size.height * 0.5f)
-                            val sinkCornerPx = (screenCornerRadiusPx * smooth01((tAvg / 0.30f).coerceIn(0f, 1f)))
-                                .coerceIn(0f, minOf(size.width, size.height) * 0.25f)
+                            val sinkCornerPx = if (isAnnotZoomOnly) {
+                                0f
+                            } else {
+                                (screenCornerRadiusPx * smooth01((tAvg / 0.30f).coerceIn(0f, 1f)))
+                                    .coerceIn(0f, minOf(size.width, size.height) * 0.25f)
+                            }
                             drawRect(
-                                color = if (isLight) {
+                                color = if (isAnnotZoomOnly) {
+                                    if (isLight) palette.background else palette.unifiedDarkCanvas
+                                } else if (isLight) {
                                     lerpColor(palette.background, Color(0xFF141820), 0.12f * sinkDepth)
                                 } else {
                                     Color.Black
@@ -631,7 +653,11 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 drawRect(color = Color.Black.copy(alpha = depthScrimAlpha))
                             }
                         } else {
-                            val sinkDepth = tAvg.coerceIn(0f, 1f)
+                            val isAnnotZoomOnly = hasActiveAnnotZoomDepth &&
+                                currentBookId == null &&
+                                !hasActiveRetiringDepth &&
+                                !hasActiveDetailDepth
+                            val sinkDepth = if (isAnnotZoomOnly) 0f else tAvg.coerceIn(0f, 1f)
                             if (sinkDepth > 0.004f) {
                                 val sinkScale = 1f - 0.055f * sinkDepth
                                 val sinkCornerPx = (screenCornerRadiusPx * (sinkDepth / 0.30f).coerceIn(0f, 1f))
@@ -669,6 +695,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     heroUnifiedFreezeState.recorded = false
                     heroUnifiedFreezeState.bookId = null
                     heroUnifiedFreezeState.recordedWithRetiring = false
+                    heroUnifiedFreezeState.bakedQuarter = false
                     heroUnifiedFreezeState.bakedL1 = false
                     heroUnifiedFreezeState.bakedL2 = false
                     heroUnifiedFreezeState.bakedL3 = false

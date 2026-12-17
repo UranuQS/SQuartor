@@ -581,9 +581,16 @@ internal fun SQuartorRootApp(
                     host.pendingOpenDetailLandingBottomFadeShelfSpecState.value = fromShelfTab
                     host.pendingOpenDetailRestingSlotAlphaState.floatValue = restingAlpha
                     val initialBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
+                        ?: book.coverPath?.takeIf { it.isNotBlank() }?.let {
+                            com.squartor.reader.ui.screens.CoverBitmapCache.get(it)?.asAndroidBitmap()
+                        }
                         ?: CoverAssetCache.getRawCoverBitmap(book.id)
-                        ?: com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
-                            .getCachedCoverBitmap(novelSummary.sourceUrl, novelSummary.coverUrl)
+                        ?: if (!book.coverPath.isNullOrBlank()) {
+                            com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
+                                .getCachedCoverBitmap(novelSummary.sourceUrl, novelSummary.coverUrl)
+                        } else {
+                            null
+                        }
                     if (initialBmp != null && !initialBmp.isRecycled) {
                         val prewarmKey = "${unifiedSummary.sourceKey}::${unifiedSummary.id}"
                         if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
@@ -647,6 +654,9 @@ internal fun SQuartorRootApp(
                     // Let OnlineComicDetailFullScreenContent arm detailHeroBookIdState once its
                     // Hero flight layer actually mounts at p=0f, avoiding a 1-2 frame blank cover flash on tap.
                     val initialBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
+                        ?: book.coverPath?.takeIf { it.isNotBlank() }?.let {
+                            com.squartor.reader.ui.screens.CoverBitmapCache.get(it)?.asAndroidBitmap()
+                        }
                         ?: CoverAssetCache.getRawCoverBitmap(book.id)
                     if (initialBmp != null && !initialBmp.isRecycled) {
                         val prewarmKey = "${onlineSummary.sourceKey}::${onlineSummary.id}"
@@ -1253,7 +1263,9 @@ internal fun SQuartorRootApp(
                                     detailHost.detailHeroBookIdState.value != null ||
                                     detailHost.pendingOpenDetailSummaryState.value != null ||
                                     detailHost.activeDetailBackdropCoverPatchState.value != null ||
-                                    detailHost.retiringDetailFlights.isNotEmpty()
+                                    detailHost.retiringDetailFlights.isNotEmpty() ||
+                                    chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive ||
+                                    chromeState.sharedTopChromeHost.tab2AnnotationsZoomDepthState.floatValue > 0.002f
                                 val isDoubleBackSeriesClosing = heroState.retainedReaderBookIdState.value != null &&
                                     heroState.activeReaderBookIdState.value == null &&
                                     heroState.launchedFromSeriesSheetState.value &&
@@ -1364,7 +1376,12 @@ internal fun SQuartorRootApp(
                                 ?.takeIf { it > 1f }
                                 ?: size.height
                             val tab = settledDisplayTabState.intValue
-                            val fadeEnabled = !hideDockState.value &&
+                            val isSingleSearchDrill = tab == 0 &&
+                                chromeState.homeSearchFlipHost.isSearchFaceState.value &&
+                                chromeState.homeSearchFlipHost.isSingleSearchDrillDownState.value &&
+                                !chromeState.homeSearchFlipHost.showRecentReadingPageState.value &&
+                                !chromeState.homeSearchFlipHost.showComicUpdatesPageState.value
+                            val fadeEnabled = (!hideDockState.value || isSingleSearchDrill) &&
                                 !readerFullyOpaqueState.value &&
                                 !chromeState.showStatsDetailState.value &&
                                 !chromeState.showImportPageState.value &&
@@ -1387,7 +1404,9 @@ internal fun SQuartorRootApp(
                                     else -> Color.Transparent to 0f
                                 }
                             }
-                            val fadeHeightPx = with(rootDensity) { (navBottomInsetDp + 188.dp).toPx() }
+                            val fadeHeightPx = with(rootDensity) {
+                                (navBottomInsetDp + if (isSingleSearchDrill) 136.dp else 188.dp).toPx()
+                            }
                             val rimWidthPx = with(rootDensity) { 0.7.dp.toPx() }
                             drawHeroBackdropCoverPatches(
                                 patches = patches,
@@ -1953,6 +1972,7 @@ internal fun SQuartorRootApp(
                                             showStatsDetailState = chromeState.showStatsDetailState,
                                             showImportPageState = chromeState.showImportPageState,
                                             settingsSubPageOpenState = chromeState.settingsSubPageOpenState,
+                                            homeSearchFlipHost = chromeState.homeSearchFlipHost,
                                             modifier = Modifier.align(Alignment.BottomCenter),
                                         )
                                     }
@@ -2007,12 +2027,28 @@ internal fun SQuartorRootApp(
 
                             // 在线漫画详情页槽位（zIndex = 65f）：位于统一模糊景深容器之上、底部真实物理浮层 Dock (66f) 之下，
                             // 使底排书卡 100% 实心完整从主 Dock / Mini-Dock 背后自然滑出，同时 Dock 顺势下滑让位，零透洞、零裁切、零突变！
+                            val detailIosPushParallaxProvider = remember(heroState) {
+                                {
+                                    val hasRetainedReader = heroState.retainedReaderBookIdState.value != null
+                                    val launchRect = heroState.launchSourceRectState.value
+                                    val isIosPush = hasRetainedReader &&
+                                        (launchRect == null || launchRect.width < 8f || launchRect.height < 8f) &&
+                                        heroState.launchSlotKindState.value != com.squartor.reader.ui.glass.HeroLandingSlotKind.AnnotationCard &&
+                                        !heroState.isFadeClosingToDetailState.value
+                                    if (isIosPush) {
+                                        heroState.heroExpandX.value.coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                }
+                            }
                             MainOnlineComicDetailSlot(
                                 homeSearchFlipHost = chromeState.homeSearchFlipHost,
                                 palette = palette,
                                 libraryBooks = displayTabBooks,
                                 availableShelves = shelves,
                                 selectedTabState = chromeState.selectedTabState,
+                                iosPushParallaxProgressProvider = detailIosPushParallaxProvider,
                             )
 
                             // 真实物理前置底部 Dock (z=66f) + Popover 叠加宿主 (z=69f)：严格高于 Detail (65f)、低于阅读器 Hero (70f)，
@@ -2045,7 +2081,8 @@ internal fun SQuartorRootApp(
                                         val d = retiringReaders[i].backdropDepth.value.coerceIn(0f, 1f)
                                         if (d > retiringReaderDepth) retiringReaderDepth = d
                                     }
-                                    maxOf(primaryDetailDepth, retiringDetailDepth, readerDepth, retiringReaderDepth).coerceIn(0f, 1f)
+                                    val annotZoomDepth = chromeState.sharedTopChromeHost.tab2AnnotationsZoomDepthState.floatValue.coerceIn(0f, 1f)
+                                    maxOf(primaryDetailDepth, retiringDetailDepth, readerDepth, retiringReaderDepth, annotZoomDepth).coerceIn(0f, 1f)
                                 }
                             }
                             MainChromeAndSubpagesHost(
@@ -2082,30 +2119,44 @@ internal fun SQuartorRootApp(
                                     if (useSharedPreBlur) rootPreBlur.bakeVersion else directFreezeBackdropVersionRef[0]
                                 },
                             )
+
+                            // 标注页 App Store Today 风格一镜到底书卡展开浮层（z=68f：高于统一模糊景深容器与底部 Dock (66f)，
+                            // 低于 Popover 宿主 (69f) 与阅读器 Hero (70f)）
+                            MainStatsAnnotationsZoomModalSlot(
+                                sharedTopChromeHost = chromeState.sharedTopChromeHost,
+                            )
                         }
 
-                        MainReaderHeroOverlayHost(
-                            viewModel = viewModel,
-                            heroState = heroState,
-                            chromeState = chromeState,
-                            tabCoord = tabCoord,
-                            books = books,
-                            style = style,
-                            glassReadingStyle = glassReadingStyle,
-                            palette = palette,
-                            isLight = isLight,
-                            dynamicSeed = themeBundle.dynamicSeed,
-                            rootDensity = rootDensity,
-                            context = context,
-                            isRobolectric = isRobolectric,
-                            readyForInitialPrewarm = startupPreload.readyForInitialPrewarm,
-                            ambientHeroBook = themeBundle.ambientHeroBook,
-                            isThemeRevealingState = isThemeRevealingState,
-                            isTabPagerTransitioningState = isTabPagerTransitioningState,
-                            resolveRootSizePx = { resolveRootSizePx() },
-                            onSaveImageToGallery = onSaveImageToGallery,
-                            onPickFontFile = onPickFontFile,
-                        )
+                        // Reader Hero Overlay (z=70f): strictly ABOVE Dock (66f), StatsAnnotationsZoomModal (68f),
+                        // and PopoverHost (69f), and strictly BELOW ReaderComicDetailOverlaySlot (88f).
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(70f),
+                        ) {
+                            MainReaderHeroOverlayHost(
+                                viewModel = viewModel,
+                                heroState = heroState,
+                                chromeState = chromeState,
+                                tabCoord = tabCoord,
+                                books = books,
+                                style = style,
+                                glassReadingStyle = glassReadingStyle,
+                                palette = palette,
+                                isLight = isLight,
+                                dynamicSeed = themeBundle.dynamicSeed,
+                                rootDensity = rootDensity,
+                                context = context,
+                                isRobolectric = isRobolectric,
+                                readyForInitialPrewarm = startupPreload.readyForInitialPrewarm,
+                                ambientHeroBook = themeBundle.ambientHeroBook,
+                                isThemeRevealingState = isThemeRevealingState,
+                                isTabPagerTransitioningState = isTabPagerTransitioningState,
+                                resolveRootSizePx = { resolveRootSizePx() },
+                                onSaveImageToGallery = onSaveImageToGallery,
+                                onPickFontFile = onPickFontFile,
+                            )
+                        }
 
                         // Reader-launched Online Comic Detail Overlay (z=88f, ABOVE Reader!)
                         // Morphs directly from ReaderBookInfoSheet + Hero cover, and pressing Back returns cleanly to Reader!

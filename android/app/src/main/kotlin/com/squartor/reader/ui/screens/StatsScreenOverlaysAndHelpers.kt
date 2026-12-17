@@ -1,9 +1,7 @@
 package com.squartor.reader.ui.screens
 
-import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -30,6 +28,10 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BorderColor
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -46,7 +48,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -70,10 +71,11 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.LiquidGlassPopover
+import com.squartor.reader.ui.glass.LiquidGlassPopupOpening
 import com.squartor.reader.ui.glass.LiquidGlassSegmentedDock
-import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
-import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
+import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import java.time.Duration
@@ -91,11 +93,8 @@ internal fun BoxScope.StatsScreenOverlays(
     activeSeriesTitle: String?,
     activeUnits: List<PosterWallBookUnit>,
     canExportPoster: Boolean,
-    showActivitySheet: Boolean,
-    onDismissActivitySheet: () -> Unit,
     leftSheetCommittedPresenting: Boolean,
     leftSheetCommittedOrbVisState: MutableFloatState,
-    leftSheetRawPresentingState: State<Boolean>,
     exportCommittedPresenting: Boolean,
     exportCommittedOrbVisState: MutableFloatState,
     effectiveTopIsLight: Boolean,
@@ -103,6 +102,7 @@ internal fun BoxScope.StatsScreenOverlays(
     palette: AppPalette,
     style: ReadingStyle,
     effectiveBackdrop: GlassSceneBackdrop?,
+    popoverBackdrop: GlassSceneBackdrop?,
     leftAnchorBounds: Rect?,
     onLeftAnchorBounds: (Rect) -> Unit,
     toggleActivitySheetAction: () -> Unit,
@@ -115,21 +115,12 @@ internal fun BoxScope.StatsScreenOverlays(
     annotationsSummaryBadgeNow: String,
     toggleWallFaceLocal: () -> Unit,
     stableExportAnnotationsAction: () -> Unit,
-    activeSeriesDrillDownId: String?,
-    targetPanelGlassTint: Color,
+    restingStatsCapsuleTint: Color,
+    exportPopoverPalette: AppPalette,
+    exportPopoverGlassTint: Color,
     publishLeftSheetPresenting: (Boolean) -> Unit,
     publishLeftSheetOrbVis: (Float) -> Unit,
     granularity: StatsGranularity,
-    periodOffset: Int,
-    today: LocalDate,
-    selectedSpineIndex: Int?,
-    isScrubbing: Boolean,
-    navigatePeriod: (Int) -> Unit,
-    onSelectPeriodOffset: (Int) -> Unit,
-    onSpineSelectionChanged: (Int?, Boolean) -> Unit,
-    view: View,
-    requestSeriesFlip: (String?, Offset) -> Unit,
-    onSelectSingleBookUnit: (String) -> Unit,
     showAnnotFilterMenu: Boolean,
     onDismissAnnotFilterMenu: () -> Unit,
     annotFilterKind: StatsAnnotationFilterKind,
@@ -166,7 +157,7 @@ internal fun BoxScope.StatsScreenOverlays(
                 activeSeriesTitle = activeSeriesTitle,
                 activeSeriesVolumeCount = if (activeSeriesTitle != null) activeUnits.size else 0,
                 canExport = canExportPoster,
-                activityExpanded = showActivitySheet,
+                activityExpanded = false,
                 leftPillPresenting = leftSheetCommittedPresenting,
                 leftPillVisibilityProvider = { leftSheetCommittedOrbVisState.floatValue },
                 exportMenuPresenting = exportCommittedPresenting,
@@ -191,76 +182,19 @@ internal fun BoxScope.StatsScreenOverlays(
         }
     }
 
-    // Layer 2b: Full-Height Liquid Glass Reading Dashboard morphing out of the Left Top Capsule
-    // Bottom stops at `expandedStatsSheetBottomClearance` — exact same `12.dp` gap as Main Dock <-> Mini-Dock!
-    IsolatedRecomposeScope {
-        val panelActiveNow = !isAnnotationsWall &&
-            (showActivitySheet || leftSheetRawPresentingState.value) &&
-            activeSeriesDrillDownId == null
-        val scopedPanelGlassTint = if (panelActiveNow) {
-            animateColorAsState(
-                targetValue = targetPanelGlassTint,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                label = "statsPanelGlassTint",
-            ).value
-        } else {
-            targetPanelGlassTint
-        }
-        VitroGlassMorphingPanel(
-            visible = !isAnnotationsWall && showActivitySheet && activeSeriesDrillDownId == null,
-            anchorBoundsInRoot = leftAnchorBounds,
-            palette = topGlassPalette,
-            onDismiss = onDismissActivitySheet,
-            backdrop = effectiveBackdrop,
-            width = Dp.Unspecified,
-            horizontalMarginDp = 20.dp,
-            anchorCornerDp = 22.dp,
-            panelCornerDp = 26.dp,
-            anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
-            tintOverride = scopedPanelGlassTint,
-            onPresentingChanged = publishLeftSheetPresenting,
-            onOrbVisibilityChanged = publishLeftSheetOrbVis,
-        ) {
-            DailyActivityTrendOverlay(
-                granularity = granularity,
-                periodLabel = snapshot.periodLabel,
-                periodOffset = periodOffset,
-                today = today,
-                totalSeconds = snapshot.totalSeconds,
-                allTimeSeconds = snapshot.allTimeSeconds,
-                spines = snapshot.spines,
-                maxSpineSeconds = snapshot.maxSpineSeconds,
-                currentStreakDays = snapshot.currentStreakDays,
-                rankedUnits = activeUnits,
-                groupBySeries = groupBySeries,
-                selectedSpineIndex = selectedSpineIndex,
-                isScrubbing = isScrubbing,
-                palette = topGlassPalette,
-                accentColor = palette.primary,
-                onNavigatePeriod = navigatePeriod,
-                onSelectPeriodOffset = onSelectPeriodOffset,
-                onSpineSelectionChanged = onSpineSelectionChanged,
-                onAutoStepPreviousPeriod = { navigatePeriod(-1) },
-                onSelectBookUnit = { unit ->
-                    onDismissActivitySheet()
-                    val seriesSubs = if (groupBySeries) snapshot.seriesSubUnitsBySeriesId[unit.id] else null
-                    if (seriesSubs != null && seriesSubs.size > 1) {
-                        requestSeriesFlip(unit.id, Offset(view.width * 0.5f, view.height * 0.48f))
-                    } else {
-                        onSelectSingleBookUnit(unit.id)
-                    }
-                },
-                onDismiss = onDismissActivitySheet,
-            )
-        }
-    }
-
     // Layer 2c: Annotations Wall top-left `标注 | 全部 ⌄` category filter popover (`全部 / 书签 / 划线 / 想法`)
     val annotFilterItems = remember(annotFilterKind, palette) {
         val accent = if (palette.isLight) palette.accentText else palette.primarySoft
         StatsAnnotationFilterKind.entries.map { kind ->
+            val icon = when (kind) {
+                StatsAnnotationFilterKind.All -> Icons.Rounded.GridView
+                StatsAnnotationFilterKind.Bookmark -> Icons.Rounded.Bookmark
+                StatsAnnotationFilterKind.Highlight -> Icons.Rounded.BorderColor
+                StatsAnnotationFilterKind.Note -> Icons.AutoMirrored.Rounded.StickyNote2
+            }
             VitroGlassPopoverItem(
                 label = kind.label,
+                icon = icon,
                 selected = kind == annotFilterKind,
                 tint = if (kind == annotFilterKind) accent else Color.Unspecified,
                 onClick = {
@@ -269,15 +203,17 @@ internal fun BoxScope.StatsScreenOverlays(
             )
         }
     }
-    VitroGlassPopoverMenu(
+    LiquidGlassPopover(
         visible = isAnnotationsWall && showAnnotFilterMenu,
         anchorBoundsInRoot = leftAnchorBounds,
         items = annotFilterItems,
         palette = palette,
         onDismiss = onDismissAnnotFilterMenu,
-        backdrop = effectiveBackdrop,
+        backdrop = popoverBackdrop,
         width = 166.dp,
         anchorCornerDp = 22.dp,
+        placement = VitroPopoverPlacement.CoverAnchor,
+        opening = LiquidGlassPopupOpening.Grow,
         anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
         onPresentingChanged = publishLeftSheetPresenting,
         onOrbVisibilityChanged = publishLeftSheetOrbVis,
@@ -304,7 +240,7 @@ internal fun BoxScope.StatsScreenOverlays(
 
     // Subtle high-contrast notice when reading time tracking is disabled in Settings
     AnimatedVisibility(
-        visible = !style.trackReadingStats && !isAnnotationsWall && !showActivitySheet && posterFeedbackToast == null,
+        visible = !style.trackReadingStats && !isAnnotationsWall && posterFeedbackToast == null,
         enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
         exit = fadeOut(tween(160)) + slideOutVertically { -it / 2 },
         modifier = Modifier
@@ -380,17 +316,21 @@ internal fun BoxScope.StatsScreenOverlays(
             ),
         )
     }
-    VitroGlassPopoverMenu(
+    LiquidGlassPopover(
         visible = !isAnnotationsWall && showExportMenu,
         anchorBoundsInRoot = exportAnchorBounds,
         items = exportMenuItems,
-        palette = topGlassPalette,
+        palette = exportPopoverPalette,
         onDismiss = onDismissExportMenu,
-        backdrop = effectiveBackdrop,
+        backdrop = popoverBackdrop,
         width = 196.dp,
         anchorCornerDp = 22.dp,
         anchorIcon = null,
         anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
+        tintOverride = exportPopoverGlassTint,
+        anchorTintOverride = restingStatsCapsuleTint,
+        placement = VitroPopoverPlacement.CoverAnchor,
+        opening = LiquidGlassPopupOpening.Grow,
         onPresentingChanged = publishExportPresenting,
         onOrbVisibilityChanged = publishExportOrbVis,
     )

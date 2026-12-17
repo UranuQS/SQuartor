@@ -3,6 +3,8 @@ package com.squartor.reader.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -13,7 +15,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,9 +41,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Search
@@ -56,7 +53,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,16 +63,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.nativeCanvas
@@ -85,6 +82,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -107,6 +105,8 @@ import androidx.compose.ui.zIndex
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.ui.glass.AppleContinuousRoundedCornerShape
+import com.squartor.reader.ui.glass.AppleProgressiveBlurSpec
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalReadingStyle
@@ -481,238 +481,277 @@ internal fun StatsAnnotationsFilterCapsuleTrack(
 internal fun StatsAnnotationsSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    onDismiss: () -> Unit,
+    searchExpandAnim: Animatable<Float, AnimationVector1D>,
     focusRequester: FocusRequester,
     palette: AppPalette,
     readingStyle: com.squartor.reader.model.ReadingStyle,
     accentColor: Color,
+    backdrop: GlassSceneBackdrop?,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
     val searchInteraction = remember { MutableInteractionSource() }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .ios27GlassSurface(
-                shape = CircleShape,
-                palette = palette,
-                style = readingStyle,
-                variant = Ios27GlassVariant.Chrome,
-                backdrop = null,
-                tintOverride = if (palette.isLight) {
-                    Color(0xFFFAFAFC).copy(alpha = 0.88f)
+            .drawWithContent {
+                val frac = searchExpandAnim.value.coerceIn(0f, 1f)
+                if (frac < 0.999f) {
+                    val bottomBleedPx = 20.dp.toPx() * frac
+                    clipRect(
+                        left = -40.dp.toPx(),
+                        top = 0f,
+                        right = size.width + 40.dp.toPx(),
+                        bottom = size.height + bottomBleedPx,
+                    ) {
+                        this@drawWithContent.drawContent()
+                    }
                 } else {
-                    Color(0xFF1A1C28).copy(alpha = 0.78f)
-                },
-                isInteractive = false,
-                showContrastBorder = true,
-                shadowScale = 0.90f,
-                suspendVitroBlur = false,
-                showFingerHighlight = false,
-            )
-            .clickable(
-                interactionSource = searchInteraction,
-                indication = null,
-                onClick = { runCatching { focusRequester.requestFocus() } },
-            )
-            .padding(horizontal = 14.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.65f),
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "搜索摘录、想法、书名或章节…",
-                    color = palette.text.copy(alpha = if (palette.isLight) 0.45f else 0.52f),
-                    fontSize = 13.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                    drawContent()
+                }
             }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = TextStyle(
-                    color = palette.text,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                cursorBrush = SolidColor(accentColor),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        focusManager.clearFocus(force = true)
-                        softwareKeyboardController?.hide()
-                    },
-                ),
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val frac = searchExpandAnim.value.coerceIn(0f, 1f)
+                val visibleHeight = (placeable.height * frac).roundToInt().coerceAtLeast(0)
+                layout(placeable.width, visibleHeight) {
+                    placeable.placeRelative(0, visibleHeight - placeable.height)
+                }
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 0.dp, start = 16.dp, end = 16.dp)
+                .graphicsLayer {
+                    alpha = (searchExpandAnim.value / 0.85f).coerceIn(0f, 1f)
+                },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester),
-            )
-        }
-        AnimatedVisibility(
-            visible = query.isNotEmpty(),
-            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.72f),
-            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.72f),
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .padding(end = 6.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(palette.text.copy(alpha = if (palette.isLight) 0.12f else 0.18f))
+                    .height(44.dp)
+                    .ios27GlassSurface(
+                        shape = CircleShape,
+                        palette = palette,
+                        style = readingStyle,
+                        variant = Ios27GlassVariant.Chrome,
+                        backdrop = backdrop,
+                        isInteractive = false,
+                        showContrastBorder = false,
+                        shadowScale = 1f,
+                        suspendVitroBlur = false,
+                        showFingerHighlight = false,
+                    )
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = searchInteraction,
                         indication = null,
-                        onClick = { onQueryChange("") },
-                    ),
+                        onClick = { runCatching { focusRequester.requestFocus() } },
+                    )
+                    .padding(horizontal = 15.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "清空搜索",
-                    tint = palette.text.copy(alpha = 0.78f),
-                    modifier = Modifier.size(13.dp),
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.65f),
+                    modifier = Modifier.size(18.dp),
                 )
-            }
-        }
-        Text(
-            text = "收起",
-            color = accentColor,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                )
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-        )
-    }
-}
-
-@Composable
-internal fun StatsHighlightColorDotRow(
-    selectedColorIndex: Int?,
-    colorSemantics: Map<Int, String>,
-    palette: AppPalette,
-    isDark: Boolean,
-    onToggleColor: (Int) -> Unit,
-) {
-    val labelInk = if (isDark) Color(0xFFAEB3C4) else Color(0xFF565B6C)
-    val ringColor = if (isDark) Color.White.copy(alpha = 0.90f) else Color(0xFF14161F).copy(alpha = 0.80f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            STATS_HIGHLIGHT_SWATCHES.forEach { swatch ->
-                val isSelected = selectedColorIndex == swatch.index
-                val dotScale by animateFloatAsState(
-                    targetValue = if (isSelected) 1.14f else 1f,
-                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 500f),
-                    label = "statsHighlightDotScale_${swatch.index}",
-                )
-                val semantic = colorSemantics[swatch.argb]?.takeIf { it.isNotBlank() } ?: swatch.label
+                Spacer(modifier = Modifier.width(8.dp))
                 Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .graphicsLayer {
-                            scaleX = dotScale
-                            scaleY = dotScale
-                        }
-                        .clip(CircleShape)
-                        .then(
-                            if (isSelected) Modifier.border(1.8.dp, ringColor, CircleShape)
-                            else Modifier,
-                        )
-                        .glassPressable(
-                            onClick = { onToggleColor(swatch.index) },
-                            shape = CircleShape,
-                            tier = GlassPressTier.Orb,
-                            haptic = null,
-                            isDarkSurface = isDark,
-                            contentDescription = "按${semantic}筛选",
-                        )
-                        .padding(3.5.dp),
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "搜索摘录、想法、书名或章节…",
+                            color = palette.text.copy(alpha = if (palette.isLight) 0.45f else 0.52f),
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = palette.text,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        cursorBrush = SolidColor(accentColor),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                focusManager.clearFocus(force = true)
+                                softwareKeyboardController?.hide()
+                            },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                    )
+                }
+                AnimatedVisibility(
+                    visible = query.isNotEmpty(),
+                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.72f),
+                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.72f),
+                ) {
+                    val clearSearchInteraction = remember { MutableInteractionSource() }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .fillMaxSize()
+                            .size(32.dp)
                             .clip(CircleShape)
-                            .background(Color(swatch.argb)),
+                            .clickable(
+                                interactionSource = clearSearchInteraction,
+                                indication = null,
+                            ) { onQueryChange("") },
                     ) {
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = Color(0xFF12131A),
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "清空搜索",
+                            tint = palette.text.copy(alpha = 0.68f),
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
         }
-        val activeColorLabel = selectedColorIndex
-            ?.let { idx -> STATS_HIGHLIGHT_SWATCHES.getOrNull(idx) }
-            ?.let { sw -> colorSemantics[sw.argb]?.takeIf { it.isNotBlank() } ?: sw.label }
-            ?: "全部颜色"
-        Text(
-            text = activeColorLabel,
-            color = if (selectedColorIndex != null) palette.accentText else labelInk,
-            fontSize = 11.5.sp,
-            fontWeight = if (selectedColorIndex != null) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
+    }
+}
+
+/**
+ * Apple App Store "Today" Editorial Hero Book Card inside the alternating Z-zigzag equal-height Bento grid:
+ * - Fills its exact Bento cell (`fillMaxSize()`) with tight `10.dp` iOS continuous squircle corners and
+ *   single-layer `PrebakedOuterShadow`.
+ * - Full-bleed upper cover transitions seamlessly via authentic Apple progressive Gaussian blur + `BlurUIKit`
+ *   `easeInOutSine` color melt with high-contrast adaptive typography (Eyebrow + Bold Title + Lead Excerpt).
+ * - Tapping launches the floating `StatsAnnotationBookZoomModal` with native iOS 26 Zoom physics.
+ */
+@Composable
+internal fun StatsTextBookGroupMasonryCard(
+    group: StatsAnnotationBookGroup,
+    bookCoverThumb: ImageBitmap?,
+    colorSemantics: Map<Int, String>,
+    palette: AppPalette,
+    isDark: Boolean,
+    @Suppress("UNUSED_PARAMETER") hairlineColor: Color,
+    @Suppress("UNUSED_PARAMETER") primaryText: Color,
+    @Suppress("UNUSED_PARAMETER") secondaryText: Color,
+    @Suppress("UNUSED_PARAMETER") subtleText: Color,
+    isHiddenForZoom: Boolean,
+    @Suppress("UNUSED_PARAMETER") activeActionItemKey: String?,
+    slotAlphaProvider: (String) -> Float,
+    onOpenBookZoom: (StatsAnnotationBookGroup, Rect?, TodayHeroCardTheme) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onClickItem: (StatsAnnotationWallItem, Rect?) -> Unit,
+    onLongPressItem: (StatsAnnotationWallItem, Rect?) -> Unit,
+) {
+    val cardShape = remember { AppleContinuousRoundedCornerShape(TODAY_CARD_CORNER_DP.dp) }
+    androidx.compose.runtime.LaunchedEffect(group.book.id, group.book.coverPath) {
+        val path = group.book.coverPath
+        if (!path.isNullOrBlank()) {
+            val inserted = withContext(Dispatchers.IO) {
+                runCatching { warmCoverLowerBandColorFromPath(group.book.id, path) }.getOrDefault(false)
+            }
+            if (inserted) {
+                lowerArtworkColorCacheTick.intValue += 1
+            }
+        }
+    }
+    val lowerColorTick = lowerArtworkColorCacheTick.intValue
+    val heroTheme = remember(group.book.id, bookCoverThumb, lowerColorTick, palette.primary, isDark) {
+        resolveTodayCardHeroTheme(
+            book = group.book,
+            coverThumb = bookCoverThumb,
+            palette = palette,
+            isDarkAppTheme = isDark,
+        )
+    }
+    var cardRect by remember(group.key) { mutableStateOf<Rect?>(null) }
+    val soleItem = if (group.items.size == 1) group.items.first() else null
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = if (isHiddenForZoom) {
+                    0f
+                } else if (soleItem != null) {
+                    slotAlphaProvider(soleItem.key)
+                } else {
+                    1f
+                }
+            }
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) cardRect = coords.boundsInRoot()
+            }
+            .then(
+                if (!isDark) {
+                    Modifier.drawBehind {
+                        PrebakedOuterShadow.draw(
+                            scope = this,
+                            left = 0f,
+                            top = 0f,
+                            width = size.width,
+                            height = size.height,
+                            spreadPx = 12.dp.toPx(),
+                            tint = Color(0xFF0F1423),
+                            alpha = 0.09f,
+                            cornerRadiusPx = TODAY_CARD_CORNER_DP.dp.toPx(),
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .clip(cardShape)
+            .glassPressable(
+                onClick = { onOpenBookZoom(group, cardRect, heroTheme) },
+                shape = cardShape,
+                tier = GlassPressTier.CapsuleItem,
+                isDarkSurface = heroTheme.isDarkHero,
+                onLongPressStart = if (soleItem != null) {
+                    { onLongPressItem(soleItem, cardRect) }
+                } else {
+                    null
+                },
+                longPressDelayMs = 360L,
+            ),
+    ) {
+        StatsTodayNovelHeroArtworkAndGradient(
+            bookTitle = group.bookTitle,
+            coverBitmap = bookCoverThumb,
+            heroTheme = heroTheme,
+            blurSpec = AppleProgressiveBlurSpec.BentoCard,
+            modifier = Modifier.fillMaxSize(),
+        )
+        StatsTodayNovelHeroCollapsedCaption(
+            group = group,
+            colorSemantics = colorSemantics,
+            palette = palette,
+            isDark = isDark,
+            heroTheme = heroTheme,
+            modifier = Modifier.align(Alignment.BottomStart),
         )
     }
 }
 
 @Composable
-internal fun StatsTextAnnotationMasonryCard(
+internal fun StatsGroupedTextAnnotationRow(
     item: StatsAnnotationWallItem,
-    bookCoverThumb: ImageBitmap?,
-    nowMillis: Long,
     colorSemantics: Map<Int, String>,
     palette: AppPalette,
     isDark: Boolean,
-    cardBgColor: Color,
-    cardBorderColor: Color,
     primaryText: Color,
     secondaryText: Color,
     subtleText: Color,
-    isActionHighlighted: Boolean = false,
+    noteCalloutBg: Color,
     isHeroProxy: Boolean = false,
-    slotAlphaProvider: () -> Float = { 1f },
-    onMeasuredBounds: (Rect) -> Unit,
-    onClick: () -> Unit,
-    onLongPress: () -> Unit,
 ) {
-    val cardShape = RoundedCornerShape(18.dp)
     val accentColor = remember(item.highlightColorArgb, item.kind, palette.primary, palette.primarySoft, isDark) {
         item.highlightColorArgb?.let { Color(it) }
             ?: if (isDark) lerpColor(palette.primarySoft, Color.White, 0.14f) else palette.primary
@@ -725,107 +764,16 @@ internal fun StatsTextAnnotationMasonryCard(
             StatsAnnotationItemKind.Note -> "想法"
         }
     }
-    val timeText = remember(item.createdAtMillis, nowMillis) {
-        formatWallRelativeTime(item.createdAtMillis, nowMillis)
+    val displayExcerpt = item.excerptText.ifBlank {
+        val pct = com.squartor.reader.model.formatReadingProgressPercent(item.progress)
+        "${item.chapterTitle} · $pct%"
     }
-    val fallbackSpineColor = remember(item.book.id, palette.primary, isDark) {
-        resolveBookSpineColor(item.book, palette.primary, isDark)
-    }
-
     Column(
-        verticalArrangement = Arrangement.spacedBy(9.dp),
-        modifier = if (isHeroProxy) {
-            Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
-        } else {
-            Modifier
-                .fillMaxWidth()
-                .graphicsLayer { alpha = slotAlphaProvider() }
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) onMeasuredBounds(coords.boundsInRoot())
-                }
-                .clip(cardShape)
-                .background(cardBgColor)
-                .then(
-                    if (isActionHighlighted) {
-                        Modifier.border(
-                            width = 1.25.dp,
-                            color = palette.primary.copy(alpha = if (isDark) 0.72f else 0.56f),
-                            shape = cardShape,
-                        )
-                    } else {
-                        Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
-                    },
-                )
-                .glassPressable(
-                    onClick = onClick,
-                    shape = cardShape,
-                    tier = GlassPressTier.Row,
-                    isDarkSurface = isDark,
-                    onLongPressStart = { onLongPress() },
-                    longPressDelayMs = 360L,
-                )
-                .padding(12.dp)
-        },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(if (isHeroProxy) 12.dp else 6.dp),
     ) {
-        // Header row: kind pill + relative timestamp
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = if (isDark) 0.18f else 0.13f))
-                    .padding(horizontal = 7.dp, vertical = 3.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(accentColor),
-                )
-                Text(
-                    text = kindBadgeText,
-                    color = if (isDark) lerpColor(accentColor, Color.White, 0.32f) else lerpColor(accentColor, Color(0xFF14161F), 0.36f),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
-            }
-            Text(
-                text = timeText,
-                color = subtleText,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-            )
-        }
-
-        // Optional custom bookmark title
-        if (!item.customTitle.isNullOrBlank()) {
-            Text(
-                text = item.customTitle,
-                color = primaryText,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                lineHeight = 17.sp,
-            )
-        }
-
-        // Main quote / bookmark snippet with left 3dp fluorescent accent bar
-        val displayExcerpt = item.excerptText.ifBlank {
-            val pct = com.squartor.reader.model.formatReadingProgressPercent(item.progress)
-            "${item.chapterTitle} · $pct%"
-        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -833,340 +781,246 @@ internal fun StatsTextAnnotationMasonryCard(
         ) {
             Box(
                 modifier = Modifier
-                    .width(3.dp)
+                    .width(2.5.dp)
                     .fillMaxHeight()
                     .clip(CircleShape)
                     .background(accentColor),
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(7.dp))
             Text(
                 text = displayExcerpt,
                 color = primaryText.copy(alpha = if (isDark) 0.94f else 0.92f),
-                fontSize = 15.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight.Normal,
-                maxLines = 6,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                maxLines = 5,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
         }
-
-        // Optional thought / note callout box
         if (!item.noteText.isNullOrBlank()) {
             Row(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (isDark) accentColor.copy(alpha = 0.13f) else accentColor.copy(alpha = 0.10f),
-                    )
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(noteCalloutBg)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Edit,
                     contentDescription = null,
-                    tint = if (isDark) lerpColor(accentColor, Color.White, 0.30f) else lerpColor(accentColor, Color(0xFF14161F), 0.35f),
+                    tint = secondaryText.copy(alpha = 0.72f),
                     modifier = Modifier
-                        .padding(top = 1.dp)
-                        .size(12.dp),
+                        .padding(top = 1.5.dp)
+                        .size(11.dp),
                 )
                 Text(
                     text = item.noteText,
-                    color = if (isDark) Color(0xFFEAECEF) else Color(0xFF272A36),
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    fontWeight = FontWeight.Medium,
+                    color = if (isDark) Color(0xFFE4E7EE) else Color(0xFF2D313F),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
-
-        // Footer: mini book cover + book title & chapter caption
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Box(
-                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(width = 20.dp, height = 28.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(fallbackSpineColor)
-                    .border(
-                        width = 0.5.dp,
-                        color = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f),
-                        shape = RoundedCornerShape(4.dp),
-                    ),
-            ) {
-                if (bookCoverThumb != null) {
-                    Image(
-                        bitmap = bookCoverThumb,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoStories,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.84f),
-                        modifier = Modifier.size(11.dp),
-                    )
-                }
-            }
-            Column(
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+                    .size(5.5.dp)
+                    .clip(CircleShape)
+                    .background(accentColor),
+            )
+            Text(
+                text = kindBadgeText,
+                color = secondaryText,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            )
+            Text(
+                text = "· ${item.chapterTitle}",
+                color = subtleText,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = item.bookTitle,
-                    color = secondaryText,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
-                Text(
-                    text = item.chapterTitle,
-                    color = subtleText,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
-            }
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            )
         }
     }
 }
 
+/**
+ * Apple App Store "Today" Editorial Hero Manga Card (1:1 unified with novel Hero cards):
+ * - Renders the manga's book cover full-bleed with ReadingNow-style Prism-Cloud atmospheric melt
+ *   so outer Bento cards stay clean, vibrant, and visually unified across novels and manga.
+ * - Tapping launches `StatsAnnotationBookZoomModal` (top = same one-shot manga cover Hero banner;
+ *   bottom = pure `#FFFFFF` / `#16171D` 2-column gallery of all bookmarked real manga pages).
+ */
 @Composable
-internal fun StatsMangaBookmarkMasonryCard(
-    item: StatsAnnotationWallItem,
+internal fun StatsMangaBookGroupMasonryCard(
+    group: StatsAnnotationBookGroup,
     bookCoverThumb: ImageBitmap?,
     nowMillis: Long,
     palette: AppPalette,
     isDark: Boolean,
-    cardBgColor: Color,
-    cardBorderColor: Color,
-    primaryText: Color,
-    secondaryText: Color,
-    isActionHighlighted: Boolean = false,
-    isHeroProxy: Boolean = false,
-    preloadedPageThumb: ImageBitmap? = null,
-    slotAlphaProvider: () -> Float = { 1f },
-    resolveMangaBookmarkThumb: (suspend (book: BookEntry, chapterIndex: Int, pageIndex: Int) -> ImageBitmap?)?,
-    onPageThumbReady: ((ImageBitmap?) -> Unit)? = null,
-    onMeasuredBounds: (Rect) -> Unit,
-    onClick: () -> Unit,
-    onLongPress: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") primaryText: Color,
+    @Suppress("UNUSED_PARAMETER") secondaryText: Color,
+    @Suppress("UNUSED_PARAMETER") subtleText: Color,
+    isHiddenForZoom: Boolean,
+    @Suppress("UNUSED_PARAMETER") activeActionItemKey: String?,
+    slotAlphaProvider: (String) -> Float,
+    onOpenBookZoom: (StatsAnnotationBookGroup, Rect?, ImageBitmap?, TodayHeroCardTheme) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onClickPage: (StatsAnnotationWallItem, Rect?, ImageBitmap?) -> Unit,
+    onLongPressPage: (StatsAnnotationWallItem, Rect?) -> Unit,
 ) {
-    val cardShape = RoundedCornerShape(18.dp)
-    val pageThumb by produceState<ImageBitmap?>(
-        initialValue = preloadedPageThumb,
-        item.book.id,
-        item.chapterIndex,
-        item.pageIndex,
-        resolveMangaBookmarkThumb,
-        preloadedPageThumb,
-    ) {
-        if (preloadedPageThumb != null) {
-            value = preloadedPageThumb
-        } else if (resolveMangaBookmarkThumb != null) {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching {
-                    resolveMangaBookmarkThumb(item.book, item.chapterIndex, item.pageIndex)
-                }.getOrNull()
+    val cardShape = remember { AppleContinuousRoundedCornerShape(TODAY_CARD_CORNER_DP.dp) }
+    val leadItem = group.items.first()
+    val leadPageNum = resolveMangaBookmarkDisplayPageNumber(leadItem)
+    val soleItem = if (group.items.size == 1) leadItem else null
+    var cardRect by remember(group.key) { mutableStateOf<Rect?>(null) }
+    LaunchedEffect(group.book.id, group.book.coverPath) {
+        val path = group.book.coverPath
+        if (!path.isNullOrBlank()) {
+            val inserted = withContext(Dispatchers.IO) {
+                runCatching { warmCoverLowerBandColorFromPath(group.book.id, path) }.getOrDefault(false)
             }
-            value = loaded
-            onPageThumbReady?.invoke(loaded)
+            if (inserted) {
+                lowerArtworkColorCacheTick.intValue += 1
+            }
         }
     }
-    val fallbackSpineColor = remember(item.book.id, palette.primary, isDark) {
-        resolveBookSpineColor(item.book, palette.primary, isDark)
-    }
-    val pageNumber = item.chapterIndex + 1
-    val progressPct = (item.progress * 100.0).roundToInt().coerceIn(0, 100)
-    val timeText = remember(item.createdAtMillis, nowMillis) {
-        formatWallRelativeTime(item.createdAtMillis, nowMillis)
+    val lowerColorTick = lowerArtworkColorCacheTick.intValue
+    val heroTheme = remember(group.book.id, bookCoverThumb, lowerColorTick, palette.primary, isDark) {
+        resolveTodayCardHeroTheme(
+            book = group.book,
+            coverThumb = bookCoverThumb,
+            palette = palette,
+            isDarkAppTheme = isDark,
+        )
     }
 
-    Column(
-        modifier = if (isHeroProxy) {
-            Modifier.fillMaxWidth()
-        } else {
-            Modifier
-                .fillMaxWidth()
-                .graphicsLayer { alpha = slotAlphaProvider() }
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) onMeasuredBounds(coords.boundsInRoot())
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = if (isHiddenForZoom) {
+                    0f
+                } else if (soleItem != null) {
+                    slotAlphaProvider(soleItem.key)
+                } else {
+                    1f
                 }
-                .clip(cardShape)
-                .background(cardBgColor)
-                .then(
-                    if (isActionHighlighted) {
-                        Modifier.border(
-                            width = 1.25.dp,
-                            color = palette.primary.copy(alpha = if (isDark) 0.72f else 0.56f),
-                            shape = cardShape,
+            }
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) cardRect = coords.boundsInRoot()
+            }
+            .then(
+                if (!isDark) {
+                    Modifier.drawBehind {
+                        PrebakedOuterShadow.draw(
+                            scope = this,
+                            left = 0f,
+                            top = 0f,
+                            width = size.width,
+                            height = size.height,
+                            spreadPx = 12.dp.toPx(),
+                            tint = Color(0xFF0F1423),
+                            alpha = 0.09f,
+                            cornerRadiusPx = TODAY_CARD_CORNER_DP.dp.toPx(),
                         )
-                    } else {
-                        Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
-                    },
-                )
-                .glassPressable(
-                    onClick = onClick,
-                    shape = cardShape,
-                    tier = GlassPressTier.Row,
-                    isDarkSurface = isDark,
-                    onLongPressStart = { onLongPress() },
-                    longPressDelayMs = 360L,
-                )
-        },
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .clip(cardShape)
+            .glassPressable(
+                onClick = { onOpenBookZoom(group, cardRect, bookCoverThumb, heroTheme) },
+                shape = cardShape,
+                tier = GlassPressTier.CapsuleItem,
+                isDarkSurface = heroTheme.isDarkHero,
+                onLongPressStart = if (soleItem != null) {
+                    { onLongPressPage(soleItem, cardRect) }
+                } else {
+                    null
+                },
+                longPressDelayMs = 360L,
+            ),
     ) {
-        // Tall portrait manga page thumbnail + corner page bookmark badge
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.72f)
-                .background(fallbackSpineColor),
-        ) {
-            val previewBmp = pageThumb ?: bookCoverThumb
-            if (previewBmp != null) {
-                Image(
-                    bitmap = previewBmp,
-                    contentDescription = "${item.bookTitle} 第 ${pageNumber} 页",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(fallbackSpineColor, Color(0xFF171A24)),
-                            ),
-                        ),
-                ) {
-                    Text(
-                        text = "P.${String.format(Locale.US, "%03d", pageNumber)}",
-                        color = Color.White.copy(alpha = 0.86f),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        style = TabularNumStyle,
-                    )
-                }
-            }
+        StatsTodayNovelHeroArtworkAndGradient(
+            bookTitle = group.bookTitle,
+            coverBitmap = bookCoverThumb,
+            heroTheme = heroTheme,
+            blurSpec = AppleProgressiveBlurSpec.BentoCard,
+            mangaPlaceholderPageNumber = leadPageNum,
+            modifier = Modifier.fillMaxSize(),
+        )
+        StatsTodayMangaHeroCollapsedCaption(
+            group = group,
+            nowMillis = nowMillis,
+            palette = palette,
+            isDark = isDark,
+            heroTheme = heroTheme,
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
+    }
+}
 
-            // Subtle bottom gradient cushion inside thumbnail so edge blends softly
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            1f to Color(0x7A090B12),
-                        ),
-                    ),
-            )
+@Composable
+internal fun StatsMangaRealPageImage(
+    pageThumb: ImageBitmap?,
+    bookTitle: String,
+    pageNumber: Int,
+    secondaryText: Color,
+) {
+    if (pageThumb != null) {
+        Image(
+            bitmap = pageThumb,
+            contentDescription = "$bookTitle 第 $pageNumber 页",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    } else {
+        Text(
+            text = "P.${String.format(Locale.US, "%02d", pageNumber)}",
+            color = secondaryText.copy(alpha = 0.72f),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+        )
+    }
+}
 
-            // Corner page bookmark badge
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xB80B0D14))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                    .padding(horizontal = 7.dp, vertical = 3.5.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bookmark,
-                    contentDescription = null,
-                    tint = palette.primarySoft,
-                    modifier = Modifier.size(11.dp),
-                )
-                Text(
-                    text = "P.$pageNumber",
-                    color = Color.White,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
-            }
-
-            if (pageThumb == null && bookCoverThumb != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x9E0B0D14))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = "第 $pageNumber 页",
-                        color = Color.White.copy(alpha = 0.94f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        style = TabularNumStyle,
-                    )
-                }
-            }
-        }
-
-        // Caption strip below manga thumbnail
-        Column(
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-        ) {
-            Text(
-                text = item.customTitle ?: item.bookTitle,
-                color = primaryText,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "第 $pageNumber 页 · $progressPct%",
-                    color = secondaryText,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
-                Text(
-                    text = timeText,
-                    color = secondaryText.copy(alpha = 0.78f),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Normal,
-                    maxLines = 1,
-                    style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
-            }
-        }
+@Composable
+internal fun StatsMangaHeroProxyTile(
+    item: StatsAnnotationWallItem,
+    preloadedPageThumb: ImageBitmap?,
+    isDark: Boolean,
+    secondaryText: Color,
+) {
+    val pageNum = resolveMangaBookmarkDisplayPageNumber(item)
+    val pagePlaceholderBg = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFE9EBF0)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pagePlaceholderBg),
+    ) {
+        StatsMangaRealPageImage(
+            pageThumb = preloadedPageThumb,
+            bookTitle = item.bookTitle,
+            pageNumber = pageNum,
+            secondaryText = secondaryText,
+        )
     }
 }
 

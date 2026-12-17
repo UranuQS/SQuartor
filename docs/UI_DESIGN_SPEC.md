@@ -79,11 +79,15 @@
   - 分段轨道采用 Apple `quaternarySystemFill`（浅 `0x1F767680` / 深 `0x3D767680`，0 描边）配纯白轻影滑块；选中态用无描边柔和主题实底（浅色混入 `12%` / 深色 `24%`）或尾部主题色 `✓`。
 - **阅读目录防穿帮铁律**：多卷折叠目录收容在一张连续 Inset Grouped 卡内；展开/收起采用纯实心高度展开（严禁对白卡叠透明 `fadeIn/fadeOut`，严禁幕布 `0px` 时抢先插尾段）；当前项保持纯白卡面 + 主题色 SemiBold 标题 + 微点/`✓`（严禁全宽直角色带拦腰切断白卡）；二级表单页底部严禁叠加 `ScrollEdgeTokens.SheetBottom` 模糊遮挡末行滑块。
 
-### 2.3 弹出菜单与形变浮层统一展开/收起（`LiquidGlassPopover` / `Glasmio Grow`）
-- **原位融合**：液态玻璃胶囊/球触发的菜单统一 `placement = CoverAnchor` + `opening = Grow` 原位液态生长与融回；严禁对玻璃锚点用脱离原位的 `AdjacentVertical` 或硬切显隐。
+### 2.3 弹出菜单与形变浮层统一展开/收起（`LiquidGlassPopover` / `Glasmio Grow` 零材质突变代码铁律）
+- **原位融合**：液态玻璃胶囊/球触发的菜单统一 `LiquidGlassPopover` / `VitroGlassMorphingPanel` + `placement = CoverAnchor` + `opening = Grow` 原位液态生长与融回；严禁对玻璃锚点用脱离原位的 `AdjacentVertical` 或硬切显隐。
+- **零材质 / 零边框突变 4 条硬编码契约（凡新建或改写玻璃弹窗必须逐条照搬）**：
+  1. **`backdrop` 必须传根级预模糊 `LocalVitroBackdrop.current`**：严禁传未注册进 `LocalPreBlurredVitroBackdrops` 的局部 `tabBackdrop`（否则 `findPreBlurredBackdrop()` 返回 `null`，跌落回无 `sourceLobe` 的旧版 `VitroPopoverGlassPane`，退化成脱离原位的模糊圆球）；
+  2. **`palette.isLight` 必须与静止胶囊的 `appPalette.isLight` 严格同极性**：静止胶囊在浅色模式下即使叠了暗色面纱并用白字，其底层 AGSL 仍走 `isDark = false`（浅色折射与柔光投影）；弹窗**严禁**传翻转后的 `isLight = false` 调色板，需白字时只能 `palette.copy(text = Color.White, muted = ...)` 仅改字色；
+  3. **复合面纱强制走 `composeChromeVeilAnchorTint(appIsLight, blurLevel, restingVeil)`**：凡静止胶囊叠了 `washTint` 或 `computeAdaptiveVeilColor`，`anchorTintOverride` 必须调用 `ui/glass/LiquidGlassKit.kt` 的 `composeChromeVeilAnchorTint(...)`（且与静止胶囊读取同一份实时 `luminance`），严禁手写近似 alpha 或丢弃基底 RGB 预乘；
+  4. **静止胶囊严禁叠第二层 `Stroke` 亮白线框**：外缘高光统一由 `SinglePassAgslLiquidGlass` 与 `SinglePassAgslPopoverGlassLayer` 同源菲涅尔着色器呈现，禁止在顶栏胶囊上额外 `drawRoundRect(style = Stroke(...))` 导致收起落位瞬间闪出硬边框。
 - **原子交接 0 闪烁**：
-  - 触发源与菜单必须共享 `SharedPreBlurredVitroBackdrop`（走单趟 `SinglePassAgslPopoverGlassLayer`）；
-  - 展开首帧用 `withFrameNanos { }` 延迟 1 帧隐原生胶囊并经 `PopoverAnchorPortal` 移交前景；有复合面纱时通过 `anchorTintOverride` 传 1:1 材质；
+  - 展开首帧用 `withFrameNanos { }` 延迟 1 帧隐原生胶囊并经 `PopoverAnchorPortal` 移交前景；
   - **非玻璃触发源**（如实体圆钮、无底框 `···`、设置页选项文字）统一复用 `SettingsPickerRow` 模板：传与静止态一致的 `anchorContent`、完整外框 `anchorBoundsInRoot`、`anchorCornerDp = 16.dp`、`tintOverride = Color.Unspecified`，由 `onOrbVisibilityChanged` 直接控整块静止按钮 `alpha`。
 - **严禁落位“原地震一下”二次回弹**：已彻底废除收起后的 `snapTo(0.84f..0.95f)` / `initialVelocity = -1.35f` 抖动逻辑。
 - **阅读器大卡片独立低惯性曲线**：`ReaderMorphingSheetHost` / `GlasmioLiquidMenuMorph` 的 `largeSheetMode` 低惯性收起阻尼必须长期保留，不与小菜单高弹曲线混用。
@@ -113,7 +117,8 @@
 
 ### 3.4 全屏内容列表页、数据概览浮岛与书源设置
 - **全屏列表页（最近阅读 / 追更 / 空海报墙）**：直接铺在 L0 开放画布 + 顶部主题天幕渐变 + 深色底部氛围光；状态提示融入首段分组头右端（不套灰横幅框）；列表行直接开放铺陈（`58×78.dp` `8.dp` 圆角封面 + `0.968f` 弹簧按缩 + 对齐文本起点的 `0.6.dp` 缩进发丝线）；「最近阅读」仅展示封面与书名（不放进度条与百分比）；「追更」阅读返回等待浮层退去后执行 `520ms` 主题色平滑过渡。
-- **统计数据概览浮岛（`StatsDashboardOverlay`）**：外层 `26.dp` 玻璃浮岛内**绝对零嵌套小框**；翻期箭头与关闭用裸图标，底部周期采用纯文字时间轴 + `4.dp` 弹簧微点；上区左大字等宽指标 + 右丝绸贝塞尔光波图，下区横向真实书封画廊带（仅留 `2.dp` 书脊占比细线，替代 MD 表格）。
+- **统计页顶栏与中心聚焦海报墙（`StatsScreen` / `UncroppedPosterCanvasLayoutCore`）**：海报墙顶栏左胶囊为纯展示态 `• 统计 | 本期 · 时长`（无下拉箭头、不点击展开统计列表面板，保留 `enabled = true` 的 2D 果冻拖拽手感；系列钻取态保持 `‹ 系列名 | N卷` 返回，背面标注墙保持 `标注 | 全部 ⌄` 筛选浮层并对齐全站 `11.dp` 分隔线 + 次级字重）；顶栏右上胶囊展示精简 `单本 / 系列`（不带「按」字）与海报导出菜单（走根级单趟 AGSL `CoverAnchor + Grow`）；中心聚焦墙面采用按真实阅读时长占比的动态条带算法（`ratio^0.82`，相近时长副主角自动解锁单本大格而非硬砍 25%），静止格采用纯画布 `2.dp` 实心暗缝（无半透明内白双框、外圈网点开双线性滤波抗摩尔纹、焦点放大 `wallTargetZ = min(scaleX, scaleY)` 杜绝露黑沟与选中退出闪烁）。
+- **标注页（`StatsAnnotationsWall`，统计页 3D 翻转背面）**：顶栏右胶囊 `[ 🔍 | ≡ | 📖 ]` 的排序/书籍筛选与长按菜单统一走根级 `LiquidGlassPopover(CoverAnchor + Grow)` + 原子 0 闪烁交接；搜索栏复用书架/发现同款兄弟层悬浮实时液态玻璃胶囊（0 硬描边、无重复「收起」字样）；第二行采用 0 描边横向语义色标芯片（`全部 / ● 金句 / ● 共鸣 / ● 伏笔 / ● 喜爱 / ● 存疑`）；主体采用**按书聚合 × 双列 0 描边悬浮瀑布流**（浅色 `#FFFFFF` 画布配 Apple Books 同款纯白/微淡封面色 **0 描边弥散投影悬浮卡 `PrebakedOuterShadow`**，深色 `#000000` 配 `#16171D` 微提亮 0 描边卡）：小说书卡采用**构图 1（满宽大封面 `Alignment.TopCenter` 裁切 + 多段渐变无缝融底 + 1–2 句精选摘录）**，漫画书签卡严禁回退封面或常驻黑底角标、全格式（`epub / cbz / webComic / pdf / mobi`）按精确 `pageIndex` 渲染真实收藏页（单页直铺、多页**卡内横滑实页**）；点击书卡触发 **App Store Today 风格一镜到底 Zoom 展开浮层**（根级托管于顶/底栏之上、锚定满宽封面头图、支持下拉关闭与原位弹性缩回，小说展开完整单列书摘笔记流、漫画展开双列大实页画廊）。
 - **已安装书源行（漫画 / 轻小说 1:1 统一）**：单行 `60.dp`，左书源名 + 能力副标题 + 内联登录态（`6.dp` 绿点 `已登录` / `· 未登录`），右 `30.dp` `[···]` 圆球 + `LiquidGlassToggle`，点击行或 `[···]` 弹 `LiquidGlassPopover` 承接登录/设置/移除。
 
 ### 3.5 在线内容发现页与详情页唯一复用管线
@@ -123,7 +128,7 @@
   - 分类面板使用无框下划线分组标签 + `FlowRow` 无框 `CircleShape` 胶囊（仅选中态显轻底与 `0.9.dp` 主题描边）。
 - **全屏详情页（唯一宿主：`OnlineComicDetailPage.kt`，`zIndex = 65f`）**：
   - 漫画与轻小说 100% 共用上半区（`44.dp` 返回球、封面模糊头图、吸顶标题胶囊、回顶球、`138.dp × 0.71` `16.dp` 圆角封面、左 `48.dp` 书签球 + 右 `48.dp` 主题主按钮、开放画布折叠简介、全套 Hero 飞行池）并直读 `liveLibraryBooksState` + `pendingChapterIndexByBookId`；
-  - 下半区守左右 `20.dp` 外墙：顶行 `章节目录` + `22.dp` + `吐槽/评论`（不堆角标）与右对齐 `⇅ 正序/倒序`，整区仅顶行发丝线保留**唯一**跟手滑移的主题下划线，支持 1:1 手指跟手横滑双屏切换；漫画分组用无描边柔底胶囊，区间按每 2 个对齐下方列宽（`12.5.sp` 纯文字高亮无第二条下划线）；轻小说用默认全收起的无框单列折叠分卷；
+  - 下半区守左右 `20.dp` 外墙：顶行 `章节目录` + `22.dp` + `吐槽/评论`（不堆角标）与右对齐 `⇅ 正序/倒序`，整区仅顶行发丝线保留**唯一**跟手滑移的主题下划线，支持 1:1 手指跟手横滑双屏切换；漫画分组用无描边柔底胶囊，区间紧贴左 `20.dp` 外墙按 `18.dp` 均匀步进平铺（`12.5.sp` `tnum` 纯文字高亮无第二条下划线），漫画目录采用**0 描边精装纸书双栏发丝线排版**（`20.dp` 中缝、`48.dp` 行高、`0.5.dp` 发丝底线、左侧不重复叠序号、当前话左侧 `3.dp` 主题竖条 + `在读` 轻标，骨架屏同步 2×6 无框发丝线微光条；点击目录行与轻小说目录 1:1 统一走**双轨原生 iOS 物理转场**：封面在屏内走顶部大封面 Cover Hero 一镜到底，滑过封面走 100% 实心右侧 iOS Push + 底层 `-24%` 视差左移与轻压暗，严禁堆叠带灰框小格子或半空半透明悬浮框）；轻小说用默认全收起的无框单列折叠分卷；
   - 吐槽/评论行：左 `36.dp` 头像（`start = 24.dp` 与悬浮球同轴）、右列起于 `70.dp`、双行作者/日期头 + 无描边微浮气泡（浅 `Black 3.8%` / 深 `White 5.8%`，`5/15/15/15.dp` 圆角，`14.8.sp` 正文 `lineHeight 22.sp`），无满屏横线。
 
 ---

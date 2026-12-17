@@ -84,6 +84,7 @@ import kotlin.math.roundToInt
 
 internal val DETAIL_DIRECTORY_HORIZONTAL_PAD = 20.dp
 internal val DETAIL_DIRECTORY_COL_GAP = 9.dp
+internal val DETAIL_DIRECTORY_EDITORIAL_COL_GAP = 20.dp
 
 /**
  * Apple HIG Leading-Wall Dual-Tab Header Strip (`章节目录` | `吐槽`/`评论` + trailing `⇅ 正序/倒序`).
@@ -357,14 +358,13 @@ internal fun OnlineDetailChapterFilterControls(
         if (hasRanges) {
             Spacer(modifier = Modifier.height(if (hasGroups) 8.dp else 10.dp))
             val rangeScrollState = rememberScrollState()
-            val rangePairBounds = remember(safeGroupIdx, totalRanges, rangeLabels.size) {
+            val rangeItemBounds = remember(safeGroupIdx, totalRanges, rangeLabels.size) {
                 mutableStateMapOf<Int, Pair<Float, Float>>()
             }
-            val rangePairs = remember(rangeLabels) { rangeLabels.chunked(2) }
             if (interactive) {
-                LaunchedEffect(safeRangeIdx, rangePairs.size) {
+                LaunchedEffect(safeRangeIdx, rangeLabels.size) {
                     if (rangeScrollState.maxValue <= 0) return@LaunchedEffect
-                    val bounds = rangePairBounds[safeRangeIdx / 2] ?: return@LaunchedEffect
+                    val bounds = rangeItemBounds[safeRangeIdx] ?: return@LaunchedEffect
                     val viewport = rangeScrollState.viewportSize
                     if (viewport > 0) {
                         val target = (bounds.first + bounds.second * 0.5f - viewport * 0.5f)
@@ -374,96 +374,77 @@ internal fun OnlineDetailChapterFilterControls(
                     }
                 }
             }
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val colW = ((maxWidth - DETAIL_DIRECTORY_HORIZONTAL_PAD * 2 - DETAIL_DIRECTORY_COL_GAP * 2) / 3f)
-                    .coerceAtLeast(88.dp)
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(DETAIL_DIRECTORY_COL_GAP),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rangeScrollState, enabled = interactive)
-                            .padding(horizontal = DETAIL_DIRECTORY_HORIZONTAL_PAD),
-                    ) {
-                        rangePairs.forEachIndexed { pairIdx, pair ->
-                            val pairArrangement = if (pair.size >= 2) {
-                                Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
-                            } else {
-                                Arrangement.Start
-                            }
-                            Row(
-                                horizontalArrangement = pairArrangement,
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .widthIn(min = colW)
-                                    .onPlaced { coords ->
-                                        rangePairBounds[pairIdx] =
-                                            coords.positionInParent().x to coords.size.width.toFloat()
-                                    }
-                                    .then(if (pair.size == 1) Modifier.padding(start = 11.dp) else Modifier),
-                            ) {
-                                pair.forEachIndexed { subIdx, label ->
-                                    val rIdx = pairIdx * 2 + subIdx
-                                    val isSel = rIdx == safeRangeIdx
-                                    val targetColor = if (isSel) accentOnGlass else palette.muted
-                                    val textColor = if (!interactive) {
-                                        targetColor
-                                    } else {
-                                        animateColorAsState(
-                                            targetValue = targetColor,
-                                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                                            label = "detailRangeTextColor_$rIdx",
-                                        ).value
-                                    }
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .height(28.dp)
-                                            .then(
-                                                if (interactive) {
-                                                    Modifier.clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
-                                                        indication = null,
-                                                    ) {
-                                                        if (rIdx != safeRangeIdx) {
-                                                            haptics.performHapticFeedback(
-                                                                HapticFeedbackType.TextHandleMove,
-                                                            )
-                                                            onSelectRange(rIdx)
-                                                        }
-                                                    }
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            color = textColor,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                    }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rangeScrollState, enabled = interactive)
+                        .padding(horizontal = DETAIL_DIRECTORY_HORIZONTAL_PAD),
+                ) {
+                    rangeLabels.forEachIndexed { rIdx, label ->
+                        val isSel = rIdx == safeRangeIdx
+                        val targetColor = if (isSel) accentOnGlass else palette.muted
+                        val textColor = if (!interactive) {
+                            targetColor
+                        } else {
+                            animateColorAsState(
+                                targetValue = targetColor,
+                                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                label = "detailRangeTextColor_$rIdx",
+                            ).value
+                        }
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier
+                                .height(28.dp)
+                                .onPlaced { coords ->
+                                    rangeItemBounds[rIdx] =
+                                        coords.positionInParent().x to coords.size.width.toFloat()
                                 }
-                            }
+                                .then(
+                                    if (interactive) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            if (rIdx != safeRangeIdx) {
+                                                haptics.performHapticFeedback(
+                                                    HapticFeedbackType.TextHandleMove,
+                                                )
+                                                onSelectRange(rIdx)
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            Text(
+                                text = label,
+                                color = textColor,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
-                    if (rangeScrollState.canScrollForward) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .width(28.dp)
-                                .height(28.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(Color.Transparent, canvasBg),
-                                    ),
+                }
+                if (rangeScrollState.canScrollForward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(28.dp)
+                            .height(28.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(Color.Transparent, canvasBg),
                                 ),
-                        )
-                    }
+                            ),
+                    )
                 }
             }
         }
@@ -702,6 +683,7 @@ internal fun OnlineDetailIncomingChaptersPreview(
                         } else {
                             OnlineComicChapterShimmerGrid(
                                 isDark = isDark,
+                                dividerColor = dividerInk,
                                 animateShimmer = false,
                             )
                         }
@@ -807,37 +789,34 @@ internal fun OnlineDetailIncomingChaptersPreview(
                 val previewRows = visibleChapterRows.take(24)
                 previewRows.forEachIndexed { rowIdx, rowItems ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(DETAIL_DIRECTORY_COL_GAP),
+                        horizontalArrangement = Arrangement.spacedBy(DETAIL_DIRECTORY_EDITORIAL_COL_GAP),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(
-                                start = DETAIL_DIRECTORY_HORIZONTAL_PAD,
-                                end = DETAIL_DIRECTORY_HORIZONTAL_PAD,
-                                bottom = if (rowIdx < previewRows.lastIndex) DETAIL_DIRECTORY_COL_GAP else 0.dp,
-                            ),
+                            .padding(horizontal = DETAIL_DIRECTORY_HORIZONTAL_PAD),
                     ) {
                         rowItems.forEach { ch ->
                             val resolvedChIdx = chapterIndexLookup[ch.id to ch.title] ?: ch.index
+                            val isCurrent = effectiveCurrentChapterIndex == resolvedChIdx
+                            val isRead = effectiveCurrentChapterIndex != null && resolvedChIdx < effectiveCurrentChapterIndex
                             OnlineComicChapterTile(
                                 ch = ch,
                                 resolvedChIdx = resolvedChIdx,
                                 summaryKey = summaryKey,
-                                isCurrent = effectiveCurrentChapterIndex == resolvedChIdx,
+                                isCurrent = isCurrent,
+                                isRead = isRead,
+                                showTopDivider = rowIdx > 0,
+                                dividerColor = dividerInk,
                                 heroSettled = true,
                                 accentOnGlass = accentOnGlass,
                                 textColorNormal = palette.text,
-                                chipGlassBg = chipGlassBg,
-                                rimCol = rimCol,
-                                tileCurrentFill = tileCurrentFill,
                                 tileActiveBg = tileActiveBg,
-                                tileActiveBorder = tileActiveBorder,
                                 heroAnnotationSlotAlpha = { 1f },
                                 onMeasuredBounds = { _, _ -> },
                                 onTileClick = { _, _, _ -> },
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        repeat(3 - rowItems.size) {
+                        repeat(2 - rowItems.size) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
@@ -1062,6 +1041,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         } else {
                             OnlineComicChapterShimmerGrid(
                                 isDark = isDark,
+                                dividerColor = dividerInk,
                                 animateShimmer = heroOpenSettled,
                             )
                         }
@@ -1325,21 +1305,16 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
             }
         }
     } else {
-        // Virtualized 3-column chapter rows: composes ONLY the ~3-4 visible rows (9-12 tiles)
-        // instead of all 50 tiles at once (~5x smaller tree, ~5x faster disposal & freeze!).
+        // Virtualized editorial 2-column hairline chapter rows (0 border, 0 repetitive boxes).
         itemsIndexed(
             items = visibleChapterRows,
             key = { rowIdx, _ -> "ch_row_${safeGroupIdx}_${safeRangeIdx}_${reverseChapters}_$rowIdx" },
         ) { rowIdx, rowItems ->
             Row(
-                horizontalArrangement = Arrangement.spacedBy(DETAIL_DIRECTORY_COL_GAP),
+                horizontalArrangement = Arrangement.spacedBy(DETAIL_DIRECTORY_EDITORIAL_COL_GAP),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(
-                        start = DETAIL_DIRECTORY_HORIZONTAL_PAD,
-                        end = DETAIL_DIRECTORY_HORIZONTAL_PAD,
-                        bottom = if (rowIdx < visibleChapterRows.lastIndex) DETAIL_DIRECTORY_COL_GAP else 0.dp,
-                    )
+                    .padding(horizontal = DETAIL_DIRECTORY_HORIZONTAL_PAD)
                     .graphicsLayer {
                         alpha = lowerBodyAlphaProvider()
                         translationX = lowerBodyOffsetXProvider()
@@ -1347,20 +1322,21 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
             ) {
                 rowItems.forEach { ch ->
                     val resolvedChIdx = chapterIndexLookup[ch.id to ch.title] ?: ch.index
+                    val isCurrent = effectiveCurrentChapterIndex == resolvedChIdx
+                    val isRead = effectiveCurrentChapterIndex != null && resolvedChIdx < effectiveCurrentChapterIndex
                     key("${ch.id}_$resolvedChIdx") {
                         OnlineComicChapterTile(
                             ch = ch,
                             resolvedChIdx = resolvedChIdx,
                             summaryKey = summaryKey,
-                            isCurrent = effectiveCurrentChapterIndex == resolvedChIdx,
+                            isCurrent = isCurrent,
+                            isRead = isRead,
+                            showTopDivider = rowIdx > 0,
+                            dividerColor = dividerInk,
                             heroSettled = heroOpenSettled,
                             accentOnGlass = accentOnGlass,
                             textColorNormal = palette.text,
-                            chipGlassBg = chipGlassBg,
-                            rimCol = rimCol,
-                            tileCurrentFill = tileCurrentFill,
                             tileActiveBg = tileActiveBg,
-                            tileActiveBorder = tileActiveBorder,
                             heroAnnotationSlotAlpha = heroAnnotationSlotAlpha,
                             onMeasuredBounds = { idx, bounds ->
                                 chapterTileBoundsMap[idx] = bounds
@@ -1372,7 +1348,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         )
                     }
                 }
-                repeat(3 - rowItems.size) {
+                repeat(2 - rowItems.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
             }

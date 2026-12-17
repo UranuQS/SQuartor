@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -319,6 +321,12 @@ internal fun StorageSubPage(
                 selected = style.defaultBookStorageMode,
                 palette = palette,
                 rowShape = topRowShape,
+                optionIconProvider = { mode ->
+                    when (mode) {
+                        BookStorageMode.LINKED_URI -> Icons.Rounded.Link
+                        BookStorageMode.MANAGED_COPY -> Icons.Rounded.Storage
+                    }
+                },
                 onSelect = onSetDefaultStorageMode,
             )
             if (showRelinkCard) {

@@ -162,6 +162,8 @@ class HomeSearchFlipHost(
     val pendingOpenDetailLandingBottomFadeActiveState = mutableStateOf(false)
     val pendingOpenDetailLandingBottomFadeShelfSpecState = mutableStateOf(false)
     val pendingOpenDetailRestingSlotAlphaState = mutableFloatStateOf(1f)
+    /** Optional snapshot of Stats focused card chrome for smooth border/vignette/HUD crossfade. */
+    internal val pendingOpenDetailStatsChromeSnapshotState = mutableStateOf<StatsFocusedCardChromeSnapshot?>(null)
     val pendingOpenDetailTokenState = mutableIntStateOf(0)
     /** Live Tab-1 Shelf resting slot alpha resolver (`0.70f` for peeking Row 4, `1f` otherwise). */
     internal var shelfSlotRestingAlphaResolver: ((String) -> Float)? = null

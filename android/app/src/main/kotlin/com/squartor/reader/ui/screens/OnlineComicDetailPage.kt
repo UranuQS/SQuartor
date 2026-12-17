@@ -503,8 +503,12 @@ internal fun OnlineComicDetailFullScreenContent(
                                             (windowHeightPx - srNow.bottom).coerceAtLeast(0f),
                                         ).coerceAtLeast(400f)
                                         (0.65f / maxTravelPx).coerceIn(0.00028f, 0.0018f)
+                                    } else if (launch.sourceSlotKind == HeroLandingSlotKind.StatsPosterTile) {
+                                        // Stats focused card already fills ~80% width; hand off once within ~1-2px
+                                        // instead of stalling ~200ms in the critically-damped exponential tail.
+                                        0.006f
                                     } else {
-                                        0.0018f
+                                        0.0005f
                                     }
                                     if (pNow <= landThreshold) {
                                         handoffEarly = true
@@ -559,17 +563,20 @@ internal fun OnlineComicDetailFullScreenContent(
             }
             if (latestLaunchId.value == closingLaunchId) {
                 // Atomic single-frame handoff: clear overlay mount AND restore resting card slot in the
-                // exact same snapshot so flying glow & resting glow NEVER overlap for even 1 frame!
-                flipHost?.detailHeroBackdropDepthState?.floatValue = 0f
-                if (flipHost?.activeDetailHeroProgressProvider === liveHeroProgressProvider) {
-                    flipHost.activeDetailHeroProgressProvider = null
+                // exact same snapshot so flying cover & resting slot NEVER overlap or flash for 1 frame!
+                androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                    flipHost?.detailHeroBackdropDepthState?.floatValue = 0f
+                    if (flipHost?.activeDetailHeroProgressProvider === liveHeroProgressProvider) {
+                        flipHost.activeDetailHeroProgressProvider = null
+                    }
+                    flipHost?.detailPageOverlayContentState?.value = null
+                    val activePatch = flipHost?.activeDetailBackdropCoverPatchState?.value
+                    if (activePatch != null && (activePatch.launchId == closingLaunchId || activePatch.launchId == 0L)) {
+                        flipHost.activeDetailBackdropCoverPatchState.value = null
+                    }
+                    onHeroSlotStateChanged(null, 1f)
+                    onDismissFinished()
                 }
-                flipHost?.detailPageOverlayContentState?.value = null
-                if (flipHost?.activeDetailBackdropCoverPatchState?.value?.launchId == closingLaunchId) {
-                    flipHost.activeDetailBackdropCoverPatchState.value = null
-                }
-                onHeroSlotStateChanged(null, 1f)
-                onDismissFinished()
             }
         }
     }
@@ -618,7 +625,15 @@ internal fun OnlineComicDetailFullScreenContent(
     var details by remember(summaryKey) { mutableStateOf<VeneraComicDetails?>(seededDetails) }
     var loading by remember(summaryKey) { mutableStateOf(seededDetails == null) }
     var errorMsg by remember(summaryKey) { mutableStateOf<String?>(null) }
-    var coverBmp by remember(summaryKey) { mutableStateOf<Bitmap?>(initialCover ?: launch.initialCoverBitmap) }
+    var coverBmp by remember(summaryKey, launch.launchId) {
+        mutableStateOf<Bitmap?>(
+            if (launch.sourceBookId != null) {
+                launch.initialCoverBitmap ?: initialCover
+            } else {
+                initialCover ?: launch.initialCoverBitmap
+            },
+        )
+    }
     var coverLoadFailed by remember(summaryKey) { mutableStateOf(false) }
     var reverseChapters by remember(summaryKey) { mutableStateOf(initialReverseChapters) }
     var reverseComments by remember(summaryKey) { mutableStateOf(false) }
@@ -1156,6 +1171,7 @@ internal fun OnlineComicDetailFullScreenContent(
                 minOf(explicitOriginContainer.width, explicitOriginContainer.height) * 0.5f
             explicitOriginContainer != null -> 28.dp.toPx()
             launch.launchedOverReader -> 16.dp.toPx()
+            launch.sourceSlotKind == HeroLandingSlotKind.StatsPosterTile -> 0f
             launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero -> 13.dp.toPx()
             launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
                 launch.sourceSlotKind == HeroLandingSlotKind.SeriesGrid -> 12.dp.toPx()
@@ -1187,9 +1203,9 @@ internal fun OnlineComicDetailFullScreenContent(
     val coverAspect = remember(coverBmp, startRect) {
         val bmp = coverBmp?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
         if (bmp != null) {
-            (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.55f, 0.85f)
+            (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.42f, 1.60f)
         } else {
-            (startRect.width / startRect.height.coerceAtLeast(1f)).coerceIn(0.55f, 0.85f)
+            (startRect.width / startRect.height.coerceAtLeast(1f)).coerceIn(0.42f, 1.60f)
         }
     }
     val fitW = windowWidthPx.coerceAtLeast(1f)
@@ -1785,7 +1801,9 @@ internal fun OnlineComicDetailFullScreenContent(
                         originContainer != null &&
                         !suppressCloseHeroFlight &&
                         (launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList)
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList)
                     ) {
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
                         val chromeReveal = if (isClosing) {
@@ -1801,9 +1819,12 @@ internal fun OnlineComicDetailFullScreenContent(
                             val cH = coverDrawScratch[HeroGeo.CARD_H]
                             val cRad = coverDrawScratch[HeroGeo.CARD_CORNER]
                             if (cW > 2f && cH > 2f) {
-                                // Only local Shelf cards (`sourceBookId != null`) render SpineCreaseBitmapCache;
-                                // Discovery OnlineBrowseCards render only the 0.7dp hairline rim with zero 3D spine crease.
-                                if (launch.sourceBookId != null) {
+                                // Only local Shelf / RecentReading cards with a real cover bitmap (`coverPath != null`)
+                                // render BookCoverFrame's 6.dp SpineCreaseBitmapCache; Discovery OnlineBrowseCards &
+                                // coverless typographic placeholders render only the hairline rim with zero 3D spine crease.
+                                val hasRestingBookCover = launch.sourceBookId != null &&
+                                    !sourceBookForAmbient?.coverPath.isNullOrBlank()
+                                if (hasRestingBookCover) {
                                     val creaseW = 6.dp.toPx().coerceAtMost(cW)
                                     if (creaseW > 0.5f) {
                                         drawImage(
@@ -1817,12 +1838,14 @@ internal fun OnlineComicDetailFullScreenContent(
                                         )
                                     }
                                 }
-                                val strokePx = 0.7.dp.toPx().coerceAtLeast(1f)
+                                val isRecentSlot = launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
+                                    launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList
+                                val strokePx = (if (isRecentSlot) 0.6.dp else 0.7.dp).toPx().coerceAtLeast(1f)
                                 val half = strokePx * 0.5f
                                 val rimColor = if (!isDark) {
-                                    Color.Black.copy(alpha = 0.09f * chromeReveal)
+                                    Color.Black.copy(alpha = (if (isRecentSlot) 0.08f else 0.09f) * chromeReveal)
                                 } else {
-                                    Color.White.copy(alpha = 0.17f * chromeReveal)
+                                    Color.White.copy(alpha = (if (isRecentSlot) 0.14f else 0.17f) * chromeReveal)
                                 }
                                 drawRoundRect(
                                     color = rimColor,

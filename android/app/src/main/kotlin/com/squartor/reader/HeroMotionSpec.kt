@@ -109,7 +109,9 @@ internal object HeroMotionSpec {
     ): Float = with(density) {
         val dp = when (slotKind) {
             HeroLandingSlotKind.ShelfGrid3,
+            HeroLandingSlotKind.RecentReadingGrid,
             HeroLandingSlotKind.ReadingNowRecent -> 10.dp
+            HeroLandingSlotKind.RecentReadingList -> 8.dp
             HeroLandingSlotKind.ShelfList,
             HeroLandingSlotKind.SeriesGrid -> 12.dp
             HeroLandingSlotKind.SeriesList -> 7.dp
@@ -357,6 +359,8 @@ internal fun resolveHeroSlotShadowConfig(
         HeroLandingSlotKind.StatsPosterTile,
         HeroLandingSlotKind.AnnotationCard,
         HeroLandingSlotKind.ReadingNowRecent,
+        HeroLandingSlotKind.RecentReadingGrid,
+        HeroLandingSlotKind.RecentReadingList,
         HeroLandingSlotKind.SeriesGrid,
         HeroLandingSlotKind.SeriesList,
         HeroLandingSlotKind.Other -> HeroSlotShadowConfig(

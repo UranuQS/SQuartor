@@ -189,20 +189,6 @@ internal fun SharedTopRightActionCapsule(
     val tab2PrimaryInk = lerpColor(tab2PosterPrimaryInk, palette.text, tab2AnnotFrac)
     val tab2DividerColor = lerpColor(tab2PosterDividerColor, palette.text.copy(alpha = if (isLight) 0.20f else 0.22f), tab2AnnotFrac)
     val statsBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-    val lightStatsRimBrush = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.78f),
-            0.38f to Color.Black.copy(alpha = 0.055f),
-            1f to Color.Black.copy(alpha = 0.105f),
-        )
-    }
-    val darkStatsRimBrush = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.28f),
-            0.38f to Color.White.copy(alpha = 0.09f),
-            1f to Color.White.copy(alpha = 0.16f),
-        )
-    }
 
     val baseTextStyle = LocalTextStyle.current
     val statsToggleTextStyle = remember(baseTextStyle) {
@@ -215,12 +201,12 @@ internal fun SharedTopRightActionCapsule(
         )
     }
     val tab2RightWidthDp = remember(textMeasurer, rightDensity, statsToggleTextStyle) {
-        val w1 = textMeasurer.measure("按单本", style = statsToggleTextStyle, maxLines = 1, softWrap = false).size.width.toFloat()
-        val w2 = textMeasurer.measure("按系列", style = statsToggleTextStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val w1 = textMeasurer.measure("单本", style = statsToggleTextStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val w2 = textMeasurer.measure("系列", style = statsToggleTextStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         val labelDp = with(rightDensity) { maxOf(w1, w2).toDp() }
         // outer pad 5dp*2 + series chip (10 + 14.5 + 4 + label + 10) + divider (2+1+2) + export (34) + 2dp buffer
         (5.dp + 10.dp + 14.5.dp + 4.dp + labelDp + 10.dp + 5.dp + 34.dp + 5.dp + 2.dp)
-            .coerceAtLeast(122.dp)
+            .coerceAtLeast(106.dp)
     }
     val tab2AnnotationsRightWidthDp = remember(tab2AnnotItems.size, topPillHeight) {
         // 1:1 mirror of Tab 1 Shelf pure-icon Liquid Glass action capsule (`[ 🔍 | ≡ | 📖 ]` = 132.dp)
@@ -568,10 +554,15 @@ internal fun SharedTopRightActionCapsule(
             val isAnnotNow = statsAdaptiveChrome?.wallFaceState?.value ==
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
             val hidden2 = if (isAnnotNow) host.tab2AnnotationsActionPillHidden else host.tab2ExportMenuHidden
+            val hasTab2Cb = if (isAnnotNow) {
+                host.tab2OnAnnotationsActionAnchorBounds != null
+            } else {
+                host.tab2OnExportAnchorBounds != null
+            }
             val idleNow = !isTabPagerTransitioningState.value && abs(springDriver.rightWidthPx.value - targetW) <= 1.5f
-            Triple(tab to isAnnotNow, hidden2, idleNow)
-        }.collectLatest { (_, _, idleNow) ->
-            if (idleNow) {
+            listOf(tab, if (isAnnotNow) 1 else 0, if (hidden2) 1 else 0, if (idleNow) 1 else 0, if (hasTab2Cb) 1 else 0)
+        }.collectLatest { state ->
+            if (state[3] == 1) {
                 publishRightAnchorsIfReady()
             }
         }
@@ -945,35 +936,8 @@ internal fun SharedTopRightActionCapsule(
                     } else {
                         drawLayer(rightFgLayer)
                     }
-                    // Continuous Tab 2 PosterWall optical rim (strictly skipped on AnnotationsWall to match Shelf's pure Vitro sheen 1:1!)
-                    if (photoWallOverlayWeight > 0.005f && size.height > 2f) {
-                        val strokePx = 0.8.dp.toPx()
-                        val half = strokePx * 0.5f
-                        val drawW = (if (isClipped) clampedVisibleW else size.width) - strokePx
-                        val left = (if (isClipped) clipLeft else 0f) + half
-                        val drawH = size.height - strokePx
-                        val r = drawH * 0.5f
-                        if (lf > 0.005f) {
-                            drawRoundRect(
-                                brush = lightStatsRimBrush,
-                                topLeft = Offset(left, half),
-                                size = Size(drawW.coerceAtLeast(1f), drawH.coerceAtLeast(1f)),
-                                cornerRadius = CornerRadius(r, r),
-                                alpha = photoWallOverlayWeight * lf,
-                                style = Stroke(width = strokePx),
-                            )
-                        }
-                        if (1f - lf > 0.005f) {
-                            drawRoundRect(
-                                brush = darkStatsRimBrush,
-                                topLeft = Offset(left, half),
-                                size = Size(drawW.coerceAtLeast(1f), drawH.coerceAtLeast(1f)),
-                                cornerRadius = CornerRadius(r, r),
-                                alpha = photoWallOverlayWeight * (1f - lf),
-                                style = Stroke(width = strokePx),
-                            )
-                        }
-                    }
+                    // Outer rim is rendered natively by SinglePassAgslLiquidGlass (matching SinglePassAgslPopoverGlassLayer
+                    // bit-for-bit on popover close handoff — never paint a second bright Stroke rim over AGSL glass!).
                     // Feather ONLY the leftmost 14dp cap on legacy clipped Vitro panes; SinglePassAgslLiquidGlass
                     // already renders the full 360° rim natively around clampedVisibleW.
                     val wideAlpha = computeWideShellAlpha(clampedVisibleW)

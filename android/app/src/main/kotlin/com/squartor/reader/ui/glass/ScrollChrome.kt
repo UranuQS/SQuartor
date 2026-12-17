@@ -376,3 +376,113 @@ internal fun rememberDockAutoHideNestedScrollConnection(
         }
     }
 }
+
+/**
+ * Canonical cool midnight black (#0C0C11) used at Dark Mode top & bottom screen edges behind
+ * floating Liquid Glass chrome so glass refracts cool obsidian instead of flat #000000.
+ */
+val DarkCoolEdgeBlack = Color(0xFF0C0C11)
+
+/**
+ * Dark Mode top cool-black (#0C0C11) atmospheric header band matching
+ * `MainSharedTopWaterfallAmbientProducer` and `OnlineBrowseFeedStageLayer` 1:1.
+ * No-op in Light Mode.
+ */
+@Composable
+fun DarkTopCoolBlackHeaderBand(
+    topInset: Dp,
+    isLight: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (isLight) return
+    val brush = remember {
+        Brush.verticalGradient(
+            0.00f to DarkCoolEdgeBlack,
+            0.42f to DarkCoolEdgeBlack.copy(alpha = 0.94f),
+            0.72f to DarkCoolEdgeBlack.copy(alpha = 0.42f),
+            1.00f to Color.Transparent,
+        )
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(topInset + 148.dp)
+            .background(brush),
+    )
+}
+
+/**
+ * 9-stop dithered bottom scroll edge fade for subpages with a single floating bottom Mini-Dock
+ * (Recent Reading, Updates, etc.). Uses `AndroidPaint.DITHER_FLAG` (0 banding, 0 recomposition
+ * per scroll frame) and dissolves scrolling covers/text into cool-black (#0C0C11) in Dark Mode
+ * or `lightColor` (#FFFFFF) in Light Mode before passing beneath the floating Liquid Glass dock.
+ */
+@Composable
+fun BottomMiniDockScrollEdgeFade(
+    bottomInset: Dp,
+    isLight: Boolean,
+    lightColor: Color,
+    visible: Boolean = true,
+    heightExtraDp: Dp = 136.dp,
+    modifier: Modifier = Modifier,
+) {
+    val visibilityAlphaState = animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "bottomMiniDockScrollEdgeFadeAlpha",
+    )
+    val ditherCache = remember {
+        object {
+            var color: Color = Color.Unspecified
+            var peak: Float = -1f
+            var heightPx: Float = -1f
+            var isLightMode: Boolean? = null
+            val paint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+                isDither = true
+                style = AndroidPaint.Style.FILL
+            }
+            val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
+            val lightWeights: FloatArray = floatArrayOf(0.00f, 0.07f, 0.21f, 0.44f, 0.68f, 0.85f, 0.95f, 0.99f, 1.00f)
+            val darkWeights: FloatArray = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
+            val colors: IntArray = IntArray(9)
+        }
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(bottomInset + heightExtraDp)
+            .drawBehind {
+                val vis = visibilityAlphaState.value.coerceIn(0f, 1f)
+                if (vis <= 0.004f || size.height <= 1f) return@drawBehind
+                val color = if (isLight) lightColor else DarkCoolEdgeBlack
+                val peak = (if (isLight) 0.92f else 0.96f) * vis
+                if (ditherCache.paint.shader == null ||
+                    ditherCache.color != color ||
+                    ditherCache.isLightMode != isLight ||
+                    kotlin.math.abs(ditherCache.peak - peak) >= 0.002f ||
+                    kotlin.math.abs(ditherCache.heightPx - size.height) >= 0.5f
+                ) {
+                    val weights = if (isLight) ditherCache.lightWeights else ditherCache.darkWeights
+                    for (i in ditherCache.colors.indices) {
+                        ditherCache.colors[i] = color.copy(alpha = peak * weights[i]).toArgb()
+                    }
+                    ditherCache.paint.shader = AndroidLinearGradient(
+                        0f,
+                        0f,
+                        0f,
+                        size.height,
+                        ditherCache.colors,
+                        ditherCache.positions,
+                        AndroidShader.TileMode.CLAMP,
+                    )
+                    ditherCache.color = color
+                    ditherCache.peak = peak
+                    ditherCache.heightPx = size.height
+                    ditherCache.isLightMode = isLight
+                }
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, ditherCache.paint)
+                }
+            },
+    )
+}

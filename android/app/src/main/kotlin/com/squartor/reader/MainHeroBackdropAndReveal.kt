@@ -934,9 +934,11 @@ internal fun HeroLandingChromeDecorationLayer(
                     shelfSeriesSheetOpenState.value
                 val isShelfListLanding = slotKind == HeroLandingSlotKind.ShelfList
                 val isShelfGrid3Landing = slotKind == HeroLandingSlotKind.ShelfGrid3
+                val isRecentReadingLanding = slotKind == HeroLandingSlotKind.RecentReadingGrid ||
+                    slotKind == HeroLandingSlotKind.RecentReadingList
                 val isReadingNowRecentLanding = slotKind == HeroLandingSlotKind.ReadingNowRecent
                 val isStatsPosterLanding = slotKind == HeroLandingSlotKind.StatsPosterTile
-                if (!isSeriesGridLanding && !isShelfListLanding && !isShelfGrid3Landing && !isReadingNowRecentLanding && !isStatsPosterLanding) {
+                if (!isSeriesGridLanding && !isShelfListLanding && !isShelfGrid3Landing && !isRecentReadingLanding && !isReadingNowRecentLanding && !isStatsPosterLanding) {
                     return@drawBehind
                 }
                 // 描边/进度条跟随“有效封面框”：seamless 取封面框，否则取 card（二者均来自 HeroFrameGeometry 同一帧结果，无重算）。
@@ -997,7 +999,6 @@ internal fun HeroLandingChromeDecorationLayer(
                             )
                         }
                         val outerPx = 2.dp.toPx()
-                        val innerPx = 1.dp.toPx()
                         val oHalf = outerPx * 0.5f
                         drawRoundRect(
                             color = Color.White.copy(alpha = 0.96f * chromeReveal),
@@ -1005,14 +1006,6 @@ internal fun HeroLandingChromeDecorationLayer(
                             size = Size((curW - outerPx).coerceAtLeast(1f), (curH - outerPx).coerceAtLeast(1f)),
                             cornerRadius = CornerRadius(curCornerPx, curCornerPx),
                             style = Stroke(width = outerPx),
-                        )
-                        val iOff = outerPx + innerPx * 0.5f
-                        drawRoundRect(
-                            color = Color(0xCC0A0B0F).copy(alpha = 0.80f * chromeReveal),
-                            topLeft = Offset(curLeft + iOff, curTop + iOff),
-                            size = Size((curW - iOff * 2f).coerceAtLeast(1f), (curH - iOff * 2f).coerceAtLeast(1f)),
-                            cornerRadius = CornerRadius((curCornerPx - iOff).coerceAtLeast(0f), (curCornerPx - iOff).coerceAtLeast(0f)),
-                            style = Stroke(width = innerPx),
                         )
                         return
                     }
@@ -1076,6 +1069,9 @@ internal fun HeroLandingChromeDecorationLayer(
                     val (rimColor, rimWidth) = when {
                         isReadingNowRecentLanding -> (
                             if (isLight) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
+                            ) to heroRimStrokeSeriesPx
+                        isRecentReadingLanding -> (
+                            if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
                             ) to heroRimStrokeSeriesPx
                         isSeriesGridLanding -> (
                             if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)

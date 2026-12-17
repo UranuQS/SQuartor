@@ -89,6 +89,8 @@ internal data class ActiveOnlineComicLaunch(
     val landingMainDockVisible: Boolean = false,
     /** Resting slot alpha in the underlying feed (e.g. 0.70f for peeking next-page cards in vertical snap pager). */
     val restingSlotAlpha: Float = 1f,
+    /** Snapshot of Stats focused card chrome (vignette, white/dark border, HUD) when launched from StatsPosterTile. */
+    val statsChromeSnapshot: StatsFocusedCardChromeSnapshot? = null,
 ) {
     val isLightNovel: Boolean get() = novelSummary != null
 }

@@ -508,4 +508,200 @@ class StatsAnnotationsWallTest {
         )
         assertEquals(bottomRightCard.right - 540f, aboveLayout.curLeft, 1f)
     }
+
+    @Test
+    fun groupAnnotationItemsByBook_consolidatesPerBookAndResolvesMangaBookmarkPages() {
+        val now = utcMillis(2026, 11, 25, 12, 0)
+        val novel = novelBook(
+            id = "n_group",
+            title = "魔女之旅 第九卷",
+            bookmarks = listOf(
+                BookBookmark(
+                    id = "bm_n1",
+                    chapterIndex = 0,
+                    page = 0,
+                    pageCount = 1,
+                    progress = 0.2,
+                    createdAtMillis = utcMillis(2026, 11, 25, 9, 0),
+                    snippet = "书签摘录",
+                ),
+            ),
+        )
+        val manga = mangaBook(
+            id = "m_group",
+            title = "总之就是非常想做",
+            pageCount = 40,
+            bookmarks = listOf(
+                BookBookmark(
+                    id = "bm_m1",
+                    chapterIndex = 36,
+                    page = 0,
+                    pageCount = 1,
+                    progress = 0.96,
+                    createdAtMillis = utcMillis(2026, 11, 25, 11, 30),
+                    snippet = "第 37 页",
+                ),
+                BookBookmark(
+                    id = "bm_m2",
+                    chapterIndex = 13,
+                    page = 0,
+                    pageCount = 1,
+                    progress = 0.35,
+                    createdAtMillis = utcMillis(2026, 11, 25, 10, 0),
+                    snippet = "第 14 页",
+                ),
+            ),
+        )
+        val annotations = mapOf(
+            "n_group" to listOf(
+                ReaderAnnotation(
+                    id = "ann_n1",
+                    bookId = "n_group",
+                    chapterIndex = 1,
+                    startCharOffset = 10,
+                    endCharOffset = 30,
+                    quoteText = "真亏这个国家",
+                    colorArgb = STATS_HIGHLIGHT_SWATCHES[0].argb,
+                    createdAtMillis = utcMillis(2026, 11, 25, 11, 0),
+                ),
+            ),
+        )
+
+        val agg = aggregateLibraryAnnotations(
+            books = listOf(novel, manga),
+            granularity = StatsGranularity.All,
+            nowMillis = now,
+            annotationsByBook = annotations,
+            zoneId = utc,
+        )
+        val groups = groupAnnotationItemsByBook(agg.items)
+        assertEquals(listOf("m_group", "n_group"), groups.map { it.book.id })
+        assertTrue(groups[0].isMangaBookmarkOnly)
+        assertEquals(2, groups[0].items.size)
+        assertEquals("第 37 页", formatMangaBookmarkPageLabel(groups[0].items[0]))
+        assertEquals("第 14 页", formatMangaBookmarkPageLabel(groups[0].items[1]))
+
+        assertFalse(groups[1].isMangaBookmarkOnly)
+        assertEquals(2, groups[1].items.size)
+
+        // Multi-page chapter bookmark (pageCount > 1) formats using pageIndex + 1 and picks exact image src
+        val multiPageItem = groups[0].items[0].copy(chapterIndex = 2, pageIndex = 11, pageCount = 24)
+        assertEquals("第 12 页", formatMangaBookmarkPageLabel(multiPageItem))
+        assertEquals("img_2", pickBookmarkImageSrc(listOf("img_0", "img_1", "img_2"), pageIndex = 2))
+        assertEquals("img_0", pickBookmarkImageSrc(listOf("img_0", "img_1"), pageIndex = 9))
+        assertEquals(null, pickBookmarkImageSrc(emptyList(), pageIndex = 0))
+
+        // Alternating Z-zigzag Bento rows: even rows 55:45, odd rows 45:55
+        val fiveGroups = (0 until 5).map { idx ->
+            groups[0].copy(
+                book = novel.copy(id = "b_$idx", title = "Book $idx"),
+                bookTitle = "Book $idx",
+            )
+        }
+        val rows = buildStatsTodayBentoRows(fiveGroups)
+        assertEquals(3, rows.size)
+        assertEquals(STATS_TODAY_BENTO_WIDE_WEIGHT, rows[0].leftWeight, 0.0001f)
+        assertEquals(STATS_TODAY_BENTO_NARROW_WEIGHT, rows[0].rightWeight, 0.0001f)
+        assertEquals(STATS_TODAY_BENTO_NARROW_WEIGHT, rows[1].leftWeight, 0.0001f)
+        assertEquals(STATS_TODAY_BENTO_WIDE_WEIGHT, rows[1].rightWeight, 0.0001f)
+        assertEquals(STATS_TODAY_BENTO_WIDE_WEIGHT, rows[2].leftWeight, 0.0001f)
+        assertEquals(null, rows[2].right)
+    }
+
+    @Test
+    fun ios26ZoomEngine_physicsMatchesNativeCurvesAndFloatingGeometry() {
+        // 1. Floating Today Modal geometry keeps breathing margins & compact hero height (~208..248dp)
+        val phoneModal = computeFloatingTodayModalRect(
+            rootWidthPx = 1080f,
+            rootHeightPx = 2400f,
+            statusBarPx = 108f,
+            navBarPx = 66f,
+            density = 3f,
+        )
+        assertEquals(54f, phoneModal.left, 0.5f)
+        assertEquals(972f, phoneModal.width, 0.5f)
+        assertTrue(phoneModal.top > 108f)
+        assertTrue(phoneModal.bottom < 2400f - 66f)
+        val heroH = computeFloatingModalHeroHeightDp(phoneModal.height / 3f)
+        assertTrue("Compact hero height must prevent low-res cover blowup", heroH in 208f..248f)
+
+        // 2. Push/pop aspect lead/lag (`zoomVerticalProgress`)
+        assertTrue(ios26VerticalProgress(0.5f, pushing = true) < 0.5f)
+        assertTrue(ios26VerticalProgress(0.5f, pushing = false) > 0.5f)
+        assertEquals(0f, ios26VerticalProgress(0f, pushing = true), 0.0001f)
+        assertEquals(1f, ios26VerticalProgress(1f, pushing = true), 0.0001f)
+
+        // 3. Pan shrink curve: linear to knee (0.52 -> ~0.6516), rubber-band past knee never drops below 0.37
+        assertEquals(1f, ios26PanScale(0f), 0.0001f)
+        assertEquals(1f - 0.67f * 0.50f, ios26PanScale(0.50f), 0.001f)
+        val deepScale = ios26PanScale(2.5f)
+        assertTrue("Scale past knee must stay strictly above minimumScale=0.37", deepScale in 0.371f..0.60f)
+
+        // 4. Cubic fall lag cushions drag behind finger (`t - 0.45*t^3`)
+        assertEquals(0.5f - 0.45f * 0.125f, ios26FallFraction(0.5f), 0.001f)
+
+        // 5. Horizontal rubber-band follows at ~0.56 gain near origin and stays under 0.90*width
+        val smallCross = ios26CrossAxisOffset(50f, cardWidthPx = 400f)
+        assertTrue(smallCross in 24f..28.5f)
+        val hugeCross = ios26CrossAxisOffset(4000f, cardWidthPx = 400f)
+        assertTrue(hugeCross < 400f * Ios26ZoomSpec.CROSS_AXIS_LIMIT)
+
+        // 6. Pan & BackSwipe commit rules with 120ms velocity projection
+        assertFalse(ios26ShouldCommitPan(travelPx = 40f, velocityYPxPerSec = 0f, cardHeightPx = 1000f))
+        assertTrue(ios26ShouldCommitPan(travelPx = 180f, velocityYPxPerSec = 0f, cardHeightPx = 1000f))
+        assertTrue(ios26ShouldCommitPan(travelPx = 60f, velocityYPxPerSec = 1000f, cardHeightPx = 1000f))
+        assertFalse(ios26ShouldCommitBackSwipe(travelPx = 40f, velocityXPxPerSec = 0f, cardWidthPx = 400f))
+        assertTrue(ios26ShouldCommitBackSwipe(travelPx = 140f, velocityXPxPerSec = 0f, cardWidthPx = 400f))
+
+        // 7. Interactive pan pivots around grabbed point and reports zero sourceOpacity while held
+        val (heldFrame, heldProgress) = ios26PanDismissedFrame(
+            restingRect = phoneModal,
+            restingProgress = 1f,
+            travelPx = 300f,
+            horizontalOffsetPx = 40f,
+            anchor = androidx.compose.ui.geometry.Offset(phoneModal.center.x, phoneModal.top + 120f),
+        )
+        assertEquals(0f, heldFrame.sourceOpacity, 0.0001f)
+        assertTrue(heldFrame.rect.width < phoneModal.width)
+        assertTrue(heldProgress in 0.5f..0.95f)
+
+        // 8. Departure landing allows natural overshoot (u > 1) and fades source in over first 0.45
+        val sourceRect = androidx.compose.ui.geometry.Rect(48f, 360f, 520f, 1060f)
+        val midLand = ios26DepartureFrame(
+            u = 0.225f,
+            from = heldFrame,
+            toRect = sourceRect,
+            toCornerDp = Ios26ZoomSpec.BENTO_CARD_CORNER_DP,
+            toSource = true,
+        )
+        assertEquals(0.5f, midLand.sourceOpacity, 0.01f)
+        val overshootLand = ios26DepartureFrame(
+            u = 1.03f,
+            from = heldFrame,
+            toRect = sourceRect,
+            toCornerDp = Ios26ZoomSpec.BENTO_CARD_CORNER_DP,
+            toSource = true,
+        )
+        assertTrue(overshootLand.rect.width < sourceRect.width)
+        assertEquals(1f, overshootLand.sourceOpacity, 0.0001f)
+
+        // 9. Apple G2 continuous squircle geometry is monotonic, strictly bounded, and degrades cleanly at pill radius
+        val geom = com.squartor.reader.ui.glass.computeAppleContinuousCornerGeometry(
+            widthPx = 520f,
+            heightPx = 700f,
+            cornerRadiusPx = Ios26ZoomSpec.BENTO_CARD_CORNER_DP * 3f,
+        )
+        assertTrue(geom != null)
+        assertEquals(0.60f, geom!!.effectiveSmoothing, 0.001f)
+        assertTrue(geom.p > geom.c1 && geom.c1 > geom.c2 && geom.c2 > geom.x1 && geom.x1 > geom.y1 && geom.y1 > 0f)
+        // Pill radius collapses smoothing cleanly to circular fallback (null)
+        assertEquals(
+            null,
+            com.squartor.reader.ui.glass.computeAppleContinuousCornerGeometry(
+                widthPx = 100f,
+                heightPx = 100f,
+                cornerRadiusPx = 50f,
+            ),
+        )
+    }
 }

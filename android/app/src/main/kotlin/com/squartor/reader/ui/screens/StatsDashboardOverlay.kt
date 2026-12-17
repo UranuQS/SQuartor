@@ -2,8 +2,6 @@ package com.squartor.reader.ui.screens
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -15,7 +13,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,44 +22,34 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,12 +60,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.PlatformTextStyle
@@ -90,32 +77,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.horizontalScrollEdgeBlurFade
-import kotlinx.coroutines.flow.collectLatest
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Scheme B One-Screen Spatial Liquid Glass Reading Dashboard hosted inside `VitroGlassMorphingPanel`:
- * - ZERO nested boxes/pills/circles/tracks inside the outer glass shell (strictly complies with
- *   UI_DESIGN_SPEC §5.5 & §9 — no "box-in-box", no Material 3-column KPI tables, no MD underline TabRow,
- *   and no vertical accordion list);
- * - Top frameless header (`‹ 本周阅读 11/30–12/6 ›` + naked `×`);
- * - Split horizontal upper stage: Left slender editorial hero duration + 2-line zero-duplication metadata,
- *   Right interactive smooth Bezier silk-wave rhythm chart with finger scrubbing & peak halo;
- * - Lower horizontal real-cover reading strip with floating spine-tinted proportional hairlines,
- *   AGSL horizontal edge fade, and 1-tap camera zoom onto the Poster Wall;
- * - Bottom frameless chronological timeline (`11/9 · 11/16 · 上周 · 本周`) with a single spring-gliding dot.
+ * Full-height Apple Books Inset Grouped Reading Dashboard hosted inside `VitroGlassMorphingPanel`:
+ * - Stretches cleanly down to `12.dp` above the Mini-Dock (exact 1:1 rhythm with Main Dock <-> Mini-Dock);
+ * - Single minimal top header (`‹ 本周阅读 12/14 – 12/20 ›` + neutral borderless `×` orb);
+ * - Inset Grouped Card 1 (0-stroke `#FFFFFF` / `#25252A`, `18.dp` radius): hero tabular duration +
+ *   high-density 2-line secondary KPI strip + full-width interactive silky Bezier wave chart;
+ * - Inset Grouped Card 2 (`weight(1f)`, 0-stroke `#FFFFFF` / `#25252A`, `18.dp` radius): high-density
+ *   Squarified Editorial Treemap brick mosaic where each book's tile area reflects its reading share,
+ *   linked with upper wave scrubbing and 1-tap Poster Wall camera focus.
  */
 @Composable
 internal fun DailyActivityTrendOverlay(
@@ -135,25 +123,31 @@ internal fun DailyActivityTrendOverlay(
     palette: AppPalette,
     accentColor: Color,
     onNavigatePeriod: (Int) -> Unit,
-    onSelectPeriodOffset: (Int) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectPeriodOffset: (Int) -> Unit,
     onSpineSelectionChanged: (Int?, Boolean) -> Unit,
-    onAutoStepPreviousPeriod: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onAutoStepPreviousPeriod: () -> Unit,
     onSelectBookUnit: (PosterWallBookUnit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isLight = palette.isLight
-    val titleInk = if (isLight) Color(0xFF151720) else Color.White
-    val subInk = if (isLight) Color(0xFF565B6B) else Color.White.copy(alpha = 0.62f)
-    val faintInk = if (isLight) Color(0xFF7B8090) else Color.White.copy(alpha = 0.42f)
-    val dividerColor = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.09f)
-    val waveAccent = remember(accentColor, isLight, palette.accentText) {
-        if (isLight) palette.accentText else lerpColor(accentColor, Color(0xFFFFF2CC), 0.36f)
+    val convertToSimplified = LocalReadingStyle.current.convertAppTraditionalToSimplified
+    val coverTick = CoverAssetCache.versionTick
+    val cardSurface = if (isLight) Color(0xFFFFFFFF) else Color(0xFF25252A)
+    val closeOrbBg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF2C2C32)
+    val titleInk = if (isLight) Color(0xFF14161F) else Color(0xFFF4F5FA)
+    val subInk = if (isLight) Color(0xFF5A5F70) else Color.White.copy(alpha = 0.64f)
+    val faintInk = if (isLight) Color(0xFF838899) else Color.White.copy(alpha = 0.44f)
+    val waveAccent = remember(accentColor, isLight, palette.accentText, palette.primarySoft) {
+        if (isLight) {
+            palette.accentText
+        } else {
+            lerpColor(palette.primarySoft, Color(0xFFFFE4C4), 0.18f)
+        }
     }
 
     val activeSpinesCount = remember(spines) { spines.count { it.totalSeconds > 0 } }
     val avgPerActiveSec = if (activeSpinesCount > 0) totalSeconds / activeSpinesCount else 0
     val activeScrubSpine = selectedSpineIndex?.let { spines.getOrNull(it) }
-    val coverTick = CoverAssetCache.versionTick
 
     val dateRangeCaption = remember(granularity, periodOffset, today) {
         formatDashboardDateSpan(granularity, periodOffset, today)
@@ -185,17 +179,19 @@ internal fun DailyActivityTrendOverlay(
         rankedUnits = rankedUnits,
     )
 
+    val cardShape = remember { RoundedCornerShape(18.dp) }
+
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 14.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Frameless Minimal Header (`‹ 本周阅读 11/30 – 12/6 ›`   `×`) — ZERO inner circles/capsules!
+        // 1. Minimal Apple Books Header (`‹ 本周阅读 12/14 – 12/20 ›` + neutral `×` orb)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -219,7 +215,7 @@ internal fun DailyActivityTrendOverlay(
                         Icon(
                             imageVector = Icons.Rounded.ChevronLeft,
                             contentDescription = null,
-                            tint = titleInk.copy(alpha = 0.80f),
+                            tint = titleInk.copy(alpha = 0.78f),
                             modifier = Modifier.size(19.dp),
                         )
                     }
@@ -246,7 +242,7 @@ internal fun DailyActivityTrendOverlay(
                         Text(
                             text = "${st.periodLabel}阅读",
                             color = titleInk,
-                            fontSize = 16.sp,
+                            fontSize = 16.5.sp,
                             fontWeight = FontWeight.Bold,
                             style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
@@ -255,8 +251,8 @@ internal fun DailyActivityTrendOverlay(
                         if (subCaption.isNotBlank()) {
                             Text(
                                 text = subCaption,
-                                color = if (scrubHere != null) waveAccent else faintInk,
-                                fontSize = 11.5.sp,
+                                color = if (scrubHere != null) waveAccent else subInk,
+                                fontSize = 12.sp,
                                 fontWeight = if (scrubHere != null) FontWeight.SemiBold else FontWeight.Medium,
                                 style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = 1,
@@ -283,7 +279,7 @@ internal fun DailyActivityTrendOverlay(
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = titleInk.copy(alpha = if (periodOffset < 0) 0.80f else 0.24f),
+                            tint = titleInk.copy(alpha = if (periodOffset < 0) 0.78f else 0.24f),
                             modifier = Modifier.size(19.dp),
                         )
                     }
@@ -294,6 +290,8 @@ internal fun DailyActivityTrendOverlay(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(28.dp)
+                    .clip(CircleShape)
+                    .background(closeOrbBg)
                     .glassPressable(
                         onClick = onDismiss,
                         shape = CircleShape,
@@ -305,13 +303,13 @@ internal fun DailyActivityTrendOverlay(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = null,
-                    tint = titleInk.copy(alpha = 0.74f),
-                    modifier = Modifier.size(17.dp),
+                    tint = titleInk.copy(alpha = 0.72f),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
 
-        // 2. Split Horizontal Stage (Left Slender Hero Numeral + Calm Metadata | Right Compact Silk Wave)
+        // 2. Full-Height Period-Animated Body: Compact Card 1 (KPI + Wave) + Tall Card 2 (Treemap Mosaic)
         AnimatedContent(
             targetState = slideState,
             contentKey = { "${it.granularity.ordinal}:${it.periodOffset}" },
@@ -323,6 +321,9 @@ internal fun DailyActivityTrendOverlay(
                         slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * (it / 10) })
             },
             label = "statsDashBodySlide",
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
         ) { st ->
             val liveSel = if (st.periodOffset == periodOffset && st.granularity == granularity) selectedSpineIndex else null
             val scrubSpine = liveSel?.let { st.spines.getOrNull(it) }
@@ -330,26 +331,39 @@ internal fun DailyActivityTrendOverlay(
             val isYearOrAll = st.granularity == StatsGranularity.Year || st.granularity == StatsGranularity.All
             val avgPrefix = if (isYearOrAll) "月均" else "日均"
             val spineUnit = if (isYearOrAll) "月" else "天"
+            val unitLabel = if (groupBySeries) "个系列" else "本"
+            val peakCompact = remember(st.maxSpineSeconds) {
+                if (st.maxSpineSeconds > 0) formatWavePeakCompact(st.maxSpineSeconds) else "0分"
+            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                // Card 1: Compact High-Density Inset Grouped Trend Card (Hero Duration + 2-Line KPI + Wave)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Bottom,
+                        .clip(cardShape)
+                        .background(cardSurface)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // Left: Editorial Slender Hero Duration + 2-Line Zero-Duplication Readout
-                    Column(
-                        modifier = Modifier.weight(0.47f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
                     ) {
                         EditorialHeroDuration(
                             seconds = displaySec,
                             titleInk = titleInk,
-                            unitInk = titleInk.copy(alpha = 0.72f),
+                            unitInk = subInk,
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(start = 8.dp),
+                        ) {
                             if (scrubSpine != null) {
                                 val sharePct = if (st.totalSeconds > 0) {
                                     ((scrubSpine.totalSeconds.toFloat() / st.totalSeconds.toFloat()) * 100f)
@@ -364,8 +378,13 @@ internal fun DailyActivityTrendOverlay(
                                         withStyle(SpanStyle(color = waveAccent, fontWeight = FontWeight.SemiBold)) {
                                             append(if (scrubSpine.totalSeconds > 0) "$sharePct%" else "未阅读")
                                         }
+                                        if (scrubSpine.segments.isNotEmpty()) {
+                                            withStyle(SpanStyle(color = subInk)) {
+                                                append(" · ${scrubSpine.segments.size} 本")
+                                            }
+                                        }
                                     },
-                                    fontSize = 11.5.sp,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
@@ -382,21 +401,24 @@ internal fun DailyActivityTrendOverlay(
                                 Text(
                                     text = buildAnnotatedString {
                                         withStyle(SpanStyle(color = subInk)) { append("$avgPrefix ") }
-                                        withStyle(SpanStyle(color = titleInk.copy(alpha = 0.90f), fontWeight = FontWeight.SemiBold)) {
+                                        withStyle(SpanStyle(color = titleInk, fontWeight = FontWeight.SemiBold)) {
                                             append(formatShortDuration(st.avgPerActiveSec))
                                         }
                                         withStyle(SpanStyle(color = subInk)) { append(" · 连续 ") }
                                         withStyle(SpanStyle(color = waveAccent, fontWeight = FontWeight.SemiBold)) {
                                             append("${currentStreakDays}天")
                                         }
+                                        withStyle(SpanStyle(color = subInk)) {
+                                            append(" · 活跃 ${st.activeSpinesCount}/${st.spines.size}$spineUnit")
+                                        }
                                     },
-                                    fontSize = 11.5.sp,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 )
                                 Text(
-                                    text = "活跃 ${st.activeSpinesCount}/${st.spines.size}$spineUnit · 全时 ${formatShortDuration(allTimeSeconds)}",
+                                    text = "峰值 $peakCompact · ${st.rankedUnits.size}$unitLabel · 全时 ${formatShortDuration(allTimeSeconds)}",
                                     color = faintInk,
                                     fontSize = 10.5.sp,
                                     maxLines = 1,
@@ -407,154 +429,94 @@ internal fun DailyActivityTrendOverlay(
                         }
                     }
 
-                    // Right: Compact Interactive Silky Bezier Wave Chart
-                    CompactSilkWaveChart(
+                    FullWidthSilkWaveChart(
                         spines = st.spines,
                         maxSpineSeconds = st.maxSpineSeconds,
                         selectedIndex = liveSel,
+                        isScrubbing = isScrubbing && liveSel != null,
                         isLight = isLight,
                         waveAccent = waveAccent,
                         titleInk = titleInk,
                         subInk = subInk,
                         faintInk = faintInk,
                         onSelectionChanged = onSpineSelectionChanged,
-                        modifier = Modifier.weight(0.53f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
-                // 3. Horizontal Real-Cover Reading Strip (Replaces vertical MD accordion list completely!)
+                // Section Header outside Card 2
+                val scrubbedIds = remember(scrubSpine) { scrubSpine?.bookIds?.takeIf { it.isNotEmpty() } }
+                val sectionLeftTitle = if (scrubSpine != null && scrubbedIds != null) {
+                    val matchedCount = st.rankedUnits.count { u -> u.memberBookIds.any { it in scrubbedIds } }
+                    "${scrubSpine.scrubDateLabel} · 涉及 $matchedCount $unitLabel"
+                } else {
+                    "${st.periodLabel}占比堆积 · ${st.rankedUnits.size} $unitLabel"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = sectionLeftTitle,
+                        color = subInk,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (st.rankedUnits.isNotEmpty()) {
+                        Text(
+                            text = "点砖块定位 ›",
+                            color = faintInk,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        )
+                    }
+                }
+
+                // Card 2: Full-Height 0-Stroke Inset Grouped Squarified Treemap Brick Wall
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
-                        .height(0.6.dp)
-                        .background(dividerColor),
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${st.periodLabel}常读 · ${st.rankedUnits.size} ${if (groupBySeries) "个系列" else "本书"}",
-                            color = titleInk.copy(alpha = if (isLight) 0.72f else 0.66f),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        )
-                        if (st.rankedUnits.isNotEmpty()) {
-                            Text(
-                                text = "点封面定位 ›",
-                                color = faintInk,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                            )
-                        }
-                    }
-
+                        .weight(1f)
+                        .clip(cardShape)
+                        .background(cardSurface)
+                        .padding(8.dp),
+                ) {
                     if (st.rankedUnits.isEmpty()) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(86.dp),
+                            modifier = Modifier.fillMaxSize(),
                         ) {
                             Text(
                                 text = "这一期还没有阅读记录",
                                 color = faintInk,
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
                     } else {
-                        val stripListState = rememberLazyListState()
-                        val canScrollLeft by remember(stripListState) {
-                            derivedStateOf { stripListState.canScrollBackward }
-                        }
-                        val canScrollRight by remember(stripListState) {
-                            derivedStateOf { stripListState.canScrollForward }
-                        }
-                        val leftFadeStr by animateFloatAsState(
-                            targetValue = if (canScrollLeft) 1f else 0f,
-                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                            label = "statsStripLeftFade",
+                        StatsTreemapBrickWall(
+                            rankedUnits = st.rankedUnits,
+                            periodTotalSeconds = st.totalSeconds,
+                            groupBySeries = groupBySeries,
+                            scrubbedBookIds = scrubbedIds,
+                            coverTick = coverTick,
+                            palette = palette,
+                            convertToSimplified = convertToSimplified,
+                            isLight = isLight,
+                            onSelectBookUnit = onSelectBookUnit,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                        val rightFadeStr by animateFloatAsState(
-                            targetValue = if (canScrollRight) 1f else 0f,
-                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                            label = "statsStripRightFade",
-                        )
-                        val maxUnitSec = st.rankedUnits.firstOrNull()?.seconds?.coerceAtLeast(1) ?: 1
-
-                        CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                            LazyRow(
-                                state = stripListState,
-                                contentPadding = PaddingValues(horizontal = 18.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScrollEdgeBlurFade(
-                                        enableLeft = true,
-                                        enableRight = true,
-                                        leftInset = 0.dp,
-                                        leftSpan = 24.dp,
-                                        rightInset = 0.dp,
-                                        rightSpan = 30.dp,
-                                        maxBlur = 5.dp,
-                                        leftStrengthProvider = { leftFadeStr },
-                                        rightStrengthProvider = { rightFadeStr },
-                                        keepEffectMounted = true,
-                                    ),
-                            ) {
-                                itemsIndexed(
-                                    items = st.rankedUnits.take(15),
-                                    key = { _, unit -> unit.id },
-                                ) { idx, unit ->
-                                    StatsHorizontalCoverStripItem(
-                                        unit = unit,
-                                        isTopRanked = idx == 0,
-                                        barFraction = (unit.seconds.toFloat() / maxUnitSec.toFloat()).coerceIn(0.14f, 1f),
-                                        coverTick = coverTick,
-                                        isLight = isLight,
-                                        waveAccent = waveAccent,
-                                        titleInk = titleInk,
-                                        subInk = subInk,
-                                        onClick = { onSelectBookUnit(unit) },
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
-        }
-
-        // 4. Frameless Chronological Bottom Timeline (`11/9 · 11/16 · 上周 · 本周` + 4dp glowing dot — ZERO nested box!)
-        if (granularity != StatsGranularity.All) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .height(0.6.dp)
-                    .background(dividerColor),
-            )
-            FramelessTimelineSwitcher(
-                granularity = granularity,
-                periodOffset = periodOffset,
-                today = today,
-                titleInk = titleInk,
-                faintInk = faintInk,
-                dotColor = waveAccent,
-                onSelectPeriodOffset = onSelectPeriodOffset,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-            )
         }
     }
 }
@@ -566,8 +528,8 @@ private fun EditorialHeroDuration(
     unitInk: Color,
 ) {
     val parts = remember(seconds) { splitHeroDurationParts(seconds) }
-    val numSize = if (parts.size >= 2) 32.sp else 42.sp
-    val unitSize = if (parts.size >= 2) 13.5.sp else 15.sp
+    val numSize = if (parts.size >= 2) 30.sp else 36.sp
+    val unitSize = if (parts.size >= 2) 13.sp else 14.sp
 
     Row(
         verticalAlignment = Alignment.Bottom,
@@ -581,8 +543,8 @@ private fun EditorialHeroDuration(
                 text = num,
                 color = titleInk,
                 fontSize = numSize,
-                fontWeight = FontWeight.Light,
-                letterSpacing = (-1.2).sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.8).sp,
                 maxLines = 1,
                 softWrap = false,
                 style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
@@ -635,17 +597,18 @@ private fun formatDashboardDateSpan(
 }
 
 /**
- * Compact interactive silky Bezier area wave chart (Scheme B right half):
- * - Smooth clamped monotone cubic curve + translucent vertical gradient veil;
- * - Luminous peak/scrub dot with floating compact label right above the peak;
+ * Full-width interactive silky Bezier area wave chart hosted inside Plan A's Inset Grouped Trend Card:
+ * - Smooth horizontal-tangent cubic Bezier curve + translucent accent gradient veil;
+ * - Luminous peak/scrub dot with crisp floating tabular duration caption right above the peak;
  * - Full tap & horizontal drag finger scrubbing with clock-tick haptics;
- * - Frameless axis labels (zero circle badges around `今`).
+ * - Frameless X-axis labels cleanly aligned to every slot.
  */
 @Composable
-private fun CompactSilkWaveChart(
+private fun FullWidthSilkWaveChart(
     spines: List<DaySpineItem>,
     maxSpineSeconds: Int,
     selectedIndex: Int?,
+    isScrubbing: Boolean,
     isLight: Boolean,
     waveAccent: Color,
     titleInk: Color,
@@ -682,7 +645,7 @@ private fun CompactSilkWaveChart(
     val highlightLabelStyle = remember(waveAccent) {
         TextStyle(
             color = waveAccent,
-            fontSize = 9.5.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             fontFeatureSettings = "tnum",
             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -713,7 +676,7 @@ private fun CompactSilkWaveChart(
                 fun indexForX(x: Float, width: Float): Int {
                     val count = latestSpines.size.coerceAtLeast(1)
                     if (count == 1) return 0
-                    val pad = 8f
+                    val pad = 10f
                     val usable = (width - pad * 2f).coerceAtLeast(1f)
                     val frac = ((x - pad) / usable).coerceIn(0f, 1f)
                     return (frac * (count - 1)).roundToInt().coerceIn(0, count - 1)
@@ -763,20 +726,20 @@ private fun CompactSilkWaveChart(
                     }
                 }
             },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp),
+                .height(70.dp),
         ) {
             val count = spines.size
             if (count <= 0) return@Canvas
             val maxSec = maxSpineSeconds.coerceAtLeast(1)
-            val padX = 7.dp.toPx()
-            val topPad = 17.dp.toPx()
+            val padX = 10.dp.toPx()
+            val topPad = 19.dp.toPx()
             val bottomY = size.height - 2.dp.toPx()
-            val waveH = (bottomY - topPad).coerceAtLeast(12f)
+            val waveH = (bottomY - topPad).coerceAtLeast(16f)
             val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
 
             val pts = Array(count) { i ->
@@ -792,7 +755,7 @@ private fun CompactSilkWaveChart(
 
             // Ultra-subtle baseline hairline
             drawLine(
-                color = titleInk.copy(alpha = if (isLight) 0.10f else 0.11f),
+                color = titleInk.copy(alpha = if (isLight) 0.08f else 0.10f),
                 start = Offset(padX, bottomY),
                 end = Offset(size.width - padX, bottomY),
                 strokeWidth = 0.75.dp.toPx(),
@@ -818,8 +781,8 @@ private fun CompactSilkWaveChart(
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
-                        0.00f to waveAccent.copy(alpha = if (isLight) 0.28f else 0.34f),
-                        0.68f to waveAccent.copy(alpha = if (isLight) 0.08f else 0.10f),
+                        0.00f to waveAccent.copy(alpha = if (isLight) 0.24f else 0.30f),
+                        0.70f to waveAccent.copy(alpha = if (isLight) 0.06f else 0.08f),
                         1.00f to Color.Transparent,
                         startY = topPad,
                         endY = bottomY,
@@ -828,13 +791,13 @@ private fun CompactSilkWaveChart(
                 drawPath(
                     path = wavePath,
                     brush = Brush.horizontalGradient(
-                        0.00f to waveAccent.copy(alpha = 0.42f),
-                        0.32f to waveAccent.copy(alpha = 0.92f),
-                        0.82f to (if (isLight) waveAccent else Color(0xFFFFF4D6)),
-                        1.00f to waveAccent.copy(alpha = 0.80f),
+                        0.00f to waveAccent.copy(alpha = 0.55f),
+                        0.32f to waveAccent.copy(alpha = 0.94f),
+                        0.82f to (if (isLight) waveAccent else Color(0xFFFFF0D4)),
+                        1.00f to waveAccent.copy(alpha = 0.84f),
                     ),
                     style = Stroke(
-                        width = 2.dp.toPx(),
+                        width = 2.2.dp.toPx(),
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
                     ),
@@ -845,20 +808,24 @@ private fun CompactSilkWaveChart(
             if (highlightIdx in pts.indices && spines[highlightIdx].totalSeconds > 0) {
                 val hp = pts[highlightIdx]
                 drawLine(
-                    color = waveAccent.copy(alpha = if (selectedIndex != null) 0.55f else 0.30f),
+                    color = waveAccent.copy(alpha = if (selectedIndex != null) 0.52f else 0.28f),
                     start = Offset(hp.x, hp.y),
                     end = Offset(hp.x, bottomY),
                     strokeWidth = 1.dp.toPx(),
                     pathEffect = if (selectedIndex != null) null else dashEffect,
                 )
                 drawCircle(
-                    color = waveAccent.copy(alpha = if (isLight) 0.24f else 0.34f),
-                    radius = if (selectedIndex != null) 8.dp.toPx() else 6.dp.toPx(),
+                    color = waveAccent.copy(alpha = if (isLight) 0.22f else 0.30f),
+                    radius = when {
+                        isScrubbing -> 9.5.dp.toPx()
+                        selectedIndex != null -> 8.dp.toPx()
+                        else -> 6.5.dp.toPx()
+                    },
                     center = hp,
                 )
                 drawCircle(
-                    color = if (isLight) waveAccent else Color(0xFFFFF4D6),
-                    radius = if (selectedIndex != null) 3.8.dp.toPx() else 3.2.dp.toPx(),
+                    color = if (isLight) waveAccent else Color(0xFFFFF0D4),
+                    radius = if (selectedIndex != null) 4.dp.toPx() else 3.4.dp.toPx(),
                     center = hp,
                 )
                 if (highlightLabelLayout != null) {
@@ -874,7 +841,7 @@ private fun CompactSilkWaveChart(
             }
         }
 
-        // Frameless X-Axis Labels (ZERO circular/pill boxes around labels!)
+        // Frameless X-Axis Labels aligned cleanly across full width
         val labeledSlots = remember(spines) {
             spines.mapIndexedNotNull { idx, item -> item.axisLabel?.let { idx to item } }
         }
@@ -894,7 +861,7 @@ private fun CompactSilkWaveChart(
                     Text(
                         text = item.axisLabel.orEmpty(),
                         color = color,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = if (isSel || isPeak || item.isTodayLabel) FontWeight.Bold else FontWeight.Medium,
                         style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         maxLines = 1,
@@ -906,8 +873,8 @@ private fun CompactSilkWaveChart(
             val loose = constraints.copy(minWidth = 0, minHeight = 0)
             val placeables = measurables.map { it.measure(loose) }
             val rowW = constraints.maxWidth.coerceAtLeast(1)
-            val rowH = placeables.maxOfOrNull { it.height }?.coerceAtLeast(13) ?: 13
-            val padPx = 7.dp.toPx()
+            val rowH = placeables.maxOfOrNull { it.height }?.coerceAtLeast(14) ?: 14
+            val padPx = 10.dp.toPx()
             val usableW = (rowW.toFloat() - padPx * 2f).coerceAtLeast(1f)
             layout(rowW, rowH) {
                 placeables.forEachIndexed { pIdx, p ->
@@ -940,222 +907,542 @@ private fun formatWavePeakCompact(seconds: Int): String {
 }
 
 /**
- * Single frameless real-cover item in Scheme B's horizontal reading strip:
- * - Zero card background box, zero gray progress track box;
- * - Crisp `64×88.dp` poster cover with subtle rim & tactile press micro-scale;
- * - Floating `2.dp` book-spine-colored proportional accent line directly under cover.
+ * Placed rectangle produced by [computeSquarifiedTreemap] in container-local pixels.
  */
-@Composable
-private fun StatsHorizontalCoverStripItem(
-    unit: PosterWallBookUnit,
-    isTopRanked: Boolean,
-    barFraction: Float,
-    coverTick: Int,
-    isLight: Boolean,
-    waveAccent: Color,
-    titleInk: Color,
-    subInk: Color,
-    onClick: () -> Unit,
+internal data class TreemapBrickRect(
+    val index: Int,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
 ) {
-    val thumb = remember(unit.leadBook.id, unit.leadBook.coverPath, coverTick) {
-        CoverAssetCache.getThumb(unit.leadBook.id)
-    }
-    val interaction = remember(unit.id) { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.945f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-        label = "statsCoverStripPressScale",
-    )
-    val coverShape = remember { RoundedCornerShape(9.dp) }
-    val rimColor = if (isLight) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.20f)
-    val accentLineColor = if (isTopRanked) waveAccent else unit.spineColor
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+    val height: Float get() = (bottom - top).coerceAtLeast(0f)
+}
 
-    Column(
-        modifier = Modifier
-            .width(66.dp)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            ),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(width = 66.dp, height = 90.dp)
-                .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
+/**
+ * Deterministic Bruls–Huizing–van Wijk squarified treemap layout over `[0, width] x [0, height]`.
+ * Input weights should be positive and sorted descending; guarantees 100% area conservation,
+ * zero overlap, and aspect ratios as close to 1:1 as possible (eliminating razor-thin slivers).
+ */
+internal fun computeSquarifiedTreemap(
+    weights: List<Float>,
+    width: Float,
+    height: Float,
+): List<TreemapBrickRect> {
+    if (weights.isEmpty() || width <= 1f || height <= 1f) return emptyList()
+    val valid = weights.mapIndexedNotNull { idx, w ->
+        val safe = if (w.isFinite() && w > 0f) w else 0f
+        if (safe > 0f) idx to safe else null
+    }
+    if (valid.isEmpty()) return emptyList()
+    val totalWeight = valid.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(1e-6f)
+    val totalArea = width * height
+    val areas = valid.map { (idx, w) -> idx to (w / totalWeight * totalArea) }
+
+    fun worstRatio(row: List<Pair<Int, Float>>, side: Float): Float {
+        if (row.isEmpty() || side <= 1e-4f) return Float.POSITIVE_INFINITY
+        var sum = 0f
+        var rMax = 0f
+        var rMin = Float.POSITIVE_INFINITY
+        for ((_, a) in row) {
+            sum += a
+            if (a > rMax) rMax = a
+            if (a < rMin) rMin = a
+        }
+        if (sum <= 1e-6f || rMin <= 1e-6f) return Float.POSITIVE_INFINITY
+        val s2 = sum * sum
+        val w2 = side * side
+        return max((w2 * rMax) / s2, s2 / (w2 * rMin))
+    }
+
+    val out = ArrayList<TreemapBrickRect>(areas.size)
+    var rx = 0f
+    var ry = 0f
+    var rw = width
+    var rh = height
+    val row = ArrayList<Pair<Int, Float>>()
+
+    fun flushRow(isFinal: Boolean) {
+        if (row.isEmpty()) return
+        val rowArea = row.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(1e-6f)
+        if (rw >= rh) {
+            val colW = if (isFinal) rw else (rowArea / rh.coerceAtLeast(1e-4f)).coerceIn(0f, rw)
+            var cy = ry
+            val colRight = (rx + colW).coerceAtMost(width)
+            for (i in row.indices) {
+                val (idx, a) = row[i]
+                val nextY = if (i == row.lastIndex) {
+                    (ry + rh).coerceAtMost(height)
+                } else {
+                    (cy + a / colW.coerceAtLeast(1e-4f)).coerceAtMost(ry + rh)
                 }
-                .clip(coverShape)
-                .background(unit.spineColor)
-                .border(0.6.dp, rimColor, coverShape),
-        ) {
-            if (thumb != null) {
-                Image(
-                    bitmap = thumb,
-                    contentDescription = unit.displayTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                out.add(TreemapBrickRect(index = idx, left = rx, top = cy, right = colRight, bottom = nextY))
+                cy = nextY
+            }
+            rx = colRight
+            rw = (width - rx).coerceAtLeast(0f)
+        } else {
+            val rowH = if (isFinal) rh else (rowArea / rw.coerceAtLeast(1e-4f)).coerceIn(0f, rh)
+            var cx = rx
+            val rowBottom = (ry + rowH).coerceAtMost(height)
+            for (i in row.indices) {
+                val (idx, a) = row[i]
+                val nextX = if (i == row.lastIndex) {
+                    (rx + rw).coerceAtMost(width)
+                } else {
+                    (cx + a / rowH.coerceAtLeast(1e-4f)).coerceAtMost(rx + rw)
+                }
+                out.add(TreemapBrickRect(index = idx, left = cx, top = ry, right = nextX, bottom = rowBottom))
+                cx = nextX
+            }
+            ry = rowBottom
+            rh = (height - ry).coerceAtLeast(0f)
+        }
+        row.clear()
+    }
+
+    for (item in areas) {
+        val shortSide = min(rw, rh)
+        if (row.isEmpty()) {
+            row.add(item)
+        } else {
+            val currentWorst = worstRatio(row, shortSide)
+            val candidate = ArrayList<Pair<Int, Float>>(row.size + 1).apply {
+                addAll(row)
+                add(item)
+            }
+            val nextWorst = worstRatio(candidate, shortSide)
+            if (nextWorst <= currentWorst) {
+                row.add(item)
             } else {
-                Icon(
-                    imageVector = Icons.Rounded.AutoStories,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.86f),
-                    modifier = Modifier.size(20.dp),
-                )
+                flushRow(isFinal = false)
+                row.add(item)
             }
         }
+    }
+    flushRow(isFinal = true)
+    return out
+}
 
-        Spacer(modifier = Modifier.height(5.dp))
+private data class TreemapBrickItem(
+    val id: String,
+    val title: String,
+    val seconds: Int,
+    val sharePercent: Int,
+    val volumeCount: Int,
+    val targetUnit: PosterWallBookUnit,
+    val tailCollageUnits: List<PosterWallBookUnit> = emptyList(),
+    val memberBookIds: Set<String>,
+    val spineColor: Color,
+    val isTailAggregate: Boolean = false,
+)
 
-        // Floating spine-colored proportional accent line (ZERO gray background box!)
-        Box(
-            modifier = Modifier
-                .width((66f * barFraction).dp.coerceAtLeast(10.dp))
-                .height(2.dp)
-                .clip(CircleShape)
-                .background(accentLineColor.copy(alpha = if (isLight) 0.90f else 0.95f)),
-        )
+private val TREEMAP_EDITORIAL_HUES = floatArrayOf(
+    14f,   // muted terracotta
+    208f,  // slate blue
+    38f,   // warm ochre
+    154f,  // sage green
+    276f,  // dusty plum
+    186f,  // steel teal
+    344f,  // copper rose
+    74f,   // olive bronze
+)
 
-        Spacer(modifier = Modifier.height(5.dp))
+private fun resolveTreemapBrickGradientColors(
+    item: TreemapBrickItem,
+    rankIndex: Int,
+    isLight: Boolean,
+): Pair<Color, Color> {
+    if (item.isTailAggregate) {
+        return if (isLight) {
+            Color(0xFF7B8090) to Color(0xFF666B7B)
+        } else {
+            Color(0xFF3E414C) to Color(0xFF32343E)
+        }
+    }
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(item.spineColor.toArgb(), hsl)
+    val hue = if (hsl[1] < 0.14f) {
+        val idx = abs(rankIndex * 3 + (item.id.hashCode() and 0x7FFF)) % TREEMAP_EDITORIAL_HUES.size
+        TREEMAP_EDITORIAL_HUES[idx]
+    } else {
+        hsl[0]
+    }
+    val sat = if (isLight) {
+        hsl[1].coerceIn(0.28f, 0.50f)
+    } else {
+        hsl[1].coerceIn(0.24f, 0.46f)
+    }
+    val baseLight = if (isLight) {
+        hsl[2].coerceIn(0.36f, 0.46f)
+    } else {
+        hsl[2].coerceIn(0.24f, 0.34f)
+    }
+    val topHsl = floatArrayOf(hue, sat, (baseLight + 0.04f).coerceAtMost(0.54f))
+    val botHsl = floatArrayOf(hue, (sat + 0.03f).coerceAtMost(0.56f), (baseLight - 0.04f).coerceAtLeast(0.18f))
+    return Color(ColorUtils.HSLToColor(topHsl)) to Color(ColorUtils.HSLToColor(botHsl))
+}
 
-        Text(
-            text = unit.displayTitle.displayAppZh(),
-            color = titleInk,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-        )
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Text(
-            text = formatShortDuration(unit.seconds),
-            color = if (isTopRanked) waveAccent else subInk,
-            fontSize = 10.sp,
-            fontWeight = if (isTopRanked) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+@Composable
+private fun rememberTreemapUnitCoverBitmap(
+    unit: PosterWallBookUnit,
+    coverTick: Int,
+    palette: AppPalette,
+    convertToSimplified: Boolean,
+): androidx.compose.ui.graphics.ImageBitmap {
+    val book = unit.leadBook
+    val realThumb = remember(book.id, book.coverPath, coverTick) {
+        CoverAssetCache.getThumb(book.id)
+            ?: book.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
+    }
+    if (realThumb != null) return realThumb
+    return remember(book.id, book.title, palette.primary, convertToSimplified) {
+        StatsTypographicCoverCache.getOrCreate(
+            book = book,
+            palette = palette,
+            convertToSimplified = convertToSimplified,
         )
     }
 }
 
 /**
- * Frameless chronological period timeline (`11/9  11/16  上周  本周`) with a single
- * `4.dp` spring-gliding luminous dot under the active period — ZERO nested capsule/track box
- * and ZERO Material Design bottom underline!
+ * Plan 1 High-Density Squarified Cover-Mosaic Treemap Brick Wall:
+ * - Every brick renders its actual book cover (head-safe upper-third crop, falling back to
+ *   `StatsTypographicCoverCache` for TXT/coverless books), separated by uniform `3.dp` gutters;
+ * - Bottom-anchored soft dark gradient scrim keeps cover art crisp in the upper 60% while making
+ *   title, duration, and share percentage razor-legible at the bottom;
+ * - Tail books beyond top 15 fold cleanly into a 2x2 mini-cover collage `其余 N 本` brick;
+ * - Syncs smoothly with upper wave scrubbing and supports tactile spring press + 1-tap wall focus.
  */
 @Composable
-private fun FramelessTimelineSwitcher(
-    granularity: StatsGranularity,
-    periodOffset: Int,
-    today: LocalDate,
-    titleInk: Color,
-    faintInk: Color,
-    dotColor: Color,
-    onSelectPeriodOffset: (Int) -> Unit,
+private fun StatsTreemapBrickWall(
+    rankedUnits: List<PosterWallBookUnit>,
+    periodTotalSeconds: Int,
+    groupBySeries: Boolean,
+    scrubbedBookIds: Set<String>?,
+    coverTick: Int,
+    palette: AppPalette,
+    convertToSimplified: Boolean,
+    isLight: Boolean,
+    onSelectBookUnit: (PosterWallBookUnit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val quickPeriodOptions = remember(granularity, today) {
-        (-3..0).map { off ->
-            val label = when (granularity) {
-                StatsGranularity.Week -> when (off) {
-                    0 -> "本周"
-                    -1 -> "上周"
-                    else -> {
-                        val mon = today.minusDays((today.dayOfWeek.value - 1).toLong()).plusWeeks(off.toLong())
-                        "${mon.monthValue}/${mon.dayOfMonth}"
-                    }
-                }
-                StatsGranularity.Month -> when (off) {
-                    0 -> "本月"
-                    -1 -> "上月"
-                    else -> {
-                        val ym = YearMonth.from(today).plusMonths(off.toLong())
-                        "${ym.monthValue}月"
-                    }
-                }
-                StatsGranularity.Year -> when (off) {
-                    0 -> "今年"
-                    -1 -> "去年"
-                    else -> "${today.year + off}"
-                }
-                StatsGranularity.All -> "全部"
-            }
-            off to label
-        }
-    }
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val safeTotalSec = periodTotalSeconds.coerceAtLeast(1)
+    val brickRimColor = if (isLight) Color.Black.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.14f)
 
-    val tabCenters = remember(granularity) { mutableStateMapOf<Int, Float>() }
-    val dotCenterX = remember(granularity) { Animatable(0f) }
-    var dotInitialized by remember(granularity) { mutableStateOf(false) }
-    val selectedIdx = quickPeriodOptions.indexOfFirst { it.first == periodOffset }
-
-    LaunchedEffect(selectedIdx, granularity) {
-        if (selectedIdx !in quickPeriodOptions.indices) return@LaunchedEffect
-        snapshotFlow { tabCenters[selectedIdx] }.collectLatest { targetX ->
-            if (targetX == null || targetX <= 0f) return@collectLatest
-            if (!dotInitialized) {
-                dotCenterX.snapTo(targetX)
-                dotInitialized = true
-            } else {
-                dotCenterX.animateTo(
-                    targetValue = targetX,
-                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
+    val items = remember(rankedUnits, safeTotalSec, groupBySeries) {
+        val maxDirectBricks = 15
+        if (rankedUnits.size <= maxDirectBricks + 1) {
+            rankedUnits.map { unit ->
+                TreemapBrickItem(
+                    id = unit.id,
+                    title = unit.displayTitle,
+                    seconds = unit.seconds.coerceAtLeast(1),
+                    sharePercent = ((unit.seconds.toFloat() / safeTotalSec.toFloat()) * 100f)
+                        .roundToInt()
+                        .coerceIn(0, 100),
+                    volumeCount = unit.volumeCount,
+                    targetUnit = unit,
+                    memberBookIds = unit.memberBookIds,
+                    spineColor = unit.spineColor,
                 )
             }
-        }
-    }
-
-    Row(
-        modifier = modifier
-            .drawBehind {
-                if (dotInitialized && selectedIdx in quickPeriodOptions.indices) {
-                    val rPx = 2.dp.toPx()
-                    drawCircle(
-                        color = dotColor,
-                        radius = rPx,
-                        center = Offset(dotCenterX.value, size.height - rPx),
+        } else {
+            val head = rankedUnits.take(maxDirectBricks)
+            val tail = rankedUnits.drop(maxDirectBricks)
+            val tailSeconds = tail.sumOf { it.seconds }.coerceAtLeast(1)
+            val tailMemberIds = buildSet {
+                tail.forEach { addAll(it.memberBookIds) }
+            }
+            val tailUnitWord = if (groupBySeries) "个系列" else "本"
+            buildList(maxDirectBricks + 1) {
+                head.forEach { unit ->
+                    add(
+                        TreemapBrickItem(
+                            id = unit.id,
+                            title = unit.displayTitle,
+                            seconds = unit.seconds.coerceAtLeast(1),
+                            sharePercent = ((unit.seconds.toFloat() / safeTotalSec.toFloat()) * 100f)
+                                .roundToInt()
+                                .coerceIn(0, 100),
+                            volumeCount = unit.volumeCount,
+                            targetUnit = unit,
+                            memberBookIds = unit.memberBookIds,
+                            spineColor = unit.spineColor,
+                        ),
                     )
                 }
-            },
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        quickPeriodOptions.forEachIndexed { idx, (off, label) ->
-            val isSel = off == periodOffset
-            val textColor by animateColorAsState(
-                targetValue = if (isSel) titleInk else faintInk,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                label = "statsTimelineLabelColor",
-            )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .onPlaced { coords ->
-                        tabCenters[idx] = coords.positionInParent().x + coords.size.width * 0.5f
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onSelectPeriodOffset(off) }
-                    .padding(top = 1.dp, bottom = 9.dp),
-            ) {
-                Text(
-                    text = label,
-                    color = textColor,
-                    fontSize = if (isSel) 12.sp else 11.5.sp,
-                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                    style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    maxLines = 1,
+                add(
+                    TreemapBrickItem(
+                        id = "__treemap_tail_${tail.size}",
+                        title = "其余 ${tail.size} $tailUnitWord",
+                        seconds = tailSeconds,
+                        sharePercent = ((tailSeconds.toFloat() / safeTotalSec.toFloat()) * 100f)
+                            .roundToInt()
+                            .coerceIn(0, 100),
+                        volumeCount = 1,
+                        targetUnit = tail.first(),
+                        tailCollageUnits = tail.take(4),
+                        memberBookIds = tailMemberIds,
+                        spineColor = Color.Gray,
+                        isTailAggregate = true,
+                    ),
                 )
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier) {
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val bricks = remember(items, widthPx, heightPx) {
+            val weights = items.map { it.seconds.toFloat().coerceAtLeast(1f) }
+            computeSquarifiedTreemap(weights = weights, width = widthPx, height = heightPx)
+        }
+        val halfGapPx = with(density) { 1.5.dp.toPx() }
+        val headSafeAlign = remember { androidx.compose.ui.BiasAlignment(0f, -0.34f) }
+
+        bricks.forEach { rect ->
+            val item = items.getOrNull(rect.index) ?: return@forEach
+            val insetLeft = (rect.left + halfGapPx).roundToInt()
+            val insetTop = (rect.top + halfGapPx).roundToInt()
+            val insetRight = (rect.right - halfGapPx).roundToInt()
+            val insetBottom = (rect.bottom - halfGapPx).roundToInt()
+            val brickWPx = (insetRight - insetLeft).coerceAtLeast(2)
+            val brickHPx = (insetBottom - insetTop).coerceAtLeast(2)
+            val brickWDp = with(density) { brickWPx.toDp() }
+            val brickHDp = with(density) { brickHPx.toDp() }
+            val minEdgeDp = min(brickWDp.value, brickHDp.value)
+            val cornerDp = when {
+                minEdgeDp >= 64f -> 10.dp
+                minEdgeDp >= 38f -> 8.dp
+                else -> 6.dp
+            }
+            val matchesScrub = scrubbedBookIds == null || item.memberBookIds.any { it in scrubbedBookIds }
+            val targetAlpha = if (matchesScrub) 1f else 0.30f
+            val animatedAlpha by animateFloatAsState(
+                targetValue = targetAlpha,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "treemapBrickScrubAlpha",
+            )
+            val interaction = remember(item.id) { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            val pressScale by animateFloatAsState(
+                targetValue = if (pressed) 0.962f else 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+                label = "treemapBrickPressScale",
+            )
+            val (topBg, botBg) = remember(item.id, item.spineColor, item.isTailAggregate, rect.index, isLight) {
+                resolveTreemapBrickGradientColors(item = item, rankIndex = rect.index, isLight = isLight)
+            }
+            val brickShape = remember(cornerDp) { RoundedCornerShape(cornerDp) }
+            val shareText = when {
+                item.sharePercent > 0 -> "${item.sharePercent}%"
+                item.seconds > 0 -> "<1%"
+                else -> "0%"
+            }
+            val durationText = formatShortDuration(item.seconds)
+            val compactDurText = formatWavePeakCompact(item.seconds)
+            val showOverlayText = (brickWDp >= 48.dp && brickHDp >= 34.dp)
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(insetLeft, insetTop) }
+                    .size(width = brickWDp, height = brickHDp)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                        alpha = animatedAlpha
+                    }
+                    .clip(brickShape)
+                    .background(Brush.verticalGradient(listOf(topBg, botBg)))
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                    ) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onSelectBookUnit(item.targetUnit)
+                    },
+            ) {
+                // Layer 1: Real Book Cover (or 2x2 collage for `其余 N 本` tail brick)
+                if (item.isTailAggregate && item.tailCollageUnits.isNotEmpty()) {
+                    val collage = item.tailCollageUnits
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            for (c in 0..1) {
+                                val u = collage.getOrNull(c) ?: collage.first()
+                                val bmp = rememberTreemapUnitCoverBitmap(u, coverTick, palette, convertToSimplified)
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alignment = headSafeAlign,
+                                    modifier = Modifier.weight(1f).fillMaxSize(),
+                                )
+                            }
+                        }
+                        if (collage.size > 2) {
+                            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                for (c in 2..3) {
+                                    val u = collage.getOrNull(c) ?: collage.last()
+                                    val bmp = rememberTreemapUnitCoverBitmap(u, coverTick, palette, convertToSimplified)
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        alignment = headSafeAlign,
+                                        modifier = Modifier.weight(1f).fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0A0B10).copy(alpha = 0.56f)),
+                    )
+                } else {
+                    val coverBmp = rememberTreemapUnitCoverBitmap(
+                        unit = item.targetUnit,
+                        coverTick = coverTick,
+                        palette = palette,
+                        convertToSimplified = convertToSimplified,
+                    )
+                    Image(
+                        bitmap = coverBmp,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        alignment = headSafeAlign,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // Layer 2: Bottom legibility scrim ONLY when text is shown (keeps upper cover vivid!)
+                if (showOverlayText && !item.isTailAggregate) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    0.38f to Color.Transparent,
+                                    0.70f to Color(0xFF06070B).copy(alpha = 0.44f),
+                                    1.00f to Color(0xFF06070B).copy(alpha = 0.84f),
+                                ),
+                            ),
+                    )
+                }
+
+                // Layer 3: Crisp hairline inner rim for clean cover separation on dark & light cards
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(0.5.dp, brickRimColor, brickShape),
+                )
+
+                // Layer 4: Adaptive bottom-anchored typography (zero text over faces, zero overflow)
+                val padH = when {
+                    brickWDp >= 112.dp -> 10.dp
+                    brickWDp >= 68.dp -> 7.dp
+                    else -> 5.dp
+                }
+                val padV = when {
+                    brickHDp >= 80.dp -> 8.dp
+                    brickHDp >= 48.dp -> 6.dp
+                    else -> 4.dp
+                }
+                when {
+                    // Tier 1: Large hero brick (bottom-anchored title + duration · share)
+                    brickWDp >= 112.dp && brickHDp >= 78.dp -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(horizontal = padH, vertical = padV),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = item.title.displayAppZh(),
+                                color = Color(0xFFFAFBFD),
+                                fontSize = if (brickWDp >= 150.dp && brickHDp >= 110.dp) 14.sp else 12.5.sp,
+                                lineHeight = if (brickWDp >= 150.dp && brickHDp >= 110.dp) 18.sp else 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            )
+                            val metaLine = buildString {
+                                append("$durationText · $shareText")
+                                if (groupBySeries && !item.isTailAggregate && item.volumeCount > 1) {
+                                    append(" · ${item.volumeCount}卷")
+                                }
+                            }
+                            Text(
+                                text = metaLine,
+                                color = Color.White.copy(alpha = 0.86f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            )
+                        }
+                    }
+
+                    // Tier 2: Medium brick (bottom-anchored 1-line title + compact duration)
+                    brickWDp >= 68.dp && brickHDp >= 46.dp -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(horizontal = padH, vertical = padV),
+                            verticalArrangement = Arrangement.spacedBy(1.5.dp),
+                        ) {
+                            Text(
+                                text = item.title.displayAppZh(),
+                                color = Color(0xFFFAFBFD),
+                                fontSize = 11.sp,
+                                lineHeight = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            )
+                            Text(
+                                text = if (brickWDp >= 98.dp) "$compactDurText · $shareText" else compactDurText,
+                                color = Color.White.copy(alpha = 0.84f),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            )
+                        }
+                    }
+
+                    // Tier 3: Compact brick (single compact duration badge or 1-line title)
+                    brickWDp >= 48.dp && brickHDp >= 34.dp -> {
+                        Text(
+                            text = if (item.isTailAggregate) item.title else compactDurText,
+                            color = Color(0xFFFAFBFD),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(horizontal = padH, vertical = padV),
+                        )
+                    }
+                }
             }
         }
     }

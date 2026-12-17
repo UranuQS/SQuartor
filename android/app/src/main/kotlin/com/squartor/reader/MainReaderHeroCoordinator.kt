@@ -348,7 +348,12 @@ internal fun rememberMainReaderHeroCoordinator(
             }
             val validLaunchRect = launchSourceRectState.value?.takeIf { it.width >= 8f && it.height >= 8f }
             val hasHeroCover = validLaunchRect != null
-            readerContentReveal.snapTo(0f)
+            if (!hasHeroCover) {
+                heroMountReaderState.value = true
+                readerContentReveal.snapTo(1f)
+            } else {
+                readerContentReveal.snapTo(0f)
+            }
             coroutineScope {
                 launch {
                     heroExpandX.animateTo(
@@ -383,22 +388,24 @@ internal fun rememberMainReaderHeroCoordinator(
                         ),
                     )
                 }
-                launch {
-                    delay(HeroMotionSpec.OPEN_MOUNT_READER_DELAY_MS)
-                    heroMountReaderState.value = true
-                }
-                launch {
-                    delay(HeroMotionSpec.REVEAL_BURST_HOLD_MS)
-                    withTimeoutOrNull(HeroMotionSpec.REVEAL_READY_TIMEOUT_MS) {
-                        snapshotFlow { readerFirstContentReadyState.value }.first { it }
+                if (hasHeroCover) {
+                    launch {
+                        delay(HeroMotionSpec.OPEN_MOUNT_READER_DELAY_MS)
+                        heroMountReaderState.value = true
                     }
-                    readerContentReveal.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(
-                            durationMillis = HeroMotionSpec.REVEAL_FADE_DURATION_MS,
-                            easing = FastOutSlowInEasing,
-                        ),
-                    )
+                    launch {
+                        delay(HeroMotionSpec.REVEAL_BURST_HOLD_MS)
+                        withTimeoutOrNull(HeroMotionSpec.REVEAL_READY_TIMEOUT_MS) {
+                            snapshotFlow { readerFirstContentReadyState.value }.first { it }
+                        }
+                        readerContentReveal.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = HeroMotionSpec.REVEAL_FADE_DURATION_MS,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                    }
                 }
             }
             readerExpandSettledState.value = true
@@ -628,7 +635,9 @@ internal fun rememberMainReaderHeroCoordinator(
                         }
                     }
                 } else {
-                    readerContentReveal.snapTo(0f)
+                    if (!isOnlineComicDetailOpen) {
+                        readerContentReveal.snapTo(0f)
+                    }
                     coroutineScope {
                         launch {
                             runTrackedCloseSpring(
@@ -655,6 +664,7 @@ internal fun rememberMainReaderHeroCoordinator(
                             )
                         }
                     }
+                    readerContentReveal.snapTo(0f)
                 }
             } else {
                 readerContentReveal.snapTo(0f)

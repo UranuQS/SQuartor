@@ -749,7 +749,7 @@ internal fun DualFaceBackSheetTransitTopBar(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     val baseTextStyle = androidx.compose.material3.LocalTextStyle.current
-    val subInk = if (isStatsBack) palette.text else palette.text.copy(alpha = if (isLight) 0.84f else 0.82f)
+    val subInk = palette.text.copy(alpha = if (isLight) 0.84f else 0.82f)
     val dividerColor = palette.text.copy(alpha = if (isLight) 0.20f else 0.22f)
     val chevronInk = palette.text.copy(alpha = if (isLight) 0.68f else 0.72f)
     val textHalo = remember(useRealtimeBackGlass, isLight) {
@@ -766,26 +766,15 @@ internal fun DualFaceBackSheetTransitTopBar(
             ),
         )
     }
-    val badgeStyle = remember(baseTextStyle, textHalo, isStatsBack) {
-        if (isStatsBack) {
-            baseTextStyle.merge(
-                androidx.compose.ui.text.TextStyle(
-                    fontSize = 12.5.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-        } else {
-            baseTextStyle.merge(
-                androidx.compose.ui.text.TextStyle(
-                    fontSize = 12.5.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                    shadow = textHalo,
-                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-        }
+    val badgeStyle = remember(baseTextStyle, textHalo) {
+        baseTextStyle.merge(
+            androidx.compose.ui.text.TextStyle(
+                fontSize = 12.5.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                shadow = textHalo,
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
     }
     val windowWidthPx = LocalWindowInfo.current.containerSize.width.toFloat()
         .takeIf { it > 0f } ?: with(density) { 390.dp.toPx() }
@@ -824,7 +813,7 @@ internal fun DualFaceBackSheetTransitTopBar(
         if (isStatsBack) {
             val maxTab2LeftW = (windowWidthPx - with(density) { (40.dp + 8.dp + 122.dp).toPx() })
                 .coerceAtLeast(with(density) { 160.dp.toPx() })
-            val statsChevronClusterPx = with(density) { (2.dp + 16.dp).toPx() }
+            val statsChevronClusterPx = with(density) { (3.dp + 16.dp).toPx() }
             val hasSub = !subtitle.isNullOrBlank()
             val subW = if (hasSub) {
                 textMeasurer.measure(subtitle, style = badgeStyle, maxLines = 1, softWrap = false).size.width.toFloat()
@@ -1015,7 +1004,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(if (isStatsBack) 13.dp else 11.dp)
+                                .height(11.dp)
                                 .drawWithContent { drawRect(color = dividerColor) },
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -1030,7 +1019,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                                 .weight(1f, fill = false)
                                 .widthIn(max = maxBadgeWidthDp),
                         )
-                        Spacer(modifier = Modifier.width(if (isStatsBack) 2.dp else 3.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
                         androidx.compose.material3.Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,

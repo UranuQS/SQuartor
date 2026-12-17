@@ -720,9 +720,16 @@ internal class OnlineLightNovelBrowseController(
         val activeOverride = if (searchServerOverrideSourceUrl == sourceUrl) searchServerUrlOverride else null
         singleSearchReloadJob?.cancel()
         loadMoreSearchJob?.cancel()
+        searchNovelsBySource[sourceUrl] = emptyList()
         searchSections = searchSections.map { sec ->
             if (sec.sourceKey == sourceUrl) {
-                sec.copy(loading = true, loadingMore = false, error = null)
+                sec.copy(
+                    comics = emptyList(),
+                    loading = true,
+                    loadingMore = false,
+                    currentPage = safePage,
+                    error = null,
+                )
             } else {
                 sec
             }

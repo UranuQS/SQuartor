@@ -96,6 +96,7 @@ internal fun <T> SettingsPickerRow(
     popoverWidth: Dp = 204.dp,
     useScrollableModalThreshold: Int = 7,
     openCanvas: Boolean = false,
+    optionIconProvider: ((T) -> ImageVector?)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val accentPalette = rememberSettingsAccentPalette(palette)
@@ -200,10 +201,11 @@ internal fun <T> SettingsPickerRow(
     }
 
     if (options.size <= useScrollableModalThreshold) {
-        val menuItems = remember(options, selected, accentPalette) {
+        val menuItems = remember(options, selected, accentPalette, optionIconProvider) {
             options.map { (optValue, optLabel) ->
                 VitroGlassPopoverItem(
                     label = optLabel,
+                    icon = optionIconProvider?.invoke(optValue),
                     selected = optValue == selected,
                     tint = if (optValue == selected) accentPalette.accentText else Color.Unspecified,
                     onClick = {
@@ -254,6 +256,7 @@ internal fun <T> SettingsPickerRow(
                         SettingsRowDivider(palette, startIndent = 4.dp, endIndent = 4.dp)
                     }
                     val isSel = optValue == selected
+                    val optIcon = optionIconProvider?.invoke(optValue)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -267,6 +270,15 @@ internal fun <T> SettingsPickerRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        if (optIcon != null) {
+                            Icon(
+                                imageVector = optIcon,
+                                contentDescription = null,
+                                tint = if (isSel) accentPalette.accentText else palette.text.copy(alpha = 0.72f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                        }
                         Text(
                             text = optLabel,
                             color = if (isSel) accentPalette.accentText else palette.text,

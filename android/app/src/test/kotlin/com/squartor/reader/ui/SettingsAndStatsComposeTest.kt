@@ -1084,7 +1084,7 @@ class SettingsAndStatsComposeTest {
         // Option A single-screen Cover Time Frame: header + 周/月/年/全部 + 单本/系列 toggle + cover tiles
         composeRule.onNodeWithText("统计").assertIsDisplayed()
         composeRule.onNodeWithText("本周").assertIsDisplayed()
-        composeRule.onNodeWithText("按单本").assertIsDisplayed()
+        composeRule.onNodeWithText("单本").assertIsDisplayed()
 
         // Switch granularity 周 -> 月 -> 年 -> 全部
         composeRule.onNodeWithText("月").performClick()
@@ -1096,29 +1096,25 @@ class SettingsAndStatsComposeTest {
         composeRule.onNodeWithText("今年").assertIsDisplayed()
 
         // Toggle 单本 -> 系列 while top header is visible
-        composeRule.onNodeWithText("按单本").performClick()
+        composeRule.onNodeWithText("单本").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("按系列").assertIsDisplayed()
+        composeRule.onNodeWithText("系列").assertIsDisplayed()
 
         // Switching to 全部 enters pure showcase mode (top header hides, only mini-Dock remains)
         composeRule.onNodeWithText("全部").performClick()
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("全部").assertCountEquals(1)
-        composeRule.onAllNodesWithText("按系列").assertCountEquals(0)
+        composeRule.onAllNodesWithText("系列").assertCountEquals(0)
 
-        // Step back to 周: top header returns cleanly, open morphing left-capsule activity & period sheet, step to 上周, then dismiss
+        // Step back to 周: top header returns cleanly as pure-display capsule (no expandable activity panel)
         composeRule.onNodeWithText("周").performClick()
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("按系列").assertIsDisplayed()
-        composeRule.onNodeWithText("本周").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("上一期").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("关闭活跃趋势").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("上周").assertIsDisplayed()
+        composeRule.onNodeWithText("系列").assertIsDisplayed()
+        composeRule.onNodeWithText("本周").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("展开阅读活跃与时间段").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("关闭活跃趋势").assertDoesNotExist()
     }
 
     @Test

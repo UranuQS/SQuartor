@@ -42,6 +42,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.compositeOver
@@ -198,7 +199,7 @@ private fun rememberOnlineDetailMainBodyDerived(
         }
     }
     val visibleChapterRows = remember(isLightNovel, visibleChapters) {
-        if (isLightNovel) emptyList() else visibleChapters.chunked(3)
+        if (isLightNovel) emptyList() else visibleChapters.chunked(2)
     }
     val chapterBodyState = when {
         loading -> "loading"
@@ -1341,7 +1342,14 @@ internal fun OnlineComicDetailFlightOverlays(
     matchedOrbIconInk: Color,
 ) {
     val density = LocalDensity.current
-    val loadedOverlayCover = coverBmp?.takeIf { !it.isRecycled }
+    val restingLibrarySlotCoverless = launch.sourceBookId != null &&
+        existingInShelf != null &&
+        existingInShelf.coverPath.isNullOrBlank()
+    val loadedOverlayCover = if (restingLibrarySlotCoverless) {
+        null
+    } else {
+        coverBmp?.takeIf { !it.isRecycled }
+    }
     val showTypographicCoverFlight = loadedOverlayCover == null &&
         originContainer != null &&
         !suppressCloseHeroFlight &&
@@ -1390,6 +1398,11 @@ internal fun OnlineComicDetailFlightOverlays(
                     bitmap = loadedOverlayCover.asImageBitmap(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    alignment = if (launch.sourceSlotKind == HeroLandingSlotKind.StatsPosterTile) {
+                        androidx.compose.ui.BiasAlignment(0f, -0.64f)
+                    } else {
+                        Alignment.Center
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -1453,6 +1466,141 @@ internal fun OnlineComicDetailFlightOverlays(
                     }
                 }
             }
+        }
+        // Smooth 1:1 Stats focused-card chrome crossfade (dark vignette, HUD text/buttons, and 2dp white /
+        // 1dp dark border) synced directly with `heroProgress` so nothing abruptly vanishes on open or pops on close!
+        if (launch.sourceSlotKind == HeroLandingSlotKind.StatsPosterTile) {
+            val statsChrome = launch.statsChromeSnapshot
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val pNow = heroProgress.value.coerceIn(0f, 1f)
+                        val chromeAlpha = computeOnlineComicCoverOverlayAlpha(
+                            p = pNow,
+                            closing = isClosing,
+                        )
+                        if (chromeAlpha <= 0.003f) return@drawBehind
+                        resolveCoverBoxState(coverDrawScratch)
+                        val leftF = coverDrawScratch[HeroGeo.CARD_LEFT]
+                        val topF = coverDrawScratch[HeroGeo.CARD_TOP]
+                        val wF = coverDrawScratch[HeroGeo.CARD_W].coerceAtLeast(1f)
+                        val hF = coverDrawScratch[HeroGeo.CARD_H].coerceAtLeast(1f)
+                        val bottomF = topF + hF
+                        val rad = kotlin.math.hypot(wF, hF) * 0.56f
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                0.00f to Color.Transparent,
+                                0.48f to Color(0xFF05060B).copy(alpha = 0.04f * chromeAlpha),
+                                0.76f to Color(0xFF05060B).copy(alpha = 0.22f * chromeAlpha),
+                                1.00f to Color(0xFF05060B).copy(alpha = 0.44f * chromeAlpha),
+                                center = androidx.compose.ui.geometry.Offset(leftF + wF * 0.5f, topF + hF * 0.44f),
+                                radius = rad.coerceAtLeast(1f),
+                            ),
+                            topLeft = androidx.compose.ui.geometry.Offset(leftF, topF),
+                            size = androidx.compose.ui.geometry.Size(wF, hF),
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color(0xFF05060B).copy(alpha = 0.26f * chromeAlpha),
+                                1.0f to Color.Transparent,
+                                startY = topF,
+                                endY = topF + hF * 0.20f,
+                            ),
+                            topLeft = androidx.compose.ui.geometry.Offset(leftF, topF),
+                            size = androidx.compose.ui.geometry.Size(wF, hF * 0.20f),
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.44f to Color(0xFF05060B).copy(alpha = 0.28f * chromeAlpha),
+                                1.00f to Color(0xFF05060B).copy(alpha = 0.66f * chromeAlpha),
+                                startY = topF + hF * 0.52f,
+                                endY = bottomF,
+                            ),
+                            topLeft = androidx.compose.ui.geometry.Offset(leftF, topF + hF * 0.52f),
+                            size = androidx.compose.ui.geometry.Size(wF, hF * 0.48f),
+                        )
+                    },
+            )
+            if (statsChrome != null) {
+                val baseW = statsChrome.targetWidthPx.coerceAtLeast(32f)
+                val baseH = statsChrome.targetHeightPx.coerceAtLeast(32f)
+                Box(
+                    modifier = Modifier
+                        .size(
+                            width = with(density) { baseW.toDp() },
+                            height = with(density) { baseH.toDp() },
+                        )
+                        .graphicsLayer {
+                            val pNow = heroProgress.value.coerceIn(0f, 1f)
+                            val chromeAlpha = computeOnlineComicCoverOverlayAlpha(
+                                p = pNow,
+                                closing = isClosing,
+                            )
+                            if (chromeAlpha <= 0.003f) {
+                                alpha = 0f
+                                return@graphicsLayer
+                            }
+                            alpha = chromeAlpha
+                            compositingStrategy = if (chromeAlpha < 0.999f) {
+                                androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            } else {
+                                androidx.compose.ui.graphics.CompositingStrategy.Auto
+                            }
+                            resolveCoverBoxState(coverDrawScratch)
+                            val cardLeft = coverDrawScratch[HeroGeo.CARD_LEFT]
+                            val cardTop = coverDrawScratch[HeroGeo.CARD_TOP]
+                            val cardW = coverDrawScratch[HeroGeo.CARD_W].coerceAtLeast(1f)
+                            val cardH = coverDrawScratch[HeroGeo.CARD_H].coerceAtLeast(1f)
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                            scaleX = (cardW / baseW).coerceIn(0.2f, 2.5f)
+                            scaleY = (cardH / baseH).coerceIn(0.2f, 2.5f)
+                            translationX = (cardLeft + cardW * 0.5f) - baseW * 0.5f
+                            translationY = (cardTop + cardH * 0.5f) - baseH * 0.5f
+                        }
+                        .padding(16.dp),
+                ) {
+                    StatsFocusedCardHudOverlayContent(
+                        badgeLabel = statsChrome.badgeLabel,
+                        title = statsChrome.title,
+                        author = statsChrome.author,
+                        durationLabel = statsChrome.durationLabel,
+                        progressPercent = statsChrome.progressPercent,
+                        progressFraction = statsChrome.progressFraction,
+                        ctaButtonColor = statsChrome.ctaButtonColor,
+                        interactive = false,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val pNow = heroProgress.value.coerceIn(0f, 1f)
+                        val chromeAlpha = computeOnlineComicCoverOverlayAlpha(
+                            p = pNow,
+                            closing = isClosing,
+                        )
+                        if (chromeAlpha <= 0.003f) return@drawBehind
+                        resolveCoverBoxState(coverDrawScratch)
+                        val leftF = coverDrawScratch[HeroGeo.CARD_LEFT]
+                        val topF = coverDrawScratch[HeroGeo.CARD_TOP]
+                        val wF = coverDrawScratch[HeroGeo.CARD_W].coerceAtLeast(1f)
+                        val hF = coverDrawScratch[HeroGeo.CARD_H].coerceAtLeast(1f)
+                        val fOuter = 2.dp.toPx()
+                        val oHalf = fOuter * 0.5f
+                        drawRect(
+                            color = Color.White.copy(alpha = 0.96f * chromeAlpha),
+                            topLeft = androidx.compose.ui.geometry.Offset(leftF + oHalf, topF + oHalf),
+                            size = androidx.compose.ui.geometry.Size(
+                                (wF - fOuter).coerceAtLeast(1f),
+                                (hF - fOuter).coerceAtLeast(1f),
+                            ),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = fOuter),
+                        )
+                    },
+            )
         }
     } else if (originContainer != null && !suppressCloseHeroFlight && isCoverlessRowContainerMorph) {
         Box(

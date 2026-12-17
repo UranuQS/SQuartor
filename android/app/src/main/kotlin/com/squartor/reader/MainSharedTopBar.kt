@@ -182,6 +182,10 @@ internal class SharedTopChromeHost {
     var tab2AnnotMiniDockVisible by mutableStateOf(true)
     var tab2AnnotSelectedIndex by mutableIntStateOf(1)
     var tab2AnnotOnSelectIndex by mutableStateOf<((Int) -> Unit)?>(null)
+    var tab2AnnotationsZoomModalContent by mutableStateOf<(@Composable () -> Unit)?>(null)
+    var tab2AnnotationsZoomModalActive by mutableStateOf(false)
+    val tab2AnnotationsZoomDepthState = mutableFloatStateOf(0f)
+    val tab2AnnotationsZoomSessionIdState = mutableIntStateOf(0)
 
     // Tab 2 底部周月年小 Dock 状态（由 MainSubpagesAndDockLayer 托管于主 Dock 正后方 Z 轴，零闪现平滑升起）
     var tab2Granularity by mutableStateOf(StatsGranularity.Week)

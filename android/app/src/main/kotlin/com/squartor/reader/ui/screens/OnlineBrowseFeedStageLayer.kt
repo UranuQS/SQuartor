@@ -357,9 +357,19 @@ internal fun OnlineBrowseFeedStageLayer(
                 activeSingleSearchKey != null -> "search_single_$activeSingleSearchKey"
                 else -> "search_grouped"
             }
+            val activeSingleSearchPage = activeSingleSearchKey?.let { key ->
+                val sec = if (isNovelBrowseMode) {
+                    novelController.searchSections.firstOrNull { it.sourceKey == key }
+                } else {
+                    searchSections.firstOrNull { it.sourceKey == key }
+                }
+                sec?.currentPage
+            } ?: 1
             val transitionKey = remember(
                 isNovelBrowseMode,
                 modeTag,
+                activeSingleSearchKey,
+                activeSingleSearchPage,
                 activeExploreSource?.key,
                 explorePage,
                 exploreContinuousAnchorPage,
@@ -374,6 +384,7 @@ internal fun OnlineBrowseFeedStageLayer(
                 feedBrowseFlow,
             ) {
                 val activePageNum = when {
+                    activeSingleSearchKey != null && !isContinuousScrollFlow -> activeSingleSearchPage
                     searchExpanded -> 0
                     isContinuousScrollFlow && isNovelBrowseMode -> novelController.continuousAnchorPage
                     isContinuousScrollFlow && tagCat != null -> tagContinuousAnchorPage
@@ -383,6 +394,7 @@ internal fun OnlineBrowseFeedStageLayer(
                     else -> explorePage
                 }
                 val activeTabId = when {
+                    activeSingleSearchKey != null && !isContinuousScrollFlow -> "${modeTag}_p$activeSingleSearchPage"
                     searchExpanded -> modeTag
                     isNovelBrowseMode -> if (isContinuousScrollFlow) {
                         novelController.exploreContinuousTabId(
@@ -423,7 +435,9 @@ internal fun OnlineBrowseFeedStageLayer(
                     transitionSpec = {
                         val isSameSourcePageTurn = (targetState.modeTag == "explore" ||
                             targetState.modeTag.startsWith("tag_cat_") ||
-                            targetState.modeTag.startsWith("novel_explore_")) &&
+                            targetState.modeTag.startsWith("novel_explore_") ||
+                            targetState.modeTag.startsWith("search_single_") ||
+                            targetState.modeTag.startsWith("novel_search_single_")) &&
                             targetState.modeTag == initialState.modeTag &&
                             targetState.viewMode == initialState.viewMode &&
                             targetState.tabId.substringBefore("_p") == initialState.tabId.substringBefore("_p") &&
@@ -760,6 +774,7 @@ internal fun OnlineBrowsePendingRequestsEffects(
         val landingBottomFadeActive = flipHost?.pendingOpenDetailLandingBottomFadeActiveState?.value == true
         val landingBottomFadeShelfSpec = flipHost?.pendingOpenDetailLandingBottomFadeShelfSpecState?.value == true
         val restingSlotAlpha = (flipHost?.pendingOpenDetailRestingSlotAlphaState?.floatValue ?: 1f).coerceIn(0.4f, 1f)
+        val statsChromeSnapshot = flipHost?.pendingOpenDetailStatsChromeSnapshotState?.value
         if (pendingOpenDetailToken > 0 && targetSummary != null) {
             flipHost.pendingOpenDetailSummaryState.value = null
             flipHost.pendingOpenDetailNovelSummaryState.value = null
@@ -771,7 +786,12 @@ internal fun OnlineBrowsePendingRequestsEffects(
             flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = false
             flipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = false
             flipHost.pendingOpenDetailRestingSlotAlphaState.floatValue = 1f
-            val cachedCover = sourceCover ?: if (targetNovelSummary != null) {
+            flipHost.pendingOpenDetailStatsChromeSnapshotState.value = null
+            val cachedCover = sourceCover ?: if (sourceBookId != null) {
+                // Library/Recent books with no local cover render typographic covers at rest;
+                // never swap in an unrelated network thumbnail that would flash on landing.
+                null
+            } else if (targetNovelSummary != null) {
                 LegadoSourceRepository.getInstance(context)
                     .getCachedCoverBitmap(targetNovelSummary.sourceUrl, targetNovelSummary.coverUrl)
             } else {
@@ -790,6 +810,11 @@ internal fun OnlineBrowsePendingRequestsEffects(
                     landingBottomFadeUseShelfSpec = landingBottomFadeShelfSpec,
                     landingMainDockVisible = landingBottomFadeActive,
                     restingSlotAlpha = restingSlotAlpha,
+                    statsChromeSnapshot = if (sourceSlotKind == HeroLandingSlotKind.StatsPosterTile) {
+                        statsChromeSnapshot
+                    } else {
+                        null
+                    },
                 ),
             )
         }

@@ -81,6 +81,7 @@ internal class StatsPosterWallPhysicsState(
 
     // Camera Focus state (in-place wall pan + zoom unfolding the tapped book to 100% uncropped original aspect!)
     var activeFocus by mutableStateOf<CameraFocusTile?>(null)
+    var isReleasingFocus by mutableStateOf(false)
     val focusProgressAnim = Animatable(0f)
     var hudResetTick by mutableIntStateOf(0)
 
@@ -254,7 +255,7 @@ internal class StatsPosterWallPhysicsState(
     fun currentCameraTransform(): Triple<Float, Float, Float> {
         val f = activeFocus
         if (f != null) {
-            val t = focusProgressAnim.value.coerceIn(0f, 1.06f)
+            val t = focusProgressAnim.value.coerceIn(0f, 1f)
             val curZoom = f.startUserZoom + (f.wallTargetZoom - f.startUserZoom) * t
             val curCx = f.startScreenCx + (f.targetScreenCx - f.startScreenCx) * t
             val curCy = f.startScreenCy + (f.targetScreenCy - f.startScreenCy) * t
@@ -306,12 +307,13 @@ internal class StatsPosterWallPhysicsState(
         val targetUncroppedW = min(maxAvailW, maxAvailH * trueAspect)
         val targetUncroppedH = (targetUncroppedW / trueAspect).coerceAtLeast(32f)
 
-        // Balanced neighbor scale for the piecewise-linear 2D elastic grid warp:
-        // neighbors smoothly scale & glide outward glued 1:1 to all 4 edges of the morphing cell!
-        val maxTargetZ = max(4.5f, startZ * 1.5f)
-        val wallTargetZ = (
-            (targetUncroppedW / tile.width.coerceAtLeast(16f) + targetUncroppedH / tile.height.coerceAtLeast(16f)) * 0.5f
-            ).coerceIn(startZ * 1.02f, maxTargetZ)
+        // Uniform optical in-place camera zoom matching the focused tile's exact magnification:
+        // Never clamp UP above `min(scaleX, scaleY)` — guaranteeing `tile * wallTargetZ <= targetUncropped`
+        // on BOTH axes so the focused card always covers 100% of its slot with ZERO black moat!
+        val scaleX = targetUncroppedW / tile.width.coerceAtLeast(16f)
+        val scaleY = targetUncroppedH / tile.height.coerceAtLeast(16f)
+        val maxTargetZ = max(12.0f, startZ * 12.0f)
+        val wallTargetZ = min(scaleX, scaleY).coerceIn(0.15f, maxTargetZ)
 
         val focus = CameraFocusTile(
             unit = unit,
@@ -332,6 +334,7 @@ internal class StatsPosterWallPhysicsState(
             targetUncroppedH = targetUncroppedH,
         )
         activeFocus = focus
+        isReleasingFocus = false
         hudResetTick++
         onCameraFocusedChanged(true)
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -340,9 +343,47 @@ internal class StatsPosterWallPhysicsState(
             focusProgressAnim.snapTo(0f)
             focusProgressAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 310f, visibilityThreshold = 0.001f),
+                animationSpec = spring(dampingRatio = 1.0f, stiffness = 360f, visibilityThreshold = 0.00025f),
             )
         }
+    }
+
+    /**
+     * Seamless mid-air reversal when the user rapidly re-taps the same book while its exit spring
+     * is still returning to the wall (0 snap, 0 lockout, continuous velocity/position).
+     */
+    fun reEngageActiveFocus(
+        scope: CoroutineScope,
+        view: View,
+        onCameraFocusedChanged: (Boolean) -> Unit,
+    ) {
+        if (activeFocus == null) return
+        isReleasingFocus = false
+        hudResetTick++
+        onCameraFocusedChanged(true)
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        focusAnimJob?.cancel()
+        focusAnimJob = scope.launch {
+            focusProgressAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 1.0f, stiffness = 360f, visibilityThreshold = 0.00025f),
+            )
+        }
+    }
+
+    /**
+     * Immediately settles an in-flight exit animation back to its resting camera so a rapid tap
+     * on another book or an immediate pan/pinch gesture can take over with zero lockout.
+     */
+    fun settleReleasingFocusImmediately(scope: CoroutineScope) {
+        val f = activeFocus ?: return
+        focusAnimJob?.cancel()
+        panX = f.startPanX
+        panY = f.startPanY
+        userZoom = f.startUserZoom
+        isReleasingFocus = false
+        activeFocus = null
+        scope.launch { focusProgressAnim.snapTo(0f) }
     }
 
     fun releaseCameraFocus(
@@ -350,17 +391,22 @@ internal class StatsPosterWallPhysicsState(
         onCameraFocusedChanged: (Boolean) -> Unit,
     ) {
         val f = activeFocus ?: return
+        if (isReleasingFocus) return
+        isReleasingFocus = true
         onCameraFocusedChanged(false)
         focusAnimJob?.cancel()
         focusAnimJob = scope.launch {
             focusProgressAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.002f),
+                animationSpec = spring(dampingRatio = 1.0f, stiffness = 460f, visibilityThreshold = 0.00005f),
             )
-            panX = f.startPanX
-            panY = f.startPanY
-            userZoom = f.startUserZoom
-            activeFocus = null
+            if (isReleasingFocus && activeFocus === f) {
+                panX = f.startPanX
+                panY = f.startPanY
+                userZoom = f.startUserZoom
+                isReleasingFocus = false
+                activeFocus = null
+            }
         }
     }
 
@@ -431,6 +477,7 @@ internal class StatsPosterWallPhysicsState(
         pinchSettleJob?.cancel()
         if (contextChanged) {
             focusAnimJob?.cancel()
+            isReleasingFocus = false
             activeFocus = null
             focusProgressAnim.snapTo(0f)
             onCameraFocusedChanged(false)
@@ -579,7 +626,9 @@ internal fun Modifier.statsPosterWallGestures(
                     cumulativePinch = (cumulativePinch * ratio).coerceIn(0.30f, 3.5f)
 
                     if (physics.activeFocus != null) {
-                        if (cumulativePinch <= 0.84f) {
+                        if (physics.isReleasingFocus) {
+                            physics.settleReleasingFocusImmediately(scope)
+                        } else if (cumulativePinch <= 0.84f) {
                             physics.releaseCameraFocus(scope, latestOnCameraFocusedChangedState.value)
                             cumulativePinch = 1f
                         }
@@ -622,15 +671,24 @@ internal fun Modifier.statsPosterWallGestures(
                 val totalDist = hypot(pos.x - downPos.x, pos.y - downPos.y)
                 if (!isPanning && totalDist > slop) {
                     if (physics.activeFocus != null) {
-                        physics.releaseCameraFocus(scope, latestOnCameraFocusedChangedState.value)
+                        if (physics.isReleasingFocus) {
+                            physics.settleReleasingFocusImmediately(scope)
+                            isPanning = true
+                            prevCentroid = pos
+                            rawPanX = physics.panX
+                            rawPanY = physics.panY
+                        } else {
+                            physics.releaseCameraFocus(scope, latestOnCameraFocusedChangedState.value)
+                            isPanning = true
+                            change.consume()
+                            break
+                        }
+                    } else {
                         isPanning = true
-                        change.consume()
-                        break
+                        prevCentroid = pos
+                        rawPanX = physics.panX
+                        rawPanY = physics.panY
                     }
-                    isPanning = true
-                    prevCentroid = pos
-                    rawPanX = physics.panX
-                    rawPanY = physics.panY
                 }
                 if (isPanning) {
                     physics.hasUserMovedCamera = true
@@ -819,13 +877,22 @@ internal fun Modifier.statsPosterWallGestures(
 
         if (!gestureCancelled && !isPanning && !didPinchThisGesture && (SystemClock.uptimeMillis() - downTime) < 420L) {
             val focusedNow = physics.activeFocus
-            if (focusedNow != null) {
-                // Tapping outside the zoomed uncropped 80% cover smoothly zooms camera back out!
-                val fRect = computeFocusedLiveRect(focusedNow, physics.focusProgressAnim.value)
-                if (downPos.x !in fRect.left..fRect.right || downPos.y !in fRect.top..fRect.bottom) {
-                    physics.releaseCameraFocus(scope, latestOnCameraFocusedChangedState.value)
-                }
+            if (focusedNow != null && !physics.isReleasingFocus) {
+                // Any unconsumed tap (outside the cover OR directly on the cover artwork away from
+                // the `继续阅读` / `×` buttons) immediately toggles focus off — enables rapid enter/exit!
+                physics.releaseCameraFocus(scope, latestOnCameraFocusedChangedState.value)
             } else {
+                // Resting OR mid-exit (`isReleasingFocus == true`): immediately respond to the new tap!
+                if (focusedNow != null && physics.isReleasingFocus) {
+                    val liveRect = computeFocusedLiveRect(focusedNow, physics.focusProgressAnim.value)
+                    if (downPos.x in liveRect.left..liveRect.right && downPos.y in liveRect.top..liveRect.bottom) {
+                        // Rapid re-tap on the same closing book -> buttery mid-air reversal back to focus!
+                        physics.reEngageActiveFocus(scope, view, latestOnCameraFocusedChangedState.value)
+                        return@awaitEachGesture
+                    }
+                    // Tapped a different book mid-exit -> settle camera back to resting & open new book immediately!
+                    physics.settleReleasingFocusImmediately(scope)
+                }
                 val (curPanX, curPanY, curZoom) = physics.currentCameraTransform()
                 val hitTile = hitTestPosterWallTileAt(
                     screenPos = downPos,

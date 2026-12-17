@@ -46,23 +46,24 @@ import com.squartor.reader.ui.glass.isRobolectricRuntime
 import kotlinx.coroutines.flow.first
 
 /**
- * Scheme A: 3×4 Chapter Pill Shimmer Skeleton matching the exact `41.dp` / `13.dp`-radius chapter pill grid.
+ * Plan 3: 2×6 borderless editorial hairline shimmer skeleton matching the exact `48.dp` row height,
+ * `20.dp` center gutter, and `0.5.dp` top hairlines of [OnlineComicChapterTile] with zero boxed borders.
  */
 @Composable
 internal fun OnlineComicChapterShimmerGrid(
     isDark: Boolean,
+    dividerColor: Color = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f),
     animateShimmer: Boolean = true,
 ) {
     val isRobolectric = remember { isRobolectricRuntime() }
-    val baseBg = if (isDark) Color.White.copy(alpha = 0.065f) else Color.Black.copy(alpha = 0.055f)
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
-    val shimmerHi = if (isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.72f)
+    val barBg = if (isDark) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.065f)
+    val shimmerHi = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.72f)
     // Read animated phase ONLY inside drawBehind (never in composition) and pause during Hero flight
     // so Vitro detailBackdrop is NEVER invalidated at 144Hz while the card is expanding!
     val phaseState = if (!animateShimmer || isRobolectric) {
         null
     } else {
-        val infinite = rememberInfiniteTransition(label = "chapterPillShimmer")
+        val infinite = rememberInfiniteTransition(label = "chapterEditorialShimmer")
         infinite.animateFloat(
             initialValue = -0.6f,
             targetValue = 1.6f,
@@ -70,45 +71,63 @@ internal fun OnlineComicChapterShimmerGrid(
                 animation = tween(durationMillis = 1280, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
-            label = "chapterPillShimmerPhase",
+            label = "chapterEditorialShimmerPhase",
         )
     }
-    val pillShape = remember { RoundedCornerShape(13.dp) }
+    val barShape = remember { RoundedCornerShape(6.dp) }
+    val widthFractions = remember {
+        floatArrayOf(0.56f, 0.64f, 0.48f, 0.70f, 0.62f, 0.52f, 0.68f, 0.54f, 0.58f, 0.66f, 0.50f, 0.60f)
+    }
     Column(
-        verticalArrangement = Arrangement.spacedBy(9.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp),
     ) {
-        repeat(4) { rowIdx ->
+        repeat(6) { rowIdx ->
             Row(
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                repeat(3) { colIdx ->
-                    val staggerShift = (rowIdx * 0.08f + colIdx * 0.12f)
+                repeat(2) { colIdx ->
+                    val cellIdx = rowIdx * 2 + colIdx
+                    val staggerShift = (rowIdx * 0.07f + colIdx * 0.10f)
+                    val frac = widthFractions[cellIdx % widthFractions.size]
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(41.dp)
-                            .clip(pillShape)
-                            .drawBehind {
-                                drawRect(baseBg)
-                                val p = phaseState?.value
-                                if (p != null) {
-                                    val w = size.width.coerceAtLeast(1f)
-                                    val sx = w * (p - staggerShift) - w * 0.5f
-                                    drawRect(
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(Color.Transparent, shimmerHi, Color.Transparent),
-                                            start = Offset(sx, 0f),
-                                            end = Offset(sx + w, size.height),
-                                        ),
-                                    )
-                                }
-                            }
-                            .border(0.65.dp, rimColor, pillShape),
-                    )
+                            .height(48.dp),
+                    ) {
+                        if (rowIdx > 0) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = dividerColor,
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 2.dp)
+                                .fillMaxWidth(frac)
+                                .height(14.dp)
+                                .clip(barShape)
+                                .drawBehind {
+                                    drawRect(barBg)
+                                    val p = phaseState?.value
+                                    if (p != null) {
+                                        val w = size.width.coerceAtLeast(1f)
+                                        val sx = w * (p - staggerShift) - w * 0.5f
+                                        drawRect(
+                                            brush = Brush.linearGradient(
+                                                colors = listOf(Color.Transparent, shimmerHi, Color.Transparent),
+                                                start = Offset(sx, 0f),
+                                                end = Offset(sx + w, size.height),
+                                            ),
+                                        )
+                                    }
+                                },
+                        )
+                    }
                 }
             }
         }

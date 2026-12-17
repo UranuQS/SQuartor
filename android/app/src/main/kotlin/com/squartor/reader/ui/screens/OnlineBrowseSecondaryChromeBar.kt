@@ -67,6 +67,7 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesStatusBarScrim
+import com.squartor.reader.ui.glass.DarkCoolEdgeBlack
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
@@ -144,7 +145,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             topInset = topInset,
             palette = palette,
             extraFadeDp = 36.dp,
-            surfaceColor = canvasBg,
+            surfaceColor = if (palette.isLight) canvasBg else DarkCoolEdgeBlack,
             peakAlphaOverride = if (palette.isLight) 0.42f else 0.38f,
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -521,11 +522,11 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             val latestOnSingleSearchPageJumpClick = rememberUpdatedState(onSingleSearchPageJumpClick)
             val comicSecondaryVisible = renderPaginationSlot && hasSecondaryBarTarget && !searchExpanded
             val miniDockVisibleNow = comicSecondaryVisible || isSingleSearchDrill
-            val stableMiniLeftVis = remember { { latestCategoryVisProvider.value() } }
-            val stableMiniCenterVis = remember { { latestPageJumpVisProvider.value() } }
-            val stableMiniOnLeftPlaced = remember { { rect: Rect -> latestOnCategoryAnchorRectPlaced.value(rect) } }
-            val stableMiniOnCenterPlaced = remember { { rect: Rect -> latestOnPageJumpAnchorRectPlaced.value(rect) } }
-            val stableMiniOnCategoryClick = remember {
+            val stableMiniLeftVis = remember(sharedTopChromeHost) { { latestCategoryVisProvider.value() } }
+            val stableMiniCenterVis = remember(sharedTopChromeHost) { { latestPageJumpVisProvider.value() } }
+            val stableMiniOnLeftPlaced = remember(sharedTopChromeHost) { { rect: Rect -> latestOnCategoryAnchorRectPlaced.value(rect) } }
+            val stableMiniOnCenterPlaced = remember(sharedTopChromeHost) { { rect: Rect -> latestOnPageJumpAnchorRectPlaced.value(rect) } }
+            val stableMiniOnCategoryClick = remember(sharedTopChromeHost) {
                 {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     if (latestIsSingleSearchDrill.value) {
@@ -535,7 +536,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                     }
                 }
             }
-            val stableMiniOnPrevPage = remember {
+            val stableMiniOnPrevPage = remember(sharedTopChromeHost) {
                 {
                     if (latestIsSingleSearchDrill.value) {
                         val curP = latestSingleSearchPage.value
@@ -552,7 +553,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                     }
                 }
             }
-            val stableMiniOnNextPage = remember {
+            val stableMiniOnNextPage = remember(sharedTopChromeHost) {
                 {
                     if (latestIsSingleSearchDrill.value) {
                         if (latestSingleSearchHasMore.value && !latestSingleSearchLoading.value) {
@@ -565,7 +566,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                     }
                 }
             }
-            val stableMiniOnPageJumpClick = remember {
+            val stableMiniOnPageJumpClick = remember(sharedTopChromeHost) {
                 {
                     if (latestIsSingleSearchDrill.value) {
                         val curP = latestSingleSearchPage.value

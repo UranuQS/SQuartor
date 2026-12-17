@@ -293,6 +293,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         shelfSeriesSheetRenderedState = shelfSeriesSheetRenderedState,
     )
 
+    // 2.2 标注页一镜到底书卡展开浮层已提升至 MainAppShell（z=68f，高于统一模糊景深容器与底部 Dock (66f)、
+    // 低于 Popover 宿主 (69f) 与阅读器 Hero (70f)），使底层标注墙与顶栏执行 1/4 分辨率 3 级高斯模糊 + 景深退后。
+
     // 2.5 在线漫画详情页槽位已提升至 MainAppShell（位于 MainHeroUnifiedBlurFreezeContainer 之上、MainReaderHeroOverlayHost 之下），
     // 使打开/关闭在线漫画详情时底层页面与本地书籍一致执行 1/4 分辨率 3 级高斯模糊 + 景深退后缩放。
 
@@ -381,9 +384,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 bookStats = displayTabStats,
                 palette = palette,
                 onBack = { recentFlipHost?.showRecentReadingPageState?.value = false },
-                onOpenBook = { book, coverBounds ->
+                onOpenBook = { book, coverBounds, slotKind ->
                     if (recentLaunchTracker != null) {
-                        recentLaunchTracker(book, coverBounds, HeroLandingSlotKind.Other)
+                        recentLaunchTracker(book, coverBounds, slotKind)
                     } else {
                         stableOpenBook(book)
                     }
@@ -402,6 +405,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 activeReaderBookId = activeReaderBookIdState.value,
                 retainedReaderBookId = retainedReaderBookIdState.value,
                 retiringHeroBookIds = retiringHeroBookIdsState.value,
+                hasEarnedTimestampAdvance = { bookId, baselineMillis ->
+                    viewModel.hasEarnedRecentTimestampAdvance(bookId, baselineMillis)
+                },
                 onCommitPendingReorder = {
                     viewModel.flushPendingBookProgress(bookId = null)
                 },
@@ -532,19 +538,11 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             modifier = Modifier.zIndex(28f),
         ) {
             if (recentFlipHost != null) {
-                val updatesDirectLaunchTracker = LocalDirectBookLaunchTracker.current
                 com.squartor.reader.ui.screens.OnlineComicUpdatesFullScreenPage(
                     shelfBooks = displayTabBooks,
                     palette = palette,
                     flipHost = recentFlipHost,
                     onBack = { recentFlipHost.showComicUpdatesPageState.value = false },
-                    onOpenBook = { book, coverBounds ->
-                        if (updatesDirectLaunchTracker != null) {
-                            updatesDirectLaunchTracker(book, coverBounds, HeroLandingSlotKind.ComicDetailCover)
-                        } else {
-                            stableOpenBook(book)
-                        }
-                    },
                 )
             }
         }

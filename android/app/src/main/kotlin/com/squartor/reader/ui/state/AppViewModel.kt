@@ -668,6 +668,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /**
+     * Returns true ONLY if [bookId] already has a committed or staged pending `lastReadAtMillis`
+     * strictly newer than [baselineMillis] (respecting the 3-second misclick dwell guard and
+     * Detail-only exits where no reading actually occurred).
+     */
+    fun hasEarnedRecentTimestampAdvance(bookId: String, baselineMillis: Long): Boolean {
+        if (bookId.isBlank()) return false
+        val committedTs = _books.value.firstOrNull { it.id == bookId }
+            ?.let { it.lastReadAtMillis ?: it.importedAtMillis }
+            ?: _recentTransientBooks.value.firstOrNull { it.id == bookId }
+                ?.let { it.lastReadAtMillis ?: it.importedAtMillis }
+            ?: 0L
+        if (committedTs > baselineMillis) return true
+        return synchronized(patchLock) {
+            val stagedBookTs = pendingBookPatches[bookId]?.lastReadAtMillis ?: 0L
+            val stagedTransientTs = pendingTransientRecentBooks[bookId]
+                ?.let { it.lastReadAtMillis ?: it.importedAtMillis }
+                ?: 0L
+            stagedBookTs > baselineMillis || stagedTransientTs > baselineMillis
+        }
+    }
+
     fun flushPendingPersistence() = flushPendingPersistenceImpl()
 
     // ── Audiobook Player & TTS Settings ───────────────────────────────────────
