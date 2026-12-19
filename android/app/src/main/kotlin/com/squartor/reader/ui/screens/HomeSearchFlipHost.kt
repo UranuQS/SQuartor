@@ -111,6 +111,7 @@ class HomeSearchFlipHost(
     val singleSearchSortModeState = mutableStateOf(SingleSearchSortMode.Default)
     val singleSearchServerSortActiveState = mutableStateOf(false)
     val singleSearchServerFilterActiveState = mutableStateOf(false)
+    val singleSearchServerFilterLabelState = mutableStateOf<String?>(null)
     val singleSearchStatusFilterState = mutableStateOf<String?>(null)
     val singleSearchEngineFilterState = mutableStateOf<String?>(null)
     val singleSearchTagFilterState = mutableStateOf<String?>(null)
@@ -161,6 +162,7 @@ class HomeSearchFlipHost(
     val pendingOpenDetailInstantState = mutableStateOf(false)
     val pendingOpenDetailLandingBottomFadeActiveState = mutableStateOf(false)
     val pendingOpenDetailLandingBottomFadeShelfSpecState = mutableStateOf(false)
+    val pendingOpenDetailLandingBottomFadeMiniDockOnlyState = mutableStateOf(false)
     val pendingOpenDetailRestingSlotAlphaState = mutableFloatStateOf(1f)
     /** Optional snapshot of Stats focused card chrome for smooth border/vignette/HUD crossfade. */
     internal val pendingOpenDetailStatsChromeSnapshotState = mutableStateOf<StatsFocusedCardChromeSnapshot?>(null)
@@ -411,6 +413,7 @@ class HomeSearchFlipHost(
         singleSearchSortModeState.value = SingleSearchSortMode.Default
         singleSearchServerSortActiveState.value = false
         singleSearchServerFilterActiveState.value = false
+        singleSearchServerFilterLabelState.value = null
         singleSearchStatusFilterState.value = null
         singleSearchEngineFilterState.value = null
         singleSearchTagFilterState.value = null
@@ -781,4 +784,5 @@ internal data class ComicFeedTransitionKey(
     val tabId: String,
     val viewMode: OnlineComicViewMode,
     val browseFlow: OnlineFeedBrowseFlow = OnlineFeedBrowseFlow.ContinuousScroll,
+    val filterSignature: String = "",
 )

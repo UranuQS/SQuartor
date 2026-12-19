@@ -315,6 +315,8 @@ fun Modifier.vitroFingerSpotlight(
             val maxR = maxRadiusDp.toPx().coerceAtLeast(12.dp.toPx())
             val minR = minOf(38.dp.toPx(), maxR)
             val radiusPx = (minDim * 0.72f).coerceIn(minR, maxR)
+            val bigRadiusPx = maxOf(radiusPx * 1.35f, minDim * 0.95f)
+            val littleRadiusPx = radiusPx * (if (isDarkSurface) 0.56f else 0.50f)
             val rimRadiusPx = radiusPx * 1.10f
             val tintAccent = if (accentColor.isSpecified && accentColor != Color.White) {
                 accentColor
@@ -342,26 +344,26 @@ fun Modifier.vitroFingerSpotlight(
                 renderCache.cachedDensity = density
                 renderCache.cachedShape = shape
             }
-            if (renderCache.cachedRadiusPx != radiusPx ||
+            if (renderCache.cachedRadiusPx != bigRadiusPx ||
                 renderCache.cachedAccentColor != tintAccent ||
                 renderCache.bloom1Brush == null
             ) {
-                renderCache.cachedRadiusPx = radiusPx
+                renderCache.cachedRadiusPx = bigRadiusPx
                 renderCache.cachedAccentColor = tintAccent
                 if (isDarkSurface) {
                     renderCache.bloom1Brush = Brush.radialGradient(
-                        0.0f to lerpColor(Color.White, tintAccent, 0.16f).copy(alpha = (0.40f * maxAlpha).coerceAtMost(0.54f)),
-                        0.42f to lerpColor(Color.White, tintAccent, 0.22f).copy(alpha = (0.16f * maxAlpha).coerceAtMost(0.24f)),
+                        0.0f to lerpColor(Color.White, tintAccent, 0.14f).copy(alpha = (0.46f * maxAlpha).coerceAtMost(0.60f)),
+                        0.50f to lerpColor(Color.White, tintAccent, 0.20f).copy(alpha = (0.20f * maxAlpha).coerceAtMost(0.30f)),
                         1.0f to Color.Transparent,
                         center = Offset.Zero,
-                        radius = radiusPx,
+                        radius = bigRadiusPx,
                     )
                     renderCache.bloom2Brush = Brush.radialGradient(
                         0.0f to Color.White.copy(alpha = (0.52f * maxAlpha).coerceAtMost(0.68f)),
                         0.52f to Color.White.copy(alpha = (0.16f * maxAlpha).coerceAtMost(0.24f)),
                         1.0f to Color.Transparent,
                         center = Offset.Zero,
-                        radius = radiusPx * 0.56f,
+                        radius = littleRadiusPx,
                     )
                     renderCache.rimBrush = Brush.radialGradient(
                         0.0f to Color.White.copy(alpha = (0.82f * maxAlpha).coerceAtMost(0.95f)),
@@ -372,19 +374,19 @@ fun Modifier.vitroFingerSpotlight(
                     )
                 } else {
                     renderCache.bloom1Brush = Brush.radialGradient(
-                        0.0f to Color.White.copy(alpha = (0.76f * maxAlpha).coerceAtMost(0.90f)),
-                        0.34f to lerpColor(Color.White, tintAccent, 0.26f).copy(alpha = (0.28f * maxAlpha).coerceAtMost(0.40f)),
-                        0.70f to lerpColor(Color(0xFFDCE2EE), tintAccent, 0.22f).copy(alpha = (0.14f * maxAlpha).coerceAtMost(0.22f)),
+                        0.0f to Color.White.copy(alpha = (0.80f * maxAlpha).coerceAtMost(0.92f)),
+                        0.42f to lerpColor(Color.White, tintAccent, 0.22f).copy(alpha = (0.30f * maxAlpha).coerceAtMost(0.42f)),
+                        0.78f to lerpColor(Color(0xFFDCE2EE), tintAccent, 0.18f).copy(alpha = (0.14f * maxAlpha).coerceAtMost(0.22f)),
                         1.0f to Color.Transparent,
                         center = Offset.Zero,
-                        radius = radiusPx,
+                        radius = bigRadiusPx,
                     )
                     renderCache.bloom2Brush = Brush.radialGradient(
                         0.0f to Color.White.copy(alpha = (0.88f * maxAlpha).coerceAtMost(0.96f)),
                         0.55f to Color.White.copy(alpha = (0.26f * maxAlpha).coerceAtMost(0.38f)),
                         1.0f to Color.Transparent,
                         center = Offset.Zero,
-                        radius = radiusPx * 0.50f,
+                        radius = littleRadiusPx,
                     )
                     renderCache.rimBrush = Brush.radialGradient(
                         0.0f to Color.White.copy(alpha = (0.90f * maxAlpha).coerceAtMost(0.98f)),
@@ -396,26 +398,37 @@ fun Modifier.vitroFingerSpotlight(
                 }
             }
 
+            // Clamp finger strictly inside visible shape bounds so dragging an orb never pushes
+            // BigGlow / LittleGlow / rim highlight off the surface.
+            val clampedX = pos.x.coerceIn(leftOffsetPx, leftOffsetPx + visibleWidthPx)
+            val clampedY = pos.y.coerceIn(0f, size.height)
+            val shapeCenterX = leftOffsetPx + visibleWidthPx * 0.5f
+            val shapeCenterY = size.height * 0.5f
+            val bigCenterX = shapeCenterX + (clampedX - shapeCenterX) * 0.45f
+            val bigCenterY = shapeCenterY + (clampedY - shapeCenterY) * 0.45f
+
             val glowT = rawGlow.coerceIn(0f, 1f)
             val outlinePath = renderCache.outlinePath
             val rimPath = renderCache.rimPath
             rimPath.rewind()
-            rimPath.addPath(outlinePath, Offset(-pos.x, -pos.y))
+            rimPath.addPath(outlinePath, Offset(-clampedX, -clampedY))
 
             clipPath(outlinePath) {
-                withTransform({ translate(left = pos.x, top = pos.y) }) {
-                    renderCache.bloom1Brush?.let { bloom1 ->
+                renderCache.bloom1Brush?.let { bloom1 ->
+                    withTransform({ translate(left = bigCenterX, top = bigCenterY) }) {
                         drawCircle(
                             brush = bloom1,
-                            radius = radiusPx,
+                            radius = bigRadiusPx,
                             center = Offset.Zero,
                             alpha = glowT,
                         )
                     }
+                }
+                withTransform({ translate(left = clampedX, top = clampedY) }) {
                     renderCache.bloom2Brush?.let { bloom2 ->
                         drawCircle(
                             brush = bloom2,
-                            radius = radiusPx * (if (isDarkSurface) 0.56f else 0.50f),
+                            radius = littleRadiusPx,
                             center = Offset.Zero,
                             alpha = glowT,
                         )

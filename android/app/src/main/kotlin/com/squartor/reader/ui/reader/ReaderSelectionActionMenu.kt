@@ -1,19 +1,13 @@
 package com.squartor.reader.ui.reader
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -188,23 +182,15 @@ private fun CompactSelectionActionItem(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HighlightStyleAndColorPanel(
     chosenStyle: AnnotationStyle,
     chosenColorArgb: Int,
-    colorSemantics: Map<Int, String>,
     hasExisting: Boolean,
-    editingSemanticColorArgb: Int?,
-    semanticDraft: String,
     glass: ReaderGlassColors,
     selectedAccent: Color,
     onSelectStyle: (AnnotationStyle) -> Unit,
     onSelectColor: (Int) -> Unit,
-    onLongPressColor: (Int) -> Unit,
-    onSemanticDraftChange: (String) -> Unit,
-    onCommitSemantic: () -> Unit,
-    onCancelSemantic: () -> Unit,
     onDelete: () -> Unit,
     onBackToCompact: () -> Unit,
 ) {
@@ -330,112 +316,41 @@ internal fun HighlightStyleAndColorPanel(
             }
         }
 
-        // Row 2: 5 Morandi Color Beads with editable semantic labels (long press any bead to rename)
+        // Row 2: 4 pure highlight color beads (warm yellow / soft green / sky blue / soft pink — zero text labels)
         Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
         ) {
             SquartorHighlightPalette.forEach { swatch ->
                 val selected = swatch.argb == chosenColorArgb
-                val label = resolveSemanticLabel(swatch.argb, colorSemantics)
                 val beadColor = Color(swatch.argb)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .combinedClickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onSelectColor(swatch.argb) },
-                            onLongClick = { onLongPressColor(swatch.argb) },
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(beadColor),
-                    ) {
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = label,
-                        color = if (selected) glass.text else glass.muted,
-                        fontSize = 10.5.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    )
-                }
-            }
-        }
-
-        // Inline color-semantic editor when user long-pressed a Morandi bead
-        if (editingSemanticColorArgb != null) {
-            val semFocus = remember { FocusRequester() }
-            LaunchedEffect(editingSemanticColorArgb) {
-                runCatching { semFocus.requestFocus() }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(glass.solidCard)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-            ) {
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
-                        .background(Color(editingSemanticColorArgb)),
-                )
-                BasicTextField(
-                    value = semanticDraft,
-                    onValueChange = { if (it.length <= 8) onSemanticDraftChange(it) },
-                    singleLine = true,
-                    textStyle = TextStyle(color = glass.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
-                    cursorBrush = SolidColor(selectedAccent),
-                    decorationBox = { inner ->
-                        if (semanticDraft.isEmpty()) {
-                            Text("自定义色义（如 伏笔）", color = glass.subtle, fontSize = 12.sp)
-                        }
-                        inner()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(semFocus),
-                )
-                Text(
-                    text = "取消",
-                    color = glass.muted,
-                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.sp, FontWeight.Normal),
-                    modifier = Modifier
-                        .clickable { onCancelSemantic() }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                )
-                Text(
-                    text = "保存",
-                    color = selectedAccent,
-                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.sp, FontWeight.SemiBold),
-                    modifier = Modifier
-                        .clickable { onCommitSemantic() }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                )
+                        .background(beadColor)
+                        .semantics { contentDescription = swatch.defaultLabel }
+                        .glassPressable(
+                            onClick = { onSelectColor(swatch.argb) },
+                            shape = CircleShape,
+                            tier = GlassPressTier.Orb,
+                            isDarkSurface = glass.dark,
+                            contentDescription = swatch.defaultLabel,
+                        ),
+                ) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -447,7 +362,6 @@ internal fun NoteEditorPanel(
     noteDraft: String,
     accentColor: Color,
     chosenColorArgb: Int,
-    colorSemantics: Map<Int, String>,
     hasExisting: Boolean,
     bookFontFamily: FontFamily,
     glass: ReaderGlassColors,
@@ -504,83 +418,61 @@ internal fun NoteEditorPanel(
             )
         }
 
-        // Compact 5-color Morandi highlight bead selector + active semantic label
+        // Compact 4-color pure highlight bead selector (no text labels)
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SquartorHighlightPalette.forEach { swatch ->
-                    val selected = swatch.argb == chosenColorArgb
-                    val beadColor = Color(swatch.argb)
-                    val beadLabel = resolveSemanticLabel(swatch.argb, colorSemantics)
-                    val innerSize by animateDpAsState(
-                        targetValue = if (selected) 18.dp else 20.dp,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-                        label = "noteColorBeadInnerSize",
-                    )
-                    val ringColor by animateColorAsState(
-                        targetValue = if (selected) beadColor else Color.Transparent,
-                        animationSpec = tween(durationMillis = 150),
-                        label = "noteColorBeadRingColor",
-                    )
+            SquartorHighlightPalette.forEach { swatch ->
+                val selected = swatch.argb == chosenColorArgb
+                val beadColor = Color(swatch.argb)
+                val innerSize by animateDpAsState(
+                    targetValue = if (selected) 18.dp else 20.dp,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                    label = "noteColorBeadInnerSize",
+                )
+                val ringColor by animateColorAsState(
+                    targetValue = if (selected) beadColor else Color.Transparent,
+                    animationSpec = tween(durationMillis = 150),
+                    label = "noteColorBeadRingColor",
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = swatch.defaultLabel }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelectColor(swatch.argb) },
+                        ),
+                ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .semantics { contentDescription = beadLabel }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onSelectColor(swatch.argb) },
-                            ),
+                            .size(24.dp)
+                            .border(width = 1.5.dp, color = ringColor, shape = CircleShape),
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(24.dp)
-                                .border(width = 1.5.dp, color = ringColor, shape = CircleShape),
+                                .size(innerSize)
+                                .clip(CircleShape)
+                                .background(beadColor),
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(innerSize)
-                                    .clip(CircleShape)
-                                    .background(beadColor),
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(11.dp),
-                                    )
-                                }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp),
+                                )
                             }
                         }
                     }
                 }
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            AnimatedContent(
-                targetState = resolveSemanticLabel(chosenColorArgb, colorSemantics),
-                transitionSpec = {
-                    fadeIn(tween(150)).togetherWith(fadeOut(tween(110)))
-                },
-                label = "noteEditorColorSemanticLabel",
-            ) { label ->
-                Text(
-                    text = label,
-                    color = animatedStripColor,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
             }
         }
 

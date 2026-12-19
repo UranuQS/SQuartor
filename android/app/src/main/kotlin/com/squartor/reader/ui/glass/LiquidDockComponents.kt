@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
@@ -160,6 +161,7 @@ internal inline fun drawBlendedOpticalRim(
 @Composable
 internal fun LiquidDockPillBase(
     animatedPillWidthState: State<Dp>,
+    expandedPillWidthState: State<Dp>? = null,
     fixedFullWidthState: State<Dp>? = null,
     stretch: DockSpring,
     swell: DockSpring,
@@ -168,8 +170,10 @@ internal fun LiquidDockPillBase(
     glow: DockSpring,
     glowSpread: DockSpring,
     glowAtProvider: () -> Offset,
+    batchMode: Boolean = false,
     batchProgressState: State<Float>,
     compactProgressState: State<Float>? = null,
+    feedCompactShrinkState: State<Float>? = null,
     slideProgressState: State<Float>,
     vitroBackdrop: GlassBackdrop?,
     dockFusionGeo: DockBatchedGlassGeometry? = null,
@@ -208,10 +212,13 @@ internal fun LiquidDockPillBase(
 ) {
     val useLiveVitroPill = vitroBackdrop != null && dockFusionGeo == null
     val useFusedAgslPill = vitroBackdrop != null && dockFusionGeo != null
+    val currentBatchModeState = rememberUpdatedState(batchMode)
     Box(
         modifier = Modifier.layout { measurable, _ ->
-            val compactT = compactProgressState?.value?.coerceIn(0f, 1f) ?: 0f
-            val w = if (fixedFullWidthState != null && compactT <= 0.0005f) {
+            // In zero-layout AGSL mode (`fixedFullWidthState != null`), keep the glass base width
+            // strictly constant across ALL compactT in [0, 1] so SinglePassAgslLiquidGlass drives
+            // width/height/offset purely in GPU draw phase with zero per-frame layout invalidation!
+            val w = if (fixedFullWidthState != null) {
                 fixedFullWidthState.value.roundToPx().coerceAtLeast(1)
             } else {
                 animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
@@ -234,36 +241,36 @@ internal fun LiquidDockPillBase(
             modifier = Modifier
                 .align(Alignment.Center)
                 .layout { measurable, _ ->
-                    val compactT = compactProgressState?.value?.coerceIn(0f, 1f) ?: 0f
-                    val baseW = if (fixedFullWidthState != null && compactT <= 0.0005f) {
+                    val shrinkT = if (useFusedAgslPill) 0f else (feedCompactShrinkState?.value?.coerceIn(0f, 1f) ?: 0f)
+                    val baseW = if (fixedFullWidthState != null) {
                         fixedFullWidthState.value.roundToPx().coerceAtLeast(1)
                     } else {
                         animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
                     }
-                    val baseH = BAR_HEIGHT_DP.dp.roundToPx().coerceAtLeast(1)
-                    val s = swell.value
-                    val hasSwell = abs(s) > 0.005f
-                    val scaledW = if (hasSwell) {
-                        (baseW + s * 3.0f.dp.toPx()).roundToInt().coerceAtLeast(1)
+                    val fullBarH = BAR_HEIGHT_DP.dp.roundToPx().coerceAtLeast(1)
+                    val baseH = if (shrinkT > 0.001f) {
+                        androidx.compose.ui.unit.lerp(BAR_HEIGHT_DP.dp, MINI_DOCK_HEIGHT, shrinkT)
+                            .roundToPx()
+                            .coerceAtLeast(1)
                     } else {
-                        baseW
+                        fullBarH
                     }
-                    val scaledH = if (hasSwell) {
-                        (baseH + s * 2.2f.dp.toPx()).roundToInt().coerceAtLeast(1)
-                    } else {
-                        baseH
-                    }
-                    val placeable = measurable.measure(Constraints.fixed(scaledW, scaledH))
-                    layout(baseW, baseH) {
+                    val compactOffYPx = ((fullBarH - baseH) * 0.5f).roundToInt()
+                    val placeable = measurable.measure(Constraints.fixed(baseW, baseH))
+                    layout(baseW, fullBarH) {
                         placeable.placeRelative(
-                            ((baseW - scaledW) * 0.5f).roundToInt(),
-                            ((baseH - scaledH) * 0.5f).roundToInt(),
+                            0,
+                            (((fullBarH - baseH) * 0.5f) + compactOffYPx).roundToInt(),
                         )
                     }
                 }
                 .drawWithContent {
                     val b = buoyancy.value
-                    val zScale = if (abs(b) > 0.002f) (1f - b * 0.035f).coerceIn(0.94f, 1.045f) else 1f
+                    val zScale = computeGlasmioPressScale(
+                        widthDp = size.width / density,
+                        heightDp = size.height / density,
+                        puff = b,
+                    )
                     if (abs(zScale - 1f) > 0.0005f) {
                         scale(scaleX = zScale, scaleY = zScale, pivot = center) {
                             this@drawWithContent.drawContent()
@@ -299,8 +306,8 @@ internal fun LiquidDockPillBase(
                     ) {
                         val r = size.height * 0.5f
                         val swellBoost = swell.value.coerceIn(0f, 1f)
-                        // 按下压入景深时阴影收紧，松手浮起时阴影略微舒展；浅色模式保持轻盈通透柔影避免灰脏光晕
-                        val depthShadowFactor = (1f - buoyancy.value * 0.30f).coerceIn(0.65f, 1.25f)
+                        // 按下向外液态鼓胀时阴影同步舒展，释放回弹落稳；浅色模式保持轻盈通透柔影避免灰脏光晕
+                        val depthShadowFactor = (1f + buoyancy.value * 0.22f).coerceIn(0.78f, 1.32f)
                         val lum = adaptiveLuminanceState?.value ?: -1f
                         val baseShadowAlpha = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeLightPillShadowAlpha(
                             baseAlpha = 0.085f + 0.04f * swellBoost,
@@ -457,26 +464,68 @@ internal fun LiquidDockPillBase(
                 .fillMaxSize()
                 .graphicsLayer {
                     val b = buoyancy.value
-                    if (abs(b) > 0.0005f) {
-                        val zScale = (1f - b * 0.035f).coerceIn(0.94f, 1.045f)
+                    if (abs(b) > 0.0005f && size.width > 1f && size.height > 1f) {
+                        val shrinkRaw = (feedCompactShrinkState?.value ?: 0f).coerceIn(-0.10f, 1.10f)
+                        val livePillWDp = animatedPillWidthState.value.value
+                        val livePillHDp = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw).coerceIn(38f, 68f)
+                        val zScale = computeGlasmioPressScale(livePillWDp, livePillHDp, b)
+                        val compactOffYPx = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                        val pivotX = ((livePillWDp.dp.toPx() * 0.5f) / size.width).coerceIn(0f, 1f)
+                        val pivotY = ((size.height * 0.5f + compactOffYPx) / size.height).coerceIn(0f, 1f)
+                        transformOrigin = TransformOrigin(pivotX, pivotY)
                         scaleX = zScale
                         scaleY = zScale
                     } else {
+                        transformOrigin = TransformOrigin.Center
                         scaleX = 1f
                         scaleY = 1f
                     }
                 },
         ) {
-            val compactFade = (1f - (compactProgressState?.value ?: 0f).coerceIn(0f, 1f) * 2.2f).coerceIn(0f, 1f)
-            val batchFade = (1f - batchProgressState.value.coerceIn(0f, 1f)) * compactFade
+            val rawCompactT = compactProgressState?.value ?: 0f
+            val compactT = rawCompactT.coerceIn(0f, 1f)
+            val compactU = ((compactT - 0.16f) / 0.58f).coerceIn(0f, 1f)
+            val compactFade = 1f - compactU * compactU * (3f - 2f * compactU)
+            val batchP = batchProgressState.value.coerceIn(0f, 1f)
+            val rawBatchFade = if (currentBatchModeState.value) {
+                (1f - batchP * 2.6f).coerceIn(0f, 1f)
+            } else {
+                ((0.58f - batchP) / 0.58f).coerceIn(0f, 1f)
+            }
+            val batchFade = rawBatchFade * compactFade
             if (batchFade <= 0.005f) return@Canvas
             val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
             val lightFrac = 1f - darkFrac
             val photoFrac = photoOverlayFracState.value.coerceIn(0f, 1f)
             val lifted = lift.value.coerceIn(0f, 1.08f)
-            val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
-            // 静止态保留纯正无边框柔和熏色/浅霜滑块；一旦按下/拖动抬升，旧实心底色迅速褪成完全透明清澈水滴
-            val restPlatterAlpha = ((1f - lifted) * (1f - lifted)).coerceIn(0f, 1f) * batchFade
+            val pillSpanPx = if (rawCompactT < -0.0005f) {
+                animatedPillWidthState.value.toPx()
+            } else {
+                (expandedPillWidthState?.value ?: animatedPillWidthState.value).toPx()
+            }
+            val rawLensRectPx = computeLensRectPx(pillSpanPx)
+            val shrinkRaw = (feedCompactShrinkState?.value ?: 0f).coerceIn(-0.10f, 1.10f)
+            val lensRectPx = if (compactT > 0.001f || abs(shrinkRaw) > 0.001f) {
+                val livePillW = animatedPillWidthState.value.toPx()
+                val orbW = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw).dp.toPx()
+                val orbCenterX = minOf(orbW * 0.5f, livePillW * 0.5f)
+                val targetH = (rawLensRectPx.height + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP).dp.toPx() * shrinkRaw)
+                    .coerceAtLeast(24.dp.toPx())
+                val targetW = rawLensRectPx.width + (targetH - rawLensRectPx.width) * compactT
+                val curCx = rawLensRectPx.center.x * (1f - compactT) + orbCenterX * compactT
+                val compactOffY = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                val curCy = rawLensRectPx.center.y + compactOffY
+                Rect(
+                    left = curCx - targetW * 0.5f,
+                    top = curCy - targetH * 0.5f,
+                    right = curCx + targetW * 0.5f,
+                    bottom = curCy + targetH * 0.5f,
+                )
+            } else {
+                rawLensRectPx
+            }
+            // 静止态保留纯正无边框柔和熏色/浅霜滑块；一旦按下/拖动抬升，旧实心底色在 0..0.26 快速褪成完全透明清澈水滴
+            val restPlatterAlpha = (1f - (lifted / 0.26f).coerceIn(0f, 1f)).let { it * it } * batchFade
             val glowReachPx = GLOW_REACH_DP.dp.toPx() * (1f + GLOW_GROWTH * glowSpread.value)
             val glowStrength = GLOW_PEAK * glow.value * glow.value * batchFade
             val lensR = lensRectPx.height / 2f

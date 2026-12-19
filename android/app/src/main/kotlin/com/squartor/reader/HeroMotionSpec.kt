@@ -111,7 +111,8 @@ internal object HeroMotionSpec {
             HeroLandingSlotKind.ShelfGrid3,
             HeroLandingSlotKind.RecentReadingGrid,
             HeroLandingSlotKind.ReadingNowRecent -> 10.dp
-            HeroLandingSlotKind.RecentReadingList -> 8.dp
+            HeroLandingSlotKind.RecentReadingList,
+            HeroLandingSlotKind.UpdatesList -> 8.dp
             HeroLandingSlotKind.ShelfList,
             HeroLandingSlotKind.SeriesGrid -> 12.dp
             HeroLandingSlotKind.SeriesList -> 7.dp
@@ -348,7 +349,8 @@ internal fun resolveHeroSlotShadowConfig(
                 Color.Black.copy(alpha = 0.54f)
             },
         )
-        HeroLandingSlotKind.ShelfList -> HeroSlotShadowConfig(
+        HeroLandingSlotKind.ShelfList,
+        HeroLandingSlotKind.UpdatesList -> HeroSlotShadowConfig(
             elevationDp = if (isLight) 7f else 10f,
             tint = if (isLight) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.54f),
         )

@@ -199,16 +199,16 @@ internal fun MainListBottomScrollEdgeFadeHost(
     val settingsBg = iosSettingsCanvasBackground(palette)
 
     fun specForTab(tab: Int): Pair<Color, Float> = when (tab) {
-        // Light Mode dissolves cleanly into pure #FFFFFF; Dark Mode keeps pure OLED #000000 across the
-        // middle canvas and transitions smoothly into cool midnight black (#0C0C11) behind the bottom Dock
-        // so floating Liquid Glass refracts the cool obsidian tone without a warm cast.
-        0 -> (if (isLight) Color.White else darkCoolEdgeBlack) to (if (isLight) 0.90f else 0.96f)
-        1 -> (if (isLight) shelfBg else darkCoolEdgeBlack) to (if (isLight) 0.94f else 0.96f)
+        // Light Mode follows iOS 26 .soft scroll-edge proportions (short 84dp airy fade, peak 0.44f)
+        // so book rows above the Dock stay 100% crisp and vivid covers still refract through the glass;
+        // Dark Mode preserves the deep cool obsidian (#0C0C11 @ 0.96f, 188dp) vignette untouched.
+        0 -> (if (isLight) Color.White else darkCoolEdgeBlack) to (if (isLight) 0.44f else 0.96f)
+        1 -> (if (isLight) shelfBg else darkCoolEdgeBlack) to (if (isLight) 0.44f else 0.96f)
         2 -> {
             val flipP = statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
             val landT = ((flipP - 0.72f) / 0.28f).coerceIn(0f, 1f)
             val smoothLand = landT * landT * (3f - 2f * landT)
-            (if (isLight) palette.background else darkCoolEdgeBlack) to lerp(0f, if (isLight) 0.90f else 0.96f, smoothLand)
+            (if (isLight) palette.background else darkCoolEdgeBlack) to lerp(0f, if (isLight) 0.44f else 0.96f, smoothLand)
         }
         3 -> if (isLight) (settingsBg to 0f) else (darkCoolEdgeBlack to 0.96f)
         else -> palette.background to 0f
@@ -226,7 +226,7 @@ internal fun MainListBottomScrollEdgeFadeHost(
                 style = AndroidPaint.Style.FILL
             }
             val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-            val lightWeights: FloatArray = floatArrayOf(0.00f, 0.07f, 0.21f, 0.44f, 0.68f, 0.85f, 0.95f, 0.99f, 1.00f)
+            val lightWeights: FloatArray = floatArrayOf(0.00f, 0.02f, 0.06f, 0.14f, 0.26f, 0.44f, 0.66f, 0.86f, 1.00f)
             val darkWeights: FloatArray = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
             val colors: IntArray = IntArray(9)
         }
@@ -268,10 +268,10 @@ internal fun MainListBottomScrollEdgeFadeHost(
                     specForTab(tabCoord.settledTabState.intValue)
                 }
                 if (peak <= 0.004f || size.height <= 1f) return@drawBehind
-                val activeHeightPx = if (isSingleSearchDrill) {
-                    (bottomInset + 136.dp).toPx().coerceAtMost(size.height)
-                } else {
-                    size.height
+                val activeHeightPx = when {
+                    isSingleSearchDrill -> (bottomInset + if (isLight) 72.dp else 136.dp).toPx().coerceAtMost(size.height)
+                    isLight -> (bottomInset + 84.dp).toPx().coerceAtMost(size.height)
+                    else -> size.height
                 }
                 val topY = (size.height - activeHeightPx).coerceAtLeast(0f)
                 if (ditherPaintCache.paint.shader == null ||

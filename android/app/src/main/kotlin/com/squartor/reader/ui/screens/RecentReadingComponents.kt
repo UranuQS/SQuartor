@@ -59,7 +59,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.PlatformTextStyle
@@ -128,9 +127,9 @@ internal fun RecentMorphingGlassCapsule(
                 disableVitroBackdrop = backdrop == null ||
                     (wholePillHidden && currentVisibility <= 0.01f),
                 verticalOnly = false,
-                maxPullDp = 24.dp,
+                maxPullDp = 16.dp,
                 useLayoutOffset = true,
-                pressScaleTarget = 1.06f,
+                pressScaleTarget = null,
                 showFingerHighlight = true,
                 onClick = if (selectionMode) null else onNormalClick,
             ),
@@ -308,14 +307,16 @@ internal fun RecentReadingGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.72f)
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        coverBoundsRef[0] = coords.unclippedVisibleBoundsInRoot().takeUnless { it.isEmpty }
+                    }
+                }
                 .graphicsLayer {
                     val s = pressScaleAnim.value
                     scaleX = s
                     scaleY = s
                     alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f)
-                }
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) coverBoundsRef[0] = coords.boundsInRoot()
                 }
                 .clip(coverShape)
                 .border((0.6f + 1.1f * selectProgress).dp, coverRimColor, coverShape),
@@ -399,11 +400,13 @@ internal fun RecentReadingListRow(
             Box(
                 modifier = Modifier
                     .size(width = 58.dp, height = 78.dp)
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            coverBoundsRef[0] = coords.unclippedVisibleBoundsInRoot().takeUnless { it.isEmpty }
+                        }
+                    }
                     .graphicsLayer {
                         alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f)
-                    }
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) coverBoundsRef[0] = coords.boundsInRoot()
                     }
                     .clip(coverShape)
                     .border((0.6f + 1.1f * selectProgress).dp, coverRimColor, coverShape),

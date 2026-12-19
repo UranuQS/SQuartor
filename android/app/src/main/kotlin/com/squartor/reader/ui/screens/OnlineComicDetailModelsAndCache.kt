@@ -83,8 +83,10 @@ internal data class ActiveOnlineComicLaunch(
     val topChromeClearancePx: Float = 0f,
     /** True when the underlying feed has UnifiedBottomDockFadeScrim active over bottom-band cards. */
     val landingBottomFadeActive: Boolean = false,
-    /** True when launched from Tab 1 Shelf (uses Shelf's 0.80f Light / 0.95f Dark bottom-fade spec instead of Tab 0). */
+    /** True when launched from Tab 1 Shelf / RecentReading / Updates (uses unifiedCanvasBackground in Light mode). */
     val landingBottomFadeUseShelfSpec: Boolean = false,
+    /** True when the underlying page uses the compact 44.dp Mini-Dock bottom fade (136.dp Dark / 72.dp Light). */
+    val landingBottomFadeMiniDockOnly: Boolean = false,
     /** True when the full-width 62.dp Main Navigation Dock is visible at the bottom (false when scrolled hidden). */
     val landingMainDockVisible: Boolean = false,
     /** Resting slot alpha in the underlying feed (e.g. 0.70f for peeking next-page cards in vertical snap pager). */
@@ -379,31 +381,31 @@ internal fun computeCoverlessCurtainTopPx(
 }
 
 internal val UNIFIED_BOTTOM_FADE_POSITIONS = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-internal val UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS = floatArrayOf(0.00f, 0.07f, 0.21f, 0.44f, 0.68f, 0.85f, 0.95f, 0.99f, 1.00f)
+internal val UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS = floatArrayOf(0.00f, 0.02f, 0.06f, 0.14f, 0.26f, 0.44f, 0.66f, 0.86f, 1.00f)
 internal val UNIFIED_BOTTOM_FADE_DARK_WEIGHTS = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
 internal val UNIFIED_BOTTOM_FADE_DARK_COOL_BLACK = Color(0xFF0C0C11)
 
 /**
- * Exact 1:1 spec mirror of `MainListBottomScrollEdgeFadeHost` (`MainThemeAppearanceHelpers.kt`)
- * and `drawHeroBackdropCoverPatches` (`MainAppShell.kt`) for both Tab 0 Discovery
- * (`useShelfSpec = false`) and Tab 1 Shelf (`useShelfSpec = true`):
- * returns `(fadeColor, peakAlpha, extraHeightDp)`.
+ * Exact 1:1 spec mirror of `MainListBottomScrollEdgeFadeHost` (`MainThemeAppearanceHelpers.kt`),
+ * `BottomMiniDockScrollEdgeFade` (`ScrollChrome.kt`), and `drawHeroBackdropCoverPatches` (`MainAppShell.kt`)
+ * for Tab 0 Discovery / Single-Source Search (`useShelfSpec = false`) and Tab 1 Shelf / RecentReading /
+ * Updates (`useShelfSpec = true`): returns `(fadeColor, peakAlpha, extraHeightDp)`.
  */
 internal fun resolveUnifiedBottomDockFadeSpec(
     useShelfSpec: Boolean,
     isLight: Boolean,
     unifiedCanvasBackground: Color,
+    miniDockOnly: Boolean = false,
 ): Triple<Color, Float, Float> {
-    val extraHeightDp = 188f
     return if (!isLight) {
-        // Dark Mode uses cool midnight black (#0C0C11) @ 0.96f across both Tab 0 Discovery
-        // and Tab 1 Shelf so Hero landing cards match MainListBottomScrollEdgeFadeHost 1:1
+        // Dark Mode uses cool midnight black (#0C0C11) @ 0.96f across 188dp (Main Dock) or 136dp (Mini-Dock only)
+        // so Hero landing cards match MainListBottomScrollEdgeFadeHost & BottomMiniDockScrollEdgeFade 1:1
         // with zero bottom-band veil pop on unmount.
-        Triple(UNIFIED_BOTTOM_FADE_DARK_COOL_BLACK, 0.96f, extraHeightDp)
+        Triple(UNIFIED_BOTTOM_FADE_DARK_COOL_BLACK, 0.96f, if (miniDockOnly) 136f else 188f)
     } else if (useShelfSpec) {
-        Triple(unifiedCanvasBackground, 0.94f, extraHeightDp)
+        Triple(unifiedCanvasBackground, 0.44f, if (miniDockOnly) 72f else 84f)
     } else {
-        Triple(Color.White, 0.90f, extraHeightDp)
+        Triple(Color.White, 0.44f, if (miniDockOnly) 72f else 84f)
     }
 }
 

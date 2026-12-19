@@ -97,14 +97,17 @@ internal fun VitroGlassPopoverMenuCore(
     onPresentingChanged: ((Boolean) -> Unit)?,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
     onTargetBoundsChanged: ((Rect) -> Unit)? = null,
+    onNearRestChanged: ((Boolean) -> Unit)? = null,
     onSettled: (() -> Unit)?,
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val popoverHost = LocalVitroPopoverHost.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnPresentingChanged by rememberUpdatedState(onPresentingChanged)
     val currentOnOrbVisibilityChanged by rememberUpdatedState(onOrbVisibilityChanged)
     val currentOnTargetBoundsChanged by rememberUpdatedState(onTargetBoundsChanged)
+    val currentOnNearRestChanged by rememberUpdatedState(onNearRestChanged)
 
     var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var overlaySizePx by remember { mutableStateOf(Size.Zero) }
@@ -256,6 +259,19 @@ internal fun VitroGlassPopoverMenuCore(
         }
         val view = LocalView.current
         val coroutineScope = rememberCoroutineScope()
+        val openGlowDriver = rememberGlasmioPressGlowDriver()
+        val openGlowTapRootRef = remember { arrayOf(Offset.Unspecified) }
+        var prevVisibleForOpenGlow by remember { mutableStateOf(false) }
+        LaunchedEffect(visible) {
+            if (visible && !prevVisibleForOpenGlow) {
+                currentOnNearRestChanged?.invoke(false)
+                openGlowTapRootRef[0] = popoverHost?.lastTriggerTapRoot ?: Offset.Unspecified
+                openGlowDriver.triggerOpeningPulse(coroutineScope)
+            } else if (!visible) {
+                openGlowTapRootRef[0] = Offset.Unspecified
+            }
+            prevVisibleForOpenGlow = visible
+        }
 
         var expandedSubmenuIndex by remember { mutableStateOf<Int?>(null) }
         var lastExpandedParentIndex by remember { mutableIntStateOf(0) }
@@ -505,6 +521,22 @@ internal fun VitroGlassPopoverMenuCore(
                 sourceHasGlassBackground = !hasBorderlessAnchor,
                 neckAnchorCenterX = neckLocalX,
             )
+            currentOnNearRestChanged?.let { cb ->
+                if (visible) {
+                    cb(false)
+                } else {
+                    val pad16 = 16f * density.density
+                    val p = baseSnap.panelRect
+                    val aRect = baseSnap.anchorBodyRect
+                    cb(
+                        baseSnap.contentAlpha < 0.12f &&
+                            p.left >= aRect.left - pad16 &&
+                            p.top >= aRect.top - pad16 &&
+                            p.right <= aRect.right + pad16 &&
+                            p.bottom <= aRect.bottom + pad16,
+                    )
+                }
+            }
             val pCascade = cascadeProgressState.value.coerceIn(0f, 1f)
             if (pCascade <= 0.0005f) return baseSnap
             // Apply L2 stacked-cascade inset/rise deterministically in lockstep with resolveCascadedTargetRect()
@@ -622,6 +654,36 @@ internal fun VitroGlassPopoverMenuCore(
                         },
                         pointerPressedProvider = { isMenuTouching && !submenuShowTarget },
                         reserveRectProvider = { resolveCascadedTargetRect() },
+                        openGlowProvider = { boxLeft, boxTop ->
+                            val aOverlay = anchorRectRef[0]
+                            val rawTapRoot = openGlowTapRootRef[0]
+                            val aRoot = lastValidAnchorBounds
+                            val tapOverlay = if (rawTapRoot != Offset.Unspecified && aRoot != null) {
+                                val pad = 16f * this.density
+                                if (rawTapRoot.x >= aRoot.left - pad &&
+                                    rawTapRoot.x <= aRoot.right + pad &&
+                                    rawTapRoot.y >= aRoot.top - pad &&
+                                    rawTapRoot.y <= aRoot.bottom + pad
+                                ) {
+                                    Offset(
+                                        x = rawTapRoot.x - overlayOriginInRoot.x,
+                                        y = rawTapRoot.y - overlayOriginInRoot.y,
+                                    )
+                                } else {
+                                    Offset.Unspecified
+                                }
+                            } else {
+                                Offset.Unspecified
+                            }
+                            openGlowDriver.buildOverlayPressGlow(
+                                density = this.density,
+                                boxLeft = boxLeft,
+                                boxTop = boxTop,
+                                anchorRect = aOverlay,
+                                isDark = isDark,
+                                overlayTapPos = tapOverlay,
+                            )
+                        },
                         modifier = Modifier.drawWithContent {
                             val cascadeP = cascadeProgressState.value.coerceIn(0f, 1f)
                             @Suppress("UNUSED_EXPRESSION")

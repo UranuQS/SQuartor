@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.util.lerp
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.rememberGlasmioPressGlowDriver
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Check
@@ -678,6 +679,8 @@ internal fun SharedTopRightActionCapsule(
         }
     }
 
+    val rightGlowDriver = rememberGlasmioPressGlowDriver()
+
     Box(
         contentAlignment = Alignment.CenterEnd,
         modifier = Modifier
@@ -688,11 +691,11 @@ internal fun SharedTopRightActionCapsule(
             }
             .sharedTopRightCapsuleInteractive(
                 maxPullDp = 24.dp,
-                pressScaleTarget = 1.08f,
                 palette = palette,
                 visibleWidthPxProvider = { resolveRightWidthPx().coerceAtLeast(minPillPx) },
                 isDarkSurfaceProvider = { rightSpotIsDarkState.value },
                 suppressVisualsProvider = { resolveRightPillVis() <= 0.01f },
+                glowDriver = rightGlowDriver,
                 onClick = stableRightPillClick,
             )
             .graphicsLayer {
@@ -781,6 +784,16 @@ internal fun SharedTopRightActionCapsule(
                         resolveRightWidthPx().coerceIn(minPillPx, maxRightWidthPx)
                     },
                     alignVisibleWidthRight = true,
+                    pressGlowProvider = { wPx, hPx ->
+                        rightGlowDriver.buildPressGlow(
+                            density = this.density,
+                            wPx = maxRightWidthPx.coerceAtLeast(wPx),
+                            hPx = hPx,
+                            isDark = rightSpotIsDarkState.value,
+                            visibleWidthPx = wPx,
+                            alignRight = true,
+                        )
+                    },
                 ),
         )
 
@@ -817,6 +830,17 @@ internal fun SharedTopRightActionCapsule(
                     shadowScale = rightCapsuleShadowScale,
                     suspendVitroBlur = suspended || rightOrbBackdrop == null,
                     showFingerHighlight = false,
+                    pressGlowProvider = { wPx, hPx ->
+                        rightGlowDriver.buildPressGlow(
+                            density = this.density,
+                            wPx = wPx,
+                            hPx = hPx,
+                            isDark = rightSpotIsDarkState.value,
+                            visibleWidthPx = wPx,
+                            alignRight = false,
+                            pointerShiftX = -(maxRightWidthPx - wPx).coerceAtLeast(0f),
+                        )
+                    },
                 ),
         )
 

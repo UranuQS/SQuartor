@@ -76,6 +76,8 @@ uniform float uHighlight;
 uniform float2 uLight;
 uniform float4 uTint;
 uniform float3 uShadow;
+uniform float4 uGlowPosRad;
+uniform float4 uGlowParams;
 
 float radiusAt(float2 p, float4 radii) {
     float2 side = p.x < 0.0 ? radii.xw : radii.yz;
@@ -156,6 +158,29 @@ half4 main(float2 coord) {
     float rimRestore = edge * (uDark > 0.5 ? 0.09 : 0.30) * uTint.a;
     color += float3(rimRestore);
     color *= 1.0 - uDimming;
+    if (uGlowParams.x > 0.001 || uGlowParams.y > 0.001) {
+        float bigA = uGlowParams.x;
+        if (bigA > 0.001) {
+            float3 bigC = float3(
+                dot(color, float3(1.1575, -0.1431, -0.0144)),
+                dot(color, float3(-0.0425, 1.0570, -0.0145)),
+                dot(color, float3(-0.0426, -0.1430, 1.1856))
+            ) + float3(0.05);
+            color = mix(color, max(bigC, 0.0), bigA);
+        }
+        if (uGlowParams.y > 0.001) {
+            float2 dg = (coord - uGlowPosRad.xy) / max(uGlowPosRad.zw, float2(1.0));
+            float d2 = min(dot(dg, dg), 25.0);
+            float gMask = exp(-0.5 * d2);
+            float litA = uGlowParams.y * gMask;
+            float3 litC = float3(
+                dot(color, float3(1.3937, -0.3577, -0.0360)),
+                dot(color, float3(-0.1063, 1.1424, -0.0361)),
+                dot(color, float3(-0.1064, -0.3575, 1.4639))
+            ) * uGlowParams.z + float3(0.065 * uDark);
+            color = mix(color, max(litC, 0.0), litA);
+        }
+    }
     color = clamp(color, 0.0, 1.0);
 
     return half4(half3(color * cover), half(cover + shadowA));
@@ -190,6 +215,8 @@ uniform float2 uLight;
 uniform float4 uTint;
 uniform float4 uAdaptiveVeil;
 uniform float3 uShadow;
+uniform float4 uGlowPosRad;
+uniform float4 uGlowParams;
 
 float sdCapsule(float2 p, float2 halfSize, float r) {
     float rr = min(r, min(halfSize.x, halfSize.y));
@@ -210,12 +237,13 @@ float2 outwardCapsule(float2 p, float2 halfSize, float r) {
 half4 main(float2 coord) {
     float2 p0 = coord - uFrame0.xy;
     float d0 = sdCapsule(p0, uFrame0.zw, uRadius0);
+    float d1 = 1e6;
     float sd = d0;
     float2 dir = outwardCapsule(p0, uFrame0.zw, uRadius0);
 
     if (uHasSecond > 0.5) {
         float2 p1 = coord - uFrame1.xy;
-        float d1 = sdCapsule(p1, uFrame1.zw, uRadius1);
+        d1 = sdCapsule(p1, uFrame1.zw, uRadius1);
         float2 n1 = outwardCapsule(p1, uFrame1.zw, uRadius1);
         float b = max(uBlend, 0.0001);
         float h = clamp(0.5 + 0.5 * (d0 - d1) / b, 0.0, 1.0);
@@ -279,14 +307,41 @@ half4 main(float2 coord) {
 
     color = mix(pale, deep, uDark);
     color = mix(color, uTint.rgb, uTint.a);
-    // Match TRUE_REFRACTION_SINGLE_AGSL grazing optical specular rim 1:1 (before uDimming).
-    float rimGain = mix(0.30, 0.06, uDark);
+    // Match crisp iOS 26 grazing optical specular rim in both Light & Dark Mode
+    // (gives the lifted water droplet a real high-contrast physical rim to refract & disperse).
+    float rimGain = mix(0.30, 0.09, uDark);
     color += float3(edge * rimGain * uTint.a);
     color *= 1.0 - uDimming;
     // Adaptive contrast guard veil (deepens seamlessly over bright Manga B&W panels in both Light & Dark!)
     if (uAdaptiveVeil.a > 0.002) {
         color = mix(color, uAdaptiveVeil.rgb, uAdaptiveVeil.a);
         color += float3(edge * rimGain * uAdaptiveVeil.a);
+    }
+    if (uGlowParams.x > 0.001 || uGlowParams.y > 0.001) {
+        float bigMask = (uHasSecond > 0.5)
+            ? (uGlowParams.w > 0.5 ? smoothstep(2.0, -2.0, d1) : smoothstep(2.0, -2.0, d0))
+            : 1.0;
+        float bigA = uGlowParams.x * bigMask;
+        if (bigA > 0.001) {
+            float3 bigC = float3(
+                dot(color, float3(1.1575, -0.1431, -0.0144)),
+                dot(color, float3(-0.0425, 1.0570, -0.0145)),
+                dot(color, float3(-0.0426, -0.1430, 1.1856))
+            ) + float3(0.05);
+            color = mix(color, max(bigC, 0.0), bigA);
+        }
+        if (uGlowParams.y > 0.001) {
+            float2 dg = (coord - uGlowPosRad.xy) / max(uGlowPosRad.zw, float2(1.0));
+            float d2 = min(dot(dg, dg), 25.0);
+            float gMask = exp(-0.5 * d2);
+            float litA = uGlowParams.y * gMask;
+            float3 litC = float3(
+                dot(color, float3(1.3937, -0.3577, -0.0360)),
+                dot(color, float3(-0.1063, 1.1424, -0.0361)),
+                dot(color, float3(-0.1064, -0.3575, 1.4639))
+            ) * uGlowParams.z + float3(0.065 * uDark);
+            color = mix(color, max(litC, 0.0), litA);
+        }
     }
     color = clamp(color, 0.0, 1.0);
 
@@ -376,6 +431,14 @@ private class SingleAgslGlassDrawCache {
     var uShadO: Float = Float.NaN
     var uShadOp: Float = Float.NaN
     var uExtraBlurPx: Float = Float.NaN
+    var uGlowCx: Float = Float.NaN
+    var uGlowCy: Float = Float.NaN
+    var uGlowRx: Float = Float.NaN
+    var uGlowRy: Float = Float.NaN
+    var uGlowBig: Float = Float.NaN
+    var uGlowLit: Float = Float.NaN
+    var uGlowGain: Float = Float.NaN
+    var uGlowTarget: Float = Float.NaN
 
     fun reset() {
         lastLayerW = -1
@@ -394,6 +457,14 @@ private class SingleAgslGlassDrawCache {
         bakedSlot1.reset()
         cachedEffect = null
         uExtraBlurPx = Float.NaN
+        uGlowCx = Float.NaN
+        uGlowCy = Float.NaN
+        uGlowRx = Float.NaN
+        uGlowRy = Float.NaN
+        uGlowBig = Float.NaN
+        uGlowLit = Float.NaN
+        uGlowGain = Float.NaN
+        uGlowTarget = Float.NaN
     }
 }
 
@@ -441,6 +512,14 @@ private class DockFusedAgslDrawCache {
     var uShadR: Float = Float.NaN
     var uShadO: Float = Float.NaN
     var uShadOp: Float = Float.NaN
+    var uGlowCx: Float = Float.NaN
+    var uGlowCy: Float = Float.NaN
+    var uGlowRx: Float = Float.NaN
+    var uGlowRy: Float = Float.NaN
+    var uGlowBig: Float = Float.NaN
+    var uGlowLit: Float = Float.NaN
+    var uGlowGain: Float = Float.NaN
+    var uGlowTarget: Float = Float.NaN
 
     fun reset() {
         lastBoxLeft = Int.MIN_VALUE
@@ -455,6 +534,36 @@ private class DockFusedAgslDrawCache {
         geoUniformStableFrames = 0
         bakedPostValid = false
         cachedEffect = null
+        uGlowCx = Float.NaN
+        uGlowCy = Float.NaN
+        uGlowRx = Float.NaN
+        uGlowRy = Float.NaN
+        uGlowBig = Float.NaN
+        uGlowLit = Float.NaN
+        uGlowGain = Float.NaN
+        uGlowTarget = Float.NaN
+    }
+}
+
+/**
+ * Dual-layer backdrop-aware press-glow parameters passed into single-pass AGSL glass shaders
+ * (`BigGlow` full-body vibrant wash + `LittleGlow` droplet-centered Gaussian focus).
+ */
+@androidx.compose.runtime.Immutable
+data class DockAgslPressGlow(
+    val centerX: Float = 0f,
+    val centerY: Float = 0f,
+    val radiusX: Float = 1f,
+    val radiusY: Float = 1f,
+    val bigOpacity: Float = 0f,
+    val littleOpacity: Float = 0f,
+    val dodgeGain: Float = 1.667f,
+    val targetMask: Float = 0f,
+) {
+    val isActive: Boolean get() = bigOpacity > 0.001f || littleOpacity > 0.001f
+
+    companion object {
+        val None = DockAgslPressGlow()
     }
 }
 
@@ -499,6 +608,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     hidden: Boolean = false,
     extraBlurDp: Float = 0f,
     backdropSampleRectProvider: ((LayoutCoordinates) -> Rect)? = null,
+    pressGlowProvider: (androidx.compose.ui.unit.Density.(widthPx: Float, heightPx: Float) -> DockAgslPressGlow)? = null,
 ): Modifier {
     val paneCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val posTracker = remember {
@@ -522,6 +632,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     val latestHidden by rememberUpdatedState(hidden)
     val latestExtraBlurDp by rememberUpdatedState(extraBlurDp.coerceAtLeast(0f))
     val latestSampleRectProvider by rememberUpdatedState(backdropSampleRectProvider)
+    val latestPressGlowProvider by rememberUpdatedState(pressGlowProvider)
     val flipCoordCtx = LocalDualFaceFlipCoordContext.current
 
     val refractLayer = rememberGraphicsLayer()
@@ -694,6 +805,16 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 val tintB = if (tintColor != Color.Unspecified) tintColor.blue else 0f
                 val bright = g.brightness.coerceIn(-1f, 1f)
                 val darkF = if (latestIsDark) 1f else 0f
+                val glow = latestPressGlowProvider?.invoke(this, visW, visH) ?: DockAgslPressGlow.None
+                val glowActive = glow.isActive
+                val glowCx = if (glowActive) glow.centerX + padPx.toFloat() else 0f
+                val glowCy = if (glowActive) glow.centerY + padPx.toFloat() else 0f
+                val glowRx = if (glowActive) glow.radiusX.coerceAtLeast(1f) else 1f
+                val glowRy = if (glowActive) glow.radiusY.coerceAtLeast(1f) else 1f
+                val glowBig = if (glowActive) glow.bigOpacity.coerceIn(0f, 1f) else 0f
+                val glowLit = if (glowActive) glow.littleOpacity.coerceIn(0f, 1f) else 0f
+                val glowGain = if (glowActive) glow.dodgeGain else 1.667f
+                val glowTarget = if (glowActive) glow.targetMask else 0f
 
                 val isRotatedNow = flipCoordCtx?.isRotated() == true
                 val curFaceKey = flipCoordCtx?.faceKey() ?: 0
@@ -722,6 +843,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     //    flat 2D local coordinates) so drop shadow, 12dp curved refraction, and -45deg
                     //    specular rim are 100% pixel-identical from Frame 0 through landing!
                     val canReuseFlatBakedPost = candidateBakedLayer != null &&
+                        !glowActive &&
                         activeBakedSlotMeta.valid &&
                         activeBakedSlotMeta.faceKey == curFaceKey &&
                         activeBakedSlotMeta.layerW == layerW &&
@@ -791,7 +913,15 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     !nearEq(drawCache.uShadR, shadowRadPx, 0.1f) ||
                     !nearEq(drawCache.uShadO, shadowOffPx, 0.1f) ||
                     !nearEq(drawCache.uShadOp, shadowOp) ||
-                    !nearEq(drawCache.uExtraBlurPx, extraBlurPx, 0.25f)
+                    !nearEq(drawCache.uExtraBlurPx, extraBlurPx, 0.25f) ||
+                    !nearEq(drawCache.uGlowCx, glowCx, 0.25f) ||
+                    !nearEq(drawCache.uGlowCy, glowCy, 0.25f) ||
+                    !nearEq(drawCache.uGlowRx, glowRx, 0.25f) ||
+                    !nearEq(drawCache.uGlowRy, glowRy, 0.25f) ||
+                    !nearEq(drawCache.uGlowBig, glowBig) ||
+                    !nearEq(drawCache.uGlowLit, glowLit) ||
+                    !nearEq(drawCache.uGlowGain, glowGain) ||
+                    !nearEq(drawCache.uGlowTarget, glowTarget)
 
                 val curBakeVersion = h?.bakeVersion ?: -1L
                 val bakeChanged = h != null && curBakeVersion != drawCache.lastBakeVersion
@@ -814,7 +944,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 // variable-width capsule is actively sliding horizontally (> 1.5px/frame at rest)
                 // so horizontal tab slides incur 0 extra Offscreen FBO allocations, while the final
                 // resting frame AND any rotated 3D flip frame ALWAYS bake the real AGSL texture!
-                val canBakeNow = flipCoordCtx != null && isRotatedNow
+                val canBakeNow = flipCoordCtx != null && isRotatedNow && !glowActive
                 val activeBakedPost = if (canBakeNow) candidateBakedLayer else null
                 if (activeRefractLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
                     activeRefractLayer.compositingStrategy = LayerCompositingStrategy.Auto
@@ -881,6 +1011,8 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     shader.setFloatUniform("uLight", lx, ly)
                     shader.setFloatUniform("uTint", tintR, tintG, tintB, tintAlpha)
                     shader.setFloatUniform("uShadow", shadowRadPx, shadowOffPx, shadowOp)
+                    shader.setFloatUniform("uGlowPosRad", glowCx, glowCy, glowRx, glowRy)
+                    shader.setFloatUniform("uGlowParams", glowBig, glowLit, glowGain, glowTarget)
                     val shaderEff = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
                     val eff = (
                         if (extraBlurPx > 0.35f) {
@@ -922,6 +1054,14 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     drawCache.uShadO = shadowOffPx
                     drawCache.uShadOp = shadowOp
                     drawCache.uExtraBlurPx = extraBlurPx
+                    drawCache.uGlowCx = glowCx
+                    drawCache.uGlowCy = glowCy
+                    drawCache.uGlowRx = glowRx
+                    drawCache.uGlowRy = glowRy
+                    drawCache.uGlowBig = glowBig
+                    drawCache.uGlowLit = glowLit
+                    drawCache.uGlowGain = glowGain
+                    drawCache.uGlowTarget = glowTarget
                     activeRefractLayer.renderEffect = eff
                 }
 
@@ -1046,11 +1186,18 @@ internal class DockBatchedGlassGeometry {
     var orbScaleProvider: (() -> Float)? = null
     var orbVisibleProvider: (() -> Boolean)? = null
     var zeroLayoutPillWidthPxProvider: (() -> Float)? = null
+    var zeroLayoutPillHeightPxProvider: (() -> Float)? = null
+    var zeroLayoutPillOffsetXPxProvider: (() -> Float)? = null
+    var zeroLayoutPillOffsetYPxProvider: (() -> Float)? = null
+    var zeroLayoutDockSpanWidthPxProvider: (() -> Float)? = null
     var zeroLayoutStretchPxProvider: (() -> Float)? = null
     var centerZeroLayoutPill: Boolean = false
     var zeroLayoutOrbRevealProvider: (() -> Float)? = null
     var zeroLayoutOrbGapPxProvider: (() -> Float)? = null
     var zeroLayoutOrbDragProvider: (() -> Offset)? = null
+    var zeroLayoutOrbRadiusScaleProvider: (() -> Float)? = null
+    var zeroLayoutOrbOffsetXPxProvider: (() -> Float)? = null
+    var zeroLayoutOrbOffsetYPxProvider: (() -> Float)? = null
     var zeroLayoutOrbFullRadiusDp: Float = 29f
     var zeroLayoutOrbFollowPillRightEdge: Boolean = false
 
@@ -1134,6 +1281,17 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     suspended: Boolean = false,
     shadowScaleProvider: () -> Float = { 0f },
     pillVisibleProvider: () -> Boolean = { true },
+    pressGlowProvider: (
+        androidx.compose.ui.unit.Density.(
+            pillW: Float,
+            pillH: Float,
+            pillCx: Float,
+            pillCy: Float,
+            orbCx: Float,
+            orbCy: Float,
+            orbHalf: Float,
+        ) -> DockAgslPressGlow
+    )? = null,
 ): Modifier {
     val latestHolder by rememberUpdatedState(holder)
     val latestBlurLevel by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
@@ -1141,6 +1299,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     val latestBuoyancy by rememberUpdatedState(buoyancyProvider)
     val latestShadowScaleProvider by rememberUpdatedState(shadowScaleProvider)
     val latestPillVisible by rememberUpdatedState(pillVisibleProvider)
+    val latestPressGlowProvider by rememberUpdatedState(pressGlowProvider)
     val latestAdaptiveVeil by rememberUpdatedState(adaptiveVeilProvider)
     val latestFallback by rememberUpdatedState(fallbackColorProvider)
     val latestFallbackBorder by rememberUpdatedState(fallbackBorderColor)
@@ -1173,22 +1332,31 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 ?.takeIf { it.x.isFinite() && it.y.isFinite() } ?: return@drawBehind
 
             val bVal = latestBuoyancy()
-            val zScale = if (abs(bVal) > 0.002f) (1f - bVal * 0.035f).coerceIn(0.94f, 1.045f) else 1f
             val zeroLayoutPillWProvider = geometry.zeroLayoutPillWidthPxProvider
             val livePillWidthPx = if (zeroLayoutPillWProvider != null) {
-                zeroLayoutPillWProvider().coerceIn(2f, pillSize.width.toFloat())
+                zeroLayoutPillWProvider().coerceIn(2f, pillSize.width * 1.10f)
             } else {
                 pillSize.width.toFloat()
             }
+            val livePillHeightPx = geometry.zeroLayoutPillHeightPxProvider?.invoke()
+                ?.coerceIn(2f, pillSize.height * 1.12f)
+                ?: pillSize.height.toFloat()
+            val zScale = computeGlasmioPressScale(
+                widthDp = livePillWidthPx / density,
+                heightDp = livePillHeightPx / density,
+                puff = bVal,
+            )
             val pillHalfW = livePillWidthPx * 0.5f * zScale
-            val pillHalfH = pillSize.height * 0.5f * zScale
+            val pillHalfH = livePillHeightPx * 0.5f * zScale
+            val pillOffsetX = geometry.zeroLayoutPillOffsetXPxProvider?.invoke() ?: 0f
             val pillCx = if (geometry.centerZeroLayoutPill) {
                 pillPos.x + pillSize.width * 0.5f + (geometry.zeroLayoutStretchPxProvider?.invoke() ?: 0f)
             } else {
-                pillPos.x + livePillWidthPx * 0.5f
+                pillPos.x + pillOffsetX + livePillWidthPx * 0.5f
             }
-            val pillCy = pillPos.y + pillSize.height * 0.5f
-            val pillR = pillHalfH
+            val baseRowCy = pillPos.y + pillSize.height * 0.5f
+            val pillCy = baseRowCy + (geometry.zeroLayoutPillOffsetYPxProvider?.invoke() ?: 0f)
+            val pillR = minOf(pillHalfW, pillHalfH)
 
             val orbVisibleNow = geometry.orbVisibleProvider?.invoke() ?: false
             var hasOrb = false
@@ -1197,11 +1365,12 @@ internal fun Modifier.trueRefractionFusedDockGlass(
             var orbHalf = 0f
             val zeroLayoutOrbRevealProvider = geometry.zeroLayoutOrbRevealProvider
             var followOrbRevealNow = 0f
+            val compactOrbRadScale = (geometry.zeroLayoutOrbRadiusScaleProvider?.invoke() ?: 1f).coerceIn(0.55f, 1.25f)
             if (zeroLayoutPillWProvider != null && zeroLayoutOrbRevealProvider != null) {
                 if (orbVisibleNow) {
                     val orbReveal = zeroLayoutOrbRevealProvider().coerceIn(0f, 1f)
                     val oScale = (geometry.orbScaleProvider?.invoke() ?: 1f).coerceIn(0.6f, 1.35f)
-                    val fullOrbHalfPx = geometry.zeroLayoutOrbFullRadiusDp.dp.toPx()
+                    val fullOrbHalfPx = geometry.zeroLayoutOrbFullRadiusDp.dp.toPx() * compactOrbRadScale
                     if (geometry.zeroLayoutOrbFollowPillRightEdge) {
                         if (orbReveal > 0.005f) {
                             followOrbRevealNow = orbReveal
@@ -1222,12 +1391,14 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                         if (orbHalf >= minOrbHalfPx) {
                             val drag = geometry.zeroLayoutOrbDragProvider?.invoke() ?: Offset.Zero
                             val stretchPx = geometry.zeroLayoutStretchPxProvider?.invoke() ?: 0f
-                            val gapPx = (geometry.zeroLayoutOrbGapPxProvider?.invoke() ?: 10.dp.toPx()) * orbReveal
-                            val baseGapPx = 10.dp.toPx() * orbReveal
+                            val gapPx = (geometry.zeroLayoutOrbGapPxProvider?.invoke() ?: 8.dp.toPx()) * orbReveal
+                            val baseGapPx = 8.dp.toPx() * orbReveal
                             val dockLeftX = pillPos.x - stretchPx
+                            val dockSpanW = geometry.zeroLayoutDockSpanWidthPxProvider?.invoke() ?: pillSize.width.toFloat()
                             val gapDeltaPx = gapPx - baseGapPx
-                            orbCx = dockLeftX + pillSize.width.toFloat() - fullOrbHalfPx * orbReveal + gapDeltaPx + drag.x
-                            orbCy = pillCy + drag.y
+                            val orbOffsetX = geometry.zeroLayoutOrbOffsetXPxProvider?.invoke() ?: 0f
+                            orbCx = dockLeftX + dockSpanW - fullOrbHalfPx * orbReveal + gapDeltaPx + orbOffsetX + drag.x
+                            orbCy = baseRowCy + (geometry.zeroLayoutOrbOffsetYPxProvider?.invoke() ?: 0f) + drag.y
                             hasOrb = true
                         }
                     }
@@ -1272,7 +1443,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
 
             if (rowRelInBackdrop != null && shader != null) {
                 val blur = latestBlurLevel
-                val orbFullHalfPx = (geometry.zeroLayoutOrbFullRadiusDp + 2f).dp.toPx().coerceAtLeast(1f)
+                val orbFullHalfPx = (geometry.zeroLayoutOrbFullRadiusDp * compactOrbRadScale + 2f).dp.toPx().coerceAtLeast(1f)
                 val orbSizeFrac = if (!hasOrb) {
                     0f
                 } else if (geometry.zeroLayoutOrbFollowPillRightEdge) {
@@ -1282,21 +1453,20 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     ((orbHalf / orbFullHalfPx) - 0.32f).coerceIn(0f, 0.68f) / 0.68f
                 }
                 val blendPx = fusionSpacing.toPx().coerceAtLeast(0f) * orbSizeFrac
-                // Match `rememberIos27Glass(Chrome)` + `withCleanDockFrostedLook` 1:1 across continuous darkFrac!
+                // Match `rememberIos27Glass(Chrome)` 1:1 across continuous darkFrac!
                 val lightBright = 0.06f + blur * 0.52f
-                val darkBright = 0.22f + blur * 0.16f
+                val darkBright = 0.36f + blur * 0.28f
                 val effBright = lightBright * lightFrac + darkBright * darkFrac
-                val lightSat = (1.24f + blur * 0.14f).coerceAtLeast(1.22f)
-                val darkSat = 1.04f
+                val lightSat = 1.24f + blur * 0.14f
+                val darkSat = 1.12f
                 val effSat = lightSat * lightFrac + darkSat * darkFrac
                 val effDimming = 0f
                 val lightHi = 0.98f + blur * 0.14f
                 val darkHi = 0.94f + blur * 0.14f
                 val effHighlight = lightHi * lightFrac + darkHi * darkFrac
 
-                val ease = 0.25f * blur + 0.75f * blur * blur
-                val lightTint = Color.White.copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
-                val darkTint = Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f))
+                val lightTint = ios27ChromeTint(ios27BaseTintAlpha(blur, isDark = false), isDark = false)
+                val darkTint = ios27ChromeTint(ios27BaseTintAlpha(blur, isDark = true), isDark = true)
                 val baseTint = lerpColor(lightTint, darkTint, darkFrac)
                 val adaptiveVeil = latestAdaptiveVeil()
 
@@ -1366,6 +1536,25 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val depthPx = 26.dp.toPx()
                 val tintA = baseTint.alpha * 0.85f
                 val veilA = adaptiveVeil.alpha.coerceIn(0f, 0.92f)
+                val glow = latestPressGlowProvider?.invoke(
+                    this,
+                    livePillWidthPx,
+                    livePillHeightPx,
+                    pillCx,
+                    pillCy,
+                    orbCx,
+                    orbCy,
+                    if (hasOrb) orbHalf else 0f,
+                ) ?: DockAgslPressGlow.None
+                val glowActive = glow.isActive
+                val glowCx = if (glowActive) glow.centerX - boxLeft.toFloat() else 0f
+                val glowCy = if (glowActive) glow.centerY - boxTop.toFloat() else 0f
+                val glowRx = if (glowActive) glow.radiusX.coerceAtLeast(1f) else 1f
+                val glowRy = if (glowActive) glow.radiusY.coerceAtLeast(1f) else 1f
+                val glowBig = if (glowActive) glow.bigOpacity.coerceIn(0f, 1f) else 0f
+                val glowLit = if (glowActive) glow.littleOpacity.coerceIn(0f, 1f) else 0f
+                val glowGain = if (glowActive) glow.dodgeGain else 1.667f
+                val glowTarget = if (glowActive) glow.targetMask else 0f
 
                 val backdropW = rawBackdropW.coerceAtLeast(boxW.toFloat())
                 val backdropH = rawBackdropH.coerceAtLeast(boxH.toFloat())
@@ -1422,7 +1611,15 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     !nearEq(drawCache.uVeilA, veilA) ||
                     !nearEq(drawCache.uShadR, shadowRadPx, 0.1f) ||
                     !nearEq(drawCache.uShadO, shadowOffPx, 0.1f) ||
-                    !nearEq(drawCache.uShadOp, shadowOp)
+                    !nearEq(drawCache.uShadOp, shadowOp) ||
+                    !nearEq(drawCache.uGlowCx, glowCx, 0.25f) ||
+                    !nearEq(drawCache.uGlowCy, glowCy, 0.25f) ||
+                    !nearEq(drawCache.uGlowRx, glowRx, 0.25f) ||
+                    !nearEq(drawCache.uGlowRy, glowRy, 0.25f) ||
+                    !nearEq(drawCache.uGlowBig, glowBig) ||
+                    !nearEq(drawCache.uGlowLit, glowLit) ||
+                    !nearEq(drawCache.uGlowGain, glowGain) ||
+                    !nearEq(drawCache.uGlowTarget, glowTarget)
 
                 val bakeChanged = h.bakeVersion != drawCache.lastBakeVersion
                 if (geoChanged || uniformsChanged) {
@@ -1481,6 +1678,8 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     shader.setFloatUniform("uTint", baseTint.red, baseTint.green, baseTint.blue, tintA)
                     shader.setFloatUniform("uAdaptiveVeil", adaptiveVeil.red, adaptiveVeil.green, adaptiveVeil.blue, veilA)
                     shader.setFloatUniform("uShadow", shadowRadPx, shadowOffPx, shadowOp)
+                    shader.setFloatUniform("uGlowPosRad", glowCx, glowCy, glowRx, glowRy)
+                    shader.setFloatUniform("uGlowParams", glowBig, glowLit, glowGain, glowTarget)
                     val eff = AndroidRenderEffect
                         .createRuntimeShaderEffect(shader, "backdrop")
                         .asComposeRenderEffect()
@@ -1516,6 +1715,14 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     drawCache.uShadR = shadowRadPx
                     drawCache.uShadO = shadowOffPx
                     drawCache.uShadOp = shadowOp
+                    drawCache.uGlowCx = glowCx
+                    drawCache.uGlowCy = glowCy
+                    drawCache.uGlowRx = glowRx
+                    drawCache.uGlowRy = glowRy
+                    drawCache.uGlowBig = glowBig
+                    drawCache.uGlowLit = glowLit
+                    drawCache.uGlowGain = glowGain
+                    drawCache.uGlowTarget = glowTarget
                     dockLayer.renderEffect = eff
                 }
 

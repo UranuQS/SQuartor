@@ -863,7 +863,7 @@ internal fun HeroBackdropPaperFillLeaf(
                     val bgT = if (!isClosingNowLocal) {
                         heroFlightSmoothstep01(((tAvg - 0.05f) / 0.32f).coerceIn(0f, 1f))
                     } else {
-                        heroFlightSmoothstep01(((tAvg - 0.18f) / 0.44f).coerceIn(0f, 1f))
+                        heroFlightSmoothstep01(((tAvg - 0.36f) / 0.36f).coerceIn(0f, 1f))
                     }
                     drawRect(color = lerpColor(annotationCardBgColor, readerPaperBgState.value, bgT))
                     return@drawBehind

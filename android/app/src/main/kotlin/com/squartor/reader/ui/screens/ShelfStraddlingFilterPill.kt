@@ -45,6 +45,7 @@ import com.squartor.reader.ui.glass.MINI_DOCK_OVERFLOW_PAD
 import com.squartor.reader.ui.glass.MINI_DOCK_PAD
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
+import com.squartor.reader.ui.glass.washLegibleTextShadow
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.roundToInt
 
@@ -314,22 +315,28 @@ internal fun ShelfStraddlingStickyFilterPill(
                     else -> Color.Unspecified
                 }
                 val glassTintOverride = if (washPalette != null) {
-                    washPalette.glassTintForBlur(
+                    val base = washPalette.glassTintForBlur(
                         blurLevel = readingStyle.glassBlurLevel,
                         filter = readingStyle.lightWaterfallFilter,
                     )
+                    // L1 Light Waterfall legibility: richer luminous theme crystal glass (26..40%)
+                    // keeping refined white ink unmistakably crisp over bright pastel covers.
+                    base.copy(alpha = (base.alpha + 0.12f).coerceIn(0.26f, 0.40f))
                 } else {
                     Color.Unspecified
                 }
                 val restPillFillOverride = if (washPalette != null) {
-                    Color.White.copy(alpha = 0.24f)
+                    Color.White.copy(alpha = 0.30f)
                 } else {
                     Color.Unspecified
                 }
                 val dividerColorOverride = if (washPalette != null) {
-                    Color.White.copy(alpha = 0.34f)
+                    Color.White.copy(alpha = 0.38f)
                 } else {
                     Color.Unspecified
+                }
+                val lightWashTextShadow = remember(washPalette) {
+                    washPalette?.let { washLegibleTextShadow(it, subtle = true) }
                 }
                 LiquidGlassSegmentedDock(
                     labels = labels,
@@ -355,6 +362,7 @@ internal fun ShelfStraddlingStickyFilterPill(
                     glassTintOverride = glassTintOverride,
                     restPillFillOverride = restPillFillOverride,
                     dividerColorOverride = dividerColorOverride,
+                    textShadow = lightWashTextShadow,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = INK_PET_TOP_HEADROOM_DP)

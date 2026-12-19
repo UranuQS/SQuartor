@@ -2,16 +2,18 @@ package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,8 +22,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,12 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -76,14 +77,10 @@ import com.squartor.reader.ui.glass.horizontalScrollEdgeBlurFade
 internal data class AppleCategorySheetColors(
     val isDark: Boolean,
     val cardBg: Color,
-    val cardBorder: Color,
     val trackBg: Color,
     val activePillBg: Color,
-    val activePillBorder: Color,
     val idlePillBg: Color,
     val closeBg: Color,
-    val closeBorder: Color,
-    val handleColor: Color,
     val hairline: Color,
     val textPrimary: Color,
     val textActive: Color,
@@ -101,92 +98,71 @@ internal fun rememberAppleCategorySheetColors(
         if (isDark) {
             AppleCategorySheetColors(
                 isDark = true,
-                cardBg = Color(0xFF242428),
-                cardBorder = Color.White.copy(alpha = 0.06f),
-                trackBg = Color(0x3D767680),
-                activePillBg = Color(0xFF48484A),
-                activePillBorder = Color.White.copy(alpha = 0.14f),
-                idlePillBg = Color(0xFF29292E),
-                closeBg = Color(0xFF2C2C31),
-                closeBorder = Color.White.copy(alpha = 0.08f),
-                handleColor = Color.White.copy(alpha = 0.22f),
+                cardBg = Color(0xFF25252A),
+                trackBg = Color(0x40767680),
+                activePillBg = Color(0xFF3E3E46),
+                idlePillBg = Color(0xFF25252A),
+                closeBg = Color(0xFF2C2C32),
                 hairline = Color.White.copy(alpha = 0.08f),
                 textPrimary = Color(0xFFF2F2F7),
                 textActive = Color.White,
-                textMuted = Color(0xFF98989F),
+                textMuted = Color(0xFFA8A8B3),
                 accentTint = accentTint,
             )
         } else {
             AppleCategorySheetColors(
                 isDark = false,
                 cardBg = Color.White,
-                cardBorder = Color.Black.copy(alpha = 0.055f),
-                trackBg = Color(0x1F767680),
+                trackBg = Color(0x1C000000),
                 activePillBg = Color.White,
-                activePillBorder = accentTint.copy(alpha = 0.52f),
                 idlePillBg = Color.White,
                 closeBg = Color.White,
-                closeBorder = Color.Black.copy(alpha = 0.06f),
-                handleColor = Color.Black.copy(alpha = 0.16f),
-                hairline = Color.Black.copy(alpha = 0.07f),
+                hairline = Color.Black.copy(alpha = 0.065f),
                 textPrimary = Color(0xFF1C1C1E),
                 textActive = Color(0xFF1C1C1E),
-                textMuted = Color(0xFF6E6E73),
+                textMuted = Color(0xFF525258),
                 accentTint = accentTint,
             )
         }
     }
 }
 
+/**
+ * Translucent iOS 26 `.regular` Liquid Glass shell tint for floating panels morphed out of the
+ * bottom Mini-Dock (aligned with iOS 26 Safari's floating bottom page menu): lets underlying
+ * covers refract softly through the outer glass frame while solid borderless inner cards maintain
+ * crisp legibility in both Light and Dark themes.
+ */
 internal fun appleCategorySheetShellTint(isLight: Boolean): Color =
-    if (isLight) Color(0xFFF2F2F7).copy(alpha = 0.96f) else Color(0xFF1A1A1D).copy(alpha = 0.96f)
+    if (isLight) Color(0xFFF6F7FB).copy(alpha = 0.56f) else Color(0xFF1A1B24).copy(alpha = 0.62f)
 
-internal val APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP = 72.dp
+/**
+ * Top content padding below [AppleSheetFloatingHeaderOverlay] and matching [ScrollEdgeTokens.TocSheet]
+ * top veil span so scrolled rows blur & fade smoothly under the floating transparent header
+ * (1:1 unified with `ReaderTocPanel` / UI_DESIGN_SPEC §4.4).
+ */
+internal val APPLE_SHEET_CONTENT_TOP_PADDING_DP = 58.dp
+internal val APPLE_SHEET_VEIL_TOP_END_DP = 70.dp
 
 @Composable
 internal fun AppleSheetFloatingHeaderOverlay(
-    isLight: Boolean,
-    colors: AppleCategorySheetColors,
     modifier: Modifier = Modifier,
     headerContent: @Composable () -> Unit,
 ) {
-    val baseColor = if (isLight) Color(0xFFF2F2F7) else Color(0xFF1A1A1D)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0.00f to baseColor.copy(alpha = 0.98f),
-                    0.62f to baseColor.copy(alpha = 0.92f),
-                    0.85f to baseColor.copy(alpha = 0.42f),
-                    1.00f to Color.Transparent,
-                ),
-            )
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
-    ) {
-        AppleSheetDragHandle(colors = colors)
-        headerContent()
-    }
-}
-
-@Composable
-internal fun AppleSheetDragHandle(
-    colors: AppleCategorySheetColors,
-    modifier: Modifier = Modifier,
-) {
+    // Non-resizable morphed Liquid Glass floating panel: no sheet grabber handle and no opaque
+    // header slab so the top Liquid Glass rim and scrollEdgeVeil blur-fade stay unobstructed.
+    // Swallows stray taps in header gaps without blocking vertical scroll gestures underneath.
     Box(
-        contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 10.dp),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .width(36.dp)
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(colors.handleColor),
-        )
+        headerContent()
     }
 }
 
@@ -201,9 +177,20 @@ internal fun AppleSheetCloseButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(32.dp)
+            .then(
+                if (!colors.isDark) {
+                    Modifier.shadow(
+                        elevation = 1.5.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = 0.06f),
+                        spotColor = Color.Black.copy(alpha = 0.10f),
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .clip(CircleShape)
             .background(colors.closeBg, CircleShape)
-            .border(0.6.dp, colors.closeBorder, CircleShape)
             .glassPressable(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -247,65 +234,82 @@ internal fun AppleSheetSegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (labels.isEmpty()) return
     val haptics = LocalHapticFeedback.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val safeSelected = selectedIndex.coerceIn(0, labels.lastIndex)
+    val trackWidth = 80.dp * labels.size + 6.dp
+    BoxWithConstraints(
         modifier = modifier
+            .width(trackWidth)
             .height(34.dp)
             .clip(CircleShape)
             .background(colors.trackBg, CircleShape)
             .padding(3.dp),
     ) {
-        labels.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            val bg by animateColorAsState(
-                targetValue = if (selected) colors.activePillBg else Color.Transparent,
-                animationSpec = tween(durationMillis = 160),
-                label = "appleSegBg",
-            )
-            val txt by animateColorAsState(
-                targetValue = if (selected) colors.textActive else colors.textMuted,
-                animationSpec = tween(durationMillis = 160),
-                label = "appleSegTxt",
-            )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .defaultMinSize(minWidth = 74.dp)
-                    .then(
-                        if (selected && !colors.isDark) {
-                            Modifier.shadow(
-                                elevation = 1.5.dp,
-                                shape = CircleShape,
-                                ambientColor = Color.Black.copy(alpha = 0.08f),
-                                spotColor = Color.Black.copy(alpha = 0.12f),
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clip(CircleShape)
-                    .background(bg, CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {
-                        if (!selected) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(idx)
-                        }
-                    }
-                    .padding(horizontal = 16.dp),
-            ) {
-                Text(
-                    text = label,
-                    color = txt,
-                    fontSize = 13.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    maxLines = 1,
+        val segmentWidth = maxWidth / labels.size.toFloat()
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * safeSelected,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+            label = "appleSegPillOffset",
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .then(
+                    if (!colors.isDark) {
+                        Modifier.shadow(
+                            elevation = 1.5.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = 0.08f),
+                            spotColor = Color.Black.copy(alpha = 0.12f),
+                        )
+                    } else {
+                        Modifier
+                    },
                 )
+                .clip(CircleShape)
+                .background(colors.activePillBg, CircleShape),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            labels.forEachIndexed { idx, label ->
+                val selected = idx == safeSelected
+                val txt by animateColorAsState(
+                    targetValue = if (selected) colors.textActive else colors.textMuted,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    label = "appleSegTxt",
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (!selected) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(idx)
+                            }
+                        }
+                        .padding(horizontal = 8.dp),
+                ) {
+                    Text(
+                        text = label,
+                        color = txt,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -385,11 +389,6 @@ internal fun AppleSheetScrollableTabBar(
                         animationSpec = tween(durationMillis = 150),
                         label = "appleScrollTabTxt",
                     )
-                    val borderCol by animateColorAsState(
-                        targetValue = if (selected && !colors.isDark) colors.cardBorder else Color.Transparent,
-                        animationSpec = tween(durationMillis = 150),
-                        label = "appleScrollTabBorder",
-                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -398,9 +397,20 @@ internal fun AppleSheetScrollableTabBar(
                             .onGloballyPositioned { coords ->
                                 tabBoundsPx[idx] = coords.positionInParent().x to coords.size.width.toFloat()
                             }
+                            .then(
+                                if (selected && !colors.isDark) {
+                                    Modifier.shadow(
+                                        elevation = 1.5.dp,
+                                        shape = CircleShape,
+                                        ambientColor = Color.Black.copy(alpha = 0.06f),
+                                        spotColor = Color.Black.copy(alpha = 0.10f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .clip(CircleShape)
                             .background(bg, CircleShape)
-                            .border(0.6.dp, borderCol, CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -442,9 +452,10 @@ internal fun <T> AppleBinarySegmentedRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (options.isEmpty()) return
     val haptics = LocalHapticFeedback.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val selectedIdx = options.indexOfFirst(selectedPredicate).coerceAtLeast(0)
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(38.dp)
@@ -452,58 +463,71 @@ internal fun <T> AppleBinarySegmentedRow(
             .background(colors.trackBg, CircleShape)
             .padding(3.dp),
     ) {
-        options.forEach { opt ->
-            val selected = selectedPredicate(opt)
-            val fill by animateColorAsState(
-                targetValue = if (selected) colors.activePillBg else Color.Transparent,
-                animationSpec = tween(durationMillis = 160),
-                label = "appleBinarySegBg",
-            )
-            val txt by animateColorAsState(
-                targetValue = if (selected) colors.textActive else colors.textMuted,
-                animationSpec = tween(durationMillis = 160),
-                label = "appleBinarySegTxt",
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .then(
-                        if (selected && !colors.isDark) {
-                            Modifier.shadow(
-                                elevation = 1.5.dp,
-                                shape = CircleShape,
-                                ambientColor = Color.Black.copy(alpha = 0.08f),
-                                spotColor = Color.Black.copy(alpha = 0.12f),
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clip(CircleShape)
-                    .background(fill, CircleShape)
-                    .glassPressable(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(opt)
-                        },
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = colors.isDark,
-                    )
-                    .padding(horizontal = 10.dp),
-            ) {
-                Text(
-                    text = labelOf(opt),
-                    color = txt,
-                    fontSize = 13.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        val segmentWidth = maxWidth / options.size.toFloat()
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIdx,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+            label = "appleBinarySegOffset",
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .then(
+                    if (!colors.isDark) {
+                        Modifier.shadow(
+                            elevation = 1.5.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = 0.08f),
+                            spotColor = Color.Black.copy(alpha = 0.12f),
+                        )
+                    } else {
+                        Modifier
+                    },
                 )
+                .clip(CircleShape)
+                .background(colors.activePillBg, CircleShape),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            options.forEachIndexed { idx, opt ->
+                val selected = idx == selectedIdx
+                val txt by animateColorAsState(
+                    targetValue = if (selected) colors.textActive else colors.textMuted,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    label = "appleBinarySegTxt",
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .glassPressable(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(opt)
+                            },
+                            shape = CircleShape,
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = colors.isDark,
+                        )
+                        .padding(horizontal = 10.dp),
+                ) {
+                    Text(
+                        text = labelOf(opt),
+                        color = txt,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -519,15 +543,14 @@ internal fun <T> AppleInsetGroupedTwoColList(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    val cardShape = remember { RoundedCornerShape(18.dp) }
+    val cardShape = remember { RoundedCornerShape(20.dp) }
     val rows = remember(items) { items.chunked(2) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(colors.cardBg, cardShape)
-            .border(0.6.dp, colors.cardBorder, cardShape),
+            .background(colors.cardBg, cardShape),
     ) {
         rows.forEachIndexed { rowIdx, rowItems ->
             if (rowIdx > 0) {
@@ -535,7 +558,7 @@ internal fun <T> AppleInsetGroupedTwoColList(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp)
-                        .height(0.6.dp)
+                        .height(0.5.dp)
                         .background(colors.hairline),
                 )
             }
@@ -559,8 +582,8 @@ internal fun <T> AppleInsetGroupedTwoColList(
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .padding(vertical = 9.dp)
-                        .width(0.6.dp)
+                        .padding(vertical = 10.dp)
+                        .width(0.5.dp)
                         .background(colors.hairline),
                 )
                 val right = rowItems.getOrNull(1)
@@ -642,24 +665,32 @@ internal fun <T> AppleCompactFilterPillRow(
     ) {
         options.forEach { opt ->
             val selected = isSelected(opt)
-            val fill = if (selected) {
-                if (colors.isDark) colors.activePillBg else Color.White
-            } else {
-                colors.idlePillBg
-            }
-            val borderColor = if (selected) {
-                if (colors.isDark) colors.activePillBorder else colors.activePillBorder
-            } else {
-                colors.cardBorder
-            }
+            val fill by animateColorAsState(
+                targetValue = if (selected) colors.accentTint else colors.idlePillBg,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "appleFilterPillFill",
+            )
+            val txtColor by animateColorAsState(
+                targetValue = if (selected) Color.White else colors.textPrimary.copy(alpha = 0.88f),
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "appleFilterPillTxt",
+            )
+            val selectScale by animateFloatAsState(
+                targetValue = if (selected) 1.02f else 1f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
+                label = "appleFilterPillScale",
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .defaultMinSize(minWidth = 52.dp)
                     .height(32.dp)
+                    .graphicsLayer {
+                        scaleX = selectScale
+                        scaleY = selectScale
+                    }
                     .clip(CircleShape)
                     .background(fill, CircleShape)
-                    .border(if (selected) 0.9.dp else 0.6.dp, borderColor, CircleShape)
                     .glassPressable(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -673,11 +704,7 @@ internal fun <T> AppleCompactFilterPillRow(
             ) {
                 Text(
                     text = labelOf(opt),
-                    color = if (selected) {
-                        if (colors.isDark) colors.textActive else colors.accentTint
-                    } else {
-                        colors.textPrimary.copy(alpha = 0.84f)
-                    },
+                    color = txtColor,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
@@ -709,15 +736,14 @@ internal fun AppleQuickActionCard(
 ) {
     if (items.isEmpty()) return
     val haptics = LocalHapticFeedback.current
-    val cardShape = remember { RoundedCornerShape(16.dp) }
+    val cardShape = remember { RoundedCornerShape(18.dp) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .clip(cardShape)
-            .background(colors.cardBg, cardShape)
-            .border(0.6.dp, colors.cardBorder, cardShape),
+            .background(colors.cardBg, cardShape),
     ) {
         items.forEachIndexed { idx, item ->
             if (idx > 0) {
@@ -725,7 +751,7 @@ internal fun AppleQuickActionCard(
                     modifier = Modifier
                         .fillMaxHeight()
                         .padding(vertical = 10.dp)
-                        .width(0.6.dp)
+                        .width(0.5.dp)
                         .background(colors.hairline),
                 )
             }

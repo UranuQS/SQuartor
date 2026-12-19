@@ -386,8 +386,8 @@ private fun DrawScope.drawIos27InnerPillRestingShadow(
 }
 
 /**
- * Resolves the milky frosted surface tint shared with `LiquidNavigationDock`
- * (`0xFFECEDF3` clarity-modulated frost in Light Mode, deep specular `ios27ChromeTint` in Dark Mode).
+ * Resolves the surface tint shared with `LiquidNavigationDock` and top-bar chrome capsules
+ * via canonical `ios27ChromeTint(ios27BaseTintAlpha(blur, isDark), isDark)`.
  */
 @Composable
 fun ios27DockMilkyTintColor(
@@ -396,12 +396,10 @@ fun ios27DockMilkyTintColor(
 ): Color {
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
     val blur = style.glassBlurLevel.coerceIn(0f, 1f)
-    val ease = 0.25f * blur + 0.75f * blur * blur
-    return if (!isDark) {
-        Color(0xFFF9FAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
-    } else {
-        Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f))
-    }
+    return ios27ChromeTint(
+        baseTintAlpha = ios27BaseTintAlpha(blur = blur, isDark = isDark),
+        isDark = isDark,
+    )
 }
 
 /**

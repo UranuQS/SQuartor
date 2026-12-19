@@ -10,13 +10,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -26,12 +28,12 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -58,12 +60,14 @@ import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.novel.LegadoBookSource
 import com.squartor.reader.ui.glass.LiquidGlassPopupOpening
+import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.scrollEdgeVeil
 
 /**
  * All floating Vitro Liquid Glass popovers + morphing panels + Legado quick login sheet
@@ -289,8 +293,29 @@ internal fun OnlineBrowsePopoversLayer(
     // ── Popover 0B: Left Category & Ranking Liquid Glass Panel (full-width Grow bloom directly from Mini-Dock) ──
     val categoryTargetSource = activeExploreSource ?: selectedSource ?: enabledSources.firstOrNull()
     val hasCategoryTarget = if (isNovelBrowseNow) activeNovelSource != null else categoryTargetSource != null
+    val categoryPanelVisibleNow = showCategoryPanel && !searchExpanded && hasCategoryTarget
+    // Aggregate presenting & anchor visibility across BOTH Mini-Dock category-slot panels (Category/Ranking +
+    // Single-Search Filter) so Panel #2's idle `visible = false` SideEffect NEVER clobbers Panel #1's `0f`
+    // anchor visibility when switching `月 / 综合` inside the open Category/Ranking panel!
+    var categoryPanelLocalPresenting by remember { mutableStateOf(false) }
+    var categoryPanelLocalOrbVis by remember { mutableFloatStateOf(1f) }
+    var searchFilterPopoverPresenting by remember { mutableStateOf(false) }
+    var searchFilterOrbVisibility by remember { mutableFloatStateOf(1f) }
+    fun publishCategoryAnchorState() {
+        val searchFilterOpen = flipHost?.showSearchFilterMenuState?.value == true
+        onCategoryPanelPresentingChanged(
+            categoryPanelVisibleNow || categoryPanelLocalPresenting ||
+                searchFilterOpen || searchFilterPopoverPresenting,
+        )
+        onCategoryAnchorVisibilityChanged(
+            minOf(categoryPanelLocalOrbVis, searchFilterOrbVisibility),
+        )
+    }
+    SideEffect {
+        publishCategoryAnchorState()
+    }
     VitroGlassMorphingPanel(
-        visible = showCategoryPanel && !searchExpanded && hasCategoryTarget,
+        visible = categoryPanelVisibleNow,
         anchorBoundsInRoot = fullMiniDockRect ?: categoryAnchorRect,
         palette = palette,
         onDismiss = onDismissCategoryPanel,
@@ -304,8 +329,14 @@ internal fun OnlineBrowsePopoversLayer(
         tintOverride = appleCategorySheetShellTint(palette.isLight),
         anchorTintOverride = discoveryMiniDockAnchorTint,
         scrimAlpha = 0f,
-        onPresentingChanged = onCategoryPanelPresentingChanged,
-        onOrbVisibilityChanged = onCategoryAnchorVisibilityChanged,
+        onPresentingChanged = {
+            categoryPanelLocalPresenting = it
+            publishCategoryAnchorState()
+        },
+        onOrbVisibilityChanged = {
+            categoryPanelLocalOrbVis = it
+            publishCategoryAnchorState()
+        },
     ) {
         if (isNovelBrowseNow) {
             val nSrc = activeNovelSource
@@ -457,15 +488,13 @@ internal fun OnlineBrowsePopoversLayer(
             onOrbVisibilityChanged = { flipHost.sourceMenuOrbVisState.floatValue = it },
         )
 
-        // Separate presenting/orbVis tracking for Mode, More, and Single-Search Sort/Filter popovers
+        // Separate presenting/orbVis tracking for Mode, More, and Single-Search Sort popovers
         var modePopoverPresenting by remember { mutableStateOf(false) }
         var morePopoverPresenting by remember { mutableStateOf(false) }
         var searchSortPopoverPresenting by remember { mutableStateOf(false) }
-        var searchFilterPopoverPresenting by remember { mutableStateOf(false) }
         var modeOrbVisibility by remember { mutableFloatStateOf(1f) }
         var moreOrbVisibility by remember { mutableFloatStateOf(1f) }
         var searchSortOrbVisibility by remember { mutableFloatStateOf(1f) }
-        var searchFilterOrbVisibility by remember { mutableFloatStateOf(1f) }
         val showModeNow = flipHost.showModeMenuState.value
         val showMoreNow = flipHost.showMoreMenuState.value
         val showSearchSortNow = flipHost.showSearchSortMenuState.value
@@ -475,10 +504,7 @@ internal fun OnlineBrowsePopoversLayer(
             val moreOpen = flipHost.showMoreMenuState.value
             flipHost.rightActionMenuPresentingState.value = modeOpen || modePopoverPresenting ||
                 moreOpen || morePopoverPresenting
-            flipHost.rightActionMenuOrbVisState.floatValue = minOf(
-                if (modeOpen) 0f else modeOrbVisibility,
-                if (moreOpen) 0f else moreOrbVisibility,
-            )
+            flipHost.rightActionMenuOrbVisState.floatValue = minOf(modeOrbVisibility, moreOrbVisibility)
         }
         SideEffect {
             publishRightAnchorState()
@@ -585,40 +611,32 @@ internal fun OnlineBrowsePopoversLayer(
             (items.isNotEmpty() && items.count { it.coverUrl.isNotBlank() } * 4 < items.size) ||
                 (items.isEmpty() && sourceLikelyCoverless)
         }
-        fun buildViewModeSubMenuItem(): VitroGlassPopoverItem = VitroGlassPopoverItem(
-            label = "视图样式",
-            icon = if (viewMode == OnlineComicViewMode.Grid3) {
-                Icons.Rounded.GridView
-            } else {
-                Icons.AutoMirrored.Rounded.ViewList
-            },
-            subItems = listOf(
-                VitroGlassPopoverItem(
-                    label = "三列网格",
-                    icon = Icons.Rounded.GridView,
-                    selected = viewMode == OnlineComicViewMode.Grid3,
-                    closeParentOnClick = true,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        flipHost.setViewMode(OnlineComicViewMode.Grid3)
-                    },
-                ),
-                VitroGlassPopoverItem(
-                    label = "列表视图",
-                    icon = Icons.AutoMirrored.Rounded.ViewList,
-                    selected = viewMode == OnlineComicViewMode.List,
-                    closeParentOnClick = true,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        flipHost.setViewMode(OnlineComicViewMode.List)
-                    },
-                ),
-            ),
-        )
+        // Apple HIG `.displayInline` inline-grouped menu (1:1 unified with Shelf top-right `···`).
         val moreMenuItems = remember(viewMode, feedBrowseFlow, isCoverlessNovelFeedNow, haptics) {
             buildList {
                 if (!isCoverlessNovelFeedNow) {
-                    add(buildViewModeSubMenuItem())
+                    add(
+                        VitroGlassPopoverItem(
+                            label = "三列网格",
+                            icon = Icons.Rounded.GridView,
+                            selected = viewMode == OnlineComicViewMode.Grid3,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                flipHost.setViewMode(OnlineComicViewMode.Grid3)
+                            },
+                        ),
+                    )
+                    add(
+                        VitroGlassPopoverItem(
+                            label = "列表视图",
+                            icon = Icons.AutoMirrored.Rounded.ViewList,
+                            selected = viewMode == OnlineComicViewMode.List,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                flipHost.setViewMode(OnlineComicViewMode.List)
+                            },
+                        ),
+                    )
                 } else {
                     add(
                         VitroGlassPopoverItem(
@@ -632,28 +650,24 @@ internal fun OnlineBrowsePopoversLayer(
                         ),
                     )
                 }
-                add(
-                    VitroGlassPopoverItem(
-                        label = "浏览方式",
-                        icon = Icons.Rounded.SwapVert,
-                        subItems = OnlineFeedBrowseFlow.entries.map { flow ->
-                            val flowIcon = when (flow) {
-                                OnlineFeedBrowseFlow.Paged -> Icons.Rounded.AutoStories
-                                OnlineFeedBrowseFlow.ContinuousScroll -> Icons.Rounded.ViewStream
-                            }
-                            VitroGlassPopoverItem(
-                                label = flow.label,
-                                icon = flowIcon,
-                                selected = feedBrowseFlow == flow,
-                                closeParentOnClick = true,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    flipHost.setFeedBrowseFlow(flow)
-                                },
-                            )
-                        },
-                    ),
-                )
+                OnlineFeedBrowseFlow.entries.forEachIndexed { idx, flow ->
+                    val flowIcon = when (flow) {
+                        OnlineFeedBrowseFlow.Paged -> Icons.Rounded.AutoStories
+                        OnlineFeedBrowseFlow.ContinuousScroll -> Icons.Rounded.ViewStream
+                    }
+                    add(
+                        VitroGlassPopoverItem(
+                            label = flow.label,
+                            icon = flowIcon,
+                            selected = feedBrowseFlow == flow,
+                            sectionBreakBefore = idx == 0,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                flipHost.setFeedBrowseFlow(flow)
+                            },
+                        ),
+                    )
+                }
             }
         }
         VitroGlassPopoverMenu(
@@ -772,6 +786,73 @@ internal fun OnlineBrowsePopoversLayer(
         var searchWebFilter by remember(drillNovelSource?.bookSourceUrl, submittedQuery) {
             mutableStateOf(NovelWebFilterState())
         }
+        fun buildNovelWebFilterSummary(kindIdx: Int, filter: NovelWebFilterState): String? {
+            val labels = ArrayList<String>(5)
+            when (filter.type) {
+                1 -> labels.add("连载中")
+                2 -> labels.add("已完结")
+                3 -> labels.add("短篇")
+            }
+            when (filter.level) {
+                1 -> labels.add("一般向")
+                2 -> labels.add("R18")
+            }
+            when (filter.translate) {
+                1 -> labels.add("GPT")
+                2 -> labels.add("Sakura")
+            }
+            if (kindIdx > 0) {
+                drillWebKinds.getOrNull(kindIdx)?.title?.displayAppZh(t2sEnabled)?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { labels.add(it) }
+            }
+            when (filter.sort) {
+                1 -> labels.add("按点击")
+                2 -> labels.add("按相关")
+            }
+            return if (labels.isEmpty()) null else formatSingleSearchFilterSummary(labels)
+        }
+        fun buildComicSearchFilterSummary(options: List<String?>): String? {
+            val labels = ArrayList<String>(comicSearchGroups.size)
+            comicSearchGroups.forEachIndexed { idx, grp ->
+                val cur = options.getOrNull(idx)
+                val def = defaultComicSearchOptions.getOrNull(idx)
+                if (cur == def || cur.isNullOrBlank()) return@forEachIndexed
+                val grpType = grp.type.lowercase()
+                if (grpType == "multi-select") {
+                    val selectedVals = parseComicMultiSelectValues(cur)
+                    val defVals = parseComicMultiSelectValues(def)
+                    if (selectedVals == defVals) return@forEachIndexed
+                    selectedVals.forEach { v ->
+                        val text = grp.options.firstOrNull { it.value == v }?.text
+                            ?.ifBlank { v }?.displayAppZh(t2sEnabled)?.trim()
+                            ?: v.displayAppZh(t2sEnabled).trim()
+                        if (text.isNotEmpty()) labels.add(text)
+                    }
+                } else {
+                    val text = grp.options.firstOrNull { it.value == cur }?.text
+                        ?.ifBlank { cur }?.displayAppZh(t2sEnabled)?.trim()
+                        ?: cur.displayAppZh(t2sEnabled).trim()
+                    if (text.isNotEmpty()) labels.add(text)
+                }
+            }
+            return if (labels.isEmpty()) null else formatSingleSearchFilterSummary(labels)
+        }
+        fun buildNovelMatrixFilterSummary(partIdx: Int, sortIdx: Int): String? {
+            val matrix = drillServerMatrix ?: return null
+            val labels = ArrayList<String>(2)
+            if (partIdx > 0) {
+                matrix.partitions.getOrNull(partIdx)?.first?.displayAppZh(t2sEnabled)?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { labels.add(it) }
+            }
+            if (sortIdx > 0) {
+                matrix.sortLabels.getOrNull(sortIdx)?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { labels.add(it) }
+            }
+            return if (labels.isEmpty()) null else formatSingleSearchFilterSummary(labels)
+        }
         fun applyNovelWebSearchFilter(nextKindIdx: Int, nextFilter: NovelWebFilterState) {
             val src = drillNovelSource ?: return
             val safeIdx = nextKindIdx.coerceIn(0, (drillWebKinds.size - 1).coerceAtLeast(0))
@@ -781,6 +862,11 @@ internal fun OnlineBrowsePopoversLayer(
             val isDefault = safeIdx == 0 && nextFilter == NovelWebFilterState()
             flipHost.singleSearchServerFilterActiveState.value = !isDefault
             flipHost.singleSearchServerSortActiveState.value = nextFilter.sort != 0
+            flipHost.singleSearchServerFilterLabelState.value = if (isDefault) {
+                null
+            } else {
+                buildNovelWebFilterSummary(safeIdx, nextFilter)
+            }
             val overrideUrl = if (isDefault) {
                 null
             } else {
@@ -832,11 +918,11 @@ internal fun OnlineBrowsePopoversLayer(
             scrimAlpha = 0f,
             onPresentingChanged = {
                 searchFilterPopoverPresenting = it
-                onCategoryPanelPresentingChanged(it)
+                publishCategoryAnchorState()
             },
             onOrbVisibilityChanged = {
                 searchFilterOrbVisibility = it
-                onCategoryAnchorVisibilityChanged(it)
+                publishCategoryAnchorState()
             },
         ) {
             val colors = rememberAppleCategorySheetColors(
@@ -846,23 +932,38 @@ internal fun OnlineBrowsePopoversLayer(
             val hasComicSearchFilter = drillComicSource != null && comicSearchGroups.isNotEmpty()
             val hasWebFilter = drillNovelSource != null && drillWebKinds.size > 1
             val hasMatrixFilter = drillNovelSource != null && drillServerMatrix != null
+            val filterScrollState = rememberScrollState()
+            val filterOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 480.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP,
-                            bottom = 18.dp,
+                        .heightIn(max = 456.dp)
+                        .clipToBounds()
+                        .scrollEdgeVeil(
+                            spec = ScrollEdgeTokens.TocSheet,
+                            enableTop = filterScrollState.canScrollBackward,
+                            enableBottom = filterScrollState.canScrollForward,
+                            topFadeEndOverride = APPLE_SHEET_VEIL_TOP_END_DP,
+                            enabled = true,
                         ),
                 ) {
+                    CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (filterScrollState.maxValue > 0) filterOverscrollMod else Modifier)
+                                .verticalScroll(filterScrollState)
+                                .padding(
+                                    start = 14.dp,
+                                    end = 14.dp,
+                                    top = APPLE_SHEET_CONTENT_TOP_PADDING_DP,
+                                    bottom = 20.dp,
+                                ),
+                        ) {
                     if (hasComicSearchFilter) {
                         val targetSrc = drillComicSource
                         comicSearchGroups.forEachIndexed { grpIdx, grp ->
@@ -910,6 +1011,11 @@ internal fun OnlineBrowsePopoversLayer(
                                         }
                                         val isDefaultNow = nextList == defaultComicSearchOptions
                                         flipHost.singleSearchServerFilterActiveState.value = !isDefaultNow
+                                        flipHost.singleSearchServerFilterLabelState.value = if (isDefaultNow) {
+                                            null
+                                        } else {
+                                            buildComicSearchFilterSummary(nextList)
+                                        }
                                         onApplyComicSearchOptions(targetSrc.key, nextList, isDefaultNow)
                                     },
                                 )
@@ -984,6 +1090,8 @@ internal fun OnlineBrowsePopoversLayer(
                                         buildMatrixSearchUrlOverride(drillNovelSource, targetKindUrl)
                                     }
                                     flipHost.singleSearchServerFilterActiveState.value = pIdx != 0
+                                    flipHost.singleSearchServerFilterLabelState.value =
+                                        buildNovelMatrixFilterSummary(pIdx, activeServerSortIdx)
                                     novelController.reloadSingleSourceSearch(
                                         sourceUrl = drillNovelSource.bookSourceUrl,
                                         partitionIdx = pIdx,
@@ -1011,6 +1119,8 @@ internal fun OnlineBrowsePopoversLayer(
                                             buildMatrixSearchUrlOverride(drillNovelSource, targetKindUrl)
                                         }
                                         flipHost.singleSearchServerSortActiveState.value = sIdx != 0
+                                        flipHost.singleSearchServerFilterLabelState.value =
+                                            buildNovelMatrixFilterSummary(activeServerPartIdx, sIdx)
                                         novelController.reloadSingleSourceSearch(
                                             sourceUrl = drillNovelSource.bookSourceUrl,
                                             partitionIdx = activeServerPartIdx,
@@ -1033,11 +1143,11 @@ internal fun OnlineBrowsePopoversLayer(
                                 .padding(vertical = 24.dp),
                         )
                     }
+                        }
+                    }
                 }
 
                 AppleSheetFloatingHeaderOverlay(
-                    isLight = palette.isLight,
-                    colors = colors,
                     modifier = Modifier.align(Alignment.TopCenter),
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -1047,20 +1157,33 @@ internal fun OnlineBrowsePopoversLayer(
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
                                     .height(30.dp)
+                                    .then(
+                                        if (!colors.isDark) {
+                                            Modifier.shadow(
+                                                elevation = 1.5.dp,
+                                                shape = CircleShape,
+                                                ambientColor = Color.Black.copy(alpha = 0.06f),
+                                                spotColor = Color.Black.copy(alpha = 0.10f),
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .clip(CircleShape)
                                     .background(colors.closeBg, CircleShape)
-                                    .border(0.6.dp, colors.closeBorder, CircleShape)
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         if (hasComicSearchFilter) {
                                             val targetSrc = drillComicSource
                                             flipHost.singleSearchServerFilterActiveState.value = false
+                                            flipHost.singleSearchServerFilterLabelState.value = null
                                             onApplyComicSearchOptions(targetSrc.key, defaultComicSearchOptions, true)
                                         } else if (hasWebFilter) {
                                             applyNovelWebSearchFilter(0, NovelWebFilterState())
                                         } else if (hasMatrixFilter) {
                                             flipHost.singleSearchServerFilterActiveState.value = false
                                             flipHost.singleSearchServerSortActiveState.value = false
+                                            flipHost.singleSearchServerFilterLabelState.value = null
                                             novelController.reloadSingleSourceSearch(
                                                 sourceUrl = drillNovelSource.bookSourceUrl,
                                                 partitionIdx = 0,
@@ -1160,3 +1283,41 @@ internal fun parseComicMultiSelectValues(raw: String?): Set<String> {
 
 internal fun serializeComicMultiSelectValues(values: Set<String>): String =
     org.json.JSONArray().apply { values.forEach { put(it) } }.toString()
+
+/**
+ * Formats active single-source search filter labels for the compact left slot of the bottom
+ * Mini-Dock (Scheme A):
+ * - 0 active filters -> `"筛选"`
+ * - 1 active filter  -> exact filter label (capped cleanly at ~5.5 CJK visual units)
+ * - >= 2 filters     -> `"<primary> +N"` (prefers the first concise label <= 4 CJK units so e.g.
+ *   `[kakuyomu, 连载中, 一般向, 按点击]` displays as `"连载中 +3"` without clipping).
+ */
+internal fun formatSingleSearchFilterSummary(activeLabels: List<String>): String {
+    val clean = activeLabels.map { it.trim() }.filter { it.isNotEmpty() }
+    if (clean.isEmpty()) return "筛选"
+    fun visualUnits(s: String): Float {
+        var u = 0f
+        for (ch in s) {
+            u += if (ch.code > 0x7F) 1f else 0.56f
+        }
+        return u
+    }
+    fun compactToken(s: String, maxUnits: Float): String {
+        if (visualUnits(s) <= maxUnits) return s
+        val sb = StringBuilder()
+        var acc = 0f
+        for (ch in s) {
+            val w = if (ch.code > 0x7F) 1f else 0.56f
+            if (acc + w > maxUnits - 0.5f) break
+            sb.append(ch)
+            acc += w
+        }
+        return if (sb.isEmpty()) s.take(1) else "$sb…"
+    }
+    if (clean.size == 1) {
+        return compactToken(clean[0], maxUnits = 5.5f)
+    }
+    val extra = clean.size - 1
+    val primary = clean.firstOrNull { visualUnits(it) <= 4.0f } ?: clean[0]
+    return "${compactToken(primary, maxUnits = 3.8f)} +$extra"
+}

@@ -13,9 +13,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -307,15 +309,15 @@ class SettingsAndStatsComposePart2Test {
         composeRule.waitForIdle()
         assertTrue("PosterWall + All must activate pure showcase", host.pureAllShowcaseModeState.value)
 
-        // Flip to AnnotationsWall while STILL on 全部 -> pureAllShowcase MUST drop to false!
+        // Flip to AnnotationsWall while STILL on 全部 -> pureAllShowcase stays active (1:1 matching PosterWall!)
         composeRule.runOnIdle { host.toggleWallFace() }
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
 
         assertEquals(StatsWallFace.AnnotationsWall, host.wallFaceState.value)
         assertEquals(1, host.wallFlipTickState.intValue)
-        assertFalse(
-            "AnnotationsWall + All MUST keep pureAllShowcaseModeState == false so Top Chrome & Dock Orb stay visible",
+        assertTrue(
+            "AnnotationsWall + All must activate pure showcase 1:1 matching PosterWall",
             host.pureAllShowcaseModeState.value,
         )
         assertEquals(
@@ -582,37 +584,39 @@ class SettingsAndStatsComposePart2Test {
         }
         composeRule.waitForIdle()
 
-        // Zero '导出 MD' pill inside wall; color filter pill row temporarily removed; UI exposes 3 tabs (`书签 / 划线 / 想法`)
+        // Zero '导出 MD' pill and zero semantic color chip row inside wall; UI exposes clean 3 tabs (`书签 / 划线 / 想法`)
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
-        composeRule.onAllNodesWithContentDescription("全部").assertCountEquals(0)
-        composeRule.onAllNodesWithContentDescription("全部颜色").assertCountEquals(0)
-        // Outer Apple Today Hero card shows book title + lead excerpt (`带想法划线摘录` is newest) & count
+        composeRule.onAllNodesWithContentDescription("全部色标").assertCountEquals(0)
+        composeRule.onAllNodesWithText("金句").assertCountEquals(0)
+        // Alternating wide/narrow Bento wall displays each highlight/note directly on the wall
         composeRule.onNodeWithText("带想法划线摘录").assertIsDisplayed()
+        composeRule.onNodeWithText("纯划线句子摘录").assertIsDisplayed()
         composeRule.onAllNodesWithText("星光书签摘录").assertCountEquals(0)
 
         // Switch to '书签' -> renders bookmark card only
         composeRule.onNodeWithContentDescription("书签").performClick()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithContentDescription("全部颜色").assertCountEquals(0)
         composeRule.onNodeWithText("星光书签摘录").assertIsDisplayed()
         composeRule.onAllNodesWithText("纯划线句子摘录").assertCountEquals(0)
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
 
-        // Switch to '划线' -> tapping the Hero book card opens floating Today Zoom Modal listing both highlights
+        // Switch to '划线' -> tapping a Bento card opens single-item adaptive one-shot Zoom Modal
         composeRule.onNodeWithContentDescription("划线").performClick()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithContentDescription("全部颜色").assertCountEquals(0)
         composeRule.onNodeWithText("带想法划线摘录").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("纯划线句子摘录").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("关闭书籍标注卡片").performClick()
+        composeRule.onNodeWithContentDescription("关闭书籍标注卡片").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("前往原文").assertIsDisplayed()
+        // Dismiss modal via outside scrim tap (no redundant [x] button inside card)
+        composeRule.onNodeWithContentDescription("关闭书籍标注卡片").performTouchInput {
+            click(Offset(8f, 8f))
+        }
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("星光书签摘录").assertCountEquals(0)
 
-        // Switch to '想法' -> shows note card & opens floating Zoom Modal -> tap item jumps cleanly
+        // Switch to '想法' -> shows note card & opens single-item one-shot Zoom Modal -> tap quote jumps cleanly
         composeRule.onNodeWithContentDescription("想法").performClick()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithContentDescription("全部颜色").assertCountEquals(0)
         composeRule.onNodeWithText("这是一条深度思考").assertIsDisplayed()
         composeRule.onAllNodesWithText("纯划线句子摘录").assertCountEquals(0)
         composeRule.onNodeWithText("带想法划线摘录").performClick()
@@ -696,16 +700,6 @@ class SettingsAndStatsComposePart2Test {
         )
         assertEquals(listOf("a_older", "b_newer"), oldest.items.map { it.id })
 
-        val byBook = com.squartor.reader.ui.screens.aggregateLibraryAnnotations(
-            books = listOf(bookA, bookB),
-            granularity = StatsGranularity.All,
-            nowMillis = nowMs,
-            filterKind = StatsAnnotationFilterKind.Highlight,
-            annotationsByBook = anns,
-            sortOrder = com.squartor.reader.ui.screens.StatsAnnotationSortOrder.ByBook,
-        )
-        assertEquals(listOf("a_older", "b_newer"), byBook.items.map { it.id })
-
         val searchedByNote = com.squartor.reader.ui.screens.aggregateLibraryAnnotations(
             books = listOf(bookA, bookB),
             granularity = StatsGranularity.All,
@@ -742,7 +736,7 @@ class SettingsAndStatsComposePart2Test {
         assertTrue(sharedHost.tab2AnnotSecondaryBarVisible)
         assertNotNull(sharedHost.tab2AnnotSecondaryBarContent)
         assertEquals(
-            listOf("annot_search", "annot_sort", "annot_books"),
+            listOf("annot_search", "annot_books", "annot_sort"),
             sharedHost.tab2AnnotationsActionItems.map { it.key },
         )
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)

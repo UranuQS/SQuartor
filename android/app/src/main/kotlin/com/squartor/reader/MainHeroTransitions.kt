@@ -1,13 +1,19 @@
 package com.squartor.reader
 
 import android.view.RoundedCorner
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -356,20 +362,82 @@ internal fun MainReaderHeroOverlay(
         homeFlipHost != null &&
         homeFlipHost.detailPageOverlayContentState.value != null &&
         homeFlipHost.detailPageBackEnabledState.value
-    BackHandler(
+    val predictiveBackScope = rememberCoroutineScope()
+    PredictiveBackHandler(
         enabled = activeReaderBookIdState.value != null ||
             canForwardDoubleBackToSeries ||
             canForwardDoubleBackToDetail,
-    ) {
-        val currentActiveId = activeReaderBookIdState.value
-        if (currentActiveId != null) {
-            viewModel.closeActiveBook(currentActiveId)
-            activeReaderBookIdState.value = null
-        } else if (canForwardDoubleBackToSeries) {
-            shelfDismissSeriesRef[0]?.invoke()
-        } else if (canForwardDoubleBackToDetail) {
-            doubleBackClosingDetail = true
-            homeFlipHost.detailPageDismissRequestState.value?.invoke()
+    ) { progress: Flow<BackEventCompat> ->
+        var receivedIosPushDrag = false
+        var allowInteractiveDrag: Boolean? = null
+        var tracker: com.squartor.reader.ui.components.PredictiveBackSpringTracker? = null
+        var smoothJob: kotlinx.coroutines.Job? = null
+        try {
+            progress.collect { backEvent ->
+                val curActiveId = activeReaderBookIdState.value
+                val lr = launchSourceRectState.value
+                val isIosPushNow = curActiveId != null &&
+                    (lr == null || lr.width < 8f || lr.height < 8f) &&
+                    launchSlotKindState.value != HeroLandingSlotKind.AnnotationCard &&
+                    isOnlineComicDetailOpenProvider()
+                if (allowInteractiveDrag == null) {
+                    // Never hijack an in-flight enter animation with predictive-back snapTo(0.99f).
+                    allowInteractiveDrag = isIosPushNow && heroExpandX.value >= 0.985f && heroExpandY.value >= 0.985f
+                }
+                if (allowInteractiveDrag == true && isIosPushNow) {
+                    if (!receivedIosPushDrag) {
+                        receivedIosPushDrag = true
+                        val t = com.squartor.reader.ui.components.PredictiveBackSpringTracker(heroExpandX.value)
+                        tracker = t
+                        smoothJob = com.squartor.reader.ui.components.launchPredictiveBackSmoother(
+                            scope = predictiveBackScope,
+                            tracker = t,
+                        ) { smoothed ->
+                            heroExpandX.snapTo(smoothed)
+                            heroExpandY.snapTo(smoothed)
+                        }
+                    }
+                    val visualBack = com.squartor.reader.ui.components.computePredictiveBackVisualProgress(backEvent.progress)
+                    tracker?.target = (1f - visualBack).coerceIn(0f, 1f)
+                }
+            }
+            smoothJob?.cancel()
+            smoothJob = null
+            val currentActiveId = activeReaderBookIdState.value
+            if (currentActiveId != null) {
+                viewModel.closeActiveBook(currentActiveId)
+                activeReaderBookIdState.value = null
+            } else if (canForwardDoubleBackToSeries) {
+                shelfDismissSeriesRef[0]?.invoke()
+            } else if (canForwardDoubleBackToDetail) {
+                doubleBackClosingDetail = true
+                homeFlipHost.detailPageDismissRequestState.value?.invoke()
+            }
+        } catch (e: CancellationException) {
+            smoothJob?.cancel()
+            smoothJob = null
+            if (receivedIosPushDrag && activeReaderBookIdState.value != null) {
+                val releaseVel = (tracker?.velocity ?: 0f).coerceIn(-2.0f, 6.0f)
+                predictiveBackScope.launch {
+                    launch {
+                        heroExpandX.animateTo(
+                            targetValue = 1f,
+                            initialVelocity = releaseVel,
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                        )
+                    }
+                    launch {
+                        heroExpandY.animateTo(
+                            targetValue = 1f,
+                            initialVelocity = releaseVel,
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                        )
+                    }
+                }
+            }
+            throw e
+        } finally {
+            smoothJob?.cancel()
         }
     }
 
@@ -426,6 +494,7 @@ internal fun MainReaderHeroOverlay(
                 onRestartReading = callbacks.onRestartReading,
                 onMarkBookFinished = callbacks.onMarkBookFinished,
                 initialAnchorCharOffset = initialAnchorCharOffset,
+                suppressRecapCard = launchSlotKindState.value == HeroLandingSlotKind.AnnotationCard,
             )
         }
         if (showMissingSourceInsideHero) {
@@ -493,7 +562,8 @@ internal fun MainReaderHeroOverlay(
                     HeroLandingSlotKind.ShelfGrid3,
                     HeroLandingSlotKind.RecentReadingGrid,
                     HeroLandingSlotKind.ReadingNowRecent -> 10.dp
-                    HeroLandingSlotKind.RecentReadingList -> 8.dp
+                    HeroLandingSlotKind.RecentReadingList,
+                    HeroLandingSlotKind.UpdatesList -> 8.dp
                     HeroLandingSlotKind.ShelfList,
                     HeroLandingSlotKind.SeriesGrid -> 12.dp
                     HeroLandingSlotKind.SeriesList -> 7.dp
@@ -757,8 +827,8 @@ internal fun MainReaderHeroOverlay(
                     if (resolveIsSeamlessActive()) {
                         (resolveLiveCoverBitmap() != null || readerContentReveal.value <= 0.02f) && tAvgNow < 0.55f
                     } else if (isAnnotationCardLaunch && annotationHeroSpec != null) {
-                        // 方案A：正文已在 0.90->0.54 完整溶出，0.50 后安全卸载阅读器，交由冻结标注卡继续缩回落槽
-                        tAvgNow <= 0.50f
+                        // 正文在 0.86->0.30 与标注卡 (0.66->0.22) 平滑交叠，0.26 后安全卸载阅读器交由冻结标注卡落槽
+                        tAvgNow <= 0.26f
                     } else if (isAnnotationCardLaunch) {
                         tAvgNow <= 0.03f
                     } else {
@@ -949,32 +1019,39 @@ internal fun MainReaderHeroOverlay(
                 !shelfSeriesSheetOpenState.value &&
                 (effectiveLandingSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
                     effectiveLandingSlotKind == HeroLandingSlotKind.ShelfList)
+            val isRecentReadingBottomBandLanding = !launchedFromSeriesSheetState.value &&
+                (effectiveLandingSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
+                    effectiveLandingSlotKind == HeroLandingSlotKind.RecentReadingList)
+            val isBottomBandLanding = isShelfBottomBandLanding || isRecentReadingBottomBandLanding
             val (shelfFadeColor, shelfFadePeakAlpha, shelfFadeExtraDp) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
                 useShelfSpec = true,
                 isLight = isLight,
                 unifiedCanvasBackground = shelfCanvasBg,
+                miniDockOnly = isRecentReadingBottomBandLanding,
             )
-            val shelfBottomFadeHeightPx = if (isShelfBottomBandLanding) {
+            val shelfBottomFadeHeightPx = if (isBottomBandLanding) {
                 with(rootDensity) { (shelfNavBottomDp + shelfFadeExtraDp.dp).toPx() }
             } else {
                 0f
             }
-            val shelfMainDockTopPx = remember(screenH, shelfNavBottomDp, rootDensity) {
-                val barHPx = with(rootDensity) { 62.dp.toPx() }
+            val bottomDockTopPx = remember(screenH, shelfNavBottomDp, rootDensity, isRecentReadingBottomBandLanding) {
+                val barHPx = with(rootDensity) {
+                    (if (isRecentReadingBottomBandLanding) 44.dp else 62.dp).toPx()
+                }
                 val dockBottomPx = with(rootDensity) {
                     com.squartor.reader.ui.glass.computeMainDockBottomDp(shelfNavBottomDp).toPx()
                 }
                 (screenH - dockBottomPx - barHPx).coerceAtLeast(0f)
             }
             val shelfBottomFadeBrush = remember(
-                isShelfBottomBandLanding,
+                isBottomBandLanding,
                 shelfBottomFadeHeightPx,
                 shelfFadeColor,
                 shelfFadePeakAlpha,
                 screenH,
                 isLight,
             ) {
-                if (isShelfBottomBandLanding && shelfBottomFadeHeightPx > 1f) {
+                if (isBottomBandLanding && shelfBottomFadeHeightPx > 1f) {
                     val weights = if (isLight) {
                         com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS
                     } else {
@@ -1005,7 +1082,7 @@ internal fun MainReaderHeroOverlay(
                 }
             }
             val resolveShelfShadowAndGlowAttenuation: (Boolean) -> Float = { suppressWhenDockOverlaps ->
-                if (!isShelfBottomBandLanding) {
+                if (!isBottomBandLanding) {
                     1f
                 } else {
                     val tAvg = ((heroExpandX.value + heroExpandY.value) * 0.5f).coerceIn(0f, 1f)
@@ -1024,7 +1101,7 @@ internal fun MainReaderHeroOverlay(
                             peakAlpha = shelfFadePeakAlpha,
                             isLight = isLight,
                         )
-                        val dockOverlap = suppressWhenDockOverlaps && sr.bottom > shelfMainDockTopPx
+                        val dockOverlap = suppressWhenDockOverlaps && sr.bottom > bottomDockTopPx
                         val baseAtRest = if (dockOverlap) 0f else (1f - bottomScrimA).coerceIn(0f, 1f)
                         val restAlpha = resolveShelfRestingSlotAlpha()
                         val liftT = (1f - veilBlend).coerceIn(0f, 1f)
@@ -1264,6 +1341,7 @@ internal fun MainReaderHeroOverlay(
                         activeReaderBookIdState = activeReaderBookIdState,
                         heroExpandX = heroExpandX,
                         heroExpandY = heroExpandY,
+                        readerContentReveal = readerContentReveal,
                         resolveCoverBoxState = resolveCoverBoxState,
                     )
                 } else {
@@ -1314,8 +1392,8 @@ internal fun MainReaderHeroOverlay(
                 resolveHeroSeriesClipRect = resolveHeroSeriesClipRect,
             )
 
-            // [2.6] Tab 1 书架底排第四行平滑压暗渐隐层（置于封面 + 边框/进度条之上，与底部 Dock 渐隐与 0.70 露头透明度 1:1 像素对齐）
-            if (isShelfBottomBandLanding) {
+            // [2.6] Tab 1 书架 & 最近阅读底排平滑压暗渐隐层（置于封面 + 边框/进度条之上，与底部 Dock 渐隐与 0.70 露头透明度 1:1 像素对齐）
+            if (isBottomBandLanding) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

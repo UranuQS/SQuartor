@@ -1,11 +1,16 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalOverscrollFactory
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,12 +23,14 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -50,7 +57,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,11 +66,7 @@ import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.novel.LegadoBookSource
-import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.novel.OnlineNovelSummary
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 
 internal const val ONLINE_PAGED_NEXT_SLOT_SENTINEL = -1
@@ -404,8 +406,6 @@ internal fun OnlineBrowseFeedGridView(
     onContinuousVisiblePageChanged: (Int) -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
-    val readingStyle = LocalReadingStyle.current
-    val isDark = !palette.isLight
 
     val isNovelTarget = target.modeTag.startsWith("novel_")
     val isNovelSearchTarget = target.modeTag.startsWith("novel_search_single_")
@@ -418,9 +418,7 @@ internal fun OnlineBrowseFeedGridView(
         }
     }
     val isTagCategory = target.modeTag.startsWith("tag_cat_") && tagCat != null
-    val isContinuousScroll = target.browseFlow == OnlineFeedBrowseFlow.ContinuousScroll &&
-        !isSingleSearch &&
-        !isNovelSearchTarget
+    val isContinuousScroll = target.browseFlow == OnlineFeedBrowseFlow.ContinuousScroll
     val currentExploreTabId = if (isContinuousScroll) {
         "${activeExploreSource?.key ?: "none"}_cont_p$exploreContinuousAnchorPage"
     } else {
@@ -783,6 +781,7 @@ internal fun OnlineBrowseFeedGridView(
         target.tabId,
     ) {
         if (!isContinuousScroll ||
+            isSingleSearch ||
             isContinuousScrollResetting ||
             pendingContinuousScrollToken != 0 ||
             !activePageHasNext ||
@@ -821,8 +820,14 @@ internal fun OnlineBrowseFeedGridView(
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val allowDockAutoHide = isContinuousScroll && !isSingleSearch && !searchExpanded && !useVerticalSnapPager
     LaunchedEffect(allowDockAutoHide, target.tabId) {
-        if (!allowDockAutoHide && sharedTopChromeHost?.mainDockScrollHidden == true) {
-            sharedTopChromeHost.mainDockScrollHidden = false
+        if (!allowDockAutoHide && sharedTopChromeHost != null) {
+            if (sharedTopChromeHost.mainDockScrollHidden) {
+                sharedTopChromeHost.mainDockScrollHidden = false
+            }
+            if (sharedTopChromeHost.mainDockScrollHintState.floatValue != 0f || sharedTopChromeHost.mainDockScrollTracking) {
+                sharedTopChromeHost.mainDockScrollHintState.floatValue = 0f
+                sharedTopChromeHost.mainDockScrollTracking = false
+            }
         }
     }
     LaunchedEffect(useVerticalSnapPager, sharedTopChromeHost) {
@@ -835,8 +840,14 @@ internal fun OnlineBrowseFeedGridView(
         snapshotFlow { !feedGridState.canScrollBackward }
             .distinctUntilChanged()
             .collect { atTop ->
-                if (atTop && sharedTopChromeHost.mainDockScrollHidden) {
-                    sharedTopChromeHost.mainDockScrollHidden = false
+                if (atTop) {
+                    if (sharedTopChromeHost.mainDockScrollHidden) {
+                        sharedTopChromeHost.mainDockScrollHidden = false
+                    }
+                    if (sharedTopChromeHost.mainDockScrollHintState.floatValue != 0f || sharedTopChromeHost.mainDockScrollTracking) {
+                        sharedTopChromeHost.mainDockScrollHintState.floatValue = 0f
+                        sharedTopChromeHost.mainDockScrollTracking = false
+                    }
                 }
             }
     }
@@ -846,6 +857,13 @@ internal fun OnlineBrowseFeedGridView(
         onScrollHiddenChanged = { hide ->
             if (sharedTopChromeHost != null && sharedTopChromeHost.mainDockScrollHidden != hide) {
                 sharedTopChromeHost.mainDockScrollHidden = hide
+            }
+        },
+        isHiddenProvider = { sharedTopChromeHost?.mainDockScrollHidden == true },
+        onScrollHintChanged = { p, trk ->
+            sharedTopChromeHost?.let {
+                it.mainDockScrollHintState.floatValue = p
+                it.mainDockScrollTracking = trk
             }
         },
     )
@@ -904,7 +922,8 @@ internal fun OnlineBrowseFeedGridView(
             columnsCount == 3 -> com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfGrid3
             else -> com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfList
         }
-        val landingBottomFadeActive = !searchExpanded
+        val isSingleSearchLanding = searchExpanded && isSingleSearch
+        val landingBottomFadeActive = !searchExpanded || isSingleSearchLanding
         val landingMainDockVisible = !searchExpanded &&
             sharedTopChromeHost?.mainDockScrollHidden != true
         onLaunchComicDetail(
@@ -922,9 +941,27 @@ internal fun OnlineBrowseFeedGridView(
                 coverlessSlotHeightDp = coverlessSlotHeightDp,
                 topChromeClearancePx = topChromeTapGuardYPx,
                 landingBottomFadeActive = landingBottomFadeActive,
+                landingBottomFadeMiniDockOnly = isSingleSearchLanding,
                 landingMainDockVisible = landingMainDockVisible,
                 restingSlotAlpha = restingSlotAlpha,
             ),
+        )
+    }
+    val feedBodyPhaseKey = when {
+        activeLoading && activeComics.isEmpty() -> "loading"
+        activeComics.isEmpty() -> "empty"
+        else -> {
+            val headSig = activeComics.take(3).joinToString("|") { "${it.sourceKey}:${it.id}" }
+            "loaded:${if (useVerticalSnapPager) "snap" else "cont"}:$headSig"
+        }
+    }
+    val feedBodySnapshot = remember(feedBodyPhaseKey, activeComics, activeNovelSummaries, useVerticalSnapPager, activeLoading) {
+        OnlineFeedBodyPhaseSnapshot(
+            phaseKey = feedBodyPhaseKey,
+            comics = activeComics,
+            novelSummaries = activeNovelSummaries,
+            useSnapPager = useVerticalSnapPager,
+            loading = activeLoading,
         )
     }
     CompositionLocalProvider(LocalOverscrollFactory provides null) {
@@ -941,108 +978,104 @@ internal fun OnlineBrowseFeedGridView(
                     }
                 },
         ) {
-            if (useVerticalSnapPager) {
-                OnlineBrowseVerticalSnapPager(
-                    pagerKey = "${target.tabId}_${columnsCount}_${isCoverlessNovelFeed}_${singleSearchRefineResetKey?.hashCode() ?: 0}",
-                    activeComics = activeComics,
-                    activeNovelSummaries = activeNovelSummaries,
-                    novelController = novelController,
-                    savedWebComicsByKey = savedWebComicsByKey,
-                    savedWebNovelsByKey = savedWebNovelsByKey,
-                    columnsCount = columnsCount,
-                    isNovelTarget = isNovelTarget,
-                    isCoverlessNovelFeed = isCoverlessNovelFeed,
-                    activePageHasNext = activePageHasNext,
-                    metrics = metrics,
-                    repo = repo,
-                    novelRepo = novelRepoForFeed,
-                    palette = palette,
-                    heroSlotAlphaProvider = heroSlotAlphaProvider,
-                    liveComicCoverRects = liveComicCoverRects,
-                    activeFeedScrollCheckRef = activeFeedScrollCheckRef,
-                    onOpenItem = ::openFeedItem,
-                )
-            } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columnsCount),
-                state = feedGridState,
-                contentPadding = PaddingValues(
-                    top = effectiveTopPadding,
-                    start = horizontalFeedPadding,
-                    end = horizontalFeedPadding,
-                    bottom = if (searchExpanded) metrics.dockBottom + 24.dp else metrics.dockPillTopFromBottom + 16.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(if (columnsCount == 3) metrics.colGapDp else 0.dp),
-                verticalArrangement = Arrangement.spacedBy(if (columnsCount == 3) metrics.continuousGridRowGapDp else 0.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(dockAutoHideConn)
-                    .scrollEdgeVeil(
-                        spec = continuousTopVeilSpec,
-                        enableTop = feedGridState.canScrollBackward,
-                        enableBottom = false,
-                        enabled = true,
+            AnimatedContent(
+                targetState = feedBodySnapshot,
+                contentKey = { it.phaseKey },
+                transitionSpec = {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.988f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
+                        fadeOut(tween(140, easing = FastOutSlowInEasing))
+                },
+                label = "onlineFeedBodyPhaseTransition",
+                modifier = Modifier.fillMaxSize(),
+            ) { bodySnap ->
+                val isLivePhase = bodySnap.phaseKey == feedBodyPhaseKey
+                val renderComics = if (isLivePhase) activeComics else bodySnap.comics
+                val renderNovelSummaries = if (isLivePhase) activeNovelSummaries else bodySnap.novelSummaries
+                val renderSnapPager = if (isLivePhase) useVerticalSnapPager else bodySnap.useSnapPager
+                val renderLoading = if (isLivePhase) activeLoading else bodySnap.loading
+                val activeGridState = if (isLivePhase) feedGridState else rememberLazyGridState()
+                if (renderSnapPager) {
+                    OnlineBrowseVerticalSnapPager(
+                        pagerKey = "${target.tabId}_${columnsCount}_${isCoverlessNovelFeed}_${singleSearchRefineResetKey?.hashCode() ?: 0}",
+                        activeComics = renderComics,
+                        activeNovelSummaries = renderNovelSummaries,
+                        novelController = novelController,
+                        savedWebComicsByKey = savedWebComicsByKey,
+                        savedWebNovelsByKey = savedWebNovelsByKey,
+                        columnsCount = columnsCount,
+                        isNovelTarget = isNovelTarget,
+                        isCoverlessNovelFeed = isCoverlessNovelFeed,
+                        activePageHasNext = activePageHasNext,
+                        metrics = metrics,
+                        repo = repo,
+                        novelRepo = novelRepoForFeed,
+                        palette = palette,
+                        heroSlotAlphaProvider = heroSlotAlphaProvider,
+                        liveComicCoverRects = liveComicCoverRects,
+                        activeFeedScrollCheckRef = activeFeedScrollCheckRef,
+                        onOpenItem = ::openFeedItem,
                     )
-                    .then(feedOverscrollMod),
-            ) {
-                if (isSingleSearch && !activeLoading && activeComics.isEmpty()) {
+                } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columnsCount),
+                    state = activeGridState,
+                    contentPadding = PaddingValues(
+                        top = effectiveTopPadding,
+                        start = horizontalFeedPadding,
+                        end = horizontalFeedPadding,
+                        bottom = if (searchExpanded) metrics.dockBottom + 24.dp else metrics.dockPillTopFromBottom + 16.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(if (columnsCount == 3) metrics.colGapDp else 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (columnsCount == 3) metrics.continuousGridRowGapDp else 0.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(dockAutoHideConn)
+                        .scrollEdgeVeil(
+                            spec = continuousTopVeilSpec,
+                            enableTop = activeGridState.canScrollBackward,
+                            enableBottom = false,
+                            enabled = true,
+                        )
+                        .then(feedOverscrollMod),
+                ) {
+                    if (isSingleSearch && !renderLoading && renderComics.isEmpty()) {
                     val filteredEmpty = rawSingleSearchComics.isNotEmpty()
+                    val singleSearchErr = singleSearchSec?.error?.takeIf { it.isNotBlank() }
                     item(key = "search_empty_msg", span = { GridItemSpan(maxLineSpan) }) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 64.dp),
-                        ) {
-                            Text(
-                                text = when {
-                                    filteredEmpty -> "当前筛选条件下暂无匹配结果"
-                                    else -> singleSearchSec?.error ?: if (isNovelSearchTarget) "未找到相关轻小说" else "未找到相关漫画"
-                                },
-                                color = palette.muted,
-                                fontSize = 13.5.sp,
-                            )
-                            if (filteredEmpty) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .glassPressable(
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onResetSingleSearchRefine()
-                                            },
-                                            shape = CircleShape,
-                                            tier = GlassPressTier.CapsuleItem,
-                                            isDarkSurface = isDark,
-                                        )
-                                        .ios27GlassSurface(
-                                            shape = CircleShape,
-                                            palette = palette,
-                                            style = readingStyle,
-                                            variant = Ios27GlassVariant.Chrome,
-                                            backdrop = null,
-                                            isInteractive = false,
-                                            showContrastBorder = false,
-                                            shadowScale = 0.4f,
-                                            showFingerHighlight = false,
-                                        )
-                                        .padding(horizontal = 16.dp),
-                                ) {
-                                    Text(
-                                        text = "清除筛选",
-                                        color = accentOnGlass,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
+                        AppleEmptyStateView(
+                            icon = if (filteredEmpty) Icons.Rounded.Tune else Icons.Rounded.Search,
+                            headline = when {
+                                filteredEmpty -> "当前筛选条件下暂无匹配结果"
+                                singleSearchErr != null -> "搜索暂时遇到问题"
+                                isNovelSearchTarget -> "未找到相关轻小说"
+                                else -> "未找到相关漫画"
+                            },
+                            subtitle = when {
+                                filteredEmpty -> "当前关键词已有返回结果，放宽或清除筛选条件即可查看。"
+                                singleSearchErr != null -> singleSearchErr
+                                else -> "试试简化书名、去掉标点，或切换其他书源重新搜索。"
+                            },
+                            palette = palette,
+                            accentOverride = accent,
+                            iconTintOverride = accentOnGlass,
+                            primaryAction = if (filteredEmpty) {
+                                AppleEmptyStateAction(
+                                    label = "清除筛选",
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onResetSingleSearchRefine()
+                                    },
+                                )
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.padding(vertical = 64.dp),
+                        )
                     }
                 }
 
-                if (activeLoading && activeComics.isEmpty()) {
+                if (renderLoading && renderComics.isEmpty()) {
                     val skeletonCount = when {
                         isCoverlessNovelFeed -> 5
                         columnsCount == 3 -> 9
@@ -1084,7 +1117,7 @@ internal fun OnlineBrowseFeedGridView(
                             }
                         }
                     }
-                } else if (activeComics.isEmpty() && !isSingleSearch) {
+                } else if (renderComics.isEmpty() && !isSingleSearch) {
                     item(key = "explore_empty_state", span = { GridItemSpan(maxLineSpan) }) {
                         val rawErr = when {
                             isNovelSearchTarget -> novelController.searchError.orEmpty()
@@ -1129,150 +1162,102 @@ internal fun OnlineBrowseFeedGridView(
                             isTagCategory -> "该标签分类下暂无漫画"
                             else -> "当前书源暂无发现流内容"
                         }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 72.dp, horizontal = 24.dp),
-                        ) {
-                            Text(
-                                text = friendlyMessage,
-                                color = palette.muted,
-                                fontSize = 13.5.sp,
-                                textAlign = TextAlign.Center,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (!isNovelSearchTarget) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .height(36.dp)
-                                            .glassPressable(
-                                                onClick = {
-                                                    if (isNovelTarget) {
-                                                        val needsKindsReload = novelController.activeKinds.isEmpty() ||
-                                                            novelController.activeKinds.all { LegadoBookSource.isAccountExploreKind(it) } ||
-                                                            novelController.kindsError != null ||
-                                                            novelController.kindsRequiresLogin
-                                                        if (needsKindsReload) {
-                                                            novelController.reloadExploreAndKinds(
-                                                                activeNovelSource,
-                                                                forceRefresh = true,
-                                                            )
-                                                        } else {
-                                                            novelController.loadExplore(
-                                                                activeNovelSource,
-                                                                novelController.activeKind,
-                                                                novelController.explorePage,
-                                                                forceRefresh = true,
-                                                            )
-                                                        }
-                                                    } else if (isTagCategory) {
-                                                        onRetryTagCategory(tagCat)
-                                                    } else {
-                                                        onRetryExplore()
-                                                    }
-                                                },
-                                                shape = CircleShape,
-                                                tier = GlassPressTier.CapsuleItem,
-                                                isDarkSurface = isDark,
+                        val emptyIcon = when {
+                            isLoginRequired || isNovelLoginOrVerify -> Icons.AutoMirrored.Rounded.Login
+                            isNovelSearchTarget -> Icons.Rounded.Search
+                            else -> Icons.Rounded.AutoStories
+                        }
+                        val emptyHeadline = when {
+                            isLoginRequired -> "需要先登录账号"
+                            isNovelLoginOrVerify -> "需要登录或验证"
+                            rawErr.isNotBlank() -> "加载暂时遇到问题"
+                            isNovelSearchTarget -> "未找到相关轻小说"
+                            isNovelTarget && novelController.activeKinds.isEmpty() -> "暂无可用发现分类"
+                            isTagCategory -> "该标签分类下暂无漫画"
+                            else -> friendlyMessage
+                        }
+                        val emptySubtitle = when {
+                            isLoginRequired || isNovelLoginOrVerify || rawErr.isNotBlank() -> friendlyMessage
+                            isNovelSearchTarget -> "试试简化书名、去掉标点，或切换其他书源重新搜索。"
+                            isNovelTarget && novelController.activeKinds.isEmpty() -> friendlyMessage
+                            isTagCategory -> "稍后重试，或切换其他标签与排序继续探索。"
+                            else -> "稍后点击下方重试，或切换其他书源与分类浏览。"
+                        }
+                        val retryAction = if (!isNovelSearchTarget) {
+                            AppleEmptyStateAction(
+                                label = "重试",
+                                icon = Icons.Rounded.Refresh,
+                                onClick = {
+                                    if (isNovelTarget) {
+                                        val needsKindsReload = novelController.activeKinds.isEmpty() ||
+                                            novelController.activeKinds.all { LegadoBookSource.isAccountExploreKind(it) } ||
+                                            novelController.kindsError != null ||
+                                            novelController.kindsRequiresLogin
+                                        if (needsKindsReload) {
+                                            novelController.reloadExploreAndKinds(
+                                                activeNovelSource,
+                                                forceRefresh = true,
                                             )
-                                            .ios27GlassSurface(
-                                                shape = CircleShape,
-                                                palette = palette,
-                                                style = readingStyle,
-                                                variant = Ios27GlassVariant.SubtlePill,
-                                                backdrop = null,
-                                                showContrastBorder = false,
-                                            )
-                                            .padding(horizontal = 16.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                tint = palette.text,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                            Text(
-                                                text = "重试",
-                                                color = palette.text,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                        } else {
+                                            novelController.loadExplore(
+                                                activeNovelSource,
+                                                novelController.activeKind,
+                                                novelController.explorePage,
+                                                forceRefresh = true,
                                             )
                                         }
+                                    } else if (isTagCategory) {
+                                        onRetryTagCategory(tagCat)
+                                    } else {
+                                        onRetryExplore()
                                     }
-                                }
-                                if (isNovelLoginOrVerify) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .height(36.dp)
-                                            .glassPressable(
-                                                onClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onOpenNovelLogin(activeNovelSource)
-                                                },
-                                                shape = CircleShape,
-                                                tier = GlassPressTier.CapsuleItem,
-                                                isDarkSurface = isDark,
-                                            )
-                                            .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f), CircleShape)
-                                            .padding(horizontal = 16.dp),
-                                    ) {
-                                        Text(
-                                            text = "登录 / 同步 Cookie",
-                                            color = accentOnGlass,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
-                                if (isLoginRequired) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .height(36.dp)
-                                            .glassPressable(
-                                                onClick = onOpenSourcesSettings,
-                                                shape = CircleShape,
-                                                tier = GlassPressTier.CapsuleItem,
-                                                isDarkSurface = isDark,
-                                            )
-                                            .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f), CircleShape)
-                                            .padding(horizontal = 16.dp),
-                                    ) {
-                                        Text(
-                                            text = "前往登录",
-                                            color = accentOnGlass,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
-                            }
+                                },
+                            )
+                        } else {
+                            null
                         }
+                        val loginAction = when {
+                            isNovelLoginOrVerify -> AppleEmptyStateAction(
+                                label = "登录 / 同步 Cookie",
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenNovelLogin(activeNovelSource)
+                                },
+                            )
+                            isLoginRequired -> AppleEmptyStateAction(
+                                label = "前往登录",
+                                onClick = onOpenSourcesSettings,
+                            )
+                            else -> null
+                        }
+                        AppleEmptyStateView(
+                            icon = emptyIcon,
+                            headline = emptyHeadline,
+                            subtitle = emptySubtitle,
+                            palette = palette,
+                            accentOverride = accent,
+                            iconTintOverride = accentOnGlass,
+                            primaryAction = loginAction ?: retryAction,
+                            secondaryAction = if (loginAction != null) retryAction else null,
+                            modifier = Modifier.padding(vertical = 72.dp),
+                        )
                     }
                 } else {
                     val insertDockAlignSpacer = columnsCount == 3 &&
-                        activeComics.size > 9 &&
+                        renderComics.size > 9 &&
                         metrics.row4DockAlignSpacerDp > 0.5.dp
-                    val firstBlockCount = if (insertDockAlignSpacer) 9 else activeComics.size
+                    val firstBlockCount = if (insertDockAlignSpacer) 9 else renderComics.size
                     items(
                         count = firstBlockCount,
                         key = { idx ->
-                            val c = activeComics[idx]
+                            val c = renderComics[idx]
                             "${if (isNovelTarget) "n" else if (isSingleSearch) "s" else "e"}_${c.sourceKey}_${c.id.ifBlank { "noid" }}_$idx"
                         },
                     ) { idx ->
-                        val comic = activeComics[idx]
+                        val comic = renderComics[idx]
                         val comicKey = "${comic.sourceKey}::${comic.id}"
                         val novelSum = if (isNovelTarget) {
-                            activeNovelSummaries.getOrNull(idx)
+                            renderNovelSummaries.getOrNull(idx)
                                 ?: novelController.novelBySummaryKey[comicKey]
                         } else {
                             null
@@ -1283,7 +1268,7 @@ internal fun OnlineBrowseFeedGridView(
                                     comic = comic,
                                     novelSummary = novelSum,
                                     existingBook = savedWebNovelsByKey[comicKey],
-                                    showDivider = idx < activeComics.lastIndex,
+                                    showDivider = idx < renderComics.lastIndex,
                                     dividerColor = metrics.listRowDividerColor,
                                     // Top-left capsule already displays the active source in both Explore
                                     // and single-source Search drill-down (`< 轻小说机翻🤖 | 20本`), keeping
@@ -1300,7 +1285,7 @@ internal fun OnlineBrowseFeedGridView(
                                             coverBmp = null,
                                             originContainerRect = rowRect.takeIf { it.width >= 32f && it.height >= 32f },
                                             hasCoverlessTopDivider = idx > 0,
-                                            hasCoverlessBottomDivider = idx < activeComics.lastIndex,
+                                            hasCoverlessBottomDivider = idx < renderComics.lastIndex,
                                             isCoverlessRowLaunch = true,
                                             showCoverlessSourceBadge = false,
                                             coverlessSlotHeightDp = null,
@@ -1333,7 +1318,7 @@ internal fun OnlineBrowseFeedGridView(
                                     existingBook = if (isNovelTarget) savedWebNovelsByKey[comicKey] else savedWebComicsByKey[comicKey],
                                     cardHeight = metrics.continuousListRowSlotHeightDp,
                                     rowVerticalPad = metrics.continuousListRowVerticalPadDp,
-                                    showDivider = idx < activeComics.lastIndex,
+                                    showDivider = idx < renderComics.lastIndex,
                                     dividerStartIndentDp = metrics.listDividerStartIndentDp,
                                     dividerColor = metrics.listRowDividerColor,
                                     showSourceBadge = false,
@@ -1356,15 +1341,15 @@ internal fun OnlineBrowseFeedGridView(
                             Spacer(modifier = Modifier.height(metrics.row4DockAlignSpacerDp))
                         }
                         items(
-                            count = activeComics.size - 9,
+                            count = renderComics.size - 9,
                             key = { relIdx ->
                                 val absIdx = relIdx + 9
-                                val c = activeComics[absIdx]
+                                val c = renderComics[absIdx]
                                 "${if (isNovelTarget) "n" else if (isSingleSearch) "s" else "e"}_${c.sourceKey}_${c.id.ifBlank { "noid" }}_$absIdx"
                             },
                         ) { relIdx ->
                             val absIdx = relIdx + 9
-                            val comic = activeComics[absIdx]
+                            val comic = renderComics[absIdx]
                             OnlineComicGridCard(
                                 comic = comic,
                                 repo = repo,
@@ -1385,7 +1370,7 @@ internal fun OnlineBrowseFeedGridView(
                         }
                     }
 
-                    if (activeLoadingMore) {
+                    if (isLivePhase && activeLoadingMore) {
                         item(key = "load_more_footer", span = { GridItemSpan(maxLineSpan) }) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1409,8 +1394,17 @@ internal fun OnlineBrowseFeedGridView(
                         }
                     }
                 }
+                }
             }
             }
         }
     }
 }
+
+private data class OnlineFeedBodyPhaseSnapshot(
+    val phaseKey: String,
+    val comics: List<VeneraComicSummary>,
+    val novelSummaries: List<OnlineNovelSummary>,
+    val useSnapPager: Boolean,
+    val loading: Boolean,
+)

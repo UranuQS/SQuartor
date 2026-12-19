@@ -5,13 +5,9 @@ import android.graphics.Typeface
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -47,9 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -231,7 +225,7 @@ internal fun ReaderChapterPageWheelPanel(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(28.dp))
-            .padding(top = 7.dp, bottom = 5.dp),
+            .padding(top = 8.dp, bottom = 8.dp),
     ) {
         // Top compact chapter + live page counter line
         Row(
@@ -428,170 +422,6 @@ internal fun ReaderChapterPageWheelPanel(
                     drawIntoCanvas { canvas ->
                         canvas.nativeCanvas.drawText("${idx + 1}", x, baselineY, digitPaint)
                     }
-                }
-            }
-        }
-
-        // Whole-book chapter / manga-page fast-scrub track (1:1 synced with the wheel in whole-manga mode!)
-        if (safeChapterCount > 1 && onSelectChapter != null) {
-            val clampedChIdx = currentChapterIndex.coerceIn(0, safeChapterCount - 1)
-            var isScrubbingChapter by remember { mutableStateOf(false) }
-            var scrubChapterIdx by remember(clampedChIdx, safeChapterCount) {
-                mutableIntStateOf(clampedChIdx)
-            }
-            val latestOnSelectChapter by rememberUpdatedState(onSelectChapter)
-
-            AnimatedVisibility(
-                visible = isScrubbingChapter,
-                enter = fadeIn(tween(110)),
-                exit = fadeOut(tween(140)),
-            ) {
-                val previewTitle = chapterTitles.getOrNull(scrubChapterIdx)?.takeIf { it.isNotBlank() }
-                    ?: if (isWholeBookChapterWheel) "第 ${scrubChapterIdx + 1} 页" else "第 ${scrubChapterIdx + 1} 章"
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 18.dp, vertical = 2.dp)
-                        .clip(CircleShape)
-                        .background(selectedAccentColor.copy(alpha = if (glass.dark) 0.20f else 0.12f))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "${scrubChapterIdx + 1}/$safeChapterCount · $previewTitle",
-                        color = selectedAccentColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                        style = TextStyle(
-                            fontFeatureSettings = "tnum",
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                        modifier = Modifier.horizontalRightEdgeFadeMask(),
-                    )
-                }
-            }
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(26.dp)
-                    .padding(horizontal = 18.dp)
-                    .pointerInput(safeChapterCount, latestIsInteractive, isWholeBookChapterWheel) {
-                        val maxIdx = (safeChapterCount - 1).coerceAtLeast(1)
-                        fun idxForX(x: Float): Int {
-                            val pad = 8.dp.toPx()
-                            val usable = (size.width - pad * 2f).coerceAtLeast(1f)
-                            val frac = ((x - pad) / usable).coerceIn(0f, 1f)
-                            return (frac * maxIdx).roundToInt().coerceIn(0, maxIdx)
-                        }
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            if (!latestIsInteractive) return@awaitEachGesture
-                            down.consume()
-                            isScrubbingChapter = true
-                            if (isWholeBookChapterWheel) {
-                                activeSnapJob?.cancel()
-                                activeSnapJob = null
-                                isUserControlling = true
-                            }
-                            var current = idxForX(down.position.x)
-                            if (current != scrubChapterIdx) {
-                                scrubChapterIdx = current
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            }
-                            if (isWholeBookChapterWheel) {
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    wheelPos.snapTo(current.toFloat())
-                                }
-                            }
-                            var pointerId = down.id
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    val change = event.changes.firstOrNull { it.id == pointerId }
-                                        ?: event.changes.firstOrNull()
-                                        ?: break
-                                    pointerId = change.id
-                                    if (!change.pressed) {
-                                        change.consume()
-                                        break
-                                    }
-                                    change.consume()
-                                    val next = idxForX(change.position.x)
-                                    if (next != current) {
-                                        current = next
-                                        scrubChapterIdx = next
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        if (isWholeBookChapterWheel) {
-                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                wheelPos.snapTo(next.toFloat())
-                                            }
-                                        }
-                                    }
-                                }
-                            } finally {
-                                isScrubbingChapter = false
-                                if (isWholeBookChapterWheel) {
-                                    pendingLiveJumpJob?.cancel()
-                                    pendingLiveJumpJob = null
-                                    isUserControlling = false
-                                }
-                                if (isWholeBookChapterWheel || current != clampedChIdx) {
-                                    latestOnSelectChapter(current)
-                                }
-                            }
-                        }
-                    },
-            ) {
-                val displayChIdx = when {
-                    isScrubbingChapter -> scrubChapterIdx
-                    isWholeBookChapterWheel -> displayItem
-                    else -> clampedChIdx
-                }
-                val trackColor = if (glass.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
-                val tickColor = if (glass.dark) Color.White.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.24f)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val pad = 8.dp.toPx()
-                    val usable = (size.width - pad * 2f).coerceAtLeast(1f)
-                    val cy = size.height * 0.5f
-                    val trackH = 3.dp.toPx()
-                    val frac = displayChIdx.toFloat() / (safeChapterCount - 1).coerceAtLeast(1).toFloat()
-                    val thumbX = pad + usable * frac
-
-                    drawRoundRect(
-                        color = trackColor,
-                        topLeft = Offset(pad, cy - trackH * 0.5f),
-                        size = Size(usable, trackH),
-                        cornerRadius = CornerRadius(trackH * 0.5f, trackH * 0.5f),
-                    )
-                    if (thumbX > pad + 1f) {
-                        drawRoundRect(
-                            color = selectedAccentColor.copy(alpha = 0.72f),
-                            topLeft = Offset(pad, cy - trackH * 0.5f),
-                            size = Size((thumbX - pad).coerceAtLeast(0f), trackH),
-                            cornerRadius = CornerRadius(trackH * 0.5f, trackH * 0.5f),
-                        )
-                    }
-
-                    // Chapter tick dots along the track
-                    val tickCount = minOf(safeChapterCount, 24)
-                    val tickRadius = 1.4.dp.toPx()
-                    for (t in 0 until tickCount) {
-                        val tx = if (tickCount <= 1) pad else pad + usable * (t.toFloat() / (tickCount - 1).toFloat())
-                        drawCircle(
-                            color = if (tx <= thumbX) selectedAccentColor else tickColor,
-                            radius = tickRadius,
-                            center = Offset(tx, cy),
-                        )
-                    }
-
-                    // Active chapter thumb bead
-                    drawCircle(
-                        color = selectedAccentColor,
-                        radius = if (isScrubbingChapter) 6.dp.toPx() else 4.8.dp.toPx(),
-                        center = Offset(thumbX, cy),
-                    )
                 }
             }
         }

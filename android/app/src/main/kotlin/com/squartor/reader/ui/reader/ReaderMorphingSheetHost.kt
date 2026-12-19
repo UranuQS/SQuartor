@@ -231,6 +231,7 @@ internal fun rememberMorphSheetHandle(
         densityVal = density.density,
         panelRadiusPx = panelCornerPxRef[0],
         largeSheetMode = !usePageWheelSpring,
+        useNativeGlasmioOptics = false,
     )
     val morph = remember(driver) {
         ReaderSheetMorphValues(
@@ -908,6 +909,9 @@ internal fun ReaderMorphingSheetHost(
             // ZERO clickable/scrollable children while Sibling B parks live `panelContent` offscreen at
             // `-100_000f`, so rapid taps on Aa / TOC / BookInfo / TopBar pass 100% straight through to
             // interrupt & reopen smoothly mid-flight!
+            // Separate outer clip Box from inner graphicsLayer Box: in Compose, `drawWithContent` chained
+            // directly before `graphicsLayer` executes INSIDE the layer's translated/scaled RenderNode,
+            // double-shifting `clipL`/`clipT` and chopping off the left/top of right-anchored sheets.
             Box(
                 modifier = Modifier
                     .drawWithContent {
@@ -955,118 +959,124 @@ internal fun ReaderMorphingSheetHost(
                         clipPath(contentClipPath) {
                             this@drawWithContent.drawContent()
                         }
-                    }
-                    .graphicsLayer {
-                        val snap = evaluateSheetSnapshot()
-                        val target = morph.targetRectRef[0]
-                        val dragShiftY = resolveEffectiveDragY() * 0.85f
-                        if (snap != null && target != null) {
-                            val localL = snap.panelRect.left - target.left
-                            val localT = snap.panelRect.top - target.top
-                            val curW = snap.panelRect.width.coerceAtLeast(1f)
-                            val curH = snap.panelRect.height.coerceAtLeast(1f)
-                            val fullW = size.width.coerceAtLeast(1f)
-                            val fullH = size.height.coerceAtLeast(1f)
-                            transformOrigin = TransformOrigin(0f, 0f)
-                            val zoom = if (isPageWheel) (1f + (snap.contentZoom - 1f) * 0.45f) else snap.contentZoom
-                            scaleX = (curW / fullW) * zoom
-                            scaleY = (curH / fullH) * zoom
-                            translationX = localL + curW * 0.5f * (1f - zoom)
-                            translationY = localT + curH * 0.5f * (1f - zoom) + dragShiftY
-                            alpha = snap.contentAlpha.coerceIn(0f, 1f)
-                            renderEffect = contentBlurCache.resolveBlurEffect(
-                                blurDp = snap.contentBlurDp,
-                                densityVal = this.density,
-                                enabled = true,
-                            )
-                        } else {
-                            transformOrigin = TransformOrigin.Center
-                            translationY = dragShiftY
-                            alpha = morph.boundsT.coerceIn(0f, 1f)
-                            renderEffect = null
-                        }
                     },
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawBehind {
-                            if (!targetOpen && sheetContentFreezeState.recorded) {
-                                drawLayer(sheetContentFreezeLayer)
-                            }
-                        },
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
                         .graphicsLayer {
-                            if (!targetOpen && sheetContentFreezeState.recorded) {
-                                translationX = -100_000f
-                                alpha = 0f
-                            }
-                        }
-                        .then(
-                            if (targetOpen) {
-                                Modifier.clickable(
-                                    interactionSource = sheetConsumeInteraction,
-                                    indication = null,
-                                ) {}
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .drawWithContent {
                             val snap = evaluateSheetSnapshot()
-                            val openP = snap?.openProgress ?: morph.boundsT
-                            val wPx = size.width.roundToInt()
-                            val hPx = size.height.roundToInt()
-                            if (contentMounted && wPx > 0 && hPx > 0) {
-                                val sizeInt = IntSize(wPx, hPx)
-                                if (!targetOpen) {
-                                    // Replay the warm Auto DisplayList recorded during resting open
-                                    // with zero Frame-0 Offscreen FBO allocation or state flip.
-                                    if (sheetContentFreezeState.recorded && sheetContentFreezeState.size == sizeInt) {
-                                        drawLayer(sheetContentFreezeLayer)
-                                        return@drawWithContent
-                                    }
-                                    this@drawWithContent.drawContent()
-                                    return@drawWithContent
-                                }
-                                val reuseDuringOpenFlight = !isPageWheel &&
-                                    openP in 0.01f..0.985f &&
-                                    sheetContentFreezeState.recorded &&
-                                    sheetContentFreezeState.size == sizeInt &&
-                                    sheetContentFreezeState.targetOpen
-                                if (!reuseDuringOpenFlight) {
-                                    sheetContentFreezeLayer.alpha = 1f
-                                    if (sheetContentFreezeLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
-                                        sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                                    }
-                                    sheetContentFreezeLayer.record(size = sizeInt) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    sheetContentFreezeState.recorded = true
-                                    sheetContentFreezeState.size = sizeInt
-                                    sheetContentFreezeState.targetOpen = true
-                                }
-                                drawLayer(sheetContentFreezeLayer)
-                                return@drawWithContent
+                            val target = morph.targetRectRef[0]
+                            val dragShiftY = resolveEffectiveDragY() * 0.85f
+                            if (snap != null && target != null) {
+                                val localL = snap.panelRect.left - target.left
+                                val localT = snap.panelRect.top - target.top
+                                val curW = snap.panelRect.width.coerceAtLeast(1f)
+                                val curH = snap.panelRect.height.coerceAtLeast(1f)
+                                val fullW = size.width.coerceAtLeast(1f)
+                                val fullH = size.height.coerceAtLeast(1f)
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                val zoom = if (isPageWheel) (1f + (snap.contentZoom - 1f) * 0.45f) else snap.contentZoom
+                                scaleX = (curW / fullW) * zoom
+                                scaleY = (curH / fullH) * zoom
+                                translationX = localL + curW * 0.5f * (1f - zoom)
+                                translationY = localT + curH * 0.5f * (1f - zoom) + dragShiftY
+                                alpha = snap.contentAlpha.coerceIn(0f, 1f)
+                                renderEffect = contentBlurCache.resolveBlurEffect(
+                                    blurDp = snap.contentBlurDp,
+                                    densityVal = this.density,
+                                    enabled = true,
+                                )
+                            } else {
+                                transformOrigin = TransformOrigin.Center
+                                translationY = dragShiftY
+                                alpha = morph.boundsT.coerceIn(0f, 1f)
+                                renderEffect = null
                             }
-                            this@drawWithContent.drawContent()
                         },
                 ) {
-                    if (contentMounted) {
-                        CompositionLocalProvider(
-                            LocalVitroBackdrop provides null,
-                            LocalKyantBackdrop provides null,
-                        ) {
-                            panelContent()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                if (!targetOpen && sheetContentFreezeState.recorded) {
+                                    drawLayer(sheetContentFreezeLayer)
+                                }
+                            },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (!targetOpen && sheetContentFreezeState.recorded) {
+                                    translationX = -100_000f
+                                    alpha = 0f
+                                }
+                            }
+                            .then(
+                                if (targetOpen) {
+                                    Modifier.clickable(
+                                        interactionSource = sheetConsumeInteraction,
+                                        indication = null,
+                                    ) {}
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .drawWithContent {
+                                val snap = evaluateSheetSnapshot()
+                                val openP = snap?.openProgress ?: morph.boundsT
+                                val wPx = size.width.roundToInt()
+                                val hPx = size.height.roundToInt()
+                                if (contentMounted && wPx > 0 && hPx > 0) {
+                                    val sizeInt = IntSize(wPx, hPx)
+                                    if (!targetOpen) {
+                                        // Replay the warm Auto DisplayList recorded during resting open
+                                        // with zero Frame-0 Offscreen FBO allocation or state flip.
+                                        if (sheetContentFreezeState.recorded && sheetContentFreezeState.size == sizeInt) {
+                                            drawLayer(sheetContentFreezeLayer)
+                                            return@drawWithContent
+                                        }
+                                        this@drawWithContent.drawContent()
+                                        return@drawWithContent
+                                    }
+                                    val reuseDuringOpenFlight = !isPageWheel &&
+                                        openP in 0.01f..0.985f &&
+                                        sheetContentFreezeState.recorded &&
+                                        sheetContentFreezeState.size == sizeInt &&
+                                        sheetContentFreezeState.targetOpen
+                                    if (!reuseDuringOpenFlight) {
+                                        sheetContentFreezeLayer.alpha = 1f
+                                        if (sheetContentFreezeLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                                            sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                        }
+                                        sheetContentFreezeLayer.record(size = sizeInt) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        sheetContentFreezeState.recorded = true
+                                        sheetContentFreezeState.size = sizeInt
+                                        sheetContentFreezeState.targetOpen = true
+                                    }
+                                    drawLayer(sheetContentFreezeLayer)
+                                    return@drawWithContent
+                                }
+                                this@drawWithContent.drawContent()
+                            },
+                    ) {
+                        if (contentMounted) {
+                            CompositionLocalProvider(
+                                LocalVitroBackdrop provides null,
+                                LocalKyantBackdrop provides null,
+                            ) {
+                                panelContent()
+                            }
                         }
                     }
                 }
             }
 
-            // [3] Origin glyph / capsule interior tracking Glasmio sourceLobe 1:1 with zero-seam handoff
+            // [3] Origin glyph / capsule interior tracking Glasmio sourceLobe 1:1 with zero-seam handoff.
+            // Outer clip Box executes in untransformed anchor space so translated sourceLobe icons never clip out.
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1101,55 +1111,60 @@ internal fun ReaderMorphingSheetHost(
                         } else {
                             drawContent()
                         }
-                    }
-                    .graphicsLayer {
-                        val snap = evaluateSheetSnapshot()
-                        val baseAnchor = morph.anchorRectRef[0]
-                        val surfaceA = computeSheetSurfaceAlpha(
-                            morph = morph,
-                            targetOpen = targetOpen,
-                            isSettledClosed = morph.isSettledClosed,
-                        )
-                        if (!hasOriginGlyph ||
-                            morph.driver.opening == LiquidGlassPopupOpening.DetachedPop ||
-                            snap == null ||
-                            surfaceA <= 0.002f
-                        ) {
-                            alpha = 0f
-                            renderEffect = null
-                        } else {
-                            val sourceLobe = snap.anchorBodyRect
-                            transformOrigin = TransformOrigin.Center
-                            if (baseAnchor != null && baseAnchor.width > 1f && baseAnchor.height > 1f) {
-                                val sx = (sourceLobe.width / baseAnchor.width) * snap.anchorLabelZoom
-                                val sy = (sourceLobe.height / baseAnchor.height) * snap.anchorLabelZoom
-                                val dx = sourceLobe.center.x - baseAnchor.center.x
-                                val dy = sourceLobe.center.y - baseAnchor.center.y
-                                translationX = if (abs(dx) < 0.15f) 0f else dx
-                                translationY = if (abs(dy) < 0.15f) 0f else dy
-                                if (abs(sx - 1f) < 0.004f && abs(sy - 1f) < 0.004f) {
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                } else {
-                                    scaleX = sx
-                                    scaleY = sy
-                                }
-                            } else {
-                                translationX = 0f
-                                translationY = 0f
-                                scaleX = snap.anchorLabelZoom
-                                scaleY = snap.anchorLabelZoom
-                            }
-                            alpha = (snap.anchorLabelAlpha * surfaceA).coerceIn(0f, 1f)
-                            renderEffect = originBlurCache.resolveBlurEffect(
-                                blurDp = snap.anchorLabelBlurDp,
-                                densityVal = this.density,
-                                enabled = true,
-                            )
-                        }
                     },
             ) {
-                when (morphOrigin) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val snap = evaluateSheetSnapshot()
+                            val baseAnchor = morph.anchorRectRef[0]
+                            val surfaceA = computeSheetSurfaceAlpha(
+                                morph = morph,
+                                targetOpen = targetOpen,
+                                isSettledClosed = morph.isSettledClosed,
+                            )
+                            if (!hasOriginGlyph ||
+                                morph.driver.opening == LiquidGlassPopupOpening.DetachedPop ||
+                                snap == null ||
+                                surfaceA <= 0.002f
+                            ) {
+                                alpha = 0f
+                                renderEffect = null
+                            } else {
+                                val sourceLobe = snap.anchorBodyRect
+                                transformOrigin = TransformOrigin.Center
+                                if (baseAnchor != null && baseAnchor.width > 1f && baseAnchor.height > 1f) {
+                                    val sx = (sourceLobe.width / baseAnchor.width) * snap.anchorLabelZoom
+                                    val sy = (sourceLobe.height / baseAnchor.height) * snap.anchorLabelZoom
+                                    val dx = sourceLobe.center.x - baseAnchor.center.x
+                                    val dy = sourceLobe.center.y - baseAnchor.center.y
+                                    translationX = if (abs(dx) < 0.15f) 0f else dx
+                                    translationY = if (abs(dy) < 0.15f) 0f else dy
+                                    if (abs(sx - 1f) < 0.004f && abs(sy - 1f) < 0.004f) {
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                    } else {
+                                        scaleX = sx
+                                        scaleY = sy
+                                    }
+                                } else {
+                                    translationX = 0f
+                                    translationY = 0f
+                                    scaleX = snap.anchorLabelZoom
+                                    scaleY = snap.anchorLabelZoom
+                                }
+                                alpha = (snap.anchorLabelAlpha * surfaceA).coerceIn(0f, 1f)
+                                renderEffect = originBlurCache.resolveBlurEffect(
+                                    blurDp = snap.anchorLabelBlurDp,
+                                    densityVal = this.density,
+                                    enabled = true,
+                                )
+                            }
+                        },
+                ) {
+                    when (morphOrigin) {
                     ReaderMorphOrigin.Settings -> {
                         Text(
                             text = "Aa",
@@ -1256,6 +1271,7 @@ internal fun ReaderMorphingSheetHost(
                         }
                     }
                     ReaderMorphOrigin.TtsSettings -> Unit
+                }
                 }
             }
         },

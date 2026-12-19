@@ -812,6 +812,7 @@ internal class VitroPopoverEntry(
     var onTargetBoundsChanged by mutableStateOf(onTargetBoundsChanged)
     var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)
     var preBlurredLayers by mutableStateOf(preBlurredLayers)
+    internal var nearRestForEviction: Boolean = false
 }
 
 @Stable
@@ -866,4 +867,5 @@ internal class VitroMorphingPanelEntry(
     var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)
     var preBlurredLayers by mutableStateOf(preBlurredLayers)
     var content by mutableStateOf(content)
+    internal var nearRestForEviction: Boolean = false
 }

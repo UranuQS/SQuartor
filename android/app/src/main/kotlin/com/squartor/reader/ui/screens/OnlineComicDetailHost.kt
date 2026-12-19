@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import com.squartor.reader.HeroGeo
@@ -310,6 +311,7 @@ internal fun OnlineComicDetailCloseFreezeStage(
     originContainer: Rect?,
     suppressCloseHeroFlight: Boolean,
     isClosing: Boolean,
+    isPredictiveBackActive: Boolean = false,
     isOrbContainerMorph: Boolean,
     isCoverlessRowContainerMorph: Boolean,
     closeEntryReveal: Float,
@@ -325,6 +327,11 @@ internal fun OnlineComicDetailCloseFreezeStage(
     resolveCoverBoxState: (FloatArray) -> Boolean,
     liveContent: @Composable () -> Unit,
 ) {
+    // Native 1:1 full-resolution GPU freeze layer strictly for interactive predictive-back dragging
+    // so live LazyColumn / glassSceneBackdrop never re-rasterize under fractional scaling (144fps locked!).
+    val detailPredictiveFreezeLayer = rememberGraphicsLayer()
+    val detailPredictiveFreezeRecorded = remember { booleanArrayOf(false) }
+
     // ── Sibling A: Touch-Transparent Frozen Close Display Layer (ZERO interactive children!) ──
     // Draws the pre-baked `detailTransitionFreezeLayer` during close while Sibling B (the live
     // interactive subtree) is parked offscreen via outer matrix translation — because the
@@ -659,8 +666,23 @@ internal fun OnlineComicDetailCloseFreezeStage(
                             drawContent()
                             return@drawWithContent
                         }
+                    } else if (!isClosing && isPredictiveBackActive && originContainer != null && !suppressCloseHeroFlight && wPx > 1 && hPx > 1) {
+                        if (!detailPredictiveFreezeRecorded[0]) {
+                            detailPredictiveFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                            detailPredictiveFreezeLayer.alpha = 1f
+                            detailPredictiveFreezeLayer.record(size = freezeSize) {
+                                this@drawWithContent.drawContent()
+                            }
+                            detailPredictiveFreezeRecorded[0] = true
+                        }
+                        drawLayer(detailPredictiveFreezeLayer)
+                        return@drawWithContent
                     } else if (!isClosing && closeFreezeReadyState.value) {
                         closeFreezeReadyState.value = false
+                    }
+                    if (!isPredictiveBackActive && detailPredictiveFreezeRecorded[0]) {
+                        detailPredictiveFreezeRecorded[0] = false
+                        detailPredictiveFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     }
                     drawContent()
                 },

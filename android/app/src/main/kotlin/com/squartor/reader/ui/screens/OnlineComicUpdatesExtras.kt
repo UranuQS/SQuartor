@@ -45,7 +45,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
@@ -291,6 +290,11 @@ internal fun ComicUpdateListRow(
             Box(
                 modifier = Modifier
                     .size(width = 58.dp, height = 78.dp)
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            coverRectRef[0] = coords.unclippedVisibleBoundsInRoot().takeUnless { it.isEmpty } ?: Rect.Zero
+                        }
+                    }
                     .graphicsLayer {
                         val s = coverPressScaleAnim.value
                         scaleX = s
@@ -316,9 +320,6 @@ internal fun ComicUpdateListRow(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
-                        .onGloballyPositioned { coords ->
-                            if (coords.isAttached) coverRectRef[0] = coords.boundsInRoot()
-                        }
                         .graphicsLayer { alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f) }
                         .clip(coverShape)
                         .background(placeholderBg)

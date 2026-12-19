@@ -125,6 +125,7 @@ fun ReaderScreen(
     onRestartReading: (() -> Unit)? = null,
     onMarkBookFinished: (() -> Unit)? = null,
     initialAnchorCharOffset: Int = -1,
+    suppressRecapCard: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -243,6 +244,7 @@ fun ReaderScreen(
         bookKey = book.id,
         targetPaper = targetReaderPaper,
         isClosing = isClosing,
+        autoNightPaper = style.autoNightPaper,
     )
     val readerPaper = paperWipeState.displayedPaper
     val isPaperDark = remember(readerPaper) { readerPaper.background.luminance() < 0.5f }
@@ -358,7 +360,8 @@ fun ReaderScreen(
             ((System.currentTimeMillis() - initialLastReadAtMillis).coerceAtLeast(0L) / 86_400_000L).toInt()
         }
     }
-    val showRecapCard = !interaction.recapDismissed &&
+    val showRecapCard = !suppressRecapCard &&
+        !interaction.recapDismissed &&
         daysSinceLastRead >= 3 &&
         (book.currentChapterIndex > 0 || book.currentPage > 0 || book.progress > 0.01 || interaction.bookAnnotations.isNotEmpty() || book.bookmarks.isNotEmpty())
 
@@ -505,10 +508,26 @@ fun ReaderScreen(
             }
         }
         val paragraphSpacingPx = (style.paragraphSpacing.coerceIn(0f, 30f) * density).roundToInt()
-        val bodyPaint = remember(style, density, textArgb) {
+        val bodyPaint = remember(
+            style.fontSize,
+            style.fontWeightValue,
+            style.fontName,
+            style.fontPath,
+            style.letterSpacing,
+            density,
+            textArgb,
+        ) {
             NativeStaticLayoutPager.createBodyPaint(context, style, density, textArgb)
         }
-        val titlePaint = remember(style, density, textArgb) {
+        val titlePaint = remember(
+            style.fontSize,
+            style.fontWeightValue,
+            style.fontName,
+            style.fontPath,
+            style.letterSpacing,
+            density,
+            textArgb,
+        ) {
             NativeStaticLayoutPager.createTitlePaint(context, style, density, textArgb)
         }
 
@@ -1187,8 +1206,6 @@ fun ReaderScreen(
             h = h * 31L + style.lineHeight.toBits().toLong()
             h = h * 31L + style.fontName.hashCode().toLong()
             h = h * 31L + (style.fontPath?.hashCode()?.toLong() ?: 0L)
-            h = h * 31L + style.readerBackground.ordinal.toLong()
-            h = h * 31L + (if (style.autoNightPaper) 1L else 0L)
             h = h * 31L + style.readingFlow.ordinal.toLong()
             h = h * 31L + style.mangaEnhancePreset.hashCode().toLong()
             h = h * 31L + style.pageMargin.toBits().toLong()
@@ -1392,7 +1409,7 @@ fun ReaderScreen(
                 importedFonts = importedFonts,
                 palette = palette,
                 effectiveGlassPalette = effectiveGlassPalette,
-                readerPaper = targetReaderPaper,
+                readerPaper = readerPaper,
                 glass = glass,
                 isPaperDark = isChromeDark,
                 chromeDarkFraction = chromeDarkFraction,

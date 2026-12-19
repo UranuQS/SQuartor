@@ -81,6 +81,7 @@ import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.ui.glass.EdgeVeilKind
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.ScrollEdgeSpec
+import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 import com.squartor.reader.ui.state.BookImportArrival
@@ -626,38 +627,24 @@ internal fun ShelfListContinuousScroll(
         Color.White.copy(alpha = 0.11f)
     }
 
-    // Prevent promoted rows (e.g. recently read book jumping to index 0) from flying vertically
-    // THROUGH transparent neighbor rows and smearing overlapping text/covers together.
-    val prevListIndexByKey = remember { HashMap<String, Int>() }
-    val jumpedUpListKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
-    val currentListKeys = remember(blocks) { blocks.map { it.key } }
-    if (sortChangedNow) {
-        prevListIndexByKey.clear()
-        jumpedUpListKeys.clear()
-    }
-    if (prevListIndexByKey.isNotEmpty()) {
-        val hasDownwardShift = currentListKeys.indices.any { i ->
-            val oldIdx = prevListIndexByKey[currentListKeys[i]]
-            oldIdx != null && oldIdx < i
-        }
-        if (hasDownwardShift) {
-            val stamp = android.os.SystemClock.uptimeMillis()
-            currentListKeys.forEachIndexed { idx, key ->
-                val oldIdx = prevListIndexByKey[key]
-                if (oldIdx != null && oldIdx > idx) {
-                    jumpedUpListKeys[key] = stamp
-                }
-            }
-        }
-    }
-    androidx.compose.runtime.SideEffect {
-        prevListIndexByKey.clear()
-        currentListKeys.forEachIndexed { idx, key -> prevListIndexByKey[key] = idx }
-    }
+    // Two-stage iOS-grade reorder choreography:
+    // 1) Visible promoted rows smoothly dissolve out in place (alpha 1->0, scale 1->0.90, lift -14dp)
+    //    instead of popping out in 1 frame;
+    // 2) Order then commits so neighbors glide cleanly into the freed slot and on-screen top slots reveal smoothly.
+    val hasHeaderSpacer = headerSpacerHeightDp > 0.dp
+    val stagedReorder = rememberStagedShelfReorderBlocks(
+        blocks = blocks,
+        sortChangedNow = sortChangedNow,
+        minJumpDistance = 1,
+        headerItemCount = if (hasHeaderSpacer) 1 else 0,
+        firstVisibleItemIndexProvider = { listState.firstVisibleItemIndex },
+        visibleItemKeysProvider = { listState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } },
+    )
+    val displayBlocks = stagedReorder.blocks
+    val jumpedUpListKeys = stagedReorder.jumpedUpKeys
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val density = LocalDensity.current
     val spacerHeightPx = with(density) { headerSpacerHeightDp.toPx().coerceAtLeast(1f) }
-    val hasHeaderSpacer = headerSpacerHeightDp > 0.dp
     val liveScrollPxProvider = remember(listState, hasHeaderSpacer, spacerHeightPx, collapseDistancePx) {
         {
             if (listState.firstVisibleItemIndex == 0) {
@@ -688,7 +675,11 @@ internal fun ShelfListContinuousScroll(
             listSortResetInitialized = true
             return@LaunchedEffect
         }
-        sharedTopChromeHost?.mainDockScrollHidden = false
+        sharedTopChromeHost?.let {
+            it.mainDockScrollHidden = false
+            it.mainDockScrollHintState.floatValue = 0f
+            it.mainDockScrollTracking = false
+        }
         headerScrollState?.stickyTuckRequestedState?.value = false
         listState.scrollToItem(0, 0)
         androidx.compose.runtime.withFrameNanos { }
@@ -702,6 +693,22 @@ internal fun ShelfListContinuousScroll(
         readScrollYPx = liveScrollPxProvider,
         onTuckChanged = { tucked ->
             headerScrollState?.stickyTuckRequestedState?.value = tucked
+        },
+    )
+    val dockAutoCompactConn = com.squartor.reader.ui.glass.rememberDockAutoHideNestedScrollConnection(
+        enabled = isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f && sharedTopChromeHost != null,
+        isAtTopProvider = { !listState.canScrollBackward },
+        onScrollHiddenChanged = { hide ->
+            if (sharedTopChromeHost != null && sharedTopChromeHost.mainDockScrollHidden != hide) {
+                sharedTopChromeHost.mainDockScrollHidden = hide
+            }
+        },
+        isHiddenProvider = { sharedTopChromeHost?.mainDockScrollHidden == true },
+        onScrollHintChanged = { p, trk ->
+            sharedTopChromeHost?.let {
+                it.mainDockScrollHintState.floatValue = p
+                it.mainDockScrollTracking = trk
+            }
         },
     )
     val listOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
@@ -719,6 +726,7 @@ internal fun ShelfListContinuousScroll(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(stickyAutoTuckConn)
+            .nestedScroll(dockAutoCompactConn)
             .scrollEdgeVeil(
                 spec = topVeilSpec,
                 enableTop = listState.canScrollBackward,
@@ -737,7 +745,7 @@ internal fun ShelfListContinuousScroll(
             }
         }
         itemsIndexed(
-            items = blocks,
+            items = displayBlocks,
             key = { _, block -> block.key },
         ) { rowIdx, block ->
             val blockSelected = block.books.isNotEmpty() && block.books.all { it.id in selectedBookIds }
@@ -754,6 +762,21 @@ internal fun ShelfListContinuousScroll(
             }
             val onLongClickItem = remember(block) {
                 { onBlockLongClick(block) }
+            }
+            val isDissolvingOut = block.key in stagedReorder.dissolvingKeys
+            val dissolveOutProgress = remember(block.key) { Animatable(1f) }
+            LaunchedEffect(isDissolvingOut) {
+                if (isDissolvingOut) {
+                    dissolveOutProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = SHELF_REORDER_DISSOLVE_MS.toInt(),
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                } else {
+                    dissolveOutProgress.snapTo(1f)
+                }
             }
             val jumpStamp = jumpedUpListKeys[block.key]
             val jumpRevealAlpha = remember(block.key) { Animatable(1f) }
@@ -789,12 +812,22 @@ internal fun ShelfListContinuousScroll(
                     .height(rowSlotHeightDp)
                     .then(rowPlacementMod)
                     .graphicsLayer {
-                        val a = jumpRevealAlpha.value
-                        if (a < 0.999f) {
-                            alpha = a
-                            val s = 0.97f + 0.03f * a
-                            scaleX = s
-                            scaleY = s
+                        val d = dissolveOutProgress.value.coerceIn(0f, 1f)
+                        val a = jumpRevealAlpha.value.coerceIn(0f, 1f)
+                        val effAlpha = d * a
+                        if (effAlpha < 0.999f) {
+                            alpha = effAlpha
+                            if (d < 0.999f) {
+                                val s = 0.90f + 0.10f * d
+                                scaleX = s
+                                scaleY = s
+                                translationY = -(1f - d) * 14.dp.toPx()
+                            } else {
+                                val s = 0.97f + 0.03f * a
+                                scaleX = s
+                                scaleY = s
+                                translationY = 0f
+                            }
                         }
                     },
             ) {
@@ -813,7 +846,7 @@ internal fun ShelfListContinuousScroll(
                     onLongClick = onLongClickItem,
                     onEditMeta = onEditMeta,
                 )
-                if (rowIdx < blocks.lastIndex) {
+                if (rowIdx < displayBlocks.lastIndex) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -942,32 +975,16 @@ internal fun ShelfGridContinuousScroll(
     val effectiveGridHeaderSpacerDp = if (hasHeaderSpacer) row3Layout.firstRowTopDp else 0.dp
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
 
-    val prevGridIndexByKey = remember { HashMap<String, Int>() }
-    val jumpedUpGridKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
-    val currentGridKeys = remember(blocks) { blocks.map { it.key } }
-    if (sortChangedNow) {
-        prevGridIndexByKey.clear()
-        jumpedUpGridKeys.clear()
-    }
-    if (prevGridIndexByKey.isNotEmpty()) {
-        val hasDownwardShift = currentGridKeys.indices.any { i ->
-            val oldIdx = prevGridIndexByKey[currentGridKeys[i]]
-            oldIdx != null && oldIdx < i
-        }
-        if (hasDownwardShift) {
-            val stamp = android.os.SystemClock.uptimeMillis()
-            currentGridKeys.forEachIndexed { idx, key ->
-                val oldIdx = prevGridIndexByKey[key]
-                if (oldIdx != null && oldIdx > idx && (oldIdx - idx) >= 2) {
-                    jumpedUpGridKeys[key] = stamp
-                }
-            }
-        }
-    }
-    androidx.compose.runtime.SideEffect {
-        prevGridIndexByKey.clear()
-        currentGridKeys.forEachIndexed { idx, key -> prevGridIndexByKey[key] = idx }
-    }
+    val stagedGridReorder = rememberStagedShelfReorderBlocks(
+        blocks = blocks,
+        sortChangedNow = sortChangedNow,
+        minJumpDistance = 2,
+        headerItemCount = if (hasHeaderSpacer) 1 else 0,
+        firstVisibleItemIndexProvider = { gridState.firstVisibleItemIndex },
+        visibleItemKeysProvider = { gridState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } },
+    )
+    val displayGridBlocks = stagedGridReorder.blocks
+    val jumpedUpGridKeys = stagedGridReorder.jumpedUpKeys
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val density = LocalDensity.current
     val gridSpacerHeightDp = (effectiveGridHeaderSpacerDp - continuousRowGapDp).coerceAtLeast(1.dp)
@@ -1002,7 +1019,11 @@ internal fun ShelfGridContinuousScroll(
             gridSortResetInitialized = true
             return@LaunchedEffect
         }
-        sharedTopChromeHost?.mainDockScrollHidden = false
+        sharedTopChromeHost?.let {
+            it.mainDockScrollHidden = false
+            it.mainDockScrollHintState.floatValue = 0f
+            it.mainDockScrollTracking = false
+        }
         headerScrollState?.stickyTuckRequestedState?.value = false
         gridState.scrollToItem(0, 0)
         androidx.compose.runtime.withFrameNanos { }
@@ -1016,6 +1037,22 @@ internal fun ShelfGridContinuousScroll(
         readScrollYPx = liveGridScrollPxProvider,
         onTuckChanged = { tucked ->
             headerScrollState?.stickyTuckRequestedState?.value = tucked
+        },
+    )
+    val dockAutoCompactConn = com.squartor.reader.ui.glass.rememberDockAutoHideNestedScrollConnection(
+        enabled = isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f && sharedTopChromeHost != null,
+        isAtTopProvider = { !gridState.canScrollBackward },
+        onScrollHiddenChanged = { hide ->
+            if (sharedTopChromeHost != null && sharedTopChromeHost.mainDockScrollHidden != hide) {
+                sharedTopChromeHost.mainDockScrollHidden = hide
+            }
+        },
+        isHiddenProvider = { sharedTopChromeHost?.mainDockScrollHidden == true },
+        onScrollHintChanged = { p, trk ->
+            sharedTopChromeHost?.let {
+                it.mainDockScrollHintState.floatValue = p
+                it.mainDockScrollTracking = trk
+            }
         },
     )
     val gridOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
@@ -1036,6 +1073,7 @@ internal fun ShelfGridContinuousScroll(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(stickyAutoTuckConn)
+            .nestedScroll(dockAutoCompactConn)
             .scrollEdgeVeil(
                 spec = topVeilSpec,
                 enableTop = gridState.canScrollBackward,
@@ -1057,7 +1095,7 @@ internal fun ShelfGridContinuousScroll(
             }
         }
         items(
-            items = blocks,
+            items = displayGridBlocks,
             key = { block -> block.key },
         ) { block ->
             val blockSelected = block.books.isNotEmpty() && block.books.all { it.id in selectedBookIds }
@@ -1074,6 +1112,21 @@ internal fun ShelfGridContinuousScroll(
             }
             val onLongClickItem = remember(block) {
                 { onBlockLongClick(block) }
+            }
+            val isGridDissolvingOut = block.key in stagedGridReorder.dissolvingKeys
+            val gridDissolveProgress = remember(block.key) { Animatable(1f) }
+            LaunchedEffect(isGridDissolvingOut) {
+                if (isGridDissolvingOut) {
+                    gridDissolveProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = SHELF_REORDER_DISSOLVE_MS.toInt(),
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                } else {
+                    gridDissolveProgress.snapTo(1f)
+                }
             }
             val gridJumpStamp = jumpedUpGridKeys[block.key]
             val gridJumpAlpha = remember(block.key) { Animatable(1f) }
@@ -1119,18 +1172,142 @@ internal fun ShelfGridContinuousScroll(
                     .height(rowCellHeightDp)
                     .then(gridPlacementMod)
                     .graphicsLayer {
-                        val a = gridJumpAlpha.value
-                        if (a < 0.999f) {
-                            alpha = a
-                            val s = 0.96f + 0.04f * a
-                            scaleX = s
-                            scaleY = s
+                        val d = gridDissolveProgress.value.coerceIn(0f, 1f)
+                        val a = gridJumpAlpha.value.coerceIn(0f, 1f)
+                        val effAlpha = d * a
+                        if (effAlpha < 0.999f) {
+                            alpha = effAlpha
+                            if (d < 0.999f) {
+                                val s = 0.88f + 0.12f * d
+                                scaleX = s
+                                scaleY = s
+                                translationY = -(1f - d) * 14.dp.toPx()
+                            } else {
+                                val s = 0.96f + 0.04f * a
+                                scaleX = s
+                                scaleY = s
+                                translationY = 0f
+                            }
                         }
                     },
             )
         }
     }
     }
+}
+
+private const val SHELF_REORDER_DISSOLVE_MS = 240L
+
+@Immutable
+private data class StagedShelfReorderState(
+    val blocks: List<ShelfBookBlock>,
+    val dissolvingKeys: Set<String>,
+    val jumpedUpKeys: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Long>,
+)
+
+@Composable
+private fun rememberStagedShelfReorderBlocks(
+    blocks: List<ShelfBookBlock>,
+    sortChangedNow: Boolean,
+    minJumpDistance: Int,
+    headerItemCount: Int,
+    firstVisibleItemIndexProvider: () -> Int,
+    visibleItemKeysProvider: () -> Set<Any>,
+): StagedShelfReorderState {
+    val incomingKeys = remember(blocks) { blocks.map { it.key } }
+    var committedKeyOrder by remember { mutableStateOf(incomingKeys) }
+    var dissolvingKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingReorderGen by remember { mutableIntStateOf(0) }
+    val jumpedUpKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
+
+    if (sortChangedNow) {
+        if (committedKeyOrder != incomingKeys) committedKeyOrder = incomingKeys
+        if (dissolvingKeys.isNotEmpty()) {
+            dissolvingKeys = emptySet()
+            pendingReorderGen++
+        }
+        jumpedUpKeys.clear()
+    } else if (incomingKeys != committedKeyOrder) {
+        val isPurePermutation = incomingKeys.size == committedKeyOrder.size &&
+            incomingKeys.toSet() == committedKeyOrder.toSet()
+        if (!isPurePermutation) {
+            committedKeyOrder = incomingKeys
+            if (dissolvingKeys.isNotEmpty()) {
+                dissolvingKeys = emptySet()
+                pendingReorderGen++
+            }
+        } else if (dissolvingKeys.isEmpty()) {
+            val oldIndexByKey = HashMap<String, Int>(committedKeyOrder.size)
+            committedKeyOrder.forEachIndexed { idx, key -> oldIndexByKey[key] = idx }
+            val hasDownwardShift = incomingKeys.indices.any { i ->
+                val oldIdx = oldIndexByKey[incomingKeys[i]]
+                oldIdx != null && oldIdx < i
+            }
+            if (hasDownwardShift) {
+                val firstVisibleBookIdx = (firstVisibleItemIndexProvider() - headerItemCount).coerceAtLeast(0)
+                val promotedKeys = ArrayList<String>(4)
+                incomingKeys.forEachIndexed { newIdx, key ->
+                    val oldIdx = oldIndexByKey[key]
+                    if (oldIdx != null &&
+                        oldIdx > newIdx &&
+                        (oldIdx - newIdx >= minJumpDistance || newIdx < firstVisibleBookIdx)
+                    ) {
+                        promotedKeys.add(key)
+                    }
+                }
+                val visibleNow = visibleItemKeysProvider()
+                val visiblePromoted = promotedKeys.filterTo(HashSet()) { it in visibleNow }
+                if (visiblePromoted.isNotEmpty()) {
+                    dissolvingKeys = visiblePromoted
+                    pendingReorderGen++
+                } else {
+                    val stamp = android.os.SystemClock.uptimeMillis()
+                    promotedKeys.forEach { k -> jumpedUpKeys[k] = stamp }
+                    committedKeyOrder = incomingKeys
+                }
+            } else {
+                committedKeyOrder = incomingKeys
+            }
+        }
+    } else if (dissolvingKeys.isNotEmpty()) {
+        dissolvingKeys = emptySet()
+        pendingReorderGen++
+    }
+
+    val latestIncomingKeys by rememberUpdatedState(incomingKeys)
+    LaunchedEffect(pendingReorderGen) {
+        val activeDissolving = dissolvingKeys
+        if (activeDissolving.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(SHELF_REORDER_DISSOLVE_MS + 16L)
+        val targetKeys = latestIncomingKeys
+        val stamp = android.os.SystemClock.uptimeMillis()
+        activeDissolving.forEach { k -> jumpedUpKeys[k] = stamp }
+        committedKeyOrder = targetKeys
+        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { }
+        dissolvingKeys = emptySet()
+        kotlinx.coroutines.delay(360L)
+        activeDissolving.forEach { k ->
+            if (jumpedUpKeys[k] == stamp) {
+                jumpedUpKeys.remove(k)
+            }
+        }
+    }
+
+    val stagedBlocks = remember(blocks, committedKeyOrder) {
+        if (committedKeyOrder == incomingKeys) {
+            blocks
+        } else {
+            val byKey = HashMap<String, ShelfBookBlock>(blocks.size)
+            blocks.forEach { byKey[it.key] = it }
+            committedKeyOrder.mapNotNull { byKey[it] }
+        }
+    }
+    return StagedShelfReorderState(
+        blocks = stagedBlocks,
+        dissolvingKeys = dissolvingKeys,
+        jumpedUpKeys = jumpedUpKeys,
+    )
 }
 
 @Immutable
@@ -1253,6 +1430,7 @@ internal fun EmptyShelfPlaceholder(
                 color = palette.text,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
+                letterSpacing = appleOpticalTracking(18.sp, isCjk = true),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Text(

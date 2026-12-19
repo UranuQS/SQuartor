@@ -1,8 +1,12 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.Bitmap
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
+import com.squartor.reader.ui.components.interactiveSwipeBack
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -170,9 +174,11 @@ internal fun OnlineComicDetailFullScreenContent(
     val lazyListState = rememberLazyListState()
     var closeEntryReveal by remember(summaryKey) { androidx.compose.runtime.mutableFloatStateOf(1f) }
     var isClosing by remember(summaryKey) { mutableStateOf(false) }
+    var isPredictiveBackActive by remember(summaryKey) { mutableStateOf(false) }
     var suppressCloseHeroFlight by remember(summaryKey) { mutableStateOf(false) }
     // Mount lightweight skeleton UI immediately on Frame 0 (zero mid-flight 24ms composition stall!).
     var mountDetailContent by remember(summaryKey) { mutableStateOf(true) }
+    var openAnimJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var closeAnimJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val latestLaunchId = rememberUpdatedState(launch.launchId)
     val detailTransitionFreezeLayer = rememberGraphicsLayer()
@@ -327,13 +333,29 @@ internal fun OnlineComicDetailFullScreenContent(
         }
     }
 
+    // Latched per-launch open-settle flag: flips false -> true ONCE when THIS launch's Hero lands
+    // (>= 0.985f) and resets cleanly on rapid re-entry of the same book so predictive back never
+    // engages during an in-flight reopen animation.
+    var heroOpenSettled by remember(launch.launchId, launch.skipOpenHeroAnimation) {
+        mutableStateOf(launch.skipOpenHeroAnimation || launch.originRect == Rect.Zero)
+    }
+    LaunchedEffect(launch.launchId, launch.skipOpenHeroAnimation) {
+        if (!heroOpenSettled) {
+            snapshotFlow { heroProgress.value >= 0.985f }.first { it }
+            heroOpenSettled = true
+        }
+    }
+
     // Exact SQuartor Book-Open HeroMotionSpec critical-damped spring curve with full mid-flight
     // interruption & velocity handoff (1:1 local-book feel): re-tapping a closing comic reverses
     // smoothly from its current progress without snapping or dropping taps.
     LaunchedEffect(launch.launchId) {
+        openAnimJob?.cancel()
+        openAnimJob = null
         closeAnimJob?.cancel()
         closeAnimJob = null
         isClosing = false
+        closeFreezeReadyState.value = false
         suppressCloseHeroFlight = false
         offscreenCloseAlpha.snapTo(1f)
         detailTransitionFreezeState.liveFeedRectSeen =
@@ -359,27 +381,30 @@ internal fun OnlineComicDetailFullScreenContent(
                 onHeroSlotStateChanged(null, 1f)
             }
         } else {
-            // Let Frame 0 finish initial skeleton composition/measure at p=0f before the spring clock
-            // starts ticking so Frame 1->2 NEVER stalls and teleports mid-flight.
-            val reversingMidAir = heroProgress.value > 0.002f
-            if (!reversingMidAir) {
-                androidx.compose.runtime.withFrameNanos { }
+            openAnimJob = scope.launch {
+                // Let Frame 0 finish initial skeleton composition/measure at p=0f before the spring clock
+                // starts ticking so Frame 1->2 NEVER stalls and teleports mid-flight.
+                val reversingMidAir = heroProgress.value > 0.002f
+                if (!reversingMidAir) {
+                    androidx.compose.runtime.withFrameNanos { }
+                }
+                if (isClosing) return@launch
+                detailRevealAnim.snapTo(1f)
+                val startVel = maxOf(
+                    heroProgress.velocity,
+                    launch.initialVelocity,
+                    HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
+                )
+                heroProgress.animateTo(
+                    targetValue = 1f,
+                    initialVelocity = startVel,
+                    animationSpec = spring(
+                        dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                        stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
+                        visibilityThreshold = 0.0004f,
+                    ),
+                )
             }
-            detailRevealAnim.snapTo(1f)
-            val startVel = maxOf(
-                heroProgress.velocity,
-                launch.initialVelocity,
-                HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
-            )
-            heroProgress.animateTo(
-                targetValue = 1f,
-                initialVelocity = startVel,
-                animationSpec = spring(
-                    dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                    stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
-                    visibilityThreshold = 0.0004f,
-                ),
-            )
         }
     }
 
@@ -432,6 +457,8 @@ internal fun OnlineComicDetailFullScreenContent(
         suppressCloseHeroFlight = useCleanFade
         isClosing = true
         flipHost?.detailPageBackEnabledState?.value = false
+        openAnimJob?.cancel()
+        openAnimJob = null
         closeAnimJob?.cancel()
         closeAnimJob = scope.launch {
             if (useCleanFade) {
@@ -561,7 +588,10 @@ internal fun OnlineComicDetailFullScreenContent(
                     }
                     detailRevealAnim.snapTo(0f)
             }
-            if (latestLaunchId.value == closingLaunchId) {
+            val stillCurrentLaunch = latestLaunchId.value == closingLaunchId &&
+                (flipHost == null || (flipHost.activeDetailLaunchIdState.longValue == closingLaunchId &&
+                    flipHost.pendingOpenDetailSummaryState.value == null))
+            if (stillCurrentLaunch) {
                 // Atomic single-frame handoff: clear overlay mount AND restore resting card slot in the
                 // exact same snapshot so flying cover & resting slot NEVER overlap or flash for 1 frame!
                 androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
@@ -583,8 +613,83 @@ internal fun OnlineComicDetailFullScreenContent(
 
     // Do NOT read `isClosing` in composition (avoids 12.7ms full-tree recomposition on Close Frame 0);
     // `triggerClose()` already guards `if (isClosing) return`.
-    BackHandler(enabled = !isReaderOpen && !showShelfSheet) {
-        triggerClose()
+    // Android 16 Predictive Back: interactively shrinks the Hero Detail container toward its origin
+    // book cover ONLY once the opening animation has settled (>= 0.985f). If the user commits back
+    // mid-open, cancel `openAnimJob` and reverse smoothly from the exact live `heroProgress` with
+    // zero jump to 100%!
+    PredictiveBackHandler(enabled = !isReaderOpen && !showShelfSheet && !isClosing) { progress: Flow<BackEventCompat> ->
+        var receivedMove = false
+        var allowInteractiveDrag: Boolean? = null
+        var tracker: com.squartor.reader.ui.components.PredictiveBackSpringTracker? = null
+        var smoothJob: Job? = null
+        try {
+            progress.collect { backEvent ->
+                if (isClosing) return@collect
+                if (allowInteractiveDrag == null) {
+                    allowInteractiveDrag = launch.originRect != Rect.Zero &&
+                        !suppressCloseHeroFlight &&
+                        heroOpenSettled &&
+                        heroProgress.value >= 0.985f
+                }
+                if (allowInteractiveDrag == true) {
+                    if (!receivedMove) {
+                        receivedMove = true
+                        isPredictiveBackActive = true
+                        openAnimJob?.cancel()
+                        openAnimJob = null
+                        closeAnimJob?.cancel()
+                        val t = com.squartor.reader.ui.components.PredictiveBackSpringTracker(heroProgress.value)
+                        tracker = t
+                        smoothJob = com.squartor.reader.ui.components.launchPredictiveBackSmoother(
+                            scope = scope,
+                            tracker = t,
+                            minValue = 0.54f,
+                            maxValue = 1f,
+                        ) { smoothed ->
+                            if (!isClosing) {
+                                flipHost?.detailHeroBackdropDepthState?.floatValue = smoothed
+                                heroProgress.snapTo(smoothed)
+                            }
+                        }
+                    }
+                    val visualBack = com.squartor.reader.ui.components.computePredictiveBackVisualProgress(backEvent.progress)
+                    tracker?.target = (1f - visualBack * 0.42f).coerceIn(0.54f, 1f)
+                }
+            }
+            smoothJob?.cancel()
+            smoothJob = null
+            isPredictiveBackActive = false
+            if (!isClosing) {
+                triggerClose()
+            }
+        } catch (e: CancellationException) {
+            smoothJob?.cancel()
+            smoothJob = null
+            if (receivedMove && !isClosing) {
+                closeAnimJob?.cancel()
+                val releaseVel = (tracker?.velocity ?: 0f).coerceIn(-2.0f, 6.0f)
+                closeAnimJob = scope.launch {
+                    heroProgress.animateTo(
+                        targetValue = 1f,
+                        initialVelocity = releaseVel,
+                        animationSpec = spring(
+                            dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                            stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
+                            visibilityThreshold = 0.0004f,
+                        ),
+                    ) {
+                        flipHost?.detailHeroBackdropDepthState?.floatValue = value.coerceIn(0f, 1f)
+                    }
+                    flipHost?.detailHeroBackdropDepthState?.floatValue = 1f
+                    isPredictiveBackActive = false
+                }
+            } else {
+                isPredictiveBackActive = false
+            }
+            throw e
+        } finally {
+            smoothJob?.cancel()
+        }
     }
 
     // The Detail content is mounted through `detailPageOverlayContentState`, so also publish the
@@ -942,17 +1047,6 @@ internal fun OnlineComicDetailFullScreenContent(
             }
         }
     }
-    // Latched open-settle flag: flips false -> true ONCE when Hero lands (>= 0.985f) and NEVER
-    // reverts to false during Close, eliminating the Close Frame 1 14-16ms chapter teardown spike!
-    var heroOpenSettled by remember(summaryKey, launch.skipOpenHeroAnimation) {
-        mutableStateOf(launch.skipOpenHeroAnimation)
-    }
-    LaunchedEffect(summaryKey, launch.skipOpenHeroAnimation) {
-        if (!heroOpenSettled) {
-            snapshotFlow { heroProgress.value >= 0.985f }.first { it }
-            heroOpenSettled = true
-        }
-    }
     // Keep Vitro detailBackdrop attached and live from Frame 0 (1:1 with SettingsAboutSubPage)
     // so the Top-Left Back Orb NEVER swaps between a flat fallback circle and live AGSL Vitro
     // glass at t=280ms (eliminating the visible brightness/rim pop on Detail entry forever!).
@@ -1175,6 +1269,8 @@ internal fun OnlineComicDetailFullScreenContent(
             launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero -> 13.dp.toPx()
             launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
                 launch.sourceSlotKind == HeroLandingSlotKind.SeriesGrid -> 12.dp.toPx()
+            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList ||
+                launch.sourceSlotKind == HeroLandingSlotKind.UpdatesList -> 8.dp.toPx()
             launch.sourceSlotKind == HeroLandingSlotKind.SeriesList -> 7.dp.toPx()
             else -> 10.dp.toPx()
         }
@@ -1331,6 +1427,7 @@ internal fun OnlineComicDetailFullScreenContent(
     val landingFadeVisuals = rememberOnlineDetailLandingBottomFadeVisuals(
         landingBottomFadeActive = launch.landingBottomFadeActive && !launch.launchedOverReader,
         useShelfSpec = launch.landingBottomFadeUseShelfSpec,
+        miniDockOnly = launch.landingBottomFadeMiniDockOnly,
         isDark = isDark,
         navBottom = navBottom,
         windowWidthPx = windowWidthPx,
@@ -1339,7 +1436,7 @@ internal fun OnlineComicDetailFullScreenContent(
     )
     val resolveActiveRestingSlotAlpha: () -> Float = {
         val srcId = launch.sourceBookId
-        if (isClosing && launch.landingBottomFadeUseShelfSpec && srcId != null) {
+        if (isClosing && !launch.landingBottomFadeMiniDockOnly && launch.landingBottomFadeUseShelfSpec && srcId != null) {
             (flipHost?.shelfSlotRestingAlphaResolver?.invoke(srcId) ?: launch.restingSlotAlpha).coerceIn(0.4f, 1f)
         } else {
             launch.restingSlotAlpha.coerceIn(0.4f, 1f)
@@ -1545,6 +1642,52 @@ internal fun OnlineComicDetailFullScreenContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .interactiveSwipeBack(
+                enabled = !isReaderOpen && !showShelfSheet && !isClosing && heroOpenSettled,
+                onDragStart = {
+                    if (!isClosing) {
+                        isPredictiveBackActive = true
+                        closeAnimJob?.cancel()
+                    }
+                },
+                onDragProgress = { dragP ->
+                    if (!isClosing && launch.originRect != Rect.Zero && !suppressCloseHeroFlight) {
+                        val nextP = (1f - dragP * 0.48f).coerceIn(0.46f, 1f)
+                        flipHost?.detailHeroBackdropDepthState?.floatValue = nextP
+                        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                            heroProgress.snapTo(nextP)
+                        }
+                    }
+                },
+                onDragEnd = { commit, _, _ ->
+                    if (isClosing) {
+                        isPredictiveBackActive = false
+                        return@interactiveSwipeBack
+                    }
+                    if (commit) {
+                        isPredictiveBackActive = false
+                        triggerClose()
+                    } else if (launch.originRect != Rect.Zero && !suppressCloseHeroFlight) {
+                        closeAnimJob?.cancel()
+                        closeAnimJob = scope.launch {
+                            heroProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                                    stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
+                                    visibilityThreshold = 0.0004f,
+                                ),
+                            ) {
+                                flipHost?.detailHeroBackdropDepthState?.floatValue = value.coerceIn(0f, 1f)
+                            }
+                            flipHost?.detailHeroBackdropDepthState?.floatValue = 1f
+                            isPredictiveBackActive = false
+                        }
+                    } else {
+                        isPredictiveBackActive = false
+                    }
+                },
+            )
             .graphicsLayer {
                 val oa = offscreenCloseAlpha.value
                 if (oa < 0.999f) {
@@ -1591,8 +1734,12 @@ internal fun OnlineComicDetailFullScreenContent(
                         0f
                     } else if (
                         (landingFadeVisuals.landingBottomFadeHeightPx > 1f || resolveActiveRestingSlotAlpha() < 0.99f) &&
-                        (launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3)
+                        (launch.landingBottomFadeActive ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.UpdatesList)
                     ) {
                         val veilBlend = computeBottomBandLandingVeilBlend(progress = pNow, closing = isClosing)
                         if (veilBlend <= 0.003f) {
@@ -1610,7 +1757,8 @@ internal fun OnlineComicDetailFullScreenContent(
                             } else {
                                 0f
                             }
-                            val dockOverlap = launch.landingMainDockVisible && sr.bottom > landingFadeVisuals.fallbackMainDockPillRect.top
+                            val dockOverlap = (launch.landingMainDockVisible && sr.bottom > landingFadeVisuals.fallbackMainDockPillRect.top) ||
+                                (launch.landingBottomFadeMiniDockOnly && sr.bottom > landingFadeVisuals.fallbackMiniDockTopPx)
                             val baseAtRest = if (dockOverlap) 0f else (1f - bottomScrimA).coerceIn(0f, 1f)
                             val liftT = (1f - veilBlend).coerceIn(0f, 1f)
                             lerp(baseAtRest, 1f, liftT) * lerp(resolveActiveRestingSlotAlpha(), 1f, liftT)
@@ -1663,7 +1811,7 @@ internal fun OnlineComicDetailFullScreenContent(
                 .zIndex(1f)
                 .graphicsLayer {
                     val pNow = heroProgress.value.coerceIn(0f, 1f)
-                    val fullyExpanded = pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
+                    val fullyExpanded = !isPredictiveBackActive && pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                     if (originContainer != null && !suppressCloseHeroFlight && !fullyExpanded) {
                         shape = heroCardBoundsShape
                         clip = true
@@ -1803,7 +1951,8 @@ internal fun OnlineComicDetailFullScreenContent(
                         (launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
                             launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
                             launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList)
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.UpdatesList)
                     ) {
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
                         val chromeReveal = if (isClosing) {
@@ -1820,9 +1969,10 @@ internal fun OnlineComicDetailFullScreenContent(
                             val cRad = coverDrawScratch[HeroGeo.CARD_CORNER]
                             if (cW > 2f && cH > 2f) {
                                 // Only local Shelf / RecentReading cards with a real cover bitmap (`coverPath != null`)
-                                // render BookCoverFrame's 6.dp SpineCreaseBitmapCache; Discovery OnlineBrowseCards &
-                                // coverless typographic placeholders render only the hairline rim with zero 3D spine crease.
+                                // render BookCoverFrame's 6.dp SpineCreaseBitmapCache; Discovery OnlineBrowseCards,
+                                // Updates rows, & coverless typographic placeholders render only the hairline rim.
                                 val hasRestingBookCover = launch.sourceBookId != null &&
+                                    launch.sourceSlotKind != HeroLandingSlotKind.UpdatesList &&
                                     !sourceBookForAmbient?.coverPath.isNullOrBlank()
                                 if (hasRestingBookCover) {
                                     val creaseW = 6.dp.toPx().coerceAtMost(cW)
@@ -1838,14 +1988,25 @@ internal fun OnlineComicDetailFullScreenContent(
                                         )
                                     }
                                 }
+                                val isUpdatesSlot = launch.sourceSlotKind == HeroLandingSlotKind.UpdatesList
                                 val isRecentSlot = launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
                                     launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList
-                                val strokePx = (if (isRecentSlot) 0.6.dp else 0.7.dp).toPx().coerceAtLeast(1f)
+                                val strokePx = (if (isRecentSlot || isUpdatesSlot) 0.6.dp else 0.7.dp).toPx().coerceAtLeast(1f)
                                 val half = strokePx * 0.5f
                                 val rimColor = if (!isDark) {
-                                    Color.Black.copy(alpha = (if (isRecentSlot) 0.08f else 0.09f) * chromeReveal)
+                                    val a = when {
+                                        isUpdatesSlot -> 0.085f
+                                        isRecentSlot -> 0.08f
+                                        else -> 0.09f
+                                    }
+                                    Color.Black.copy(alpha = a * chromeReveal)
                                 } else {
-                                    Color.White.copy(alpha = (if (isRecentSlot) 0.14f else 0.17f) * chromeReveal)
+                                    val a = when {
+                                        isUpdatesSlot -> 0.16f
+                                        isRecentSlot -> 0.14f
+                                        else -> 0.17f
+                                    }
+                                    Color.White.copy(alpha = a * chromeReveal)
                                 }
                                 drawRoundRect(
                                     color = rimColor,
@@ -1865,11 +2026,15 @@ internal fun OnlineComicDetailFullScreenContent(
                     // so bottom-band cards & coverless rows brighten & re-dim organically with 0.00 RGB snap!
                     if (
                         !isOrbContainerMorph &&
-                        originContainer != null &&
                         !suppressCloseHeroFlight &&
+                        (originContainer != null || launch.originRect != Rect.Zero) &&
                         (isCoverlessRowContainerMorph ||
+                            launch.landingBottomFadeActive ||
                             launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList)
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.UpdatesList)
                     ) {
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
                         val restSlotAlpha = resolveActiveRestingSlotAlpha()
@@ -1907,6 +2072,7 @@ internal fun OnlineComicDetailFullScreenContent(
             originContainer = originContainer,
             suppressCloseHeroFlight = suppressCloseHeroFlight,
             isClosing = isClosing,
+            isPredictiveBackActive = isPredictiveBackActive,
             isOrbContainerMorph = isOrbContainerMorph,
             isCoverlessRowContainerMorph = isCoverlessRowContainerMorph,
             closeEntryReveal = closeEntryReveal,
@@ -2108,7 +2274,9 @@ internal fun OnlineComicDetailFullScreenContent(
             resolveActiveRestingSlotAlpha = resolveActiveRestingSlotAlpha,
             summary = summary,
             novelSummary = novelSummary,
-            existingInShelf = existingInShelf,
+            existingInShelf = sourceBookForAmbient,
+            heroBookId = deterministicHeroBookId,
+            heroCoverWidthDp = heroCoverWidthDp,
             palette = palette,
             launch = launch,
             matchedOrbIconInk = matchedOrbIconInk,
@@ -2148,6 +2316,7 @@ private class OnlineDetailLandingBottomFadeVisuals(
     val landingBottomFadePeakAlpha: Float,
     val landingBottomFadeColor: Color,
     val fallbackMainDockPillRect: Rect,
+    val fallbackMiniDockTopPx: Float,
     val landingBottomFadeBrush: Brush?,
 )
 
@@ -2155,6 +2324,7 @@ private class OnlineDetailLandingBottomFadeVisuals(
 private fun rememberOnlineDetailLandingBottomFadeVisuals(
     landingBottomFadeActive: Boolean,
     useShelfSpec: Boolean,
+    miniDockOnly: Boolean,
     isDark: Boolean,
     navBottom: androidx.compose.ui.unit.Dp,
     windowWidthPx: Float,
@@ -2166,6 +2336,7 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
         useShelfSpec = useShelfSpec,
         isLight = !isDark,
         unifiedCanvasBackground = unifiedCanvasBackground,
+        miniDockOnly = miniDockOnly,
     )
     val landingBottomFadeHeightPx = if (landingBottomFadeActive) {
         with(density) { (navBottom + specExtraDp.dp).toPx() }
@@ -2187,6 +2358,13 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
             right = (windowWidthPx - marginPx - orbFootprintPx).coerceAtLeast(marginPx + barHPx),
             bottom = bottomPx,
         )
+    }
+    val fallbackMiniDockTopPx = remember(windowHeightPx, navBottom, density) {
+        val miniBarHPx = with(density) { 44.dp.toPx() }
+        val bottomPx = (windowHeightPx - with(density) {
+            com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom).toPx()
+        }).coerceIn(0f, windowHeightPx)
+        (bottomPx - miniBarHPx).coerceAtLeast(0f)
     }
     val landingBottomFadeBrush = remember(
         landingBottomFadeHeightPx,
@@ -2216,6 +2394,7 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
         landingBottomFadePeakAlpha,
         landingBottomFadeColor,
         fallbackMainDockPillRect,
+        fallbackMiniDockTopPx,
         landingBottomFadeBrush,
     ) {
         OnlineDetailLandingBottomFadeVisuals(
@@ -2223,6 +2402,7 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
             landingBottomFadePeakAlpha = landingBottomFadePeakAlpha,
             landingBottomFadeColor = landingBottomFadeColor,
             fallbackMainDockPillRect = fallbackMainDockPillRect,
+            fallbackMiniDockTopPx = fallbackMiniDockTopPx,
             landingBottomFadeBrush = landingBottomFadeBrush,
         )
     }

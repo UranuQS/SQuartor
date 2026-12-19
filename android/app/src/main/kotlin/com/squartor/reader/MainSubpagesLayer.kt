@@ -35,6 +35,7 @@ import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.ui.glass.DockBatchModeVariant
 import com.squartor.reader.ui.glass.DockContextualAction
 import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
@@ -106,9 +107,13 @@ internal fun BoxScope.MainStatsMiniDockSlot(
             if (activeTransitionPreparingState.value) 0f else activeTransitionProgress.value.coerceIn(0f, 1f)
         }
     }
-    // Reset scroll-hidden Main Dock whenever switching tabs, starting a tab transition, or entering batch mode.
+    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val isTab0DiscoverFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+    // Reset scroll-compacted Main Dock whenever switching tabs, flipping Discover <-> ReadingNow,
+    // starting a tab transition, or entering batch mode.
     LaunchedEffect(
         selectedTabState.value,
+        isTab0DiscoverFace,
         isTabPagerTransitioningState.value,
         isShelfBatchDockActive,
         hideDockState.value,
@@ -117,14 +122,13 @@ internal fun BoxScope.MainStatsMiniDockSlot(
             sharedTopChromeHost.mainDockScrollHidden = false
         }
     }
-    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val isSingleSearchDrillActive = selectedTabState.value == 0 &&
-        homeSearchFlipHost?.isSearchFaceState?.value == true &&
+        isTab0DiscoverFace &&
         homeSearchFlipHost.isSingleSearchDrillDownState.value
     val lowerMiniDockOnScroll = (sharedTopChromeHost.mainDockScrollHidden || isSingleSearchDrillActive) &&
         !isTabPagerTransitioningState.value &&
         !isShelfBatchDockActive &&
-        selectedTabState.value == 0
+        ((selectedTabState.value == 0 && isTab0DiscoverFace) || selectedTabState.value == 1)
     com.squartor.reader.ui.screens.UnifiedFloatingBottomMiniDock(
         selectedTabState = selectedTabState,
         isTabPagerTransitioningState = isTabPagerTransitioningState,
@@ -191,6 +195,8 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
     selectedTabState: MutableIntState,
     palette: AppPalette,
     isShelfBatchDockActive: Boolean,
+    isAnnotBatchDockActive: Boolean = false,
+    sharedTopChromeHost: SharedTopChromeHost? = null,
     hideDockState: State<Boolean>,
     onSelected: (Int) -> Unit,
     contextualAction: DockContextualAction,
@@ -208,11 +214,12 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
     dockCenterIconCenterXPxState: MutableFloatState,
     dockBottom: androidx.compose.ui.unit.Dp,
 ) {
+    val isAnyBatchDockActive = isShelfBatchDockActive || isAnnotBatchDockActive
     val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
-    val adaptiveDockIsLightOverrideState = remember(statsAdaptiveChrome, isShelfBatchDockActive) {
+    val adaptiveDockIsLightOverrideState = remember(statsAdaptiveChrome, isAnyBatchDockActive) {
         derivedStateOf {
             if (selectedTabState.intValue == 2 &&
-                !isShelfBatchDockActive &&
+                !isAnyBatchDockActive &&
                 statsAdaptiveChrome?.wallFaceState?.value != com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
             ) {
                 statsAdaptiveChrome?.dockIsLightOverrideState?.value
@@ -221,10 +228,10 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
             }
         }
     }
-    val adaptiveDockLuminanceState = remember(statsAdaptiveChrome, isShelfBatchDockActive) {
+    val adaptiveDockLuminanceState = remember(statsAdaptiveChrome, isAnyBatchDockActive) {
         derivedStateOf {
             if (selectedTabState.intValue == 2 &&
-                !isShelfBatchDockActive &&
+                !isAnyBatchDockActive &&
                 statsAdaptiveChrome?.wallFaceState?.value != com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
             ) {
                 statsAdaptiveChrome?.dockZoneLuminanceState?.floatValue ?: -1f
@@ -244,18 +251,22 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
         )
     }
     val hideContextualActionOnSettingsTab = !importInProgress && !importJustCompleted
-    val sharedTopChromeHostForDock = LocalSharedTopChromeHost.current
-    val statsPureShowcaseActiveState = remember(statsAdaptiveChrome, selectedTabState, isShelfBatchDockActive) {
+    val sharedTopChromeHostForDock = sharedTopChromeHost ?: LocalSharedTopChromeHost.current
+    val statsPureShowcaseActiveState = remember(statsAdaptiveChrome, selectedTabState, isAnyBatchDockActive) {
         derivedStateOf {
-            !isShelfBatchDockActive &&
+            !isAnyBatchDockActive &&
                 selectedTabState.intValue == 2 &&
                 statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true
         }
     }
-    val feedScrollDockHiddenState = remember(sharedTopChromeHostForDock, selectedTabState, isShelfBatchDockActive) {
+    val homeSearchFlipHostForDock = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val feedScrollDockHiddenState = remember(sharedTopChromeHostForDock, homeSearchFlipHostForDock, selectedTabState, isAnyBatchDockActive) {
         derivedStateOf {
-            !isShelfBatchDockActive &&
-                selectedTabState.intValue == 0 &&
+            !isAnyBatchDockActive &&
+                (
+                    (selectedTabState.intValue == 0 && homeSearchFlipHostForDock?.isSearchFaceState?.value == true) ||
+                        selectedTabState.intValue == 1
+                    ) &&
                 sharedTopChromeHostForDock?.mainDockScrollHidden == true
         }
     }
@@ -294,20 +305,61 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
         adaptiveLuminanceState = adaptiveDockLuminanceState,
         hidden = hideDockState.value,
         onSelected = onSelected,
+        onExpandFromCompact = {
+            if (sharedTopChromeHostForDock?.mainDockScrollHidden == true) {
+                sharedTopChromeHostForDock.mainDockScrollHidden = false
+            }
+        },
         contextualAction = contextualAction,
         onOffscreenSettledChanged = { dockOffscreenSettledState.value = it },
         backdrop = activeDockBackdrop,
-        batchMode = isShelfBatchDockActive,
-        batchAllSelected = shelfBatchAllSelectedState.value,
-        batchHasSelection = shelfBatchHasSelectionState.value,
-        batchSingleSelected = shelfBatchSingleSelectedState.value,
-        batchDeleteArmed = shelfBatchDeleteArmedState.value,
-        onBatchSelectAll = { shelfBatchActionsState.value?.onSelectAll?.invoke() },
+        batchMode = isAnyBatchDockActive,
+        batchVariant = if (isAnnotBatchDockActive) DockBatchModeVariant.Annotations else DockBatchModeVariant.ShelfBooks,
+        batchAllSelected = if (isAnnotBatchDockActive) {
+            sharedTopChromeHostForDock?.tab2AnnotBatchAllSelected == true
+        } else {
+            shelfBatchAllSelectedState.value
+        },
+        batchHasSelection = if (isAnnotBatchDockActive) {
+            sharedTopChromeHostForDock?.tab2AnnotBatchHasSelection == true
+        } else {
+            shelfBatchHasSelectionState.value
+        },
+        batchSingleSelected = if (isAnnotBatchDockActive) {
+            sharedTopChromeHostForDock?.tab2AnnotBatchSingleSelected == true
+        } else {
+            shelfBatchSingleSelectedState.value
+        },
+        batchDeleteArmed = if (isAnnotBatchDockActive) {
+            sharedTopChromeHostForDock?.tab2AnnotBatchDeleteArmed == true
+        } else {
+            shelfBatchDeleteArmedState.value
+        },
+        onBatchSelectAll = {
+            if (isAnnotBatchDockActive) {
+                sharedTopChromeHostForDock?.tab2AnnotOnBatchSelectAll?.invoke()
+            } else {
+                shelfBatchActionsState.value?.onSelectAll?.invoke()
+            }
+        },
         onBatchMoveToShelf = { shelfBatchActionsState.value?.onMoveToShelf?.invoke() },
         onBatchEditSingleBook = { shelfBatchActionsState.value?.onEditSingleBook?.invoke() },
         onBatchMergeSeries = { shelfBatchActionsState.value?.onMergeSeries?.invoke() },
-        onBatchDelete = { shelfBatchActionsState.value?.onDelete?.invoke() },
-        onBatchExit = { shelfBatchActionsState.value?.onExit?.invoke() },
+        onBatchEditAnnotation = { sharedTopChromeHostForDock?.tab2AnnotOnBatchEdit?.invoke() },
+        onBatchDelete = {
+            if (isAnnotBatchDockActive) {
+                sharedTopChromeHostForDock?.tab2AnnotOnBatchDelete?.invoke()
+            } else {
+                shelfBatchActionsState.value?.onDelete?.invoke()
+            }
+        },
+        onBatchExit = {
+            if (isAnnotBatchDockActive) {
+                sharedTopChromeHostForDock?.tab2AnnotOnExitSelection?.invoke()
+            } else {
+                shelfBatchActionsState.value?.onExit?.invoke()
+            }
+        },
         importInProgress = importInProgress,
         importProgress = importProgress,
         importJustCompleted = importJustCompleted,
@@ -362,7 +414,10 @@ internal fun MainOnlineComicDetailSlot(
                 .fillMaxSize()
                 .graphicsLayer {
                     val pushP = iosPushParallaxProgressProvider().coerceIn(0f, 1f)
-                    translationX = if (pushP > 0.001f) -0.24f * size.width * pushP else 0f
+                    translationX = com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX(
+                        widthPx = size.width,
+                        foregroundPresence = pushP,
+                    )
                 }
                 .drawWithContent {
                     drawContent()

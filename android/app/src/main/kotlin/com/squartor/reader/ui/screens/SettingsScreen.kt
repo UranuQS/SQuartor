@@ -1,8 +1,12 @@
 package com.squartor.reader.ui.screens
 
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import com.squartor.reader.ui.components.interactiveSwipeBack
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -298,13 +302,19 @@ fun SettingsScreen(
     var isOpeningSubPagePreparing by remember { mutableStateOf(false) }
     var isClosingSubPageCapturing by remember { mutableStateOf(false) }
     var isReversingCloseMidFlight by remember { mutableStateOf(false) }
+    var isPredictiveBackActive by remember { mutableStateOf(false) }
+    var swipeBackCaptureReady by remember { mutableStateOf(false) }
+    var swipeBackCaptureJob by remember { mutableStateOf<Job?>(null) }
+    var swipeBackCardMorph by remember { mutableStateOf(false) }
+    val swipeBackLatestDragPRef = remember { FloatArray(1) }
     var captureContentSlot by remember { mutableStateOf<SettingsCardSlot?>(null) }
 
-    fun popSubPageStandard() {
+    fun popSubPageStandard(skipRecapture: Boolean = false) {
         if (activeSubPage == null && retainedSubPage == null) return
         pushPopJob?.cancel()
         isOpeningSubPagePreparing = false
         isReversingCloseMidFlight = false
+        isPredictiveBackActive = false
         val closingTarget = activeSubPage ?: retainedSubPage
         resolveOriginRectInSettingsBox(closingTarget)?.let {
             activeOriginRect = it
@@ -317,14 +327,13 @@ fun SettingsScreen(
         val alreadyRecordedForTarget = !isRobolectric &&
             subPageLayerState.recorded &&
             subPageLayerState.recordedSubPage == closingTarget
-        // Always invalidate cached card content & shell layers on close: once the open morph ends
-        // Layer A/C unmount and HWUI (Android 16) can evict unreferenced Offscreen GraphicsLayers,
-        // leaving UnifiedLowerSheet blank/black on close if not freshly re-recorded.
-        if (!isRobolectric && targetSlot != null) {
+        // Always invalidate cached card content & shell layers on close unless predictive back
+        // just captured them cleanly on gesture start (zero blank/black HWUI frames on Android 16).
+        if (!skipRecapture && !isRobolectric && targetSlot != null) {
             originCardContentState.recorded = false
             originCardShellState.recorded = false
         }
-        isClosingSubPageCapturing = !isRobolectric && (
+        isClosingSubPageCapturing = !skipRecapture && !isRobolectric && (
             if (useLiveClosePath) true else (!alreadyRecordedForTarget || targetSlot != null)
         )
         activeSubPage = null
@@ -339,8 +348,8 @@ fun SettingsScreen(
                     // SubPage remains visible onscreen (live-close path never re-records subPageFrozenLayer,
                     // eliminating Android 16 HWUI Offscreen black-frame capture failures on close!).
                     val currentKey = latestCatalogSnapshotKeyRef[0]
-                    val needRecaptureCard = targetSlot != null
-                    val needRecaptureShell = targetSlot != null &&
+                    val needRecaptureCard = !skipRecapture && targetSlot != null
+                    val needRecaptureShell = !skipRecapture && targetSlot != null &&
                         targetSlot != SettingsCardSlot.TopHeroBanner
                     if (needRecaptureCard || needRecaptureShell || isClosingSubPageCapturing) {
                         if (needRecaptureCard) {
@@ -551,9 +560,12 @@ fun SettingsScreen(
                     pushPopAnim.value > 0.001f
                 if (!visibleNow && hadOpenSubPageOrSheet) {
                     pushPopJob?.cancel()
+                    swipeBackCaptureJob?.cancel()
+                    swipeBackCaptureReady = false
                     isOpeningSubPagePreparing = false
                     isClosingSubPageCapturing = false
                     isReversingCloseMidFlight = false
+                    isPredictiveBackActive = false
                     activeSubPage = null
                     retainedSubPage = null
                     activeOriginRect = null
@@ -597,8 +609,108 @@ fun SettingsScreen(
     val morphCardOriginShape = remember { RoundedCornerShape(22.dp) }
     val sinkCornerShapesPool = remember { Array(49) { dp -> RoundedCornerShape(dp.dp) } }
 
-    BackHandler(enabled = activeSubPage != null && !showWebDavConfigSheet) {
-        popSubPageStandard()
+    PredictiveBackHandler(enabled = activeSubPage != null && !showWebDavConfigSheet) { progress: Flow<BackEventCompat> ->
+        var receivedMove = false
+        var capturedForMorph = false
+        var gestureCardMorph = false
+        var tracker: com.squartor.reader.ui.components.PredictiveBackSpringTracker? = null
+        var smoothJob: Job? = null
+        try {
+            progress.collect { backEvent ->
+                val target = activeSubPage ?: retainedSubPage ?: return@collect
+                if (!receivedMove) {
+                    receivedMove = true
+                    pushPopJob?.cancel()
+                    isOpeningSubPagePreparing = false
+                    isReversingCloseMidFlight = false
+                    isPredictiveBackActive = true
+                    onTransitionRunningChanged(true)
+                    resolveOriginRectInSettingsBox(target)?.let { activeOriginRect = it }
+                    gestureCardMorph = activeOriginRect != null && !isRobolectric
+                    val targetSlot = target.originCardSlot()
+                    if (gestureCardMorph) {
+                        val useLiveClosePath = targetSlot != SettingsCardSlot.TopHeroBanner
+                        originCardContentState.recorded = false
+                        originCardShellState.recorded = false
+                        isClosingSubPageCapturing = !useLiveClosePath
+                        captureContentSlot = targetSlot
+                        val currentKey = latestCatalogSnapshotKeyRef[0]
+                        var capFrames = 0
+                        while (capFrames < 3) {
+                            withFrameNanos { }
+                            capFrames++
+                            val subReady = useLiveClosePath ||
+                                (subPageLayerState.recorded && subPageLayerState.recordedSubPage == target)
+                            val cardReady = originCardContentState.recorded &&
+                                originCardContentState.recordedSlot == targetSlot &&
+                                originCardContentState.recordedKey == currentKey
+                            val shellReady = !useLiveClosePath || (
+                                originCardShellState.recorded &&
+                                    originCardShellState.recordedSlot == targetSlot &&
+                                    originCardShellState.recordedKey == currentKey
+                                )
+                            if (subReady && cardReady && shellReady) break
+                        }
+                        captureContentSlot = null
+                        isClosingSubPageCapturing = false
+                        capturedForMorph = true
+                    }
+                    val t = com.squartor.reader.ui.components.PredictiveBackSpringTracker(pushPopAnim.value)
+                    tracker = t
+                    val minBound = if (gestureCardMorph) 0.36f else 0f
+                    smoothJob = com.squartor.reader.ui.components.launchPredictiveBackSmoother(
+                        scope = scope,
+                        tracker = t,
+                        minValue = minBound,
+                        maxValue = 1f,
+                    ) { smoothed ->
+                        pushPopAnim.snapTo(smoothed)
+                    }
+                }
+                val visualBack = com.squartor.reader.ui.components.computePredictiveBackVisualProgress(backEvent.progress)
+                val targetT = if (gestureCardMorph) {
+                    (1f - visualBack * 0.56f).coerceIn(0.36f, 1f)
+                } else {
+                    (1f - visualBack).coerceIn(0f, 1f)
+                }
+                tracker?.target = targetT
+            }
+            smoothJob?.cancel()
+            smoothJob = null
+            isPredictiveBackActive = false
+            popSubPageStandard(skipRecapture = capturedForMorph)
+        } catch (e: CancellationException) {
+            smoothJob?.cancel()
+            smoothJob = null
+            captureContentSlot = null
+            isClosingSubPageCapturing = false
+            if (receivedMove && activeSubPage != null) {
+                pushPopJob?.cancel()
+                val releaseVel = (tracker?.velocity ?: 0f).coerceIn(-2.0f, 6.0f)
+                pushPopJob = scope.launch {
+                    pushPopAnim.animateTo(
+                        targetValue = 1f,
+                        initialVelocity = releaseVel,
+                        animationSpec = spring(
+                            dampingRatio = 0.86f,
+                            stiffness = 460f,
+                            visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                        ),
+                    )
+                    isPredictiveBackActive = false
+                    subPageLayerState.recorded = false
+                    subPageFrozenLayer.alpha = 1f
+                    subPageFrozenLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    onTransitionRunningChanged(false)
+                    onVisualStateChanged()
+                }
+            } else {
+                isPredictiveBackActive = false
+            }
+            throw e
+        } finally {
+            smoothJob?.cancel()
+        }
     }
 
     // Publish Tab 3 (设置) callbacks & badge to the unified 4-tab SharedTopChromeHost
@@ -775,7 +887,7 @@ fun SettingsScreen(
                 },
         ) {
             val isSubPageTransitionRunning by remember {
-                derivedStateOf { pushPopAnim.isRunning }
+                derivedStateOf { pushPopAnim.isRunning || isPredictiveBackActive }
             }
             val isCatalogOccluded by remember {
                 derivedStateOf {
@@ -877,7 +989,7 @@ fun SettingsScreen(
                         // SinglePassAgslLiquidGlass.coordsVersion++ re-flushes AND 195ms of semantics tree diffing!
                         alpha = if (catalogVisibleNow) 1f else 0f
                         if (!useFrozenCatalogSibling && retainedSubPage != null && catalogVisibleNow && !useCardContainerTransform) {
-                            translationX = -fullWidthPx * 0.28f * pushPopAnim.value.coerceIn(0f, 1f)
+                            translationX = -fullWidthPx * com.squartor.reader.ui.components.IOS_PUSH_PARALLAX_RATIO * pushPopAnim.value.coerceIn(0f, 1f)
                         } else {
                             translationX = 0f
                         }
@@ -1007,7 +1119,7 @@ fun SettingsScreen(
                             } else {
                                 scaleX = 1f
                                 scaleY = 1f
-                                translationX = -fullWidthPx * 0.28f * t
+                                translationX = -fullWidthPx * com.squartor.reader.ui.components.IOS_PUSH_PARALLAX_RATIO * t
                                 clip = false
                             }
                             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
@@ -1059,11 +1171,13 @@ fun SettingsScreen(
                 val freezeSubPageForTransition = !isRobolectric && (
                     activeSubPage == null ||
                         isOpeningSubPagePreparing ||
-                        pushPopAnim.isRunning
+                        pushPopAnim.isRunning ||
+                        isPredictiveBackActive
                     )
                 val isSubPageTransitionSettled = activeSubPage != null &&
                     !isOpeningSubPagePreparing &&
                     !pushPopAnim.isRunning &&
+                    !isPredictiveBackActive &&
                     pushPopAnim.value >= 0.996f
                 val morphOrigin = activeOriginRect
                 val suppressAboutCanopy = useCardContainerTransform &&
@@ -1120,7 +1234,105 @@ fun SettingsScreen(
                                         }
                                     }
                                 } else {
-                                    Modifier
+                                    Modifier.interactiveSwipeBack(
+                                        enabled = activeSubPage != null &&
+                                            !showWebDavConfigSheet &&
+                                            !isOpeningSubPagePreparing,
+                                        onDragStart = {
+                                            val target = activeSubPage ?: retainedSubPage ?: return@interactiveSwipeBack
+                                            pushPopJob?.cancel()
+                                            swipeBackCaptureJob?.cancel()
+                                            isOpeningSubPagePreparing = false
+                                            isReversingCloseMidFlight = false
+                                            isPredictiveBackActive = true
+                                            onTransitionRunningChanged(true)
+                                            resolveOriginRectInSettingsBox(target)?.let { activeOriginRect = it }
+                                            val cardMorphNow = activeOriginRect != null && !isRobolectric
+                                            swipeBackCardMorph = cardMorphNow
+                                            swipeBackLatestDragPRef[0] = 0f
+                                            if (cardMorphNow) {
+                                                val targetSlot = target.originCardSlot()
+                                                val useLiveClosePath = targetSlot != SettingsCardSlot.TopHeroBanner
+                                                swipeBackCaptureReady = false
+                                                originCardContentState.recorded = false
+                                                originCardShellState.recorded = false
+                                                isClosingSubPageCapturing = !useLiveClosePath
+                                                captureContentSlot = targetSlot
+                                                val currentKey = latestCatalogSnapshotKeyRef[0]
+                                                swipeBackCaptureJob = scope.launch {
+                                                    var capFrames = 0
+                                                    while (capFrames < 3) {
+                                                        withFrameNanos { }
+                                                        capFrames++
+                                                        val subReady = useLiveClosePath ||
+                                                            (subPageLayerState.recorded && subPageLayerState.recordedSubPage == target)
+                                                        val cardReady = originCardContentState.recorded &&
+                                                            originCardContentState.recordedSlot == targetSlot &&
+                                                            originCardContentState.recordedKey == currentKey
+                                                        val shellReady = !useLiveClosePath || (
+                                                            originCardShellState.recorded &&
+                                                                originCardShellState.recordedSlot == targetSlot &&
+                                                                originCardShellState.recordedKey == currentKey
+                                                            )
+                                                        if (subReady && cardReady && shellReady) break
+                                                    }
+                                                    captureContentSlot = null
+                                                    isClosingSubPageCapturing = false
+                                                    swipeBackCaptureReady = true
+                                                    val latestDragP = swipeBackLatestDragPRef[0]
+                                                    if (isPredictiveBackActive && latestDragP > 0.001f) {
+                                                        pushPopAnim.snapTo((1f - latestDragP * 0.62f).coerceIn(0.32f, 1f))
+                                                    }
+                                                }
+                                            } else {
+                                                swipeBackCaptureReady = true
+                                            }
+                                        },
+                                        onDragProgress = { dragP ->
+                                            swipeBackLatestDragPRef[0] = dragP
+                                            if (!swipeBackCardMorph || swipeBackCaptureReady) {
+                                                val targetT = if (swipeBackCardMorph) {
+                                                    (1f - dragP * 0.62f).coerceIn(0.32f, 1f)
+                                                } else {
+                                                    (1f - dragP).coerceIn(0f, 1f)
+                                                }
+                                                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                                    pushPopAnim.snapTo(targetT)
+                                                }
+                                            }
+                                        },
+                                        onDragEnd = { commit, _, _ ->
+                                            swipeBackCaptureJob?.cancel()
+                                            captureContentSlot = null
+                                            isClosingSubPageCapturing = false
+                                            val readyForSkip = swipeBackCaptureReady
+                                            swipeBackCaptureReady = false
+                                            if (commit) {
+                                                isPredictiveBackActive = false
+                                                popSubPageStandard(skipRecapture = readyForSkip)
+                                            } else if (activeSubPage != null) {
+                                                pushPopJob?.cancel()
+                                                pushPopJob = scope.launch {
+                                                    pushPopAnim.animateTo(
+                                                        targetValue = 1f,
+                                                        animationSpec = spring(
+                                                            dampingRatio = 0.86f,
+                                                            stiffness = 460f,
+                                                            visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                                                        ),
+                                                    )
+                                                    isPredictiveBackActive = false
+                                                    subPageLayerState.recorded = false
+                                                    subPageFrozenLayer.alpha = 1f
+                                                    subPageFrozenLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                                    onTransitionRunningChanged(false)
+                                                    onVisualStateChanged()
+                                                }
+                                            } else {
+                                                isPredictiveBackActive = false
+                                            }
+                                        },
+                                    )
                                 },
                             ),
                     ) {

@@ -374,6 +374,7 @@ internal fun OnlineBrowseFeedStageLayer(
                 explorePage,
                 exploreContinuousAnchorPage,
                 tagCat?.page,
+                tagCat?.selectedOptions,
                 tagContinuousAnchorPage,
                 activeNovelSource?.bookSourceUrl,
                 novelController.selectedKindIdx,
@@ -383,6 +384,11 @@ internal fun OnlineBrowseFeedStageLayer(
                 viewMode,
                 feedBrowseFlow,
             ) {
+                val activeFilterSignature = when {
+                    isNovelBrowseMode && !searchExpanded -> novelController.webFilterState.toString()
+                    tagCat != null -> tagCat.selectedOptions.joinToString("|")
+                    else -> ""
+                }
                 val activePageNum = when {
                     activeSingleSearchKey != null && !isContinuousScrollFlow -> activeSingleSearchPage
                     searchExpanded -> 0
@@ -426,6 +432,7 @@ internal fun OnlineBrowseFeedStageLayer(
                     tabId = activeTabId,
                     viewMode = viewMode,
                     browseFlow = feedBrowseFlow,
+                    filterSignature = activeFilterSignature,
                 )
             }
             val sharedShimmerClock = rememberOnlineComicShimmerClock()
@@ -439,6 +446,7 @@ internal fun OnlineBrowseFeedStageLayer(
                             targetState.modeTag.startsWith("search_single_") ||
                             targetState.modeTag.startsWith("novel_search_single_")) &&
                             targetState.modeTag == initialState.modeTag &&
+                            targetState.filterSignature == initialState.filterSignature &&
                             targetState.viewMode == initialState.viewMode &&
                             targetState.tabId.substringBefore("_p") == initialState.tabId.substringBefore("_p") &&
                             targetState.tabIndex != initialState.tabIndex
@@ -773,6 +781,7 @@ internal fun OnlineBrowsePendingRequestsEffects(
         val instant = flipHost?.pendingOpenDetailInstantState?.value == true
         val landingBottomFadeActive = flipHost?.pendingOpenDetailLandingBottomFadeActiveState?.value == true
         val landingBottomFadeShelfSpec = flipHost?.pendingOpenDetailLandingBottomFadeShelfSpecState?.value == true
+        val landingBottomFadeMiniDockOnly = flipHost?.pendingOpenDetailLandingBottomFadeMiniDockOnlyState?.value == true
         val restingSlotAlpha = (flipHost?.pendingOpenDetailRestingSlotAlphaState?.floatValue ?: 1f).coerceIn(0.4f, 1f)
         val statsChromeSnapshot = flipHost?.pendingOpenDetailStatsChromeSnapshotState?.value
         if (pendingOpenDetailToken > 0 && targetSummary != null) {
@@ -785,6 +794,7 @@ internal fun OnlineBrowsePendingRequestsEffects(
             flipHost.pendingOpenDetailInstantState.value = false
             flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = false
             flipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = false
+            flipHost.pendingOpenDetailLandingBottomFadeMiniDockOnlyState.value = false
             flipHost.pendingOpenDetailRestingSlotAlphaState.floatValue = 1f
             flipHost.pendingOpenDetailStatsChromeSnapshotState.value = null
             val cachedCover = sourceCover ?: if (sourceBookId != null) {
@@ -808,7 +818,8 @@ internal fun OnlineBrowsePendingRequestsEffects(
                     novelSummary = targetNovelSummary,
                     landingBottomFadeActive = landingBottomFadeActive,
                     landingBottomFadeUseShelfSpec = landingBottomFadeShelfSpec,
-                    landingMainDockVisible = landingBottomFadeActive,
+                    landingBottomFadeMiniDockOnly = landingBottomFadeMiniDockOnly,
+                    landingMainDockVisible = landingBottomFadeActive && !landingBottomFadeMiniDockOnly,
                     restingSlotAlpha = restingSlotAlpha,
                     statsChromeSnapshot = if (sourceSlotKind == HeroLandingSlotKind.StatsPosterTile) {
                         statsChromeSnapshot

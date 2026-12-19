@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.util.lerp
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.rememberGlasmioPressGlowDriver
 import com.squartor.reader.ui.glass.washLegibleTextShadow
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -172,10 +173,17 @@ internal fun SharedTopLeftTitlePill(
     val windowWidthPx = LocalWindowInfo.current.containerSize.width.toFloat()
         .takeIf { it > 0f } ?: with(density) { 390.dp.toPx() }
 
-    val isSelectionMode by remember(activeChromeTabState, host) {
-        derivedStateOf { activeChromeTabState.value == 1 && host.tab1IsSelectionMode }
-    }
     val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
+    val isSelectionMode by remember(activeChromeTabState, host, statsAdaptiveChrome) {
+        derivedStateOf {
+            (activeChromeTabState.value == 1 && host.tab1IsSelectionMode) ||
+                (
+                    activeChromeTabState.value == 2 &&
+                        statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall &&
+                        host.tab2AnnotIsSelectionMode
+                    )
+        }
+    }
     val isStatsAnnotationsWall = statsAdaptiveChrome?.wallFaceState?.value ==
         com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
     val isStatsBackVisualActive by remember(statsAdaptiveChrome, isStatsAnnotationsWall) {
@@ -233,6 +241,18 @@ internal fun SharedTopLeftTitlePill(
                 homeSearchFlipHostForDrill.drillDownTitleState.value != null
         }
     }
+    val isSingleSearchDrillMode by remember(activeChromeTabState, homeSearchFlipHostForDrill) {
+        derivedStateOf {
+            activeChromeTabState.value == 0 &&
+                homeSearchFlipHostForDrill?.isSearchFaceState?.value == true &&
+                homeSearchFlipHostForDrill.isSingleSearchDrillDownState.value
+        }
+    }
+    val singleSearchLeftHideAlpha by animateFloatAsState(
+        targetValue = if (isSingleSearchDrillMode) 0f else 1f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "singleSearchLeftCapsuleHideAlpha",
+    )
 
     val (tab2LightFracAnim, annotationsWallFracAnim) = rememberTab2AdaptiveGlassFractions(
         host = host,
@@ -328,7 +348,11 @@ internal fun SharedTopLeftTitlePill(
     val defaultTab3VersionBadge = remember(capsuleContext) { "v${resolveAppVersionName(capsuleContext)}" }
     val tab3Badge = host.tab3VersionBadge.ifBlank { defaultTab3VersionBadge }
     val sameBadge = tab0Badge != null && tab0Badge == tab1Badge
-    val selectionTitle = "已选 ${host.tab1SelectedCount} 本"
+    val selectionTitle = if (activeChromeTabState.value == 2) {
+        "已选 ${host.tab2AnnotSelectedCount} 条"
+    } else {
+        "已选 ${host.tab1SelectedCount} 本"
+    }
     val tab2PosterLabelState = resolveTab2TopLeftLabelState(
         isAnnotationsWall = false,
         periodLabel = host.tab2PeriodLabel,
@@ -921,15 +945,16 @@ internal fun SharedTopLeftTitlePill(
         snapshotFlow {
             val tab = activeChromeTabState.value
             val vis = visibleState.value
-            val sel = tab == 1 && host.tab1IsSelectionMode
+            val sel = (tab == 1 && host.tab1IsSelectionMode) ||
+                (tab == 2 && host.tab2AnnotIsSelectionMode)
             val ser = tab == 2 && host.tab2ActiveSeriesTitle != null
-            val supportsPopover = (tab == 0) || (tab == 1 && !sel) || (tab == 2 && !ser)
+            val supportsPopover = (tab == 0) || (tab == 1 && !sel) || (tab == 2 && !ser && !sel)
             val orbHidden = when {
                 tab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true ->
                     homeSearchFlipHost.sourceMenuOrbVisState.floatValue < 0.15f
                 tab == 0 -> (host.tab0LeftPillVisibilityProvider?.invoke() ?: if (host.tab0LeftPillHidden) 0f else 1f) < 0.15f
                 tab == 1 && !sel -> (host.tab1LeftPillVisibilityProvider?.invoke() ?: if (host.tab1LeftPillHidden) 0f else 1f) < 0.15f
-                tab == 2 && !ser -> (host.tab2LeftPillVisibilityProvider?.invoke() ?: if (host.tab2LeftPillHidden) 0f else 1f) < 0.15f
+                tab == 2 && !ser && !sel -> (host.tab2LeftPillVisibilityProvider?.invoke() ?: if (host.tab2LeftPillHidden) 0f else 1f) < 0.15f
                 else -> false
             }
             Triple(tab, vis && supportsPopover, !orbHidden)
@@ -983,7 +1008,7 @@ internal fun SharedTopLeftTitlePill(
             )
             host.tab1OnLeftPillPlaced?.invoke(coords)
         }
-        if (curTab == 2 && !host.tab2LeftPillHidden) {
+        if (curTab == 2 && !host.tab2LeftPillHidden && !latestIsSelectionMode.value) {
             val raw = coords.boundsInRoot()
             val exactW = targetW.coerceAtMost(raw.width)
             host.tab2OnLeftAnchorBounds?.invoke(
@@ -1032,7 +1057,8 @@ internal fun SharedTopLeftTitlePill(
     val stableLeftPillClick = remember(host, scope, activeChromeTabState, visibleState, statsAdaptiveChrome, homeSearchFlipHost) {
         {
             val curTab = activeChromeTabState.value
-            val isSel = curTab == 1 && host.tab1IsSelectionMode
+            val isSel = (curTab == 1 && host.tab1IsSelectionMode) ||
+                (curTab == 2 && host.tab2AnnotIsSelectionMode)
             val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
             val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
             if (visibleState.value) {
@@ -1050,7 +1076,9 @@ internal fun SharedTopLeftTitlePill(
                     1 -> if (!isSel) {
                         host.tab1OnLeftPillClick?.invoke()
                     }
-                    2 -> if (isSer) {
+                    2 -> if (isSel) {
+                        // Non-clickable selection counter pill (`已选 N 条`), 1:1 matching Shelf multi-select.
+                    } else if (isSer) {
                         scope.launch {
                             leftLandBounceScale.snapTo(0.91f)
                             leftLandBounceScale.animateTo(
@@ -1073,7 +1101,8 @@ internal fun SharedTopLeftTitlePill(
 
     fun resolveLeftPillVis(): Float {
         val curTab = activeChromeTabState.value
-        val isSel = curTab == 1 && host.tab1IsSelectionMode
+        val isSel = (curTab == 1 && host.tab1IsSelectionMode) ||
+            (curTab == 2 && host.tab2AnnotIsSelectionMode)
         val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
         val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
         val currentVis = when {
@@ -1083,14 +1112,15 @@ internal fun SharedTopLeftTitlePill(
                 (host.tab0LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
             curTab == 1 && !isSel ->
                 (host.tab1LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
-            curTab == 2 && !isSer ->
+            curTab == 2 && !isSer && !isSel ->
                 (host.tab2LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
             else -> 1f
         }
         val isHiddenFlag = (curTab == 0 && if (isSearchFaceNow) (homeSearchFlipHost.showSourceMenuState.value || homeSearchFlipHost.sourceMenuPresentingState.value) else host.tab0LeftPillHidden) ||
             (curTab == 1 && !isSel && host.tab1LeftPillHidden) ||
-            (curTab == 2 && !isSer && host.tab2LeftPillHidden)
-        return if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
+            (curTab == 2 && !isSer && !isSel && host.tab2LeftPillHidden)
+        val baseVis = if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
+        return baseVis * singleSearchLeftHideAlpha.coerceIn(0f, 1f)
     }
 
     val leftSpotIsDarkState = remember(activeChromeTabState, host, statsAdaptiveChrome, isLight) {
@@ -1136,6 +1166,7 @@ internal fun SharedTopLeftTitlePill(
 
     val leftGlassClipPath = remember { Path() }
     val preserveLeftOuterAgslShadow = true
+    val leftGlowDriver = rememberGlasmioPressGlowDriver()
 
     Box(
         modifier = Modifier
@@ -1147,7 +1178,6 @@ internal fun SharedTopLeftTitlePill(
             }
             .sharedTopRightCapsuleInteractive(
                 maxPullDp = 24.dp,
-                pressScaleTarget = 1.06f,
                 palette = palette,
                 visibleWidthPxProvider = {
                     val maxW = lockedCapsuleWidthPx.coerceAtLeast(minPillPx)
@@ -1155,12 +1185,14 @@ internal fun SharedTopLeftTitlePill(
                 },
                 isDarkSurfaceProvider = { leftSpotIsDarkState.value },
                 alignRight = false,
-                enabled = true,
+                enabled = !isSingleSearchDrillMode,
                 clickEnabled = activeChromeTabState.value != 3 &&
                     !isComicDrillMode &&
+                    !isSingleSearchDrillMode &&
                     !isOnlineMultiSearchMode &&
                     !(activeChromeTabState.value == 2 && !isStatsAnnotationsWall && !isStatsSeriesMode),
                 suppressVisualsProvider = { resolveLeftPillVis() <= 0.01f },
+                glowDriver = leftGlowDriver,
                 onClick = stableLeftPillClick,
             )
             .graphicsLayer {
@@ -1184,6 +1216,7 @@ internal fun SharedTopLeftTitlePill(
                 }
                 scaleX = sx
                 scaleY = sy
+                alpha = singleSearchLeftHideAlpha.coerceIn(0f, 1f)
                 translationX = springDriver.impulsePx.value
             },
         contentAlignment = Alignment.CenterStart,
@@ -1240,6 +1273,16 @@ internal fun SharedTopLeftTitlePill(
                     visibleWidthPxProvider = {
                         val maxW = lockedCapsuleWidthPx.coerceAtLeast(minPillPx)
                         resolveLeftWidthPx().coerceIn(minPillPx, maxW)
+                    },
+                    pressGlowProvider = { wPx, hPx ->
+                        leftGlowDriver.buildPressGlow(
+                            density = this.density,
+                            wPx = lockedCapsuleWidthPx.coerceAtLeast(wPx),
+                            hPx = hPx,
+                            isDark = leftSpotIsDarkState.value,
+                            visibleWidthPx = wPx,
+                            alignRight = false,
+                        )
                     },
                 ),
         )
@@ -1722,8 +1765,8 @@ internal fun SharedTopLeftTitlePill(
                 tab01PrimaryInk = tab01PrimaryInk,
                 tab01SubInk = tab01SubInk,
                 tab01DividerColor = tab01DividerColor,
-                selectionPrimaryInk = tab1PrimaryInk,
-                selectionTitleStyle = tab1TitleStyle,
+                selectionPrimaryInk = if (activeChromeTabState.value == 2) tab2PrimaryInk else tab1PrimaryInk,
+                selectionTitleStyle = if (activeChromeTabState.value == 2) titleStyle else tab1TitleStyle,
                 tab2PrimaryInk = tab2PrimaryInk,
                 tab2SubInk = tab2SubInk,
                 tab2DividerColor = tab2DividerColor,

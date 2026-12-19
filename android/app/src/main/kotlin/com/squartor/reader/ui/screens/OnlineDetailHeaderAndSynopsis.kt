@@ -7,12 +7,16 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.ui.layout.layout
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -53,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -96,6 +101,7 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -109,6 +115,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun OnlineDetailHeroCoverSection(
     summaryKey: String,
+    heroBookId: String = summaryKey,
     summary: VeneraComicSummary,
     loadedDetails: VeneraComicDetails?,
     novelDetails: OnlineNovelDetails?,
@@ -274,10 +281,15 @@ internal fun OnlineDetailHeroCoverSection(
                             title = displayTitle,
                             author = displayAuthor,
                             palette = palette,
-                            fontSize = 13.5.sp,
-                            lineHeight = 18.5.sp,
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
                             maxLines = 4,
                             contentPadding = 12.dp,
+                            formatLabel = resolveOnlineTypographicFormatEyebrow(
+                                isLightNovel = isLightNovel,
+                                sourceName = summary.sourceName,
+                            ),
+                            bookId = heroBookId,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -310,6 +322,7 @@ internal fun OnlineDetailHeroCoverSection(
                     color = palette.text,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
+                    letterSpacing = appleOpticalTracking(20.sp, isCjk = true),
                     lineHeight = 26.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 4,
@@ -725,6 +738,19 @@ internal fun OnlineDetailActionAndSynopsisSection(
 
     // ── Optional Compact Collapsible Synopsis on Open Canvas (ZERO box!) ──
     val descText = loadedDetails?.description?.trim().orEmpty()
+    val shownDesc = descText.displayAppZh()
+    val synopsisEasing = remember { CubicBezierEasing(0.32f, 0.0f, 0.22f, 1.0f) }
+    val expandFrac by animateFloatAsState(
+        targetValue = if (synopsisExpanded) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (synopsisExpanded) 320 else 260,
+            easing = synopsisEasing,
+        ),
+        label = "detailSynopsisExpandFrac",
+    )
+    var fullLineCount by remember(shownDesc) { mutableIntStateOf(0) }
+    var collapsedHeightPx by remember(shownDesc) { mutableIntStateOf(0) }
+    var fullHeightPx by remember(shownDesc) { mutableIntStateOf(0) }
     AnimatedVisibility(
         visible = descText.isNotBlank(),
         enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
@@ -734,13 +760,12 @@ internal fun OnlineDetailActionAndSynopsisSection(
             ),
         exit = ExitTransition.None,
     ) {
-        Column(
+        val settledCollapsed = !synopsisExpanded && expandFrac <= 0.005f
+        val showBottomFeather = !settledCollapsed && fullLineCount > 2 && expandFrac < 0.995f
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, top = 14.dp)
-                .animateContentSize(
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                )
                 .graphicsLayer {
                     alpha = detailContentRevealAlphaProvider()
                 }
@@ -748,15 +773,61 @@ internal fun OnlineDetailActionAndSynopsisSection(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onToggleSynopsis,
-                ),
+                )
+                .clipToBounds()
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val targetH = if (settledCollapsed || fullLineCount <= 2 || collapsedHeightPx <= 0 || fullHeightPx <= collapsedHeightPx) {
+                        placeable.height
+                    } else {
+                        val hMin = collapsedHeightPx.coerceAtMost(placeable.height)
+                        val hMax = fullHeightPx.coerceAtLeast(hMin).coerceAtMost(placeable.height)
+                        (hMin + (hMax - hMin) * expandFrac).roundToInt().coerceIn(hMin, placeable.height)
+                    }
+                    layout(placeable.width, targetH) {
+                        placeable.placeRelative(0, 0)
+                    }
+                }
+                .drawWithContent {
+                    drawContent()
+                    if (showBottomFeather && size.height > 8f) {
+                        val fadeH = (24.dp.toPx()).coerceAtMost(size.height * 0.45f)
+                        val featherStrength = (1f - expandFrac).coerceIn(0f, 1f)
+                        val featherBg = palette.unifiedCanvasBackground
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                1f to featherBg.copy(alpha = 0.90f * featherStrength),
+                                startY = size.height - fadeH,
+                                endY = size.height,
+                            ),
+                            topLeft = Offset(0f, size.height - fadeH),
+                            size = Size(size.width, fadeH),
+                        )
+                    }
+                },
         ) {
             Text(
-                text = descText.displayAppZh(),
+                text = shownDesc,
                 color = palette.muted,
                 fontSize = 13.sp,
                 lineHeight = 19.5.sp,
-                maxLines = if (synopsisExpanded) Int.MAX_VALUE else 2,
+                maxLines = if (settledCollapsed) 2 else Int.MAX_VALUE,
                 overflow = TextOverflow.Ellipsis,
+                onTextLayout = { res ->
+                    if (!settledCollapsed) {
+                        fullLineCount = res.lineCount
+                        fullHeightPx = res.size.height
+                        collapsedHeightPx = if (res.lineCount > 2) {
+                            ceil(res.getLineBottom(1)).toInt().coerceAtLeast(1)
+                        } else {
+                            res.size.height
+                        }
+                    } else if (fullLineCount == 0 && res.hasVisualOverflow) {
+                        fullLineCount = 3
+                        collapsedHeightPx = res.size.height
+                    }
+                },
             )
         }
     }

@@ -247,6 +247,7 @@ internal class LiquidGlassPopupDriver(
     val opening: LiquidGlassPopupOpening,
     initiallyOpen: Boolean = false,
     private val largeSheetMode: Boolean = false,
+    private val useNativeGlasmioOptics: Boolean = true,
 ) {
     private val openSpring = PopupSpring(if (initiallyOpen) 1f else 0f, 0f)
     // Grow mode: faithful Glasmio V2 21-channel dual-lobe liquid morph engine
@@ -836,8 +837,9 @@ internal class LiquidGlassPopupDriver(
         } else {
             1f
         }
-        val maxLensHeightDp = if (largeSheetMode) 14f else 44f
-        val maxLensAmountDp = if (largeSheetMode) 4.2f else 9f
+        val enableNativeOptics = !largeSheetMode && useNativeGlasmioOptics
+        val maxLensHeightDp = if (enableNativeOptics) 44f else 14f
+        val maxLensAmountDp = if (enableNativeOptics) 9f else 4.2f
         val lensHeightPx = (f.lensHeight * transitionOptics).coerceAtMost(maxLensHeightDp * d)
         val lensAmountPx = (lensHeightPx * 0.22f).coerceAtMost(maxLensAmountDp * d)
         val rawOutgoing = f.sourceLobe
@@ -903,7 +905,7 @@ internal class LiquidGlassPopupDriver(
         // restore native Glasmio additive `contentBlur + portalBlur` (4dp + 4dp = 8dp) liquid optical
         // defocus on both opening emergence and closing absorption; clear source blur early before handoff.
         val portalBlurPx = f.portalBlur * transitionOptics
-        val contentBlurDp = if (largeSheetMode) {
+        val contentBlurDp = if (!enableNativeOptics) {
             (maxOf(f.contentBlur, portalBlurPx * 0.55f) / d).coerceIn(0f, 2.6f)
         } else if (f.contentProgress <= 0.002f) {
             0f
@@ -1084,13 +1086,15 @@ internal fun rememberLiquidGlassPopupDriver(
     densityVal: Float,
     panelRadiusPx: Float = 24f * densityVal,
     largeSheetMode: Boolean = false,
+    useNativeGlasmioOptics: Boolean = true,
     onSettledClosedSync: (() -> Unit)? = null,
 ): LiquidGlassPopupDriver {
-    val driver = remember(opening, largeSheetMode) {
+    val driver = remember(opening, largeSheetMode, useNativeGlasmioOptics) {
         LiquidGlassPopupDriver(
             opening = opening,
             initiallyOpen = (!animateOnEnter || instant) && visible,
             largeSheetMode = largeSheetMode,
+            useNativeGlasmioOptics = useNativeGlasmioOptics,
         )
     }
     val latestVisible by rememberUpdatedState(visible)

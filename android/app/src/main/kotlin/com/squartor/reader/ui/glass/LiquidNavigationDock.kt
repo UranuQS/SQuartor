@@ -9,6 +9,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -21,6 +22,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -42,9 +45,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -61,11 +66,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -81,7 +89,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -91,10 +98,11 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.glassEffectContainer
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sign
+import kotlin.math.tanh
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -158,6 +166,7 @@ fun LiquidNavigationDock(
     onOffscreenSettledChanged: ((Boolean) -> Unit)? = null,
     backdrop: GlassBackdrop? = null,
     batchMode: Boolean = false,
+    batchVariant: DockBatchModeVariant = DockBatchModeVariant.ShelfBooks,
     batchAllSelected: Boolean = false,
     batchHasSelection: Boolean = false,
     batchSingleSelected: Boolean = false,
@@ -166,6 +175,7 @@ fun LiquidNavigationDock(
     onBatchMoveToShelf: () -> Unit = {},
     onBatchEditSingleBook: () -> Unit = {},
     onBatchMergeSeries: () -> Unit = {},
+    onBatchEditAnnotation: () -> Unit = {},
     onBatchDelete: () -> Unit = {},
     onBatchExit: () -> Unit = {},
     importInProgress: Boolean = false,
@@ -331,6 +341,7 @@ fun LiquidNavigationDock(
     val currentBatchMoveToShelf by rememberUpdatedState(onBatchMoveToShelf)
     val currentBatchEditSingleBook by rememberUpdatedState(onBatchEditSingleBook)
     val currentBatchMergeSeries by rememberUpdatedState(onBatchMergeSeries)
+    val currentBatchEditAnnotation by rememberUpdatedState(onBatchEditAnnotation)
     val currentBatchDelete by rememberUpdatedState(onBatchDelete)
     val currentBatchExit by rememberUpdatedState(onBatchExit)
 
@@ -345,18 +356,16 @@ fun LiquidNavigationDock(
                 statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true
         }
     }
-    val scrollHiddenByFeed by remember(sharedTopChromeHost, safeSelectedState) {
-        derivedStateOf {
-            !currentBatchModeState.value &&
-                safeSelectedState.value == 0 &&
-                sharedTopChromeHost?.mainDockScrollHidden == true
-        }
-    }
     val statsDualWallModeState = remember(statsAdaptiveChrome, safeSelectedState) {
         derivedStateOf {
             !currentBatchModeState.value &&
                 safeSelectedState.value == 2 &&
                 statsAdaptiveChrome != null
+        }
+    }
+    val suppressAddOrbOnStatsTabState = remember(statsAdaptiveChrome, safeSelectedState) {
+        derivedStateOf {
+            safeSelectedState.value == 2 && statsAdaptiveChrome != null
         }
     }
     val statsAnnotationsFaceState = remember(statsAdaptiveChrome, statsDualWallModeState) {
@@ -366,6 +375,18 @@ fun LiquidNavigationDock(
         }
     }
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    // iOS 26 scroll compaction on Discover (Tab 0 back face ONLY) & Shelf (Tab 1):
+    // never stays compacted when flipping back to the Tab 0 ReadingNow front face!
+    val scrollCompactedByFeed by remember(sharedTopChromeHost, safeSelectedState, homeSearchFlipHost) {
+        derivedStateOf {
+            !currentBatchModeState.value &&
+                (
+                    (safeSelectedState.value == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true) ||
+                        safeSelectedState.value == 1
+                    ) &&
+                sharedTopChromeHost?.mainDockScrollHidden == true
+        }
+    }
     val homeSearchModeState = remember(homeSearchFlipHost, safeSelectedState) {
         derivedStateOf {
             !currentBatchModeState.value &&
@@ -388,11 +409,12 @@ fun LiquidNavigationDock(
                 homeSearchFlipHost?.isSearchFaceState?.value == true
         }
     }
-    val effectiveHidden = hidden || statsPureShowcaseHidden || scrollHiddenByFeed
+    val effectiveHidden = hidden || statsPureShowcaseHidden
     val effectiveHiddenState = rememberUpdatedState(effectiveHidden)
 
-    // iOS 26 Apple Music scroll compaction: compacts 4-Tab pill -> single [CurrentTabOrb] when
-    // audiobook mini-bar is active and scrolled down, keeping left & right orbs anchored.
+    // iOS 26 scroll compaction: compacts 4-Tab pill -> single [CurrentTabOrb] when scrolling
+    // Discover/Shelf feeds (shrinking BOTH left & right orbs to 44dp to match Mini-Dock height)
+    // or when the audiobook mini-bar is active and scrolled down (keeping 62dp height).
     val audiobookCompactState = com.squartor.reader.ui.reader.LocalAudiobookDockCompactState.current
     val latestCompactModeParam = rememberUpdatedState(compactMode)
     val latestOnExpandFromCompact = rememberUpdatedState(onExpandFromCompact)
@@ -401,7 +423,8 @@ fun LiquidNavigationDock(
             !currentBatchModeState.value &&
                 !effectiveHiddenState.value &&
                 (
-                    latestCompactModeParam.value ||
+                    scrollCompactedByFeed ||
+                        latestCompactModeParam.value ||
                         (
                             audiobookCompactState?.isAudiobookMiniVisibleState?.value == true &&
                                 audiobookCompactState.isCompactRequestedState.value
@@ -409,15 +432,65 @@ fun LiquidNavigationDock(
                 )
         }
     }
+    // Unified Glasmio physical underdamped liquid spring (`response = 0.30s`, `stiffness = (2*PI/0.30)^2 = 438.65`,
+    // `damping = 0.72`) so horizontal width, vertical height (`62dp <-> 44dp`), and right orb (`58dp <-> 44dp`)
+    // bounce as ONE unified elastic liquid body with genuine ~4% overshoot & elastic settle!
     val compactProgressState = animateFloatAsState(
         targetValue = if (effectiveCompactActive) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.84f,
-            stiffness = 430f,
-            visibilityThreshold = 0.001f,
+            dampingRatio = 0.72f,
+            stiffness = 438.65f,
+            visibilityThreshold = 0.0001f,
         ),
         label = "dockAudiobookCompact",
     )
+    val feedCompactShrinkActive = scrollCompactedByFeed &&
+        !effectiveHidden &&
+        audiobookCompactState?.isAudiobookMiniVisibleState?.value != true
+    val feedCompactShrinkState = animateFloatAsState(
+        targetValue = if (feedCompactShrinkActive) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 438.65f,
+            visibilityThreshold = 0.0001f,
+        ),
+        label = "dockFeedCompactShrink44",
+    )
+    // Glasmio dual-clock scroll anticipation hint: 5% live finger-tracking compression before collapse fires.
+    val scrollHintAnim = remember { Animatable(0f) }
+    LaunchedEffect(sharedTopChromeHost, homeSearchFlipHost) {
+        if (sharedTopChromeHost == null) {
+            scrollHintAnim.snapTo(0f)
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val onScrollFeed = (safeSelectedState.value == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true) ||
+                safeSelectedState.value == 1
+            if (!currentBatchModeState.value && !effectiveHiddenState.value && onScrollFeed) {
+                sharedTopChromeHost.mainDockScrollHintState.floatValue to sharedTopChromeHost.mainDockScrollTracking
+            } else {
+                0f to false
+            }
+        }.collect { (target, isTracking) ->
+            val clampedTarget = target.coerceIn(0f, 1f)
+            val response = when {
+                clampedTarget <= 0.0001f -> 0.30f
+                isTracking -> 0.10f
+                else -> 0.50f
+            }
+            val stiffness = ((2.0 * kotlin.math.PI / response) * (2.0 * kotlin.math.PI / response)).toFloat()
+            launch {
+                scrollHintAnim.animateTo(
+                    targetValue = clampedTarget,
+                    animationSpec = spring(
+                        dampingRatio = 0.80f,
+                        stiffness = stiffness,
+                        visibilityThreshold = 0.0001f,
+                    ),
+                )
+            }
+        }
+    }
     LaunchedEffect(audiobookCompactState) {
         if (audiobookCompactState != null) {
             snapshotFlow { compactProgressState.value }.collect { t ->
@@ -435,19 +508,85 @@ fun LiquidNavigationDock(
 
     val batchProgressState = animateFloatAsState(
         targetValue = if (batchMode) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 438.65f,
+            visibilityThreshold = 0.0001f,
+        ),
         label = "dockBatchMode",
     )
+    // Multi-select condenses the bottom Main Dock + `[ × ]` orb from 62dp -> 44dp (`MINI_DOCK_HEIGHT`)
+    // icon-only centered pair, mirroring the 44dp top capsules and Mini-Dock!
+    val batchCompactShrinkActive = batchMode && !effectiveHidden
+    val batchCompactShrinkState = animateFloatAsState(
+        targetValue = if (batchCompactShrinkActive) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 438.65f,
+            visibilityThreshold = 0.0001f,
+        ),
+        label = "dockBatchCompactShrink44",
+    )
+    // Retain batch variant & selection state across exit animation so caller state resets
+    // never flash Shelf icons or jump pill width while `AnimatedContent(batchMode)` fades out.
+    var retainedBatchVariant by remember { mutableStateOf(batchVariant) }
+    var retainedBatchAllSelected by remember { mutableStateOf(batchAllSelected) }
+    var retainedBatchHasSelection by remember { mutableStateOf(batchHasSelection) }
+    var retainedBatchSingleSelected by remember { mutableStateOf(batchSingleSelected) }
+    var retainedBatchDeleteArmed by remember { mutableStateOf(batchDeleteArmed) }
+    if (batchMode) {
+        retainedBatchVariant = batchVariant
+        retainedBatchAllSelected = batchAllSelected
+        retainedBatchHasSelection = batchHasSelection
+        retainedBatchSingleSelected = batchSingleSelected
+        retainedBatchDeleteArmed = batchDeleteArmed
+    }
+    val annotationEditMorphAnim = remember {
+        Animatable(if (batchMode && retainedBatchVariant == DockBatchModeVariant.Annotations && batchSingleSelected) 1f else 0f)
+    }
+    var prevBatchModeForEditMorph by remember { mutableStateOf(batchMode) }
+    LaunchedEffect(batchMode, retainedBatchVariant, batchSingleSelected) {
+        val target = if (batchMode && retainedBatchVariant == DockBatchModeVariant.Annotations && batchSingleSelected) 1f else 0f
+        if (batchMode && !prevBatchModeForEditMorph) {
+            annotationEditMorphAnim.snapTo(target)
+        } else if (batchMode) {
+            if (abs(annotationEditMorphAnim.value - target) > 0.0005f) {
+                annotationEditMorphAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(
+                        dampingRatio = 0.80f,
+                        stiffness = 380f,
+                        visibilityThreshold = 0.001f,
+                    ),
+                )
+            }
+        }
+        prevBatchModeForEditMorph = batchMode
+    }
+    val annotationEditMorphState = annotationEditMorphAnim.asState()
+    val combined44ShrinkState = remember(feedCompactShrinkState, batchCompactShrinkState) {
+        derivedStateOf {
+            val f = feedCompactShrinkState.value
+            val b = batchCompactShrinkState.value
+            when {
+                f > 0.001f && b > 0.001f -> maxOf(f, b)
+                abs(b) >= abs(f) -> b
+                else -> f
+            }
+        }
+    }
 
     val lens = remember { DockSpring(safeSelectedState.value.toFloat()) }
     val lift = remember { DockSpring(0f) }
     val swell = remember { DockSpring(0f) }
     val buoyancy = remember { DockSpring(0f) }
     val stretch = remember { DockSpring(0f) }
-    val jelly = remember { DockSpring(0f) }
+    val dropletFlex = remember { GlasmioDropletFlexController() }
     val glow = remember { DockSpring(0f) }
     val glowSpread = remember { DockSpring(0f) }
-    val buoyancyReboundSpring = remember { SpringSpec(mass = 1.0, stiffness = 420.0, dampingRatio = 0.50) }
+    val orbGlow = remember { DockSpring(0f) }
+    val orbGlowSpread = remember { DockSpring(0f) }
+    val liveSlotPitchDpRef = remember { floatArrayOf(70f) }
 
     val touchState = remember { LiquidDockTouchState() }
     var isDragScrubbing by remember { mutableStateOf(false) }
@@ -456,13 +595,16 @@ fun LiquidNavigationDock(
         if (batchMode || effectiveCompactActive) {
             touchState.pressedIndex = null
             touchState.dropping = false
+            touchState.liftRequested = false
+            touchState.liftedForSec = 0f
             isDragScrubbing = false
-            lift.springTo(0f, liftDownSpring)
+            lift.springTo(0f, GLASMIO_LENS_LIFT_DOWN_SPRING)
             swell.springTo(0f, pressSpring)
             buoyancy.springTo(0f, pressSpring)
-            stretch.springTo(0f, pressSpring)
-            glow.springTo(0f, glowOutSpring)
-            glowSpread.springTo(0f, glowOutSpring)
+            stretch.springTo(0f, GLASMIO_DRAG_SETTLE_SPRING)
+            glow.springTo(0f, GLASMIO_GLOW_OUT_SPRING)
+            glowSpread.springTo(1f, GLASMIO_GLOW_OUT_SPRING)
+            dropletFlex.reset(lens.value * liveSlotPitchDpRef[0])
         }
     }
 
@@ -474,12 +616,18 @@ fun LiquidNavigationDock(
             if (touchState.pressedIndex == null && lens.target != targetIdx.toFloat()) {
                 if (allowTapDropletLiftState.value) {
                     touchState.dropping = true
-                    lift.springTo(1f, liftUpSpring)
+                    if (!touchState.liftRequested || lift.value <= 0.01f) {
+                        touchState.liftedForSec = 0f
+                    }
+                    touchState.liftRequested = true
+                    lift.springTo(1f, GLASMIO_LENS_LIFT_UP_SPRING)
                 } else {
                     touchState.dropping = false
-                    lift.springTo(0f, liftDownSpring)
+                    touchState.liftRequested = false
+                    touchState.liftedForSec = 0f
+                    lift.springTo(0f, GLASMIO_LENS_LIFT_DOWN_SPRING)
                 }
-                lens.springTo(targetIdx.toFloat(), travelSpring)
+                lens.springTo(targetIdx.toFloat(), GLASMIO_MAIN_RESTING_CENTER_SPRING)
             }
         }
     }
@@ -497,35 +645,51 @@ fun LiquidNavigationDock(
                 }
                 loopState.lastFrameNanos = frameTimeNanos
 
+                val slotPitchDp = liveSlotPitchDpRef[0].coerceAtLeast(1f)
+                val lensWasMoving = lens.isActive
                 lens.step(dt)
                 lift.step(dt)
                 swell.step(dt)
                 buoyancy.step(dt)
                 stretch.step(dt)
-                jelly.step(dt)
                 glow.step(dt)
                 glowSpread.step(dt)
+                orbGlow.step(dt)
+                orbGlowSpread.step(dt)
 
-                if (lens.isActive || jelly.isActive) {
-                    val v = lens.velocity
-                    val braking = max(0f, -lens.acceleration * sign(v))
-                    val jellyTarget = JELLY_STRETCH * saturate(abs(v) / JELLY_SPEED) -
-                        JELLY_SQUASH * saturate(braking / JELLY_BRAKE)
-                    if (abs(jellyTarget - jelly.target) > 0.001f) {
-                        jelly.springTo(jellyTarget, jellySpring)
-                    }
+                val curLifted = lift.value.coerceIn(0f, 1f)
+                val restBaseWDp = slotPitchDp + BAR_PADDING_DP * 2f
+                val liftedExtraWDp = (MIN_FOUR_TAB_LENS_BASE_DP - restBaseWDp).coerceAtLeast(0f) * curLifted
+                val liveDropletWDp = restBaseWDp + liftedExtraWDp + LENS_GROWTH_X_DP * 2f * curLifted
+                val liveDropletHDp = (BAR_HEIGHT_DP - BAR_PADDING_DP * 2f) + LENS_GROWTH_DP * 2f * curLifted
+                dropletFlex.step(
+                    dt = dt,
+                    centerDp = lens.value * slotPitchDp,
+                    liveWidthDp = liveDropletWDp,
+                    liveHeightDp = liveDropletHDp,
+                    isMoving = lensWasMoving || lens.isActive,
+                    isTracking = touchState.pressedIndex != null,
+                )
+
+                if (touchState.liftRequested) {
+                    touchState.liftedForSec = (touchState.liftedForSec + dt).coerceAtMost(GLASMIO_MIN_LIFT_SECONDS)
                 }
-
-                if (touchState.dropping && touchState.pressedIndex == null && lift.value >= LIFT_SNAP) {
-                    if (abs(lens.target - lens.value) <= LIFT_RELEASE) {
+                if (touchState.dropping && touchState.pressedIndex == null) {
+                    val arrivalDp = abs(lens.target - lens.value) * slotPitchDp
+                    val dwellMet = !touchState.liftRequested || touchState.liftedForSec >= GLASMIO_MIN_LIFT_SECONDS
+                    if (dwellMet && arrivalDp <= GLASMIO_LIFT_ARRIVAL_DP) {
                         touchState.dropping = false
-                        lift.springTo(0f, liftDownSpring)
+                        touchState.liftRequested = false
+                        touchState.liftedForSec = 0f
+                        lift.springTo(0f, GLASMIO_LENS_LIFT_DOWN_SPRING)
                     }
                 }
 
                 val anyActive = lens.isActive || lift.isActive || swell.isActive || buoyancy.isActive ||
-                    stretch.isActive || jelly.isActive || glow.isActive || glowSpread.isActive ||
-                    (touchState.dropping && lift.value > 0.001f)
+                    stretch.isActive || dropletFlex.isActive || glow.isActive || glowSpread.isActive ||
+                    orbGlow.isActive || orbGlowSpread.isActive ||
+                    (touchState.liftRequested && touchState.liftedForSec < GLASMIO_MIN_LIFT_SECONDS) ||
+                    (touchState.dropping && (touchState.liftRequested || lift.value > 0.001f))
                 if (anyActive) {
                     choreographer.postFrameCallback(this)
                 } else {
@@ -552,12 +716,15 @@ fun LiquidNavigationDock(
         swell.onActive = ensureSpringLoop
         buoyancy.onActive = ensureSpringLoop
         stretch.onActive = ensureSpringLoop
-        jelly.onActive = ensureSpringLoop
+        dropletFlex.onActive = ensureSpringLoop
         glow.onActive = ensureSpringLoop
         glowSpread.onActive = ensureSpringLoop
+        orbGlow.onActive = ensureSpringLoop
+        orbGlowSpread.onActive = ensureSpringLoop
 
         if (lens.isActive || lift.isActive || swell.isActive || buoyancy.isActive ||
-            stretch.isActive || jelly.isActive || glow.isActive || glowSpread.isActive
+            stretch.isActive || dropletFlex.isActive || glow.isActive || glowSpread.isActive ||
+            orbGlow.isActive || orbGlowSpread.isActive
         ) {
             ensureSpringLoop()
         }
@@ -571,9 +738,11 @@ fun LiquidNavigationDock(
             swell.onActive = null
             buoyancy.onActive = null
             stretch.onActive = null
-            jelly.onActive = null
+            dropletFlex.onActive = null
             glow.onActive = null
             glowSpread.onActive = null
+            orbGlow.onActive = null
+            orbGlowSpread.onActive = null
         }
     }
 
@@ -601,11 +770,12 @@ fun LiquidNavigationDock(
         view.performHapticFeedback(HapticFeedbackConstants.REJECT)
     }
 
+    val isStatsShowcaseSlide = safeSelectedState.value == 2 && !hidden
     val slideProgressState = animateFloatAsState(
         targetValue = if (effectiveHidden) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (effectiveHidden) 520f else 560f,
+            stiffness = if (isStatsShowcaseSlide) 460f else if (effectiveHidden) 520f else 560f,
             visibilityThreshold = 0.002f,
         ),
         label = "dockSlide",
@@ -646,12 +816,10 @@ fun LiquidNavigationDock(
     val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
     val distortionLevel = readingStyle.glassDistortionLevel.coerceIn(0f, 1f)
     val appDockTint = remember(appIsLight, blurLevel) {
-        val ease = 0.25f * blurLevel + 0.75f * blurLevel * blurLevel
-        if (!appIsLight) {
-            Color.Black.copy(alpha = (ease * 0.26f).coerceIn(0f, 0.28f))
-        } else {
-            Color.White.copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
-        }
+        ios27ChromeTint(
+            baseTintAlpha = ios27BaseTintAlpha(blur = blurLevel, isDark = !appIsLight),
+            isDark = !appIsLight,
+        )
     }
     val rawPillGlass = rememberIos27Glass(
         style = readingStyle,
@@ -693,6 +861,34 @@ fun LiquidNavigationDock(
     val pillGlassState = rememberSafeGlassEffectState(active = vitroBackdrop != null)
     val actionInteractionSource = remember { MutableInteractionSource() }
     val actionPressed by actionInteractionSource.collectIsPressedAsState()
+    val orbGlowScope = rememberCoroutineScope()
+    val orbGlowDownMsRef = remember { longArrayOf(0L) }
+    val orbGlowReleaseJobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val onOrbPressDown: () -> Unit = {
+        if (!effectiveHidden) {
+            orbGlowReleaseJobRef[0]?.cancel()
+            orbGlowDownMsRef[0] = android.os.SystemClock.uptimeMillis()
+            orbGlowSpread.jumpTo(0f)
+            orbGlow.springTo(1f, GLASMIO_GLOW_IN_SPRING)
+        }
+    }
+    val onOrbPressUp: () -> Unit = {
+        orbGlowReleaseJobRef[0]?.cancel()
+        orbGlowReleaseJobRef[0] = orbGlowScope.launch {
+            val held = (android.os.SystemClock.uptimeMillis() - orbGlowDownMsRef[0]).coerceAtLeast(0L)
+            if (held < 95L && !effectiveHidden) {
+                kotlinx.coroutines.delay((95L - held).coerceIn(40L, 95L))
+            }
+            orbGlow.springTo(0f, GLASMIO_GLOW_OUT_SPRING)
+            orbGlowSpread.springTo(1f, GLASMIO_GLOW_OUT_SPRING)
+        }
+    }
+    LaunchedEffect(effectiveHidden) {
+        if (effectiveHidden) {
+            orbGlowReleaseJobRef[0]?.cancel()
+            orbGlow.springTo(0f, GLASMIO_GLOW_OUT_SPRING)
+        }
+    }
 
     val pillShape = CircleShape
     val fallbackBorderColor = ios27ContrastBorderColor(palette = palette)
@@ -915,13 +1111,14 @@ fun LiquidNavigationDock(
 
     val maxWidth = with(density) { effectiveDockWidthPx.toDp() }
     val hasContextual = batchMode || contextualAction != null
-    val desiredOrbFootprintDp = if (hasContextual) (ORB_SIZE_DP + 10f).dp else 0.dp
+    val desiredOrbFootprintDp = if (hasContextual) (ORB_SIZE_DP + 8f).dp else 0.dp
 
-    val isStretchCompressed by remember(stretch) {
-        derivedStateOf { stretch.value > 3f }
+    val stretchCompressThresholdPx = with(density) { 5.5.dp.toPx() }
+    val isStretchCompressed by remember(stretch, stretchCompressThresholdPx) {
+        derivedStateOf { stretch.value > stretchCompressThresholdPx }
     }
     val actionGapDpState = animateDpAsState(
-        targetValue = if (isStretchCompressed) 6.dp else 10.dp,
+        targetValue = if (isStretchCompressed) 5.dp else 8.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
         label = "dockActionGap",
     )
@@ -986,6 +1183,10 @@ fun LiquidNavigationDock(
                 // Full 132.dp travel strictly clears max dockBottom (32dp) + barHeight (62dp) + outer shadow (18dp),
                 // driven purely in GPU RenderNode layer phase (zero per-frame layout/placement invalidation at 185Hz!).
                 translationY = (clampedSlide * 132.dp.toPx()) + LENS_OVERFLOW_PAD_DP.dp.toPx()
+                val hintScale = 1f - 0.05f * scrollHintAnim.value
+                scaleX = hintScale
+                scaleY = hintScale
+                transformOrigin = TransformOrigin.Center
                 if (clampedSlide <= 0.001f) {
                     alpha = 1f
                 } else {
@@ -1051,23 +1252,64 @@ fun LiquidNavigationDock(
         val minPillWidth = if (hasContextual) 216.dp else 240.dp
         val expandedPillWidthState = remember(minPillWidth, orbRevealState) {
             derivedStateOf {
-                val footprintDp = ((ORB_SIZE_DP + 10f) * orbRevealState.value.coerceIn(0f, 1f)).dp
+                val footprintDp = ((ORB_SIZE_DP + 8f) * orbRevealState.value.coerceIn(0f, 1f)).dp
                 (maxWidthState.value - footprintDp).coerceAtLeast(minPillWidth)
             }
         }
-        val compactOrbWidthDp = BAR_HEIGHT_DP.dp
-        val animatedPillWidthState = remember(expandedPillWidthState, compactProgressState) {
+        SideEffect {
+            liveSlotPitchDpRef[0] = ((expandedPillWidthState.value.value - BAR_PADDING_DP * 4f).coerceAtLeast(1f)) /
+                max(1, destinations.size)
+        }
+        val compactOrbWidthState = remember(combined44ShrinkState) {
             derivedStateOf {
-                val expanded = expandedPillWidthState.value
-                val t = compactProgressState.value.coerceIn(0f, 1f)
-                if (t <= 0.0005f) expanded else lerpDp(expanded, compactOrbWidthDp, t)
+                val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw).dp
+                    .coerceIn(38.dp, 68.dp)
             }
         }
-
+        val latestBatchVariantState = rememberUpdatedState(retainedBatchVariant)
+        val batchTargetPillWidthState = remember(expandedPillWidthState, annotationEditMorphState) {
+            derivedStateOf {
+                val rawSlots = if (latestBatchVariantState.value == DockBatchModeVariant.Annotations) {
+                    2f + annotationEditMorphState.value.coerceIn(0f, 1f)
+                } else {
+                    4f
+                }
+                val desiredDp = (rawSlots * DOCK_BATCH_ICON_SLOT_WIDTH_DP + DOCK_BATCH_ROW_HPAD_DP * 2f).dp
+                desiredDp.coerceIn(96.dp, expandedPillWidthState.value)
+            }
+        }
+        val animatedPillWidthState = remember(
+            expandedPillWidthState,
+            compactProgressState,
+            compactOrbWidthState,
+            batchCompactShrinkState,
+            batchTargetPillWidthState,
+        ) {
+            derivedStateOf {
+                val expanded = expandedPillWidthState.value
+                val rawBatchT = batchCompactShrinkState.value
+                val rawCompactT = compactProgressState.value
+                val maxAllowedW = maxWidthState.value + 16.dp
+                if (abs(rawBatchT) > 0.0005f && abs(rawBatchT) >= abs(rawCompactT)) {
+                    val batchTarget = batchTargetPillWidthState.value
+                    val batchW = expanded + (batchTarget - expanded) * rawBatchT
+                    batchW.coerceIn(30.dp, maxAllowedW)
+                } else if (abs(rawCompactT) > 0.0005f) {
+                    val targetCompactW = compactOrbWidthState.value
+                    val visualW = expanded + (targetCompactW - expanded) * rawCompactT
+                    visualW.coerceIn(30.dp, maxAllowedW)
+                } else {
+                    expanded
+                }
+            }
+        }
         val barHeightPx = with(density) { BAR_HEIGHT_DP.dp.toPx() }
         val vPadPx = with(density) { LENS_OVERFLOW_PAD_DP.dp.toPx() }
         val padPx = with(density) { BAR_PADDING_DP.dp.toPx() }
-        val lensGrowthPx = with(density) { LENS_GROWTH_DP.dp.toPx() }
+        val lensGrowthXPx = with(density) { LENS_GROWTH_X_DP.dp.toPx() }
+        val lensGrowthYPx = with(density) { LENS_GROWTH_DP.dp.toPx() }
+        val minFourTabLensBasePx = with(density) { MIN_FOUR_TAB_LENS_BASE_DP.dp.toPx() }
         val innerHeightPx = max(1f, barHeightPx - padPx * 2f)
         val trackStartX = padPx * 2f
         val barTopPx = vPadPx
@@ -1077,16 +1319,24 @@ fun LiquidNavigationDock(
             val safeW = max(1f, containerWidthPx)
             val innerSpan = max(1f, safeW - padPx * 4f)
             val pitchPx = innerSpan / max(1, destinations.size)
-            val lensBaseWidthPx = pitchPx + padPx * 2f
+            val restBaseWidthPx = pitchPx + padPx * 2f
             val curLifted = lift.value.coerceIn(0f, 1.08f)
-            val curGrowth = lensGrowthPx * 2f * curLifted
-            val curW = (lensBaseWidthPx + curGrowth) * (1f + jelly.value)
-            val jellyVert = 1f - max(0f, jelly.value) * 0.24f - min(0f, jelly.value) * 0.85f
-            val curH = (innerHeightPx + curGrowth) * jellyVert
-            val rawLeft = trackStartX + (lens.value + 0.5f) * pitchPx - curW / 2f
-            val edgeHaloPx = lensGrowthPx * curLifted
-            val minLeft = -edgeHaloPx
-            val maxLeft = (safeW - curW + edgeHaloPx).coerceAtLeast(minLeft)
+            // Keep resting selection pill strictly concentric (4dp inset on all 4 sides);
+            // expand to wide stadium droplet proportions ONLY while lifted/dragging!
+            val liftedExtraBasePx = (minFourTabLensBasePx.coerceAtMost(safeW * 0.36f) - restBaseWidthPx)
+                .coerceAtLeast(0f) * curLifted.coerceIn(0f, 1f)
+            val curGrowthX = lensGrowthXPx * 2f * curLifted
+            val curGrowthY = lensGrowthYPx * 2f * curLifted
+            val baseW = restBaseWidthPx + liftedExtraBasePx + curGrowthX
+            val baseH = innerHeightPx + curGrowthY
+            val curW = baseW * dropletFlex.scaleX
+            val curH = baseH * dropletFlex.scaleY
+            val driftPx = with(density) { dropletFlex.driftDp.dp.toPx() }
+            val rawLeft = trackStartX + (lens.value + 0.5f) * pitchPx - curW / 2f + driftPx
+            val restInsetPx = padPx * (1f - curLifted).coerceIn(0f, 1f)
+            val edgeHaloPx = lensGrowthXPx * curLifted + abs(driftPx).coerceAtMost(with(density) { 10.dp.toPx() })
+            val minLeft = restInsetPx - edgeHaloPx
+            val maxLeft = (safeW - curW - restInsetPx + edgeHaloPx).coerceAtLeast(minLeft)
             val curLeft = rawLeft.coerceIn(minLeft, maxLeft)
             val curTop = vPadPx + padPx + (innerHeightPx - curH) / 2f
             Rect(
@@ -1119,16 +1369,48 @@ fun LiquidNavigationDock(
         val activeIconsLayer = rememberGraphicsLayer()
         val activeIconsCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
         val activeIconsRecordCache = remember { LiquidDockActiveIconsRecordCache() }
+        val dockPressScaleProvider: () -> Float = {
+            val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+            val livePillHDp = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw).coerceIn(38f, 68f)
+            computeGlasmioPressScale(
+                widthDp = animatedPillWidthState.value.value,
+                heightDp = livePillHDp,
+                puff = buoyancy.value,
+            )
+        }
         val dockActiveIconsBackdrop = remember(activeIconsLayer, activeIconsCoordsState) {
             DockActiveIconsBackdrop(
                 layer = activeIconsLayer,
                 layerCoordsState = activeIconsCoordsState,
             )
         }
+        SideEffect {
+            dockActiveIconsBackdrop.contentScaleProvider = dockPressScaleProvider
+        }
         val useKyantDockDroplet = useVitroDroplet
 
         val orbDragX = remember { Animatable(0f) }
         val orbDragY = remember { Animatable(0f) }
+        val batchDragX = remember { Animatable(0f) }
+        val batchDragY = remember { Animatable(0f) }
+        var batchGlowTouchX by remember { mutableFloatStateOf(Float.NaN) }
+        val batchDragScope = rememberCoroutineScope()
+        val batchPuffReleaseJobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+        DisposableEffect(Unit) {
+            onDispose {
+                batchPuffReleaseJobRef[0]?.cancel()
+                batchPuffReleaseJobRef[0] = null
+            }
+        }
+        LaunchedEffect(batchMode) {
+            if (!batchMode) {
+                batchPuffReleaseJobRef[0]?.cancel()
+                batchPuffReleaseJobRef[0] = null
+                batchDragX.snapTo(0f)
+                batchDragY.snapTo(0f)
+                buoyancy.springTo(0f, glasmioPuffReleaseSpring(max(animatedPillWidthState.value.value, BAR_HEIGHT_DP)))
+            }
+        }
         // 连续平滑接触融合进度（0f = 独立，1f = 完全融合）：仅局部缺口消隐接触弧段，绝不闪烁整圈描边与投影
         val computeFusionContactProgress: Density.() -> Float = {
             val reveal = orbRevealState.value.coerceIn(0f, 1f)
@@ -1136,12 +1418,19 @@ fun LiquidNavigationDock(
                 0f
             } else {
                 val baseGapPx = actionGapDpState.value.toPx() * reveal
+                val livePillWDp = animatedPillWidthState.value.value
+                val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                val livePillHDp = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw).coerceIn(38f, 68f)
+                val pillPuffExpandPx = (computeGlasmioPressScale(livePillWDp, livePillHDp, buoyancy.value) - 1f)
+                    .coerceAtLeast(0f) * (livePillWDp * 0.5f).dp.toPx()
+                val orbPressExpandPx = if (actionPressed) (ORB_SIZE_DP * 0.5f * 0.20f).dp.toPx() else 0f
                 val pullClosePx = stretch.value.coerceAtLeast(0f) +
-                    swell.value.coerceAtLeast(0f) * 1.5f.dp.toPx() +
-                    (-buoyancy.value).coerceAtLeast(0f) * 3.dp.toPx()
+                    pillPuffExpandPx +
+                    orbPressExpandPx +
+                    batchDragX.value.coerceAtLeast(0f)
                 val currentGapPx = baseGapPx + orbDragX.value - pullClosePx
-                val startPx = 10.5.dp.toPx()
-                val fullPx = 2.0.dp.toPx()
+                val startPx = 7.2.dp.toPx()
+                val fullPx = 1.5.dp.toPx()
                 val raw = ((startPx - currentGapPx) / (startPx - fullPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val smooth = raw * raw * (3f - 2f * raw)
                 val orbPresence = (reveal / 0.22f).coerceIn(0f, 1f)
@@ -1158,10 +1447,40 @@ fun LiquidNavigationDock(
                 dockFusionGeo.zeroLayoutPillWidthPxProvider = {
                     with(density) { animatedPillWidthState.value.toPx() }
                 }
+                dockFusionGeo.zeroLayoutPillHeightPxProvider = {
+                    with(density) {
+                        val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                        (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw)
+                            .coerceIn(38f, 68f).dp.toPx()
+                    }
+                }
+                dockFusionGeo.zeroLayoutPillOffsetXPxProvider = {
+                    batchDragX.value
+                }
+                dockFusionGeo.zeroLayoutPillOffsetYPxProvider = {
+                    with(density) {
+                        val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                        ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                    } + batchDragY.value
+                }
+                dockFusionGeo.zeroLayoutDockSpanWidthPxProvider = {
+                    with(density) { maxWidthState.value.toPx() }
+                }
                 dockFusionGeo.zeroLayoutStretchPxProvider = { stretch.value }
                 dockFusionGeo.zeroLayoutOrbRevealProvider = { orbRevealState.value }
                 dockFusionGeo.zeroLayoutOrbGapPxProvider = {
                     with(density) { actionGapDpState.value.toPx() }
+                }
+                dockFusionGeo.zeroLayoutOrbRadiusScaleProvider = {
+                    val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                    1f + (MINI_DOCK_HEIGHT.value / ORB_SIZE_DP - 1f) * shrinkRaw
+                }
+                dockFusionGeo.zeroLayoutOrbOffsetXPxProvider = { 0f }
+                dockFusionGeo.zeroLayoutOrbOffsetYPxProvider = {
+                    with(density) {
+                        val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                        ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                    }
                 }
                 dockFusionGeo.zeroLayoutOrbDragProvider = {
                     Offset(orbDragX.value, orbDragY.value)
@@ -1170,9 +1489,16 @@ fun LiquidNavigationDock(
         } else {
             SideEffect {
                 dockFusionGeo.zeroLayoutPillWidthPxProvider = null
+                dockFusionGeo.zeroLayoutPillHeightPxProvider = null
+                dockFusionGeo.zeroLayoutPillOffsetXPxProvider = null
+                dockFusionGeo.zeroLayoutPillOffsetYPxProvider = null
+                dockFusionGeo.zeroLayoutDockSpanWidthPxProvider = null
                 dockFusionGeo.zeroLayoutStretchPxProvider = null
                 dockFusionGeo.zeroLayoutOrbRevealProvider = null
                 dockFusionGeo.zeroLayoutOrbGapPxProvider = null
+                dockFusionGeo.zeroLayoutOrbRadiusScaleProvider = null
+                dockFusionGeo.zeroLayoutOrbOffsetXPxProvider = null
+                dockFusionGeo.zeroLayoutOrbOffsetYPxProvider = null
                 dockFusionGeo.zeroLayoutOrbDragProvider = null
             }
         }
@@ -1208,12 +1534,12 @@ fun LiquidNavigationDock(
                 )
                 .then(
                     if (vitroBackdrop != null && !useSinglePassAgslDock) {
-                        Modifier.glassEffectContainer(spacing = 6.dp)
+                        Modifier.glassEffectContainer(spacing = 10.dp)
                     } else if (fusedDockHolder != null) {
                         Modifier.trueRefractionFusedDockGlass(
                             geometry = dockFusionGeo,
                             holder = fusedDockHolder,
-                            fusionSpacing = 6.dp,
+                            fusionSpacing = 10.dp,
                             appIsLight = appIsLight,
                             blurLevel = blurLevel,
                             darkSurfaceFracProvider = { darkSurfaceFracState.value },
@@ -1241,6 +1567,66 @@ fun LiquidNavigationDock(
                             fallbackBorderColor = fallbackBorderColor,
                             suspended = isBackgroundGlassSuspended,
                             shadowScaleProvider = { 1f },
+                            pressGlowProvider = { pillW, pillH, pillCx, pillCy, orbCx, orbCy, orbHalf ->
+                                val pGlow = glow.value.coerceIn(0f, 1f)
+                                val oGlow = orbGlow.value.coerceIn(0f, 1f)
+                                val df = darkSurfaceFracState.value.coerceIn(0f, 1f)
+                                when {
+                                    oGlow > pGlow && oGlow > 0.002f && orbHalf > 1f -> {
+                                        val orbDiaDp = (orbHalf * 2f) / this.density
+                                        val gp = computeGlasmioPressGlowParams(
+                                            widthDp = orbDiaDp,
+                                            heightDp = orbDiaDp,
+                                            glow = oGlow,
+                                            dissipation = orbGlowSpread.value,
+                                            darkFrac = df,
+                                        )
+                                        val baseRad = min(orbHalf * 1.5f, 80.dp.toPx())
+                                        val r = baseRad * gp.radiusScale
+                                        DockAgslPressGlow(
+                                            centerX = orbCx,
+                                            centerY = orbCy,
+                                            radiusX = r,
+                                            radiusY = r,
+                                            bigOpacity = gp.bigOpacity,
+                                            littleOpacity = gp.littleOpacity,
+                                            dodgeGain = gp.dodgeGain,
+                                            targetMask = 1f,
+                                        )
+                                    }
+                                    pGlow > 0.002f && pillW > 1f && pillH > 1f -> {
+                                        val pillWDp = pillW / this.density
+                                        val pillHDp = pillH / this.density
+                                        val gp = computeGlasmioPressGlowParams(
+                                            widthDp = pillWDp,
+                                            heightDp = pillHDp,
+                                            glow = pGlow,
+                                            dissipation = glowSpread.value,
+                                            darkFrac = df,
+                                        )
+                                        val zScale = computeGlasmioPressScale(pillWDp, pillHDp, buoyancy.value)
+                                        val rawCenterX = if (batchMode) {
+                                            batchGlowTouchX.takeIf { it.isFinite() } ?: (pillW * 0.5f)
+                                        } else {
+                                            computeLensRectPx(pillW).center.x
+                                        }
+                                        val liveCenterX = pillCx + (rawCenterX - pillW * 0.5f) * zScale
+                                        val baseRad = min(pillH * 0.75f, 80.dp.toPx())
+                                        val r = baseRad * gp.radiusScale
+                                        DockAgslPressGlow(
+                                            centerX = liveCenterX,
+                                            centerY = pillCy,
+                                            radiusX = r,
+                                            radiusY = r,
+                                            bigOpacity = gp.bigOpacity,
+                                            littleOpacity = gp.littleOpacity,
+                                            dodgeGain = gp.dodgeGain,
+                                            targetMask = 0f,
+                                        )
+                                    }
+                                    else -> DockAgslPressGlow.None
+                                }
+                            },
                         )
                     } else {
                         Modifier
@@ -1254,6 +1640,7 @@ fun LiquidNavigationDock(
             // =====================================================================
             LiquidDockPillBase(
                 animatedPillWidthState = animatedPillWidthState,
+                expandedPillWidthState = expandedPillWidthState,
                 fixedFullWidthState = if (useZeroLayoutOrbMorph) maxWidthState else null,
                 stretch = stretch,
                 swell = swell,
@@ -1262,8 +1649,10 @@ fun LiquidNavigationDock(
                 glow = glow,
                 glowSpread = glowSpread,
                 glowAtProvider = { touchState.glowAt },
+                batchMode = batchMode,
                 batchProgressState = batchProgressState,
                 compactProgressState = compactProgressState,
+                feedCompactShrinkState = combined44ShrinkState,
                 slideProgressState = slideProgressState,
                 vitroBackdrop = vitroBackdrop,
                 dockFusionGeo = if (useFusedAgslDock) dockFusionGeo else null,
@@ -1306,16 +1695,13 @@ fun LiquidNavigationDock(
             // keeping left [CurrentTabOrb] anchored at 20.dp and right [+] orb stationary.
             Spacer(
                 modifier = Modifier.layout { measurable, _ ->
+                    // In zero-layout AGSL mode, LiquidDockPillBase already holds constant maxWidth
+                    // so the Row stays fixed with 0 per-frame relayout during compact morph!
                     val t = compactProgressState.value.coerceIn(0f, 1f)
-                    val spacerPx = if (t <= 0.0005f) {
+                    val spacerPx = if (useZeroLayoutOrbMorph || t <= 0.0005f) {
                         0
                     } else {
-                        val extraOrbPx = if (useZeroLayoutOrbMorph) {
-                            ((ORB_SIZE_DP + 10f) * orbRevealState.value.coerceIn(0f, 1f)).dp.toPx()
-                        } else {
-                            0f
-                        }
-                        (((expandedPillWidthState.value - compactOrbWidthDp).coerceAtLeast(0.dp).toPx() * t) + extraOrbPx)
+                        ((expandedPillWidthState.value - compactOrbWidthState.value).coerceAtLeast(0.dp).toPx() * t)
                             .roundToInt()
                             .coerceAtLeast(0)
                     }
@@ -1343,6 +1729,7 @@ fun LiquidNavigationDock(
                     orbRevealState = orbRevealState,
                     actionGapDpState = actionGapDpState,
                     slideProgressState = slideProgressState,
+                    feedCompactShrinkState = combined44ShrinkState,
                     orbDragX = orbDragX,
                     orbDragY = orbDragY,
                     vitroBackdrop = vitroBackdrop,
@@ -1378,7 +1765,10 @@ fun LiquidNavigationDock(
                     lastReportedOrbBoundsState = lastReportedOrbBoundsState,
                     performConfirmHaptic = ::performConfirmHaptic,
                     onBatchExit = { currentBatchExit() },
+                    onOrbPressDown = onOrbPressDown,
+                    onOrbPressUp = onOrbPressUp,
                     statsDualWallModeState = statsDualWallModeState,
+                    suppressAddOrbIconState = suppressAddOrbOnStatsTabState,
                     statsAnnotationsFaceState = statsAnnotationsFaceState,
                     statsWallFlipTickState = statsAdaptiveChrome?.wallFlipTickState,
                     onStatsToggleWallFace = if (statsAdaptiveChrome != null) {
@@ -1399,16 +1789,15 @@ fun LiquidNavigationDock(
         }
             } // close dockSceneBackdrop Box
 
-            // C. 图标与手势跟手 Scrub 层 / 书架批量选择操作切换层（零布局模式下保持恒定 maxWidth，
-            //    4 个槽位通过纯 GPU graphicsLayer.translationX 同步平滑扩缩，0 measureAndLayout / 0 activeIconsLayer 重录！）
+            // C. 图标与手势跟手 Scrub 层 / 书架批量选择操作切换层（全程保持恒定容器宽度，
+            //    4 个槽位在折叠/展开与 Tab 3 切页期间均由纯 GPU graphicsLayer 驱动吸入与归位，0 measureAndLayout！）
             Box(
                 modifier = Modifier
                     .layout { measurable, _ ->
-                        val compactT = compactProgressState.value.coerceIn(0f, 1f)
-                        val w = if (useZeroLayoutOrbMorph && compactT <= 0.0005f) {
+                        val w = if (useZeroLayoutOrbMorph) {
                             maxWidthState.value.roundToPx().coerceAtLeast(1)
                         } else {
-                            animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+                            expandedPillWidthState.value.roundToPx().coerceAtLeast(1)
                         }
                         val h = TOTAL_CONTAINER_HEIGHT_DP.dp.roundToPx().coerceAtLeast(1)
                         val placeable = measurable.measure(Constraints.fixed(w, h))
@@ -1494,15 +1883,27 @@ fun LiquidNavigationDock(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawWithContent {
-                            val livePillW = with(density) { animatedPillWidthState.value.toPx() }.coerceAtLeast(1f)
+                            val livePillWDp = animatedPillWidthState.value.value
+                            val livePillW = with(density) { livePillWDp.dp.toPx() }.coerceAtLeast(1f)
+                            val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                            val livePillHDp = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw)
+                                .coerceIn(38f, 68f)
+                            val livePillH = with(density) { livePillHDp.dp.toPx() }.coerceAtLeast(1f)
+                            val zScale = computeGlasmioPressScale(livePillWDp, livePillHDp, buoyancy.value)
+                            val pillOffsetX = batchDragX.value
+                            val compactOffYPx = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                            val pillCenterX = pillOffsetX + livePillW * 0.5f
+                            val pillCenterY = barTopPx + barHeightPx * 0.5f + compactOffYPx + batchDragY.value
+                            val scaledHalfW = livePillW * 0.5f * zScale
+                            val scaledHalfH = livePillH * 0.5f * zScale
                             pillIconsClipPath.rewind()
                             pillIconsClipPath.addRoundRect(
                                 RoundRect(
-                                    left = 0f,
-                                    top = barTopPx,
-                                    right = livePillW,
-                                    bottom = barBottomPx,
-                                    cornerRadius = CornerRadius(barHeightPx * 0.5f, barHeightPx * 0.5f),
+                                    left = pillCenterX - scaledHalfW,
+                                    top = pillCenterY - scaledHalfH,
+                                    right = pillCenterX + scaledHalfW,
+                                    bottom = pillCenterY + scaledHalfH,
+                                    cornerRadius = CornerRadius(scaledHalfH, scaledHalfH),
                                 ),
                             )
                             clipPath(pillIconsClipPath) {
@@ -1510,24 +1911,36 @@ fun LiquidNavigationDock(
                             }
                         }
                         .graphicsLayer {
-                            // 与 Dock 玻璃底座严格同步纯 Z 轴景深缩放，保持视觉一体（零 Y 轴偏移，不干扰外层手势命中坐标）
+                            // 与 Dock 玻璃底座严格同步绕 livePill 中心等比向外鼓胀；
+                            // batchMode 下由内层 pill 自身中心缩放，避免宽容器居中缩放把靠左胶囊横向推离。
                             val b = buoyancy.value
-                            if (abs(b) > 0.0005f) {
-                                val zScale = (1f - b * 0.035f).coerceIn(0.94f, 1.045f)
+                            if (!batchMode && abs(b) > 0.0005f && size.width > 1f && size.height > 1f) {
+                                val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                                val livePillWDp = animatedPillWidthState.value.value
+                                val livePillHDp = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw)
+                                    .coerceIn(38f, 68f)
+                                val zScale = computeGlasmioPressScale(livePillWDp, livePillHDp, b)
+                                val compactOffYPx = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                                val pivotX = ((livePillWDp.dp.toPx() * 0.5f) / size.width).coerceIn(0f, 1f)
+                                val pivotY = ((barTopPx + barHeightPx * 0.5f + compactOffYPx) / size.height).coerceIn(0f, 1f)
+                                transformOrigin = TransformOrigin(pivotX, pivotY)
                                 scaleX = zScale
                                 scaleY = zScale
                             } else {
+                                transformOrigin = TransformOrigin.Center
                                 scaleX = 1f
                                 scaleY = 1f
                             }
                         },
                     transitionSpec = {
-                        (fadeIn(tween(durationMillis = 200)) + scaleIn(
-                            initialScale = 0.94f,
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                        )) togetherWith (fadeOut(tween(durationMillis = 150)) + scaleOut(
-                            targetScale = 0.94f,
-                            animationSpec = tween(durationMillis = 150),
+                        (fadeIn(tween(durationMillis = 180, delayMillis = 75, easing = FastOutSlowInEasing)) + scaleIn(
+                            initialScale = 0.86f,
+                            transformOrigin = TransformOrigin(0.14f, 0.5f),
+                            animationSpec = tween(durationMillis = 200, delayMillis = 75, easing = FastOutSlowInEasing),
+                        )) togetherWith (fadeOut(tween(durationMillis = 75, easing = FastOutLinearInEasing)) + scaleOut(
+                            targetScale = 0.84f,
+                            transformOrigin = TransformOrigin(0.14f, 0.5f),
+                            animationSpec = tween(durationMillis = 85, easing = FastOutLinearInEasing),
                         ))
                     },
                     label = "dockBatchContentMorph",
@@ -1536,32 +1949,152 @@ fun LiquidNavigationDock(
                         Box(
                             modifier = Modifier.layout { measurable, constraints ->
                                 val w = animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
-                                val h = constraints.maxHeight.coerceAtLeast(1)
-                                val p = measurable.measure(Constraints.fixed(w, h))
-                                // Report parent's full constraints.maxWidth so Compose never center-shifts
-                                // the narrower pill row rightward by (maxWidth - w)/2!
-                                layout(constraints.maxWidth.coerceAtLeast(w), h) {
-                                    p.placeRelative(0, 0)
+                                val shrinkRaw = combined44ShrinkState.value.coerceIn(-0.10f, 1.10f)
+                                val liveH = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw)
+                                    .coerceIn(38f, 68f).dp.roundToPx().coerceAtLeast(1)
+                                val compactOffYPx = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                                val pillCenterY = barTopPx + barHeightPx * 0.5f + compactOffYPx
+                                val placeY = (pillCenterY - liveH * 0.5f).roundToInt()
+                                val p = measurable.measure(Constraints.fixed(w, liveH))
+                                layout(constraints.maxWidth.coerceAtLeast(w), constraints.maxHeight.coerceAtLeast(liveH)) {
+                                    p.placeRelative(0, placeY)
                                 }
                             },
                         ) {
-                            LiquidDockBatchRow(
-                                batchInteractive = !effectiveHidden && isSlideVisible,
-                                batchAllSelected = batchAllSelected,
-                                batchHasSelection = batchHasSelection,
-                                batchSingleSelected = batchSingleSelected,
-                                batchDeleteArmed = batchDeleteArmed,
-                                activeTint = batchActiveTint,
-                                inactiveColor = batchInactiveColor,
-                                dangerTint = batchDangerTint,
-                                onBatchSelectAll = { currentBatchSelectAll() },
-                                onBatchMoveToShelf = { currentBatchMoveToShelf() },
-                                onBatchEditSingleBook = { currentBatchEditSingleBook() },
-                                onBatchMergeSeries = { currentBatchMergeSeries() },
-                                onBatchDelete = { currentBatchDelete() },
-                                performTickHaptic = ::performTickHaptic,
-                                performConfirmHaptic = ::performConfirmHaptic,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(batchMode, effectiveHidden, isSlideVisible) {
+                                        if (!batchMode || effectiveHidden || !isSlideVisible) return@pointerInput
+                                        val maxPullPx = 22.dp.toPx()
+                                        val dragThresholdPx = viewConfiguration.touchSlop * 0.7f
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(
+                                                requireUnconsumed = false,
+                                                pass = PointerEventPass.Initial,
+                                            )
+                                            if (effectiveHidden || !isSlideVisible) return@awaitEachGesture
+                                            val downUptimeMs = down.uptimeMillis
+                                            var upUptimeMs = downUptimeMs
+                                            batchPuffReleaseJobRef[0]?.cancel()
+                                            batchPuffReleaseJobRef[0] = null
+                                            batchGlowTouchX = down.position.x
+                                            glowSpread.jumpTo(0f)
+                                            glow.springTo(1f, GLASMIO_GLOW_IN_SPRING)
+                                            val batchLongDp = max(animatedPillWidthState.value.value, MINI_DOCK_HEIGHT.value)
+                                            buoyancy.springTo(1f, glasmioPuffPressSpring(batchLongDp))
+                                            var rawX = 0f
+                                            var rawY = 0f
+                                            var dragging = false
+                                            var completedNormally = false
+                                            try {
+                                                while (true) {
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                    upUptimeMs = change.uptimeMillis
+                                                    batchGlowTouchX = change.position.x
+                                                    if (!change.pressed) {
+                                                        if (dragging) change.consume()
+                                                        completedNormally = true
+                                                        break
+                                                    }
+                                                    val delta = change.position - change.previousPosition
+                                                    rawX += delta.x
+                                                    rawY += delta.y
+                                                    val dist = hypot(rawX, rawY)
+                                                    if (!dragging && dist > dragThresholdPx) {
+                                                        dragging = true
+                                                    }
+                                                    if (dragging) {
+                                                        change.consume()
+                                                        val damped = if (dist > 0.001f) {
+                                                            maxPullPx * tanh(dist / maxPullPx)
+                                                        } else {
+                                                            0f
+                                                        }
+                                                        val tx = if (dist > 0.001f) rawX / dist * damped else 0f
+                                                        val ty = if (dist > 0.001f) rawY / dist * damped else 0f
+                                                        batchDragScope.launch {
+                                                            batchDragX.snapTo(tx)
+                                                            batchDragY.snapTo(ty)
+                                                        }
+                                                    }
+                                                }
+                                            } finally {
+                                                glow.springTo(0f, GLASMIO_GLOW_OUT_SPRING)
+                                                glowSpread.springTo(1f, GLASMIO_GLOW_OUT_SPRING)
+                                                val releaseLongDp = max(animatedPillWidthState.value.value, MINI_DOCK_HEIGHT.value)
+                                                val releaseSpring = glasmioPuffReleaseSpring(releaseLongDp)
+                                                val heldMs = (upUptimeMs - downUptimeMs).coerceAtLeast(0L)
+                                                if (completedNormally && !dragging && heldMs < 110L) {
+                                                    if (buoyancy.value < 0.85f) {
+                                                        buoyancy.springTo(
+                                                            1f,
+                                                            glasmioPuffPressSpring(releaseLongDp),
+                                                            velocityOverride = max(buoyancy.velocity, 3.0f),
+                                                        )
+                                                    }
+                                                    val holdDelayMs = (110L - heldMs).coerceIn(40L, 110L)
+                                                    batchPuffReleaseJobRef[0]?.cancel()
+                                                    batchPuffReleaseJobRef[0] = batchDragScope.launch {
+                                                        kotlinx.coroutines.delay(holdDelayMs)
+                                                        buoyancy.springTo(0f, releaseSpring)
+                                                        batchPuffReleaseJobRef[0] = null
+                                                    }
+                                                } else {
+                                                    buoyancy.springTo(0f, releaseSpring)
+                                                }
+                                                if (dragging || abs(batchDragX.value) > 0.1f || abs(batchDragY.value) > 0.1f) {
+                                                    val rebound = spring<Float>(dampingRatio = 0.62f, stiffness = 460f)
+                                                    batchDragScope.launch { batchDragX.animateTo(0f, rebound) }
+                                                    batchDragScope.launch { batchDragY.animateTo(0f, rebound) }
+                                                }
+                                            }
+                                        }
+                                    },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            translationX = batchDragX.value
+                                            translationY = batchDragY.value
+                                            val b = buoyancy.value
+                                            val s = if (abs(b) > 0.0005f) {
+                                                computeGlasmioPressScale(
+                                                    widthDp = size.width / density.density,
+                                                    heightDp = size.height / density.density,
+                                                    puff = b,
+                                                )
+                                            } else {
+                                                1f
+                                            }
+                                            scaleX = s
+                                            scaleY = s
+                                        },
+                                ) {
+                                    LiquidDockBatchRow(
+                                        batchInteractive = !effectiveHidden && isSlideVisible,
+                                        batchVariant = retainedBatchVariant,
+                                        batchAllSelected = retainedBatchAllSelected,
+                                        batchHasSelection = retainedBatchHasSelection,
+                                        batchSingleSelected = retainedBatchSingleSelected,
+                                        batchDeleteArmed = retainedBatchDeleteArmed,
+                                        annotationEditMorph = annotationEditMorphState.value,
+                                        activeTint = batchActiveTint,
+                                        inactiveColor = batchInactiveColor,
+                                        dangerTint = batchDangerTint,
+                                        onBatchSelectAll = { currentBatchSelectAll() },
+                                        onBatchMoveToShelf = { currentBatchMoveToShelf() },
+                                        onBatchEditSingleBook = { currentBatchEditSingleBook() },
+                                        onBatchMergeSeries = { currentBatchMergeSeries() },
+                                        onBatchEditAnnotation = { currentBatchEditAnnotation() },
+                                        onBatchDelete = { currentBatchDelete() },
+                                        performTickHaptic = ::performTickHaptic,
+                                        performConfirmHaptic = ::performConfirmHaptic,
+                                    )
+                                }
+                            }
                         }
                     } else {
                         LiquidDockExpandedTabsOverlay(
@@ -1572,8 +2105,10 @@ fun LiquidNavigationDock(
                             currentBatchMode = currentBatchMode,
                             isSlideVisible = isSlideVisible,
                             compactProgressState = compactProgressState,
+                            feedCompactShrinkState = feedCompactShrinkState,
                             slideProgressState = slideProgressState,
                             animatedPillWidthState = animatedPillWidthState,
+                            expandedPillWidthState = expandedPillWidthState,
                             maxWidthState = maxWidthState,
                             orbRevealState = orbRevealState,
                             safeSelectedState = safeSelectedState,
@@ -1594,7 +2129,6 @@ fun LiquidNavigationDock(
                             stretch = stretch,
                             glow = glow,
                             glowSpread = glowSpread,
-                            buoyancyReboundSpring = buoyancyReboundSpring,
                             performTickHaptic = ::performTickHaptic,
                             performConfirmHaptic = ::performConfirmHaptic,
                             performEdgeHaptic = ::performEdgeHaptic,
@@ -1646,6 +2180,7 @@ fun LiquidNavigationDock(
                         orbRevealState = orbRevealState,
                         actionGapDpState = actionGapDpState,
                         slideProgressState = slideProgressState,
+                        feedCompactShrinkState = combined44ShrinkState,
                         orbDragX = orbDragX,
                         orbDragY = orbDragY,
                         vitroBackdrop = vitroBackdrop,
@@ -1681,7 +2216,10 @@ fun LiquidNavigationDock(
                         lastReportedOrbBoundsState = lastReportedOrbBoundsState,
                         performConfirmHaptic = ::performConfirmHaptic,
                         onBatchExit = { currentBatchExit() },
+                    onOrbPressDown = onOrbPressDown,
+                    onOrbPressUp = onOrbPressUp,
                         statsDualWallModeState = statsDualWallModeState,
+                        suppressAddOrbIconState = suppressAddOrbOnStatsTabState,
                         statsAnnotationsFaceState = statsAnnotationsFaceState,
                         statsWallFlipTickState = statsAdaptiveChrome?.wallFlipTickState,
                         onStatsToggleWallFace = if (statsAdaptiveChrome != null) {
@@ -1701,9 +2239,12 @@ fun LiquidNavigationDock(
                     )
                 }
             }
-            // D. 抬升/拖拽态 Kyant0 7 波段凸透镜棱镜水滴（置于活跃图标录制层之后，单次 Pass 同步折射胶囊外缘与活跃图标文字！）
+            // D. 抬升/拖拽态双层光学水滴（Pass 1 透明折射背后真实页面+底栏四角棱镜色散，Pass 2 独立锐利图标凸镜）
+            val rootPageKyantBackdrop = LocalKyantBackdrop.current
             LiquidDockDropletOverlay(
                 useVitroDroplet = useVitroDroplet,
+                pageKyantBackdrop = if (useKyantDockDroplet) rootPageKyantBackdrop else null,
+                dockPreBlurredHolder = if (useKyantDockDroplet) dockPreBlurredHolder else null,
                 dockKyantBackdrop = if (useKyantDockDroplet) dockKyantBackdrop else null,
                 dockActiveIconsBackdrop = if (useKyantDockDroplet) dockActiveIconsBackdrop else null,
                 batchProgressState = batchProgressState,
@@ -1713,9 +2254,10 @@ fun LiquidNavigationDock(
                 stretch = stretch,
                 animatedPillWidthState = animatedPillWidthState,
                 // Constant midpoint pill width across ALL 4 tabs (never changes when `+` orb shows/hides)
-                // so Kyant0 DrawBackdropNode + HighlightNode never resize or churn RenderNodes mid-tap!
-                targetPillWidthDp = (maxWidth - ((ORB_SIZE_DP + 10f) * 0.5f).dp).coerceAtLeast(240.dp),
+                // so Kyant0 DrawBackdropNode never resizes or churns RenderNodes mid-tap!
+                targetPillWidthDp = (maxWidth - ((ORB_SIZE_DP + 8f) * 0.5f).dp).coerceAtLeast(240.dp),
                 computeLensRectPx = computeLensRectPx,
+                pressScaleProvider = dockPressScaleProvider,
                 appIsLight = appIsLight,
                 darkSurfaceFracState = darkSurfaceFracState,
             )

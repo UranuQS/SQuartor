@@ -210,7 +210,8 @@ internal fun ShelfSharedTopChromeBridgeSection(
         // 位于 MainListBottomScrollEdgeFadeHost 之上、主 Dock 上方 12dp，与发现页/统计页 1:1 同材质同位置。
         sharedTopChromeHost.tab1MiniDockStraddleDeltaYPx = straddleDeltaYPx
         sharedTopChromeHost.tab1MiniDockStraddleTopInRootPx = straddleTopInRootPx
-        val showBottomMiniDock = !hasWaterfallHeader && !isSelectionMode
+        // 保持多选模式下书架筛选小 Dock 与宠物常驻可见（仅由是否有瀑布流头图决定接管位置）
+        val showBottomMiniDock = !hasWaterfallHeader
         sharedTopChromeHost.tab1MiniDockVisible = showBottomMiniDock
         sharedTopChromeHost.tab1MiniDockSelectedIndex = shelfMiniDockSelectedIdx
         sharedTopChromeHost.tab1MiniDockCountText = "$miniDockBookCount 本"
@@ -350,9 +351,9 @@ internal fun ShelfStandaloneTopBarSection(
                         backdrop = headerBackdrop,
                         disableVitroBackdrop = headerBackdrop == null || shelfEffectiveSuspendBlurState.value || (leftShelfPillHidden && standaloneLeftVis <= 0.01f),
                         verticalOnly = false,
-                        maxPullDp = 24.dp,
+                        maxPullDp = 16.dp,
                         useLayoutOffset = true,
-                        pressScaleTarget = 1.06f,
+                        pressScaleTarget = null,
                         showFingerHighlight = true,
                         onClick = if (!isSelectionMode && !leftShelfPillHidden) onShelfPillClick else null,
                     ),
@@ -555,11 +556,14 @@ internal fun ShelfBooksContentStage(
     allowStickyAutoTuck: Boolean = true,
 ) {
     val shelfTabOvershootState = LocalTabOvershootFractionState.current
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(0.2f),
+    ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .zIndex(0.2f),
+                .fillMaxSize(),
         ) {
             val shelfGridMorphLayer = rememberGraphicsLayer()
             val shelfGridCacheState = remember {

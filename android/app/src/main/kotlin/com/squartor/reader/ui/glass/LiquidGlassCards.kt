@@ -43,7 +43,10 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.tanh
+import android.os.Build
 import android.os.SystemClock
+import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
+import kotlinx.coroutines.delay
 import com.squartor.reader.PrebakedOuterShadow
 import androidx.compose.runtime.mutableLongStateOf
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -120,6 +123,7 @@ fun Ios27PrecisionSlider(
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val parentKyantBackdrop = LocalKyantBackdrop.current
     val isLight = isDarkOverride?.let { !it } ?: palette.isLight
     val isRobolectric = remember { isRobolectricRuntime() }
@@ -136,6 +140,8 @@ fun Ios27PrecisionSlider(
 
     var sliderWidthPx by remember { mutableFloatStateOf(0f) }
     var isActive by remember { mutableStateOf(false) }
+    var tapHoldActive by remember { mutableStateOf(false) }
+    var tapHoldJob by remember { mutableStateOf<Job?>(null) }
     var liveDragFraction by remember { mutableStateOf<Float?>(null) }
     var rawDragStretch by remember { mutableFloatStateOf(0f) }
 
@@ -164,9 +170,14 @@ fun Ios27PrecisionSlider(
     }
     val endpointMaxShiftPx = with(density) { 4.dp.toPx() }
 
+    val isSliderLifted = isActive || tapHoldActive
     val dragLiftState = animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f),
+        targetValue = if (isSliderLifted) 1f else 0f,
+        animationSpec = if (isSliderLifted) {
+            spring(dampingRatio = 0.625f, stiffness = 541.5f)
+        } else {
+            spring(dampingRatio = 0.70f, stiffness = 157.9f)
+        },
         label = "ios27SliderLift",
     )
     val dragStretchState = animateFloatAsState(
@@ -288,12 +299,17 @@ fun Ios27PrecisionSlider(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x
                     val startY = down.position.y
+                    val downUptimeMs = down.uptimeMillis
+                    var upUptimeMs = downUptimeMs
                     var lastPointerX = startX
                     var pointerId = down.id
                     var dragging = false
                     var aborted = false
                     var lastEmitted = currentValue
                     var lastHapticStepIdx = stepIndexForValue(currentValue)
+                    tapHoldJob?.cancel()
+                    tapHoldJob = null
+                    tapHoldActive = false
                     isActive = true
 
                     var completedNormally = false
@@ -301,6 +317,9 @@ fun Ios27PrecisionSlider(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
                             val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                            if (change != null) {
+                                upUptimeMs = change.uptimeMillis
+                            }
                             if (change == null || !change.pressed) {
                                 aborted = change == null || change.isConsumed
                                 if (change != null && !dragging && !aborted) {
@@ -346,6 +365,19 @@ fun Ios27PrecisionSlider(
                         }
                         completedNormally = true
                     } finally {
+                        if (completedNormally && !aborted && !dragging) {
+                            val heldMs = (upUptimeMs - downUptimeMs).coerceAtLeast(0L)
+                            if (heldMs < 150L) {
+                                val holdMs = (150L - heldMs).coerceIn(50L, 150L)
+                                tapHoldActive = true
+                                tapHoldJob?.cancel()
+                                tapHoldJob = scope.launch {
+                                    delay(holdMs)
+                                    tapHoldActive = false
+                                    tapHoldJob = null
+                                }
+                            }
+                        }
                         isActive = false
                         liveDragFraction = null
                         rawDragStretch = 0f
@@ -358,7 +390,7 @@ fun Ios27PrecisionSlider(
     ) {
         val isSliderLensActive by remember {
             androidx.compose.runtime.derivedStateOf {
-                isActive || liveDragFraction != null || dragLiftState.value > 0.008f || pulseAnim.value > 0.008f
+                isActive || tapHoldActive || liveDragFraction != null || dragLiftState.value > 0.008f || pulseAnim.value > 0.008f
             }
         }
         val activeKyantGlass = useKyantGlass && isSliderLensActive
@@ -589,6 +621,13 @@ fun Modifier.vitroInteractiveCard(
     val resolvedStyle = style ?: LocalReadingStyle.current
     val resolvedBackdrop = if (disableVitroBackdrop) null else (backdrop ?: LocalVitroBackdrop.current)
     val resolvedIsLight = darkPaperOverride?.let { !it } ?: palette.isLight
+    val resolvedIsDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
+    val cardSampling = rememberResolvedLiquidGlassSampling(
+        backdrop = resolvedBackdrop,
+        blurLevel = resolvedStyle.glassBlurLevel,
+    )
+    val useSinglePassAgslGlow = cardSampling.useSinglePassAgsl &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val haptics = LocalHapticFeedback.current
     val currentOnClick by rememberUpdatedState(onClick)
     val cardInteractionSource = remember { MutableInteractionSource() }
@@ -638,44 +677,81 @@ fun Modifier.vitroInteractiveCard(
     var rawFingerPos by remember { mutableStateOf(Offset.Unspecified) }
     var fingerPressed by remember { mutableStateOf(false) }
     var snapBackJob by remember { mutableStateOf<Job?>(null) }
+    val glowDriver = rememberGlasmioPressGlowDriver()
+    val puffAnim = remember { Animatable(0f) }
+    val pressDownUptimeMsRef = remember { longArrayOf(0L) }
+    var prevCardPressed by remember { mutableStateOf(false) }
 
     // Guard against stuck drag offsets if the card hides/suspends mid-drag (e.g., entering Reader or tab hide).
     LaunchedEffect(isHidden, suspendVitroBlur) {
         if (isHidden || suspendVitroBlur) {
             snapBackJob?.cancel()
             fingerPressed = false
+            prevCardPressed = false
             dragOffsetX.floatValue = 0f
             dragOffsetY.floatValue = 0f
+            glowDriver.cancel(scope)
+            puffAnim.snapTo(0f)
         }
     }
 
-    val resolvedPressTarget = pressScaleTarget ?: run {
-        if (cardSizePx.width > 0 && cardSizePx.height > 0) {
-            val minDimDp = min(cardSizePx.width, cardSizePx.height) / density.density
-            val maxDimDp = max(cardSizePx.width, cardSizePx.height) / density.density
-            if (minDimDp <= 58f || maxDimDp <= 190f) 1.06f else 1.028f
+    LaunchedEffect(fingerPressed, isHidden, suspendVitroBlur) {
+        if (isHidden || suspendVitroBlur) {
+            prevCardPressed = false
+            puffAnim.snapTo(0f)
+            return@LaunchedEffect
+        }
+        val longDimDp = if (cardSizePx.width > 0 || cardSizePx.height > 0) {
+            max(cardSizePx.width, cardSizePx.height) / density.density
         } else {
-            1.028f
+            160f
+        }
+        if (fingerPressed) {
+            prevCardPressed = true
+            puffAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = glasmioControlPressSpring(longDimDp),
+            )
+        } else {
+            val wasPressed = prevCardPressed
+            prevCardPressed = false
+            if (wasPressed) {
+                val heldMs = (SystemClock.uptimeMillis() - pressDownUptimeMsRef[0]).coerceAtLeast(0L)
+                if (heldMs < 100L) {
+                    val holdDelayMs = (100L - heldMs).coerceIn(40L, 100L)
+                    val holdJob = launch {
+                        puffAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = glasmioControlPressSpring(longDimDp),
+                        )
+                    }
+                    delay(holdDelayMs)
+                    holdJob.cancel()
+                }
+            }
+            puffAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = glasmioControlReleaseSpring(longDimDp),
+            )
         }
     }
-    val pressScaleState = animateFloatAsState(
-        targetValue = if (fingerPressed) resolvedPressTarget else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.48f,
-            stiffness = 460f,
-        ),
-        label = "vitroInteractiveCardPressScale",
-    )
 
-    val fingerPointerProvider = remember {
+    val fingerPointerProvider = remember(pressScaleTarget, density) {
         {
             val p = rawFingerPos
             if (p == Offset.Unspecified) {
                 Offset.Unspecified
             } else {
-                val s = pressScaleState.value.coerceAtLeast(0.5f)
-                val cx = cardSizePx.width * 0.5f
-                val cy = cardSizePx.height * 0.5f
+                val wPx = cardSizePx.width.toFloat().coerceAtLeast(1f)
+                val hPx = cardSizePx.height.toFloat().coerceAtLeast(1f)
+                val puff = puffAnim.value
+                val s = (if (pressScaleTarget != null) {
+                    (1f + (pressScaleTarget - 1f) * puff).coerceIn(0.92f, 1.30f)
+                } else {
+                    computeGlasmioControlPressScale(wPx / density.density, hPx / density.density, puff)
+                }).coerceAtLeast(0.5f)
+                val cx = wPx * 0.5f
+                val cy = hPx * 0.5f
                 Offset(
                     x = cx + (p.x - dragOffsetX.floatValue - cx) / s,
                     y = cy + (p.y - dragOffsetY.floatValue - cy) / s,
@@ -755,16 +831,29 @@ fun Modifier.vitroInteractiveCard(
             var slopAnchorX = 0f
             var slopAnchorY = 0f
             var pressClosed = false
+            var glowReleased = false
             val baseDeltaX = inverseRubberBand(dragOffsetX.floatValue, maxPullPx)
             val baseDeltaY = inverseRubberBand(dragOffsetY.floatValue, maxPullPx)
             val press = PressInteraction.Press(startPos)
             cardInteractionSource.tryEmit(press)
+            pressDownUptimeMsRef[0] = SystemClock.uptimeMillis()
             rawFingerPos = startPos
             fingerPressed = true
+            glowDriver.onPressDown(
+                scope,
+                Offset(
+                    startPos.x - dragOffsetX.floatValue,
+                    startPos.y - dragOffsetY.floatValue,
+                ),
+            )
 
             fun handOffGesture() {
                 handedOff = true
                 fingerPressed = false
+                if (!glowReleased) {
+                    glowReleased = true
+                    glowDriver.onPressUp(scope)
+                }
                 if (!pressClosed) {
                     cardInteractionSource.tryEmit(PressInteraction.Cancel(press))
                     pressClosed = true
@@ -799,6 +888,12 @@ fun Modifier.vitroInteractiveCard(
                     if (dist > maxMoved) maxMoved = dist
 
                     rawFingerPos = change.position
+                    glowDriver.onPointerMove(
+                        Offset(
+                            change.position.x - dragOffsetX.floatValue,
+                            change.position.y - dragOffsetY.floatValue,
+                        ),
+                    )
 
                     var consumedHere = false
                     if (verticalOnly) {
@@ -846,6 +941,10 @@ fun Modifier.vitroInteractiveCard(
                 }
             } finally {
                 fingerPressed = false
+                if (!glowReleased) {
+                    glowReleased = true
+                    glowDriver.onPressUp(scope)
+                }
                 if (!pressClosed) {
                     cardInteractionSource.tryEmit(
                         if (committed && !handedOff) PressInteraction.Release(press)
@@ -881,24 +980,60 @@ fun Modifier.vitroInteractiveCard(
                 )
             }
             .graphicsLayer {
-                val s = pressScaleState.value
-                scaleX = s
-                scaleY = s
+                val puff = puffAnim.value
+                val wPx = size.width.coerceAtLeast(1f)
+                val hPx = size.height.coerceAtLeast(1f)
+                val s = if (pressScaleTarget != null) {
+                    (1f + (pressScaleTarget - 1f) * puff).coerceIn(0.92f, 1.30f)
+                } else {
+                    computeGlasmioControlPressScale(
+                        widthDp = wPx / this.density,
+                        heightDp = hPx / this.density,
+                        puff = puff,
+                    )
+                }
+                val deform = computeGlasmioDragDeformExtra(
+                    widthPx = wPx,
+                    heightPx = hPx,
+                    dragOffsetX = dragOffsetX.floatValue,
+                    dragOffsetY = dragOffsetY.floatValue,
+                    density = this.density,
+                )
+                scaleX = s + deform.x
+                scaleY = s + deform.y
             }
     } else {
         Modifier
             .graphicsLayer {
-                val s = pressScaleState.value
-                scaleX = s
-                scaleY = s
+                val puff = puffAnim.value
+                val wPx = size.width.coerceAtLeast(1f)
+                val hPx = size.height.coerceAtLeast(1f)
+                val s = if (pressScaleTarget != null) {
+                    (1f + (pressScaleTarget - 1f) * puff).coerceIn(0.92f, 1.30f)
+                } else {
+                    computeGlasmioControlPressScale(
+                        widthDp = wPx / this.density,
+                        heightDp = hPx / this.density,
+                        puff = puff,
+                    )
+                }
+                val deform = computeGlasmioDragDeformExtra(
+                    widthPx = wPx,
+                    heightPx = hPx,
+                    dragOffsetX = dragOffsetX.floatValue,
+                    dragOffsetY = dragOffsetY.floatValue,
+                    density = this.density,
+                )
+                scaleX = s + deform.x
+                scaleY = s + deform.y
                 translationX = dragOffsetX.floatValue
                 translationY = dragOffsetY.floatValue
             }
             .drawWithContent {
                 val tx = dragOffsetX.floatValue
                 val ty = dragOffsetY.floatValue
-                val s = pressScaleState.value
-                if (tx.isFinite() && ty.isFinite() && s.isFinite()) {
+                val puff = puffAnim.value
+                if (tx.isFinite() && ty.isFinite() && puff.isFinite()) {
                     drawContent()
                 } else {
                     drawContent()
@@ -973,7 +1108,7 @@ fun Modifier.vitroInteractiveCard(
             isHidden = isHidden,
             suspendVitroBlur = suspendVitroBlur,
             disableAcrossBlur = disableAcrossBlur,
-            showFingerHighlight = showFingerHighlight,
+            showFingerHighlight = showFingerHighlight && !useSinglePassAgslGlow,
             fingerHighlightIntensity = fingerHighlightIntensity,
             fingerPressedOverride = fingerPressed,
             externalFingerControlled = true,
@@ -981,6 +1116,20 @@ fun Modifier.vitroInteractiveCard(
             glassOverride = glassOverride,
             saturationOverride = saturationOverride,
             visibleWidthPxProvider = clipVisibleWidthPxProvider,
+            pressGlowProvider = if (showFingerHighlight && useSinglePassAgslGlow) {
+                { wPx, hPx ->
+                    glowDriver.buildPressGlow(
+                        density = this.density,
+                        wPx = maxOf(cardSizePx.width.toFloat(), wPx),
+                        hPx = hPx,
+                        isDark = resolvedIsDark,
+                        visibleWidthPx = wPx,
+                        alignRight = false,
+                    )
+                }
+            } else {
+                null
+            },
         )
         .then(
             if (showFloatingCapsuleChrome && useNonRefractionCapsuleChrome) {

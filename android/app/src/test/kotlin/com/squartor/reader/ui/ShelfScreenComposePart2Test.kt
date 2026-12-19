@@ -38,6 +38,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.up
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppThemeId
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
@@ -265,10 +266,8 @@ class ShelfScreenComposePart2Test {
         composeRule.onNodeWithText("九宫格测试书_02").assertIsDisplayed()
         composeRule.onNodeWithText("九宫格测试书_04").assertIsDisplayed()
 
-        // Switch to 3-column grid mode via More -> 视图样式 -> 三列网格 (auto-closes entire popover!)
+        // Switch to 3-column grid mode directly via inline-grouped More -> 三列网格
         composeRule.onNodeWithContentDescription("更多操作").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("视图样式").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("三列网格").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(480L)
@@ -1452,5 +1451,140 @@ class ShelfScreenComposePart2Test {
                 )
             }
         }
+
+        // 6. Upward gaze + lowered Smug eyelids must keep >= 75% of the pupil cleanly visible
+        val ry = 8.7f
+        val pupilR = 4.25f
+        val smugUpPy = com.squartor.reader.ui.screens.computeInkPetClampedPupilCenterY(
+            cy = 50f,
+            ry = ry,
+            gazeY = -1f,
+            pupilRadius = pupilR,
+            smug = 1f,
+        )
+        val smugLidY = (50f - ry) + (2f * ry) * 0.45f
+        val visiblePupilHeight = (smugUpPy + pupilR) - maxOf(smugLidY, smugUpPy - pupilR)
+        assertTrue(
+            "Upward gaze under Smug lids must keep >=75% pupil visible: ratio=${visiblePupilHeight / (2f * pupilR)}",
+            visiblePupilHeight >= 2f * pupilR * 0.75f,
+        )
+
+        val idleUpPy = com.squartor.reader.ui.screens.computeInkPetClampedPupilCenterY(
+            cy = 50f,
+            ry = ry,
+            gazeY = -1f,
+            pupilRadius = pupilR,
+        )
+        assertTrue(
+            "Idle upward gaze must keep full pupil inside sclera top rim",
+            idleUpPy - pupilR > (50f - ry),
+        )
+
+        // 7. Untouched pet must organically look around in multiple directions (including straight ahead)
+        val idleRig = com.squartor.reader.ui.screens.InkPetRigState()
+        var sawCenter = false
+        var sawNonCenter = false
+        var minIdleX = 0f
+        var maxIdleX = 0f
+        repeat(600) { // 10 seconds of idle curiosity
+            idleRig.step(
+                dtSec = 1f / 60f,
+                gazeState = null,
+                eyeCenterRootX = 820f,
+                eyeCenterRootY = 1800f,
+                softRadiusPx = 200f,
+                activeTabFraction = 0f,
+                scrollYPx = 0f,
+                densityPxPerDp = 3f,
+            )
+            val gx = idleRig.gazeXSpring.value
+            val gy = idleRig.gazeYSpring.value
+            if (kotlin.math.abs(gx) <= 0.12f && kotlin.math.abs(gy) <= 0.12f) sawCenter = true
+            if (kotlin.math.hypot(gx, gy) >= 0.35f) sawNonCenter = true
+            minIdleX = minOf(minIdleX, gx)
+            maxIdleX = maxOf(maxIdleX, gx)
+        }
+        assertTrue("Untouched pet must include straight-ahead eye contact", sawCenter)
+        assertTrue("Untouched pet must actively look around instead of staring straight forever", sawNonCenter)
+        assertTrue("Untouched pet must explore both sides horizontally: min=$minIdleX max=$maxIdleX", maxIdleX - minIdleX >= 0.50f)
+
+        // 8. Simple count transition parser + online/local coverless format eyebrow parity
+        val parsed = com.squartor.reader.ui.glass.parseOdometerCountParts("22 本")
+        assertTrue("Expected numeric count to parse", parsed != null)
+        assertEquals(22, parsed!!.number)
+        assertEquals("22", parsed.digits)
+        assertEquals(" 本", parsed.suffix)
+        assertEquals(
+            "LIGHT NOVEL",
+            com.squartor.reader.ui.screens.resolveOnlineTypographicFormatEyebrow(
+                isLightNovel = true,
+                sourceName = "linovelib",
+            ),
+        )
+        assertEquals(
+            "ONLINE · COPYMANGA",
+            com.squartor.reader.ui.screens.resolveOnlineTypographicFormatEyebrow(
+                isLightNovel = false,
+                sourceName = "CopyManga",
+            ),
+        )
+
+        // 9. Apple optical tracking ladder & CJK damping cap
+        assertEquals(0f, com.squartor.reader.ui.glass.appleOpticalTracking(14.sp).value, 0.0001f)
+        assertEquals(0f, com.squartor.reader.ui.glass.appleOpticalTracking(16.sp).value, 0.0001f)
+        assertEquals(-0.24f, com.squartor.reader.ui.glass.appleOpticalTracking(24.sp).value, 0.01f)
+        assertEquals(-1.00f, com.squartor.reader.ui.glass.appleOpticalTracking(40.sp).value, 0.01f)
+        assertEquals(-2.28f, com.squartor.reader.ui.glass.appleOpticalTracking(60.sp).value, 0.01f)
+        assertEquals(-2.88f, com.squartor.reader.ui.glass.appleOpticalTracking(72.sp).value, 0.01f)
+        assertEquals(-3.84f, com.squartor.reader.ui.glass.appleOpticalTracking(96.sp).value, 0.01f)
+        val cjk30 = com.squartor.reader.ui.glass.appleOpticalTracking(30.sp, isCjk = true).value
+        val latin30 = com.squartor.reader.ui.glass.appleOpticalTracking(30.sp, isCjk = false).value
+        assertTrue("CJK optical tracking must stay gentler than Latin: cjk=$cjk30 latin=$latin30", cjk30 < 0f && cjk30 > latin30)
+        assertEquals(-1.584f, com.squartor.reader.ui.glass.appleOpticalTracking(72.sp, isCjk = true).value, 0.02f)
+
+        // 10. Reader popup optics isolation (4c555d5 parity: <=2.6dp blur & <=28dp lens on Reader non-large popups)
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.glass.computePopoverThickGlassExtraBlurDp(blurLevel = 0.5f, expandT = 0.005f),
+            0.0001f,
+        )
+        assertTrue(
+            "Thick-glass extra blur must engage smoothly above 0.008f",
+            com.squartor.reader.ui.glass.computePopoverThickGlassExtraBlurDp(blurLevel = 0.5f, expandT = 0.50f) > 0f,
+        )
+        val readerCompactDriver = com.squartor.reader.ui.glass.LiquidGlassPopupDriver(
+            opening = com.squartor.reader.ui.glass.LiquidGlassPopupOpening.Grow,
+            initiallyOpen = false,
+            largeSheetMode = false,
+            useNativeGlasmioOptics = false,
+        )
+        val pwAnchor = androidx.compose.ui.geometry.Rect(680f, 120f, 1020f, 252f)
+        val pwTarget = androidx.compose.ui.geometry.Rect(100f, 290f, 980f, 920f)
+        readerCompactDriver.requestGoal(goalOpen = true)
+        var maxReaderCompactBlur = 0f
+        var maxReaderCompactLensDp = 0f
+        repeat(80) {
+            readerCompactDriver.step(
+                rawDtSec = 1f / 120f,
+                goalOpen = true,
+                instant = false,
+                itemCount = 1,
+                anchorRect = pwAnchor,
+                targetRect = pwTarget,
+                density = 3f,
+                panelRadiusPx = 72f,
+            )
+            val snap = readerCompactDriver.evaluateSnapshot(
+                anchorRect = pwAnchor,
+                targetRect = pwTarget,
+                anchorCornerPx = 66f,
+                panelRadiusPx = 72f,
+                density = 3f,
+            )
+            maxReaderCompactBlur = maxOf(maxReaderCompactBlur, snap.contentBlurDp)
+            maxReaderCompactLensDp = maxOf(maxReaderCompactLensDp, snap.morphLensHeightPx / 3f)
+        }
+        assertTrue("Reader non-large popup blur must stay <= 2.6dp (got $maxReaderCompactBlur)", maxReaderCompactBlur <= 2.65f)
+        assertTrue("Reader non-large popup lens height must stay <= 28dp (got $maxReaderCompactLensDp)", maxReaderCompactLensDp <= 28.05f)
     }
 }

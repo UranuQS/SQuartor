@@ -1,12 +1,14 @@
 package com.squartor.reader
 
+import android.os.Build
+import android.os.SystemClock
 import android.view.Choreographer
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,7 +44,14 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
+import com.squartor.reader.ui.glass.GlasmioPressGlowDriver
+import com.squartor.reader.ui.glass.LocalVitroPopoverHost
+import com.squartor.reader.ui.glass.computeGlasmioControlPressScale
+import com.squartor.reader.ui.glass.computeGlasmioDragDeformExtra
+import com.squartor.reader.ui.glass.glasmioControlPressSpring
+import com.squartor.reader.ui.glass.glasmioControlReleaseSpring
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
@@ -53,6 +62,7 @@ import kotlinx.coroutines.Job
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
@@ -154,6 +164,9 @@ internal class SharedTopChromeHost {
     var tab1MiniDockFlightActive by mutableStateOf(false)
     // 发现页 / 书架页连续滚动下滑自动收起主 Dock 并将小 Dock 下沉至主 Dock 槽位（统计页不触发）
     var mainDockScrollHidden by mutableStateOf(false)
+    // Glasmio dual-clock scroll anticipation hint (0..1 live finger-tracking compression before collapse fires)
+    val mainDockScrollHintState = mutableFloatStateOf(0f)
+    var mainDockScrollTracking by mutableStateOf(false)
     var tab1SeriesModalContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1DialogsContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1HasActiveDialog by mutableStateOf(false)
@@ -199,6 +212,18 @@ internal class SharedTopChromeHost {
     var tab2AnnotationsZoomModalActive by mutableStateOf(false)
     val tab2AnnotationsZoomDepthState = mutableFloatStateOf(0f)
     val tab2AnnotationsZoomSessionIdState = mutableIntStateOf(0)
+
+    // Tab 2 背面（标注墙）长按多选批量操作状态（44dp 纯图标：全选 | [单选时 编辑] | 删除）
+    var tab2AnnotIsSelectionMode by mutableStateOf(false)
+    var tab2AnnotSelectedCount by mutableIntStateOf(0)
+    var tab2AnnotBatchAllSelected by mutableStateOf(false)
+    var tab2AnnotBatchHasSelection by mutableStateOf(false)
+    var tab2AnnotBatchSingleSelected by mutableStateOf(false)
+    var tab2AnnotBatchDeleteArmed by mutableStateOf(false)
+    var tab2AnnotOnBatchSelectAll by mutableStateOf<(() -> Unit)?>(null)
+    var tab2AnnotOnBatchEdit by mutableStateOf<(() -> Unit)?>(null)
+    var tab2AnnotOnBatchDelete by mutableStateOf<(() -> Unit)?>(null)
+    var tab2AnnotOnExitSelection by mutableStateOf<(() -> Unit)?>(null)
 
     // Tab 2 底部周月年小 Dock 状态（由 MainSubpagesAndDockLayer 托管于主 Dock 正后方 Z 轴，零闪现平滑升起）
     var tab2Granularity by mutableStateOf(StatsGranularity.Week)
@@ -409,13 +434,15 @@ internal fun topCapsuleInverseRubberBand(offset: Float, maxPull: Float): Float {
 }
 
 /**
- * Interactive 2D jelly drag (`24.dp`), press scale (`1.08f`), finger spotlight, and right-anchored
- * hit-test guard for dual-shell top capsules (0 extra Vitro GlassNodes, empty left region passes touches through).
+ * Interactive 2D jelly drag (`24.dp`), Glasmio size-adaptive press-puff & directional drag deform,
+ * Single-Pass AGSL `BigGlow + LittleGlow` press illumination (`PointerEventPass.Initial` so inner
+ * icon buttons keep crisp clicks while puffing the whole glass capsule!), and right-anchored
+ * hit-test guard for dual-shell top capsules.
  */
 @Composable
 internal fun Modifier.sharedTopRightCapsuleInteractive(
     maxPullDp: androidx.compose.ui.unit.Dp,
-    pressScaleTarget: Float,
+    pressScaleTarget: Float = Float.NaN,
     palette: AppPalette,
     visibleWidthPxProvider: () -> Float,
     isDarkSurfaceProvider: () -> Boolean,
@@ -423,11 +450,13 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     enabled: Boolean = true,
     clickEnabled: Boolean = true,
     suppressVisualsProvider: () -> Boolean = { false },
+    glowDriver: GlasmioPressGlowDriver? = null,
     onClick: () -> Unit,
 ): Modifier {
     val density = LocalDensity.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val haptics = LocalHapticFeedback.current
+    val popoverHost = LocalVitroPopoverHost.current
     val scope = rememberCoroutineScope()
     val maxPullPx = with(density) { maxPullDp.toPx().coerceAtLeast(0f) }
     val clickThresholdPx = maxOf(touchSlop * 1.2f, with(density) { 18.dp.toPx() })
@@ -441,17 +470,52 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     val dragOffsetY = remember { mutableFloatStateOf(0f) }
     val fingerPressedState = remember { mutableStateOf(false) }
     val rawFingerPosRef = remember { arrayOf(Offset.Unspecified) }
+    val rootCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val boxWidthRef = remember { floatArrayOf(0f) }
+    val boxHeightRef = remember { floatArrayOf(with(density) { 44.dp.toPx() }) }
+    val pressDownUptimeMsRef = remember { longArrayOf(0L) }
     var snapBackJob by remember { mutableStateOf<Job?>(null) }
 
-    val pressScaleState = animateFloatAsState(
-        targetValue = if (fingerPressedState.value && !currentSuppressVisuals()) pressScaleTarget else 1f,
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = 460f),
-        label = "sharedTopRightPressScale",
-    )
+    val puffAnim = remember { Animatable(0f) }
+    var prevPuffActive by remember { mutableStateOf(false) }
+    val puffActive = enabled && fingerPressedState.value && !currentSuppressVisuals()
+    LaunchedEffect(puffActive) {
+        val visW = currentVisibleWidth().coerceAtLeast(1f)
+        val visH = boxHeightRef[0].coerceAtLeast(1f)
+        val longDimDp = maxOf(visW, visH) / density.density
+        if (puffActive) {
+            prevPuffActive = true
+            puffAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = glasmioControlPressSpring(longDimDp),
+            )
+        } else {
+            val wasActive = prevPuffActive
+            prevPuffActive = false
+            if (wasActive && enabled && !currentSuppressVisuals()) {
+                val heldMs = (SystemClock.uptimeMillis() - pressDownUptimeMsRef[0]).coerceAtLeast(0L)
+                if (heldMs < 110L) {
+                    val holdDelayMs = (110L - heldMs).coerceIn(40L, 110L)
+                    val holdJob = launch {
+                        puffAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = glasmioControlPressSpring(longDimDp),
+                        )
+                    }
+                    delay(holdDelayMs)
+                    holdJob.cancel()
+                }
+            }
+            puffAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = glasmioControlReleaseSpring(longDimDp),
+            )
+        }
+    }
     SideEffect {
         if (currentSuppressVisuals() && fingerPressedState.value) {
             fingerPressedState.value = false
+            glowDriver?.cancel(scope)
         }
     }
 
@@ -479,7 +543,14 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
         }
     }
 
+    val useLegacySpotlight = glowDriver == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+
     return this
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                rootCoordsRef[0] = coords
+            }
+        }
         .then(
             if (enabled && clickEnabled) {
                 Modifier.semantics(mergeDescendants = false) {
@@ -494,16 +565,23 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                 Modifier
             },
         )
-        .pointerInput(maxPullPx, touchSlop, alignRight, enabled) {
+        .pointerInput(maxPullPx, touchSlop, alignRight, enabled, glowDriver) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val fullW = size.width.toFloat().coerceAtLeast(1f)
+                val fullH = size.height.toFloat().coerceAtLeast(1f)
                 boxWidthRef[0] = fullW
+                boxHeightRef[0] = fullH
                 val visW = currentVisibleWidth().coerceIn(1f, fullW)
                 // Pass through touches outside the anchored visible capsule width
                 if (if (alignRight) down.position.x < fullW - visW - 4f else down.position.x > visW + 4f) {
                     return@awaitEachGesture
+                }
+                val downRoot = rootCoordsRef[0]?.takeIf { it.isAttached }?.localToRoot(down.position)
+                if (downRoot != null && popoverHost != null) {
+                    popoverHost.evictSettlingClosingAt(downRoot, density.density)
+                    popoverHost.recordTriggerTap(downRoot)
                 }
                 val suppressed = currentSuppressVisuals()
                 if (suppressed) {
@@ -512,14 +590,16 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                     var committed = true
                     var handedOff = false
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
                         if (change == null || !change.pressed) {
                             committed = change != null
-                            break
-                        }
-                        if (change.isConsumed) {
-                            handedOff = true
+                            if (change != null) {
+                                val finalEv = awaitPointerEvent(PointerEventPass.Final)
+                                val finalCh = finalEv.changes.firstOrNull { it.id == down.id }
+                                    ?: finalEv.changes.firstOrNull()
+                                if (finalCh?.isConsumed == true) handedOff = true
+                            }
                             break
                         }
                         val d = hypot(change.position.x - startPos.x, change.position.y - startPos.y)
@@ -543,21 +623,40 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                 var slopAnchorY = 0f
                 val baseDeltaX = topCapsuleInverseRubberBand(dragOffsetX.floatValue, maxPullPx)
                 val baseDeltaY = topCapsuleInverseRubberBand(dragOffsetY.floatValue, maxPullPx)
-                rawFingerPosRef[0] = startPos
+                val localStartPos = Offset(
+                    startPos.x - dragOffsetX.floatValue,
+                    startPos.y - dragOffsetY.floatValue,
+                )
+                pressDownUptimeMsRef[0] = SystemClock.uptimeMillis()
+                rawFingerPosRef[0] = localStartPos
                 fingerPressedState.value = true
+                glowDriver?.onPressDown(scope, localStartPos)
 
                 try {
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } > 1) {
+                            handedOff = true
+                            break
+                        }
                         val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
                         if (change == null || !change.pressed) {
                             committed = change != null
+                            if (change != null && dragLocked) {
+                                change.consume()
+                            } else if (change != null) {
+                                val finalEv = awaitPointerEvent(PointerEventPass.Final)
+                                val finalCh = finalEv.changes.firstOrNull { it.id == pointerId }
+                                    ?: finalEv.changes.firstOrNull()
+                                if (finalCh?.isConsumed == true) {
+                                    handedOff = true
+                                }
+                            }
                             break
                         }
                         pointerId = change.id
-                        if (change.isConsumed) {
+                        if (change.isConsumed && !dragLocked) {
                             handedOff = true
-                            fingerPressedState.value = false
                             break
                         }
                         tracker.addPosition(change.uptimeMillis, change.position)
@@ -565,7 +664,6 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                         val dy = change.position.y - startPos.y
                         val dist = hypot(dx, dy)
                         if (dist > maxMoved) maxMoved = dist
-                        rawFingerPosRef[0] = change.position
                         if (maxPullPx > 0f && (dragLocked || dist > touchSlop)) {
                             if (!dragLocked) {
                                 dragLocked = true
@@ -577,9 +675,16 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                             dragOffsetY.floatValue = topCapsuleRubberBand2D(baseDeltaY + (dy - slopAnchorY), maxPullPx)
                             change.consume()
                         }
+                        val localPos = Offset(
+                            change.position.x - dragOffsetX.floatValue,
+                            change.position.y - dragOffsetY.floatValue,
+                        )
+                        rawFingerPosRef[0] = localPos
+                        glowDriver?.onPointerMove(localPos)
                     }
                 } finally {
                     fingerPressedState.value = false
+                    glowDriver?.onPressUp(scope)
                     val vel = if (committed && !handedOff && dragLocked) tracker.calculateVelocity() else Velocity.Zero
                     triggerSnapBack(
                         vx = (vel.x * 0.30f).coerceIn(-1400f, 1400f),
@@ -596,14 +701,35 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
             IntOffset(dragOffsetX.floatValue.roundToInt(), dragOffsetY.floatValue.roundToInt())
         }
         .graphicsLayer {
-            val s = pressScaleState.value
-            if (abs(s - 1f) <= 0.001f) {
+            val fullW = size.width.coerceAtLeast(1f)
+            val fullH = size.height.coerceAtLeast(1f)
+            boxWidthRef[0] = fullW
+            boxHeightRef[0] = fullH
+            val visW = currentVisibleWidth().coerceIn(1f, fullW)
+            val puff = puffAnim.value
+            val s = if (pressScaleTarget.isFinite()) {
+                (1f + (pressScaleTarget - 1f) * puff).coerceIn(0.92f, 1.30f)
+            } else {
+                computeGlasmioControlPressScale(
+                    widthDp = visW / this.density,
+                    heightDp = fullH / this.density,
+                    puff = puff,
+                )
+            }
+            val deform = computeGlasmioDragDeformExtra(
+                widthPx = visW,
+                heightPx = fullH,
+                dragOffsetX = dragOffsetX.floatValue,
+                dragOffsetY = dragOffsetY.floatValue,
+                density = this.density,
+            )
+            val sx = s + deform.x
+            val sy = s + deform.y
+            if (abs(sx - 1f) <= 0.001f && abs(sy - 1f) <= 0.001f) {
                 scaleX = 1f
                 scaleY = 1f
                 transformOrigin = TransformOrigin.Center
             } else {
-                val fullW = size.width.coerceAtLeast(1f)
-                val visW = currentVisibleWidth().coerceIn(1f, fullW)
                 val pivotX = if (alignRight) {
                     (1f - (visW * 0.5f / fullW)).coerceIn(0f, 1f)
                 } else {
@@ -613,21 +739,27 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
                     pivotFractionX = pivotX,
                     pivotFractionY = 0.5f,
                 )
-                scaleX = s
-                scaleY = s
+                scaleX = sx
+                scaleY = sy
             }
         }
-        .vitroFingerSpotlight(
-            shape = CircleShape,
-            accentColor = palette.primary,
-            isDarkSurface = currentIsDark(),
-            enabled = enabled && !currentSuppressVisuals(),
-            externalPointer = true,
-            pressedState = fingerPressedState,
-            pointerProvider = { rawFingerPosRef[0] },
-            maxRadiusDp = 64.dp,
-            intensity = 1.15f,
-            visibleWidthPxProvider = { currentVisibleWidth().coerceAtLeast(1f) },
-            alignRight = alignRight,
+        .then(
+            if (useLegacySpotlight) {
+                Modifier.vitroFingerSpotlight(
+                    shape = CircleShape,
+                    accentColor = palette.primary,
+                    isDarkSurface = currentIsDark(),
+                    enabled = enabled && !currentSuppressVisuals(),
+                    externalPointer = true,
+                    pressedState = fingerPressedState,
+                    pointerProvider = { rawFingerPosRef[0] },
+                    maxRadiusDp = 64.dp,
+                    intensity = 1.15f,
+                    visibleWidthPxProvider = { currentVisibleWidth().coerceAtLeast(1f) },
+                    alignRight = alignRight,
+                )
+            } else {
+                Modifier
+            },
         )
 }

@@ -3,8 +3,6 @@ package com.squartor.reader.ui.glass
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.runtimeShaderEffect
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -24,9 +22,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -35,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
@@ -45,7 +40,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -58,10 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
@@ -78,18 +70,16 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 internal class DockActiveIconsBackdrop(
     private val layer: androidx.compose.ui.graphics.layer.GraphicsLayer,
     private val layerCoordsState: State<LayoutCoordinates?>,
+    var contentScaleProvider: () -> Float = { 1f },
 ) : Backdrop {
     override val isCoordinatesDependent: Boolean = true
     private val inverseScope: GraphicsLayerScope = GraphicsLayerScope()
@@ -108,6 +98,7 @@ internal class DockActiveIconsBackdrop(
         } catch (_: Exception) {
             targetCoords.positionInWindow() - srcCoords.positionInWindow()
         }
+        val contentScale = contentScaleProvider().coerceIn(0.85f, 1.40f)
         withTransform({
             if (layerBlock != null) {
                 inverseScope.scaleX = 1f
@@ -120,7 +111,61 @@ internal class DockActiveIconsBackdrop(
                 val sy = inverseScope.scaleY
                 // Match Kyant0 InverseLayerScope.inverseTransformAtTopLeft:
                 // `localPositionOf(targetCoords, Offset.Zero)` already includes `layerBlock`'s
-                // translationX/Y, so ONLY undo scale around TopLeft (Offset.Zero)!
+                // translationX/Y, so undo droplet scale while preserving puffed contentScale!
+                val drawScaleX = if (sx != 0f) contentScale / sx else contentScale
+                val drawScaleY = if (sy != 0f) contentScale / sy else contentScale
+                if (drawScaleX != 1f || drawScaleY != 1f) {
+                    scale(
+                        scaleX = drawScaleX,
+                        scaleY = drawScaleY,
+                        pivot = Offset.Zero,
+                    )
+                }
+            } else if (contentScale != 1f) {
+                scale(
+                    scaleX = contentScale,
+                    scaleY = contentScale,
+                    pivot = Offset.Zero,
+                )
+            }
+            translate(left = -offset.x, top = -offset.y)
+        }) {
+            drawLayer(layer)
+        }
+    }
+}
+
+internal class DockPageLayerBackdrop(
+    private val holder: SharedPreBlurredVitroBackdrop,
+) : Backdrop {
+    override val isCoordinatesDependent: Boolean = true
+    private val inverseScope: GraphicsLayerScope = GraphicsLayerScope()
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+    ) {
+        val targetCoords = coordinates ?: return
+        val srcCoords = holder.sourceCoords?.takeIf { it.isAttached } ?: return
+        if (!targetCoords.isAttached || !holder.hasBaked) return
+        val layer = holder.outputLayer
+        if (layer.size.width <= 0 || layer.size.height <= 0) return
+        val offset = try {
+            srcCoords.localPositionOf(targetCoords, Offset.Zero)
+        } catch (_: Exception) {
+            targetCoords.positionInWindow() - srcCoords.positionInWindow()
+        }
+        withTransform({
+            if (layerBlock != null) {
+                inverseScope.scaleX = 1f
+                inverseScope.scaleY = 1f
+                inverseScope.translationX = 0f
+                inverseScope.translationY = 0f
+                inverseScope.transformOrigin = TransformOrigin(0f, 0f)
+                inverseScope.layerBlock()
+                val sx = inverseScope.scaleX
+                val sy = inverseScope.scaleY
                 if (sx != 1f || sy != 1f) {
                     scale(
                         scaleX = if (sx != 0f) 1f / sx else 1f,
@@ -139,6 +184,8 @@ internal class DockActiveIconsBackdrop(
 @Composable
 internal fun BoxScope.LiquidDockDropletOverlay(
     useVitroDroplet: Boolean,
+    pageKyantBackdrop: Backdrop? = null,
+    dockPreBlurredHolder: SharedPreBlurredVitroBackdrop? = null,
     dockKyantBackdrop: Backdrop? = null,
     dockActiveIconsBackdrop: Backdrop? = null,
     batchProgressState: State<Float>,
@@ -149,6 +196,7 @@ internal fun BoxScope.LiquidDockDropletOverlay(
     animatedPillWidthState: State<Dp>,
     targetPillWidthDp: Dp = 300.dp,
     computeLensRectPx: (Float) -> Rect,
+    pressScaleProvider: () -> Float = { 1f },
     appIsLight: Boolean,
     darkSurfaceFracState: State<Float>,
 ) {
@@ -161,12 +209,19 @@ internal fun BoxScope.LiquidDockDropletOverlay(
                 if (lifted <= 0.01f) return@Canvas
                 val pillWidthPx = animatedPillWidthState.value.toPx()
                 val rawLens = computeLensRectPx(pillWidthPx)
+                val pScale = pressScaleProvider()
+                val pivotX = pillWidthPx * 0.5f
+                val pivotY = (LENS_OVERFLOW_PAD_DP + BAR_HEIGHT_DP * 0.5f).dp.toPx()
                 val stretchPx = stretch.value
+                val scaledLeft = pivotX + (rawLens.left - pivotX) * pScale + stretchPx
+                val scaledTop = pivotY + (rawLens.top - pivotY) * pScale
+                val scaledW = rawLens.width * pScale
+                val scaledH = rawLens.height * pScale
                 val lensRectPx = Rect(
-                    left = rawLens.left + stretchPx,
-                    top = rawLens.top,
-                    right = rawLens.right + stretchPx,
-                    bottom = rawLens.bottom,
+                    left = scaledLeft,
+                    top = scaledTop,
+                    right = scaledLeft + scaledW,
+                    bottom = scaledTop + scaledH,
                 )
                 if (lensRectPx.width <= 1f || lensRectPx.height <= 1f) return@Canvas
                 if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
@@ -178,13 +233,15 @@ internal fun BoxScope.LiquidDockDropletOverlay(
                     top = lensRectPx.top,
                     width = lensRectPx.width,
                     height = lensRectPx.height,
-                    spreadPx = 12.dp.toPx() * lifted.coerceAtLeast(0.30f),
+                    spreadPx = 10.dp.toPx() * lifted.coerceAtLeast(0.30f),
                     tint = Color.Black,
-                    alpha = (0.09f + 0.13f * darkFrac) * lifted * batchFade,
+                    alpha = (0.065f + 0.125f * darkFrac) * lifted * batchFade,
                     cornerRadiusPx = lensR,
                 )
             }
             DockLiftedGlassDroplet(
+                pageKyantBackdrop = pageKyantBackdrop,
+                dockPreBlurredHolder = dockPreBlurredHolder,
                 dockKyantBackdrop = dockKyantBackdrop,
                 dockActiveIconsBackdrop = dockActiveIconsBackdrop,
                 isLensLiftedState = isLensLiftedState,
@@ -194,6 +251,7 @@ internal fun BoxScope.LiquidDockDropletOverlay(
                 pillWidthDpProvider = { animatedPillWidthState.value },
                 targetPillWidthDp = targetPillWidthDp,
                 computeLensRectPx = computeLensRectPx,
+                pressScaleProvider = pressScaleProvider,
                 appIsLight = appIsLight,
                 darkSurfaceFracState = darkSurfaceFracState,
             )
@@ -201,13 +259,23 @@ internal fun BoxScope.LiquidDockDropletOverlay(
     }
 }
 
+enum class DockBatchModeVariant {
+    ShelfBooks,
+    Annotations,
+}
+
+internal const val DOCK_BATCH_ICON_SLOT_WIDTH_DP = 48f
+internal const val DOCK_BATCH_ROW_HPAD_DP = 6f
+
 @Composable
 internal fun LiquidDockBatchRow(
     batchInteractive: Boolean,
+    batchVariant: DockBatchModeVariant = DockBatchModeVariant.ShelfBooks,
     batchAllSelected: Boolean,
     batchHasSelection: Boolean,
     batchSingleSelected: Boolean = false,
     batchDeleteArmed: Boolean = false,
+    annotationEditMorph: Float = if (batchSingleSelected) 1f else 0f,
     activeTint: Color,
     inactiveColor: Color,
     dangerTint: Color,
@@ -215,6 +283,7 @@ internal fun LiquidDockBatchRow(
     onBatchMoveToShelf: () -> Unit,
     onBatchEditSingleBook: () -> Unit = {},
     onBatchMergeSeries: () -> Unit,
+    onBatchEditAnnotation: () -> Unit = {},
     onBatchDelete: () -> Unit,
     performTickHaptic: () -> Unit,
     performConfirmHaptic: () -> Unit,
@@ -222,18 +291,16 @@ internal fun LiquidDockBatchRow(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(
-                horizontal = (BAR_PADDING_DP * 2f).dp,
-                vertical = (LENS_OVERFLOW_PAD_DP + BAR_PADDING_DP).dp,
-            ),
+            .padding(horizontal = DOCK_BATCH_ROW_HPAD_DP.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         DockBatchActionSlot(
             icon = if (batchAllSelected) Icons.Rounded.CheckCircle else Icons.Rounded.SelectAll,
             label = if (batchAllSelected) "取消全选" else "全选",
             tint = if (batchAllSelected) activeTint else inactiveColor,
             enabled = batchInteractive,
-            isHighlighted = batchAllSelected,
+            isHighlighted = false,
             highlightTint = activeTint,
             onClick = {
                 performTickHaptic()
@@ -243,42 +310,75 @@ internal fun LiquidDockBatchRow(
                 .weight(1f)
                 .fillMaxHeight(),
         )
-        DockBatchActionSlot(
-            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-            label = "移至书架",
-            tint = inactiveColor,
-            enabled = batchInteractive && batchHasSelection,
-            onClick = {
-                performConfirmHaptic()
-                onBatchMoveToShelf()
-            },
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-        )
-        DockBatchActionSlot(
-            icon = if (batchSingleSelected) Icons.Rounded.Edit else Icons.Rounded.AutoAwesomeMotion,
-            label = if (batchSingleSelected) "编辑信息" else "合并系列",
-            tint = inactiveColor,
-            enabled = batchInteractive && batchHasSelection,
-            onClick = {
-                performConfirmHaptic()
-                if (batchSingleSelected) {
-                    onBatchEditSingleBook()
-                } else {
-                    onBatchMergeSeries()
+        if (batchVariant == DockBatchModeVariant.Annotations) {
+            val editM = annotationEditMorph.coerceIn(0f, 1f)
+            if (editM > 0.01f) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .width((DOCK_BATCH_ICON_SLOT_WIDTH_DP * editM).dp)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            alpha = editM
+                            val s = 0.62f + 0.38f * editM
+                            scaleX = s
+                            scaleY = s
+                        },
+                ) {
+                    DockBatchActionSlot(
+                        icon = Icons.Rounded.Edit,
+                        label = "编辑标注",
+                        tint = inactiveColor,
+                        enabled = batchInteractive && batchSingleSelected && editM > 0.55f,
+                        onClick = {
+                            performConfirmHaptic()
+                            onBatchEditAnnotation()
+                        },
+                        modifier = Modifier
+                            .width(DOCK_BATCH_ICON_SLOT_WIDTH_DP.dp)
+                            .fillMaxHeight(),
+                    )
                 }
-            },
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-        )
+            }
+        } else {
+            DockBatchActionSlot(
+                icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                label = "移至书架",
+                tint = inactiveColor,
+                enabled = batchInteractive && batchHasSelection,
+                onClick = {
+                    performConfirmHaptic()
+                    onBatchMoveToShelf()
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+            DockBatchActionSlot(
+                icon = if (batchSingleSelected) Icons.Rounded.Edit else Icons.Rounded.AutoAwesomeMotion,
+                label = if (batchSingleSelected) "编辑信息" else "合并系列",
+                tint = inactiveColor,
+                enabled = batchInteractive && batchHasSelection,
+                onClick = {
+                    performConfirmHaptic()
+                    if (batchSingleSelected) {
+                        onBatchEditSingleBook()
+                    } else {
+                        onBatchMergeSeries()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+        }
         DockBatchActionSlot(
             icon = if (batchDeleteArmed) Icons.Rounded.Check else Icons.Rounded.DeleteOutline,
             label = if (batchDeleteArmed) "确认删除" else "删除",
             tint = dangerTint,
             enabled = batchInteractive && batchHasSelection,
             isHighlighted = batchDeleteArmed,
+            solidHighlightFill = batchDeleteArmed,
             highlightTint = dangerTint,
             mutedAlpha = 0.34f,
             onClick = {
@@ -294,6 +394,8 @@ internal fun LiquidDockBatchRow(
 
 @Composable
 internal fun DockLiftedGlassDroplet(
+    pageKyantBackdrop: Backdrop? = null,
+    dockPreBlurredHolder: SharedPreBlurredVitroBackdrop? = null,
     dockKyantBackdrop: Backdrop,
     dockActiveIconsBackdrop: Backdrop? = null,
     isLensLiftedState: State<Boolean>,
@@ -303,26 +405,80 @@ internal fun DockLiftedGlassDroplet(
     pillWidthDpProvider: () -> androidx.compose.ui.unit.Dp,
     targetPillWidthDp: Dp = 300.dp,
     computeLensRectPx: (Float) -> Rect,
+    pressScaleProvider: () -> Float = { 1f },
     appIsLight: Boolean,
     darkSurfaceFracState: State<Float>,
 ) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-        val latestSuspended = rememberUpdatedState(isDockGlassSuspended)
-        val latestPillWidthDpProvider = rememberUpdatedState(pillWidthDpProvider)
-        val latestComputeLensRectPx = rememberUpdatedState(computeLensRectPx)
-        // Composite BOTH the outer Dock capsule (`dockKyantBackdrop`) AND the vibrant active-colored
-        // icons/labels (`dockActiveIconsBackdrop`) into a SINGLE Kyant0 7-band chromatic prism pass:
-        // - Dock capsule gets subtle vertical compression (0.87x) so its bright top/bottom specular rims
-        //   sit squarely at y_rim ≈ 8.7dp inside the 72dp droplet, producing Fig 1's iconic twin
-        //   closed-oval rainbow caustics with zero fake rings in uniform interiors;
-        // - Active-colored icons & labels keep 1:1 coordinate continuity across the grey<->colored split
-        //   boundary so edge characters like `统` are never eaten while smoothly refracting along the rim.
-        val effectiveKyantBackdrop = remember(
-            dockKyantBackdrop,
-            dockActiveIconsBackdrop,
-            liftState,
-            isLensLiftedState,
-        ) {
+    val latestSuspended = rememberUpdatedState(isDockGlassSuspended)
+    val latestPillWidthDpProvider = rememberUpdatedState(pillWidthDpProvider)
+    val latestComputeLensRectPx = rememberUpdatedState(computeLensRectPx)
+    val latestPressScaleProvider = rememberUpdatedState(pressScaleProvider)
+    val holderPageBackdrop = remember(dockPreBlurredHolder) {
+        dockPreBlurredHolder?.let { DockPageLayerBackdrop(it) }
+    }
+
+    // Pass 1 Backdrop: real underlying page (crisp `pageKyantBackdrop` on Tabs 0/1/2, or
+    // `holderPageBackdrop` on Tab 3 static-glow / fallback) + Dock capsule bar (`dockKyantBackdrop`).
+    // Contains ZERO icons so the raised-lens shader bends and disperses only the true physical
+    // Dock glass boundary and underlying page content through a 100% transparent clear lens.
+    val barLensBackdrop = remember(
+        pageKyantBackdrop,
+        dockPreBlurredHolder,
+        holderPageBackdrop,
+        dockKyantBackdrop,
+        liftState,
+        isLensLiftedState,
+        appIsLight,
+    ) {
+        object : Backdrop {
+            override val isCoordinatesDependent: Boolean = true
+            override fun DrawScope.drawBackdrop(
+                density: Density,
+                coordinates: LayoutCoordinates?,
+                layerBlock: (GraphicsLayerScope.() -> Unit)?,
+            ) {
+                val t = liftState.value.coerceIn(0f, 1f)
+                if (latestSuspended.value || !isLensLiftedState.value || t <= 0.005f) return
+                val preferHolder = dockPreBlurredHolder != null &&
+                    dockPreBlurredHolder.hasBaked &&
+                    dockPreBlurredHolder.directImageBitmap != null
+                drawRect(color = if (appIsLight) Color.White else Color.Black)
+                when {
+                    preferHolder && holderPageBackdrop != null -> {
+                        with(holderPageBackdrop) {
+                            drawBackdrop(density, coordinates, layerBlock)
+                        }
+                    }
+                    pageKyantBackdrop != null -> {
+                        with(pageKyantBackdrop) {
+                            drawBackdrop(density, coordinates, layerBlock)
+                        }
+                    }
+                    holderPageBackdrop != null -> {
+                        with(holderPageBackdrop) {
+                            drawBackdrop(density, coordinates, layerBlock)
+                        }
+                    }
+                }
+                with(dockKyantBackdrop) {
+                    drawBackdrop(density, coordinates, layerBlock)
+                }
+            }
+        }
+    }
+
+    // Pass 2 Backdrop: ONLY the active-tinted icons/labels drawn alone offscreen,
+    // routed through independent convex-content optics with half the dispersion so icons stay
+    // crisp and never tear into blurry double-vision ghosts.
+    val iconLensBackdrop = remember(
+        dockActiveIconsBackdrop,
+        liftState,
+        isLensLiftedState,
+    ) {
+        if (dockActiveIconsBackdrop == null) {
+            null
+        } else {
             object : Backdrop {
                 override val isCoordinatesDependent: Boolean = true
                 override fun DrawScope.drawBackdrop(
@@ -332,124 +488,173 @@ internal fun DockLiftedGlassDroplet(
                 ) {
                     val t = liftState.value.coerceIn(0f, 1f)
                     if (latestSuspended.value || !isLensLiftedState.value || t <= 0.005f) return
-                    scale(scaleX = 1f - 0.04f * t, scaleY = 1f - 0.13f * t) {
-                        with(dockKyantBackdrop) {
-                            drawBackdrop(density, coordinates, layerBlock)
-                        }
-                    }
-                    if (dockActiveIconsBackdrop != null) {
-                        with(dockActiveIconsBackdrop) {
-                            drawBackdrop(density, coordinates, layerBlock)
-                        }
+                    with(dockActiveIconsBackdrop) {
+                        drawBackdrop(density, coordinates, layerBlock)
                     }
                 }
             }
         }
-        val staticDropletHighlight = remember(appIsLight) {
-            Highlight.Default.copy(alpha = if (appIsLight) 0.56f else 0.72f)
+    }
+
+    // Lock DrawBackdropNode to a SINGLE screen-width-constant size across ALL 4 tabs so HWUI
+    // never tears down or freezes stale RenderNodes mid-tap across Tab 3 <-> Tab 0/1/2 transitions.
+    val staticBaseW = remember(density, targetPillWidthDp) {
+        with(density) {
+            val targetPillPx = targetPillWidthDp.toPx().coerceAtLeast(1f)
+            val padPx = BAR_PADDING_DP.dp.toPx()
+            val growthXPx = LENS_GROWTH_X_DP.dp.toPx()
+            val baseSlotW = (((targetPillPx - padPx * 4f).coerceAtLeast(1f) / 4f) + padPx * 2f)
+                .coerceAtLeast(MIN_FOUR_TAB_LENS_BASE_DP.dp.toPx().coerceAtMost(targetPillPx * 0.36f))
+            (baseSlotW + growthXPx * 2f).roundToInt().coerceAtLeast(1)
         }
-        // Lock DrawBackdropNode + HighlightNode to a SINGLE screen-width-constant size across ALL 4 tabs
-        // (NEVER resizing on Tab 0/1/2 <-> Tab 3 `+` orb visibility changes!). Resizing DrawBackdropNode
-        // + updating BlockGraphicsLayerModifier/DrawBackdropElement mid-tap caused Compose/HWUI to freeze
-        // a stale transform/alpha snapshot on DrawBackdropNode (producing blank or dim-shrunken droplets).
-        val staticBaseW = remember(density, targetPillWidthDp) {
-            with(density) {
-                val targetPillPx = targetPillWidthDp.toPx().coerceAtLeast(1f)
-                val padPx = BAR_PADDING_DP.dp.toPx()
-                val growthPx = LENS_GROWTH_DP.dp.toPx()
-                (((targetPillPx - padPx * 4f).coerceAtLeast(1f) / 4f) + padPx * 2f + growthPx * 2f)
-                    .roundToInt()
-                    .coerceAtLeast(1)
+    }
+    val staticBaseH = remember(density) {
+        with(density) {
+            val padPx = BAR_PADDING_DP.dp.toPx()
+            val growthYPx = LENS_GROWTH_DP.dp.toPx()
+            (BAR_HEIGHT_DP.dp.toPx() - padPx * 2f + growthYPx * 2f)
+                .roundToInt()
+                .coerceAtLeast(1)
+        }
+    }
+
+    val dropletShape: () -> androidx.compose.ui.graphics.Shape = remember { { CircleShape } }
+    val dropletOnDrawBackdrop: DrawScope.(DrawScope.() -> Unit) -> Unit = remember {
+        { drawBackdrop -> drawBackdrop() }
+    }
+    val noOpSurface: DrawScope.() -> Unit = remember { {} }
+
+    val dropletLayerBlock: GraphicsLayerScope.() -> Unit = remember(
+        density,
+        staticBaseW,
+        staticBaseH,
+        liftState,
+        stretchState,
+        isLensLiftedState,
+    ) {
+        {
+            val t = liftState.value.coerceIn(0f, 1f)
+            clip = true
+            shape = CircleShape
+            if (latestSuspended.value || !isLensLiftedState.value || t <= 0.005f) {
+                alpha = 0f
+            } else {
+                val pillW = with(density) { latestPillWidthDpProvider.value().toPx() }
+                val r = latestComputeLensRectPx.value(pillW)
+                val pScale = latestPressScaleProvider.value()
+                val pivotX = pillW * 0.5f
+                val pivotY = with(density) { (LENS_OVERFLOW_PAD_DP + BAR_HEIGHT_DP * 0.5f).dp.toPx() }
+                val scaledLeft = pivotX + (r.left - pivotX) * pScale
+                val scaledTop = pivotY + (r.top - pivotY) * pScale
+                val scaledW = r.width * pScale
+                val scaledH = r.height * pScale
+                val sx = (scaledW / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.45f)
+                val sy = (scaledH / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.45f)
+                transformOrigin = TransformOrigin(0f, 0f)
+                translationX = stretchState.value + scaledLeft
+                translationY = scaledTop
+                scaleX = sx
+                scaleY = sy
+                alpha = (t / 0.22f).coerceIn(0f, 1f)
             }
         }
-        val staticBaseH = remember(density) {
-            with(density) {
-                val padPx = BAR_PADDING_DP.dp.toPx()
-                val growthPx = LENS_GROWTH_DP.dp.toPx()
-                (BAR_HEIGHT_DP.dp.toPx() - padPx * 2f + growthPx * 2f)
-                    .roundToInt()
-                    .coerceAtLeast(1)
-            }
-        }
-        // Keep EVERY lambda passed to `drawBackdrop(...)` remember-stable so `BlockGraphicsLayerElement`
-        // and `DrawBackdropElement` NEVER churn (`update()` / `invalidateDrawCache()`) on tab switches!
-        val dropletShape: () -> androidx.compose.ui.graphics.Shape = remember { { CircleShape } }
-        val dropletHighlight: () -> Highlight = remember(staticDropletHighlight) { { staticDropletHighlight } }
-        val dropletEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(appIsLight) {
-            {
-                // Guard against DrawBackdropNode.onAttach() invoking effects before first draw when
-                // `size == Size.Unspecified` (`Float.NaN`), preventing NaN uniforms in RuntimeShader.
-                if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
-                    vibrancy()
-                    val refractionHeightPx = 10.5.dp.toPx().coerceAtMost(size.minDimension * 0.42f)
-                    val refractionAmountPx = (if (appIsLight) 15.dp else 14.5.dp).toPx()
-                    if (padding > 0f) {
-                        padding = (padding - refractionHeightPx).coerceAtLeast(0f)
-                    }
-                    runtimeShaderEffect(
-                        key = "SQuartorDockPrismLensV5",
-                        shaderString = AGSL_KYANT_DOCK_PRISM_DISPERSION_SHADER,
-                        uniformShaderName = "content",
-                    ) {
-                        setFloatUniform("size", size.width, size.height)
-                        setFloatUniform("offset", -padding, -padding)
-                        setFloatUniform("refractionHeight", refractionHeightPx)
-                        setFloatUniform("refractionAmount", -refractionAmountPx)
-                        setFloatUniform("depthEffect", if (appIsLight) 0.96f else 0.94f)
-                        setFloatUniform("chromaticAberration", if (appIsLight) 1.38f else 1.48f)
-                    }
+    }
+
+    val barLensEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(appIsLight, darkSurfaceFracState) {
+        {
+            if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
+                val padMargin = 5.5.dp.toPx()
+                if (padding < padMargin) {
+                    padding = padMargin
+                }
+                val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
+                val lightFrac = 1f - darkFrac
+                runtimeShaderEffect(
+                    key = "SQuartorDockBarRaisedLensV4",
+                    shaderString = AGSL_DOCK_BAR_RAISED_LENS_SHADER,
+                    uniformShaderName = "content",
+                ) {
+                    setFloatUniform("size", size.width, size.height)
+                    setFloatUniform("offset", -padding, -padding)
+                    setFloatUniform("density", 1.dp.toPx())
+                    setFloatUniform("bevelPx", 5.6.dp.toPx())
+                    setFloatUniform("refractionPx", 4.5.dp.toPx())
+                    setFloatUniform("dispersionPx", (5.4f * lightFrac + 5.8f * darkFrac).dp.toPx())
+                    setFloatUniform("rimBlurPx", 1.55.dp.toPx())
+                    setFloatUniform("rimHighlight", 0.56f * lightFrac + 0.38f * darkFrac)
+                    setFloatUniform("hairlineStrength", 0.34f * lightFrac + 0.42f * darkFrac)
+                    setFloatUniform("endShade", 0.045f)
+                    setFloatUniform("brightness", 1.00f * lightFrac + 1.24f * darkFrac)
+                    setFloatUniform("chromaBoost", 2.10f * lightFrac + 1.45f * darkFrac)
+                    setFloatUniform("maxDisp", 0.21f * lightFrac + 0.24f * darkFrac)
                 }
             }
         }
-        val dropletLayerBlock: GraphicsLayerScope.() -> Unit = remember(
-            density,
-            staticBaseW,
-            staticBaseH,
-            liftState,
-            stretchState,
-            isLensLiftedState,
-        ) {
-            {
+    }
+
+    val iconLensEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(appIsLight, darkSurfaceFracState, liftState) {
+        {
+            if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
+                val padMargin = 6.0.dp.toPx()
+                if (padding < padMargin) {
+                    padding = padMargin
+                }
                 val t = liftState.value.coerceIn(0f, 1f)
-                // Enforce CircleShape clip directly on the outer RenderNode so HWUI never drops
-                // the inner Offscreen clip into a rectangular bounding box while alpha < 1f.
-                clip = true
-                shape = CircleShape
-                if (latestSuspended.value || !isLensLiftedState.value || t <= 0.005f) {
-                    alpha = 0f
-                } else {
-                    // Use captured Compose `density` (NOT `this.toPx()`), since `inverseScope`
-                    // has density == 1f during backdrop inverse-transform evaluation.
-                    val pillW = with(density) { latestPillWidthDpProvider.value().toPx() }
-                    val r = latestComputeLensRectPx.value(pillW)
-                    val sx = (r.width / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.22f)
-                    val sy = (r.height / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.16f)
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    translationX = stretchState.value + r.left
-                    translationY = r.top
-                    scaleX = sx
-                    scaleY = sy
-                    alpha = t
+                val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
+                val lightFrac = 1f - darkFrac
+                val gR = 0.955f * lightFrac + 0.145f * darkFrac
+                val gG = 0.960f * lightFrac + 0.150f * darkFrac
+                val gB = 0.975f * lightFrac + 0.185f * darkFrac
+                runtimeShaderEffect(
+                    key = "SQuartorDockIconConvexLensV2",
+                    shaderString = AGSL_DOCK_ICON_CONVEX_LENS_SHADER,
+                    uniformShaderName = "content",
+                ) {
+                    setFloatUniform("size", size.width, size.height)
+                    setFloatUniform("offset", -padding, -padding)
+                    setFloatUniform("density", 1.dp.toPx())
+                    setFloatUniform("bevelPx", 11.5.dp.toPx())
+                    setFloatUniform("refractionPx", 13.5.dp.toPx())
+                    setFloatUniform("dispersionPx", 4.2.dp.toPx())
+                    setFloatUniform("rimBlurPx", 2.1.dp.toPx())
+                    setFloatUniform("zoomFactor", 1.0f + 0.20f * t)
+                    setFloatUniform("brightness", 1.00f * lightFrac + 1.22f * darkFrac)
+                    setFloatUniform("groundColor", gR, gG, gB)
                 }
             }
         }
-        val dropletOnDrawBackdrop: DrawScope.(DrawScope.() -> Unit) -> Unit = remember {
-            { drawBackdrop -> drawBackdrop() }
-        }
-        val dropletOnDrawSurface: DrawScope.() -> Unit = remember(liftState, darkSurfaceFracState, isLensLiftedState) {
-            {
+    }
+
+    // Layer 1: Crystal-clear water droplet bending real page + Dock bar (4-corner prism caustics).
+    Box(
+        modifier = Modifier
+            .layout { measurable, _ ->
+                val placeable = measurable.measure(Constraints.fixed(staticBaseW, staticBaseH))
+                layout(staticBaseW, staticBaseH) {
+                    placeable.placeRelative(0, 0)
+                }
+            }
+            .drawWithContent {
                 val t = liftState.value.coerceIn(0f, 1f)
                 if (!latestSuspended.value && isLensLiftedState.value && t > 0.005f) {
-                    val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
-                    val surfAlpha = (0.028f + (0.018f - 0.028f) * darkFrac) * t
-                    val r = size.minDimension * 0.5f
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = surfAlpha),
-                        cornerRadius = CornerRadius(r, r),
-                    )
+                    drawContent()
                 }
             }
-        }
+            .drawBackdrop(
+                backdrop = barLensBackdrop,
+                shape = dropletShape,
+                effects = barLensEffects,
+                highlight = null,
+                shadow = null,
+                innerShadow = null,
+                layerBlock = dropletLayerBlock,
+                onDrawBackdrop = dropletOnDrawBackdrop,
+                onDrawSurface = noOpSurface,
+            ),
+    )
+
+    // Layer 2: Independent crisp active icons lens (convex rim wrap + subtle chromatic edge glint).
+    if (iconLensBackdrop != null) {
         Box(
             modifier = Modifier
                 .layout { measurable, _ ->
@@ -465,20 +670,18 @@ internal fun DockLiftedGlassDroplet(
                     }
                 }
                 .drawBackdrop(
-                    backdrop = effectiveKyantBackdrop,
+                    backdrop = iconLensBackdrop,
                     shape = dropletShape,
-                    effects = dropletEffects,
-                    highlight = dropletHighlight,
-                    // Shadow is already painted by LiquidDockDropletOverlay's PrebakedOuterShadow;
-                    // disabling Kyant0's default shadow & innerShadow removes a 543x501 FBO, a 275x221 FBO,
-                    // and a per-frame 329x329 CPU blur-mask Texture upload on every Dock travel frame.
+                    effects = iconLensEffects,
+                    highlight = null,
                     shadow = null,
                     innerShadow = null,
                     layerBlock = dropletLayerBlock,
                     onDrawBackdrop = dropletOnDrawBackdrop,
-                    onDrawSurface = dropletOnDrawSurface,
+                    onDrawSurface = noOpSurface,
                 ),
         )
+    }
 }
 
 @Composable
@@ -490,13 +693,14 @@ internal fun DockBatchActionSlot(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isHighlighted: Boolean = false,
+    solidHighlightFill: Boolean = false,
     highlightTint: Color = tint,
     mutedAlpha: Float = 0.34f,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.89f else 1f,
+        targetValue = if (pressed && enabled) 0.88f else 1f,
         animationSpec = spring(dampingRatio = 0.58f, stiffness = 480f),
         label = "batchSlotScale",
     )
@@ -507,7 +711,7 @@ internal fun DockBatchActionSlot(
         val nextKey = Pair(isHighlighted, label)
         if (nextKey != lastHighlightKey) {
             lastHighlightKey = nextKey
-            togglePulse.snapTo(0.92f)
+            togglePulse.snapTo(0.90f)
             togglePulse.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(dampingRatio = 0.50f, stiffness = 460f),
@@ -519,15 +723,20 @@ internal fun DockBatchActionSlot(
         animationSpec = tween(durationMillis = 170),
         label = "batchSlotAlpha",
     )
-    val targetTint = if (isHighlighted && enabled) highlightTint else tint
+    val targetTint = when {
+        solidHighlightFill && isHighlighted && enabled -> Color.White
+        isHighlighted && enabled -> highlightTint
+        else -> tint
+    }
     val animatedTint by androidx.compose.animation.animateColorAsState(
         targetValue = targetTint,
         animationSpec = tween(durationMillis = 180),
         label = "batchSlotTint",
     )
     val targetBg = when {
-        pressed && enabled -> targetTint.copy(alpha = 0.13f)
-        isHighlighted && enabled -> highlightTint.copy(alpha = 0.14f)
+        solidHighlightFill && isHighlighted && enabled -> highlightTint
+        pressed && enabled -> targetTint.copy(alpha = 0.14f)
+        isHighlighted && enabled -> highlightTint.copy(alpha = 0.16f)
         else -> Color.Transparent
     }
     val animatedBg by androidx.compose.animation.animateColorAsState(
@@ -536,9 +745,10 @@ internal fun DockBatchActionSlot(
         label = "batchSlotBg",
     )
 
-    Column(
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(CircleShape)
             .background(animatedBg)
             .graphicsLayer {
                 val combinedScale = scale * togglePulse.value
@@ -552,45 +762,27 @@ internal fun DockBatchActionSlot(
                 enabled = enabled,
                 onClick = onClick,
             ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
         androidx.compose.animation.AnimatedContent(
             targetState = Pair(icon, label),
             transitionSpec = {
-                (androidx.compose.animation.fadeIn(tween(160)) +
+                (androidx.compose.animation.fadeIn(tween(150)) +
                     androidx.compose.animation.scaleIn(
-                        initialScale = 0.80f,
+                        initialScale = 0.78f,
                         animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
                     )) togetherWith
                     (androidx.compose.animation.fadeOut(tween(100)) +
-                        androidx.compose.animation.scaleOut(targetScale = 0.84f, animationSpec = tween(100)))
+                        androidx.compose.animation.scaleOut(targetScale = 0.82f, animationSpec = tween(100)))
             },
             contentKey = { it.second },
             label = "batchSlotContent",
         ) { (curIcon, curLabel) ->
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    imageVector = curIcon,
-                    contentDescription = curLabel,
-                    tint = animatedTint,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = curLabel,
-                    color = animatedTint,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = if (isHighlighted && enabled) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Icon(
+                imageVector = curIcon,
+                contentDescription = curLabel,
+                tint = animatedTint,
+                modifier = Modifier.size(20.5.dp),
+            )
         }
     }
 }

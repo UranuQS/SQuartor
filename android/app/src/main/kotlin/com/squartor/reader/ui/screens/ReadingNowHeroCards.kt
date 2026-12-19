@@ -68,6 +68,7 @@ import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassDraggableCircleButton
 import com.squartor.reader.ui.glass.LocalAppBrightnessMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
@@ -196,9 +197,9 @@ internal fun ReadingNowTopBar(
                     style = readingStyle,
                     backdrop = backdrop,
                     verticalOnly = false,
-                    maxPullDp = 24.dp,
+                    maxPullDp = 16.dp,
                     useLayoutOffset = true,
-                    pressScaleTarget = 1.06f,
+                    pressScaleTarget = null,
                     showFingerHighlight = true,
                     onClick = onToggleStyleSheet,
                 )
@@ -542,7 +543,7 @@ internal fun TopReadingFootprintCard(
                         shadow = glassTextHalo,
                     ),
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
+                    letterSpacing = appleOpticalTracking(weekDurationFontSp, isCjk = false),
                     modifier = Modifier.offset { IntOffset(-heroLeftOpticalShiftPx, 0) },
                 )
                 Spacer(modifier = Modifier.height((3.5f * compactScale).dp))

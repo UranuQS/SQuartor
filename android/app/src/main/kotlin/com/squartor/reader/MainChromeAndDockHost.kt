@@ -123,6 +123,7 @@ internal class MainChromeAndDockState(
     val dockCenterIconCenterXPxState: MutableFloatState,
     val readingNowRecentCoverBoundsPxState: MutableState<Offset>,
     val dockOffscreenHiddenState: MutableState<Boolean>,
+    val rootSubpageParallaxState: MutableFloatState,
 ) {
     fun dismissOverlaysForBookOpen() {
         showStatsDetailState.value = false
@@ -186,6 +187,7 @@ internal fun rememberMainChromeAndDockState(
     val dockCenterIconCenterXPxState = remember { mutableFloatStateOf(-1f) }
     val readingNowRecentCoverBoundsPxState = remember { mutableStateOf(Offset.Unspecified) }
     val dockOffscreenHiddenState = remember { mutableStateOf(false) }
+    val rootSubpageParallaxState = remember { mutableFloatStateOf(0f) }
 
     return remember(
         selectedTabState,
@@ -230,6 +232,7 @@ internal fun rememberMainChromeAndDockState(
             dockCenterIconCenterXPxState = dockCenterIconCenterXPxState,
             readingNowRecentCoverBoundsPxState = readingNowRecentCoverBoundsPxState,
             dockOffscreenHiddenState = dockOffscreenHiddenState,
+            rootSubpageParallaxState = rootSubpageParallaxState,
         )
     }
 }
@@ -636,7 +639,7 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
             snapshotFlow {
                 (chromeState.selectedTabState.intValue == 2 &&
                     chromeState.statsAdaptiveChromeHost.pureAllShowcaseModeState.value) ||
-                    (chromeState.selectedTabState.intValue == 0 &&
+                    ((chromeState.selectedTabState.intValue == 0 || chromeState.selectedTabState.intValue == 1) &&
                         chromeState.sharedTopChromeHost.mainDockScrollHidden)
             }.distinctUntilChanged().collect { shouldDismissAddMenu ->
                 if (shouldDismissAddMenu) {
@@ -725,6 +728,7 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         heroDockRetreatDepthProvider = heroDockRetreatDepthProvider,
         isHeroDockFreezeActiveProvider = isHeroDockFreezeActiveProvider,
         dockBackdropVersionProvider = dockBackdropVersionProvider,
+        rootSubpageParallaxState = chromeState.rootSubpageParallaxState,
     )
 }
 

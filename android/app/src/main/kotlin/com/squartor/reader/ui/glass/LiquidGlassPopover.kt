@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -32,6 +33,54 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 class VitroPopoverHostState internal constructor() {
     internal val entries = mutableStateListOf<VitroPopoverEntry>()
     internal val panelEntries = mutableStateListOf<VitroMorphingPanelEntry>()
+    internal var hostAttached: Boolean = false
+    internal var lastTriggerTapRoot: Offset = Offset.Unspecified
+        private set
+
+    internal fun recordTriggerTap(rootPoint: Offset) {
+        if (rootPoint != Offset.Unspecified && rootPoint.x.isFinite() && rootPoint.y.isFinite()) {
+            lastTriggerTapRoot = rootPoint
+        }
+    }
+
+    /**
+     * Synchronously evicts any closing popover/panel whose morph has already retracted near its
+     * resting anchor under [rootPoint], releasing anchor ownership before the user's immediate re-tap
+     * evaluates `suppressVisuals` (eliminates post-close invisible tail suppression).
+     */
+    internal fun evictSettlingClosingAt(rootPoint: Offset, density: Float): Boolean {
+        if (rootPoint == Offset.Unspecified || !rootPoint.x.isFinite() || !rootPoint.y.isFinite()) {
+            return false
+        }
+        val pad = 6f * density.coerceAtLeast(1f)
+        fun containsInflated(r: Rect?): Boolean {
+            if (r == null || r.isEmpty) return false
+            return rootPoint.x >= r.left - pad &&
+                rootPoint.x <= r.right + pad &&
+                rootPoint.y >= r.top - pad &&
+                rootPoint.y <= r.bottom + pad
+        }
+        var evicted = false
+        val closingEntries = entries.filter { other ->
+            !other.visible && other.nearRestForEviction && containsInflated(other.anchorBoundsInRoot)
+        }
+        closingEntries.forEach { other ->
+            other.onOrbVisibilityChanged?.invoke(1f)
+            other.onPresentingChanged?.invoke(false)
+            entries.remove(other)
+            evicted = true
+        }
+        val closingPanels = panelEntries.filter { other ->
+            !other.visible && other.nearRestForEviction && containsInflated(other.anchorBoundsInRoot)
+        }
+        closingPanels.forEach { other ->
+            other.onOrbVisibilityChanged?.invoke(1f)
+            other.onPresentingChanged?.invoke(false)
+            panelEntries.remove(other)
+            evicted = true
+        }
+        return evicted
+    }
 
     private fun rectsOverlap(a: Rect?, b: Rect?): Boolean {
         if (a == null || b == null || a.isEmpty || b.isEmpty) return false
@@ -126,6 +175,7 @@ class VitroPopoverHostState internal constructor() {
             existing.preBlurredBackdrops = preBlurredBackdrops
             existing.preBlurredLayers = preBlurredLayers
             if (visible && items.isNotEmpty()) {
+                existing.nearRestForEviction = false
                 evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot)
                 onPresentingChanged?.invoke(true)
                 onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
@@ -133,7 +183,12 @@ class VitroPopoverHostState internal constructor() {
         } else if (visible && items.isNotEmpty()) {
             evictClosingAtSameAnchor(token, anchorBoundsInRoot)
             onPresentingChanged?.invoke(true)
-            onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
+            // When VitroPopoverOverlayHost is mounted, defer hiding the real resting anchor until
+            // VitroGlassPopoverMenuCore actually enters composition on the next frame so there is
+            // never a 1-frame blank hole where neither the capsule nor the overlay draws.
+            if (!hostAttached) {
+                onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
+            }
             entries.add(
                 VitroPopoverEntry(
                     token = token,
@@ -249,6 +304,7 @@ class VitroPopoverHostState internal constructor() {
             existing.preBlurredLayers = preBlurredLayers
             existing.content = content
             if (visible) {
+                existing.nearRestForEviction = false
                 evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot)
                 onPresentingChanged?.invoke(true)
                 onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
@@ -256,7 +312,9 @@ class VitroPopoverHostState internal constructor() {
         } else if (visible) {
             evictClosingAtSameAnchor(token, anchorBoundsInRoot)
             onPresentingChanged?.invoke(true)
-            onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
+            if (!hostAttached) {
+                onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
+            }
             panelEntries.add(
                 VitroMorphingPanelEntry(
                     token = token,
@@ -324,6 +382,12 @@ fun VitroPopoverOverlayHost(
     hostState: VitroPopoverHostState,
     fallbackBackdrop: GlassBackdrop? = null,
 ) {
+    DisposableEffect(hostState) {
+        hostState.hostAttached = true
+        onDispose {
+            hostState.hostAttached = false
+        }
+    }
     val entries = hostState.entries
     val panelEntries = hostState.panelEntries
     if (entries.isEmpty() && panelEntries.isEmpty()) return
@@ -366,6 +430,7 @@ fun VitroPopoverOverlayHost(
                         onPresentingChanged = entry.onPresentingChanged,
                         onOrbVisibilityChanged = entry.onOrbVisibilityChanged,
                         onTargetBoundsChanged = entry.onTargetBoundsChanged,
+                        onNearRestChanged = { entry.nearRestForEviction = it },
                         onSettled = { hostState.settleIfClosed(entry.token) },
                     )
                 }
@@ -402,6 +467,7 @@ fun VitroPopoverOverlayHost(
                         animateOnEnter = true,
                         onPresentingChanged = panel.onPresentingChanged,
                         onOrbVisibilityChanged = panel.onOrbVisibilityChanged,
+                        onNearRestChanged = { panel.nearRestForEviction = it },
                         onSettled = { hostState.settlePanelIfClosed(panel.token) },
                         content = panel.content,
                     )

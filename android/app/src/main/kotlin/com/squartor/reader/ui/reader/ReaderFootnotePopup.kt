@@ -147,6 +147,7 @@ internal fun ReaderFootnoteGlassPopup(
         densityVal = density.density,
         panelRadiusPx = endCornerPx,
         largeSheetMode = false,
+        useNativeGlasmioOptics = false,
         onSettledClosedSync = {
             if (landHapticArmed[0]) {
                 landHapticArmed[0] = false

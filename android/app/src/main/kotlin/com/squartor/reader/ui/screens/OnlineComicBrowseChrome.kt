@@ -14,7 +14,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -64,6 +63,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -100,8 +100,8 @@ import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
+import com.squartor.reader.ui.glass.scrollEdgeVeil
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
-import com.squartor.reader.ui.glass.unifiedScrollEdgeBlurFade
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
@@ -464,7 +464,12 @@ internal fun OnlineComicCategoryMorphPanelContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP, bottom = 16.dp),
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = APPLE_SHEET_CONTENT_TOP_PADDING_DP,
+                        bottom = 18.dp,
+                    ),
             ) {
                 repeat(4) {
                     Row(
@@ -505,8 +510,15 @@ internal fun OnlineComicCategoryMorphPanelContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 452.dp)
-                        .clipToBounds(),
+                        .heightIn(max = 456.dp)
+                        .clipToBounds()
+                        .scrollEdgeVeil(
+                            spec = ScrollEdgeTokens.TocSheet,
+                            enableTop = tabScrollState.canScrollBackward,
+                            enableBottom = tabScrollState.canScrollForward,
+                            topFadeEndOverride = APPLE_SHEET_VEIL_TOP_END_DP,
+                            enabled = true,
+                        ),
                 ) {
                     CompositionLocalProvider(LocalOverscrollFactory provides null) {
                         Column(
@@ -516,10 +528,10 @@ internal fun OnlineComicCategoryMorphPanelContent(
                                 .then(if (tabScrollState.maxValue > 0) tabOverscrollMod else Modifier)
                                 .verticalScroll(tabScrollState)
                                 .padding(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP,
-                                    bottom = 16.dp,
+                                    start = 14.dp,
+                                    end = 14.dp,
+                                    top = APPLE_SHEET_CONTENT_TOP_PADDING_DP,
+                                    bottom = 20.dp,
                                 ),
                         ) {
                             if (tab == 0 && hasRankingEntry) {
@@ -575,7 +587,7 @@ internal fun OnlineComicCategoryMorphPanelContent(
                                         }
                                     }
                                 } else {
-                                    val launchShape = remember { RoundedCornerShape(16.dp) }
+                                    val launchShape = remember { RoundedCornerShape(18.dp) }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center,
@@ -584,7 +596,6 @@ internal fun OnlineComicCategoryMorphPanelContent(
                                             .height(46.dp)
                                             .clip(launchShape)
                                             .background(colors.cardBg, launchShape)
-                                            .border(0.6.dp, colors.cardBorder, launchShape)
                                             .glassPressable(
                                                 onClick = {
                                                     onSelectRankingWithOptions(
@@ -681,10 +692,8 @@ internal fun OnlineComicCategoryMorphPanelContent(
             }
         }
 
-        // Floating Apple iOS 26 Header Overlay: scrolled rows glide right underneath & dissolve softly
+        // Floating transparent header sitting above the scrollEdgeVeil viewport (1:1 ReaderTocPanel)
         AppleSheetFloatingHeaderOverlay(
-            isLight = palette.isLight,
-            colors = colors,
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -694,14 +703,25 @@ internal fun OnlineComicCategoryMorphPanelContent(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .height(30.dp)
+                            .then(
+                                if (!colors.isDark) {
+                                    Modifier.shadow(
+                                        elevation = 1.5.dp,
+                                        shape = CircleShape,
+                                        ambientColor = Color.Black.copy(alpha = 0.06f),
+                                        spotColor = Color.Black.copy(alpha = 0.10f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .clip(CircleShape)
                             .background(colors.closeBg, CircleShape)
-                            .border(0.6.dp, colors.closeBorder, CircleShape)
                             .clickable {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectDefaultExplore()
                             }
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 11.dp),
                     ) {
                         Text(
                             text = "恢复发现",

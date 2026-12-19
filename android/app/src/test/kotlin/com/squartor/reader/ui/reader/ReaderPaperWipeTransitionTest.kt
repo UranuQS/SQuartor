@@ -64,6 +64,45 @@ class ReaderPaperWipeTransitionTest {
     }
 
     @Test
+    fun computeReaderPaperWipeVisualFrame_fromRight_sweepsRightToLeftUncoveringRightEdgeFirst() {
+        val start = computeReaderPaperWipeVisualFrame(
+            progress = 0f,
+            widthPx = 1080f,
+            fromRight = true,
+        )
+        assertEquals(1080f, start.seamX, 0.001f)
+        assertEquals(0f, start.oldRegionLeftPx, 0.001f)
+        assertEquals(1080f, start.oldRegionWidthPx, 0.001f)
+
+        val quarter = computeReaderPaperWipeVisualFrame(
+            progress = 0.25f,
+            widthPx = 1080f,
+            fromRight = true,
+        )
+        assertEquals(810f, quarter.seamX, 0.001f)
+        assertEquals(0f, quarter.oldRegionLeftPx, 0.001f)
+        assertEquals(810f, quarter.oldRegionWidthPx, 0.001f)
+
+        val mid = computeReaderPaperWipeVisualFrame(
+            progress = 0.5f,
+            widthPx = 1080f,
+            fromRight = true,
+        )
+        assertEquals(540f, mid.seamX, 0.001f)
+        assertEquals(0f, mid.oldRegionLeftPx, 0.001f)
+        assertEquals(540f, mid.oldRegionWidthPx, 0.001f)
+
+        val end = computeReaderPaperWipeVisualFrame(
+            progress = 1f,
+            widthPx = 1080f,
+            fromRight = true,
+        )
+        assertEquals(0f, end.seamX, 0.001f)
+        assertEquals(0f, end.oldRegionLeftPx, 0.001f)
+        assertEquals(0f, end.oldRegionWidthPx, 0.001f)
+    }
+
+    @Test
     fun lerpReaderGlassColorsAndAppPalette_fastPathAtEndpointsAndInterpolateSmoothlyAtMidpoint() {
         val lightPalette = AppPalette(
             id = AppThemeId.wallpaper,

@@ -274,6 +274,11 @@ internal fun computePinnedDetailTopHeaderAlpha(
 private class OnlineDetailLowerTabController(
     val lowerBodyAlpha: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     val lowerBodyOffsetX: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    val liveBodyAlphaState: androidx.compose.runtime.MutableFloatState,
+    val liveBodyOffsetXState: androidx.compose.runtime.MutableFloatState,
+    val liveBodyOffsetYPxState: androidx.compose.runtime.MutableFloatState,
+    val outgoingSkeletonActiveState: androidx.compose.runtime.MutableState<Boolean>,
+    val outgoingSkeletonAlphaState: androidx.compose.runtime.MutableFloatState,
     val lowerPagerProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     val containerTopInRootPxState: androidx.compose.runtime.MutableFloatState,
     val dividerBottomInRootPxState: androidx.compose.runtime.MutableFloatState,
@@ -307,6 +312,11 @@ private fun rememberOnlineDetailLowerTabController(
 
     val lowerBodyAlpha = remember(summaryKey) { Animatable(1f) }
     val lowerBodyOffsetX = remember(summaryKey) { Animatable(0f) }
+    val liveBodyAlphaState = remember(summaryKey) { mutableFloatStateOf(1f) }
+    val liveBodyOffsetXState = remember(summaryKey) { mutableFloatStateOf(0f) }
+    val liveBodyOffsetYPxState = remember(summaryKey) { mutableFloatStateOf(0f) }
+    val outgoingSkeletonActiveState = remember(summaryKey) { mutableStateOf(false) }
+    val outgoingSkeletonAlphaState = remember(summaryKey) { mutableFloatStateOf(0f) }
     val lowerPagerProgress = remember(summaryKey) { Animatable(derived.effectiveLowerTab.toFloat()) }
     var isHorizontalTabDragging by remember(summaryKey) { mutableStateOf(false) }
     var isHorizontalTabAnimating by remember(summaryKey) { mutableStateOf(false) }
@@ -389,20 +399,24 @@ private fun rememberOnlineDetailLowerTabController(
     val prevLowerStateRef = remember(summaryKey) {
         arrayOf<Any?>(derived.chapterBodyState, derived.safeGroupIdx, derived.safeRangeIdx, reverseChapters)
     }
-    LaunchedEffect(derived.chapterBodyState, derived.safeGroupIdx, derived.safeRangeIdx, reverseChapters) {
-        val prevBody = prevLowerStateRef[0] as String
-        val prevGrp = prevLowerStateRef[1] as Int
-        val prevRng = prevLowerStateRef[2] as Int
-        val prevRev = prevLowerStateRef[3] as Boolean
+    val pendingTransitionTokenState = remember(summaryKey) { mutableIntStateOf(0) }
+    val pendingIsSkeletonExitRef = remember(summaryKey) { booleanArrayOf(false) }
+    val pendingLoadOnlyFadeRef = remember(summaryKey) { booleanArrayOf(false) }
+    val pendingSlidePxRef = remember(summaryKey) { floatArrayOf(0f) }
+    val prevBody = prevLowerStateRef[0] as String
+    val prevGrp = prevLowerStateRef[1] as Int
+    val prevRng = prevLowerStateRef[2] as Int
+    val prevRev = prevLowerStateRef[3] as Boolean
+    val rangeOrGroupChanged = prevGrp != derived.safeGroupIdx ||
+        prevRng != derived.safeRangeIdx ||
+        prevRev != reverseChapters
+    val loadChanged = prevBody != derived.chapterBodyState
+    if (rangeOrGroupChanged || loadChanged) {
         prevLowerStateRef[0] = derived.chapterBodyState
         prevLowerStateRef[1] = derived.safeGroupIdx
         prevLowerStateRef[2] = derived.safeRangeIdx
         prevLowerStateRef[3] = reverseChapters
-        val rangeOrGroupChanged = prevGrp != derived.safeGroupIdx ||
-            prevRng != derived.safeRangeIdx ||
-            prevRev != reverseChapters
-        val loadChanged = prevBody != derived.chapterBodyState
-        if (!rangeOrGroupChanged && !loadChanged) return@LaunchedEffect
+        val isSkeletonExit = prevBody == "loading" && derived.chapterBodyState != "loading"
         val slidePx = if (rangeOrGroupChanged) {
             val fwd = if (derived.safeGroupIdx != prevGrp) {
                 derived.safeGroupIdx >= prevGrp
@@ -413,21 +427,93 @@ private fun rememberOnlineDetailLowerTabController(
         } else {
             0f
         }
-        coroutineScope {
-            launch {
-                lowerBodyAlpha.snapTo(if (loadChanged && !rangeOrGroupChanged) 0f else 0.25f)
-                lowerBodyAlpha.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
-            }
-            if (slidePx != 0f) {
+        // Synchronous Frame-0 prep before draw pass: eliminates 1-frame snap flash and black hole.
+        if (isSkeletonExit) {
+            liveBodyAlphaState.floatValue = 0f
+            liveBodyOffsetYPxState.floatValue = with(density) { 8.dp.toPx() }
+            liveBodyOffsetXState.floatValue = 0f
+            outgoingSkeletonActiveState.value = true
+            outgoingSkeletonAlphaState.floatValue = 1f
+        } else if (rangeOrGroupChanged) {
+            liveBodyAlphaState.floatValue = 0.25f
+            liveBodyOffsetXState.floatValue = slidePx
+            liveBodyOffsetYPxState.floatValue = 0f
+        } else {
+            liveBodyAlphaState.floatValue = 0f
+            liveBodyOffsetXState.floatValue = 0f
+            liveBodyOffsetYPxState.floatValue = 0f
+        }
+        pendingIsSkeletonExitRef[0] = isSkeletonExit
+        pendingLoadOnlyFadeRef[0] = loadChanged && !rangeOrGroupChanged
+        pendingSlidePxRef[0] = slidePx
+        pendingTransitionTokenState.intValue += 1
+    }
+    val transitionToken = pendingTransitionTokenState.intValue
+    LaunchedEffect(transitionToken) {
+        if (transitionToken == 0) return@LaunchedEffect
+        val isSkeletonExit = pendingIsSkeletonExitRef[0]
+        val loadOnly = pendingLoadOnlyFadeRef[0]
+        val slidePx = pendingSlidePxRef[0]
+        if (isSkeletonExit) {
+            coroutineScope {
                 launch {
-                    lowerBodyOffsetX.snapTo(slidePx)
-                    lowerBodyOffsetX.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                    )
+                    val skelAnim = Animatable(1f)
+                    skelAnim.animateTo(0f, tween(160, easing = FastOutSlowInEasing)) {
+                        outgoingSkeletonAlphaState.floatValue = value
+                    }
+                    outgoingSkeletonAlphaState.floatValue = 0f
+                    outgoingSkeletonActiveState.value = false
                 }
-            } else {
-                lowerBodyOffsetX.snapTo(0f)
+                launch {
+                    delay(30L)
+                    val alphaAnim = Animatable(0f)
+                    alphaAnim.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) {
+                        liveBodyAlphaState.floatValue = value
+                    }
+                    liveBodyAlphaState.floatValue = 1f
+                }
+                launch {
+                    val yAnim = Animatable(liveBodyOffsetYPxState.floatValue)
+                    yAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.88f,
+                            stiffness = 420f,
+                            visibilityThreshold = 0.25f,
+                        ),
+                    ) {
+                        liveBodyOffsetYPxState.floatValue = value
+                    }
+                    liveBodyOffsetYPxState.floatValue = 0f
+                }
+            }
+        } else {
+            outgoingSkeletonActiveState.value = false
+            outgoingSkeletonAlphaState.floatValue = 0f
+            liveBodyOffsetYPxState.floatValue = 0f
+            coroutineScope {
+                launch {
+                    lowerBodyAlpha.snapTo(if (loadOnly) 0f else 0.25f)
+                    lowerBodyAlpha.animateTo(1f, tween(200, easing = FastOutSlowInEasing)) {
+                        liveBodyAlphaState.floatValue = value
+                    }
+                    liveBodyAlphaState.floatValue = 1f
+                }
+                if (slidePx != 0f) {
+                    launch {
+                        lowerBodyOffsetX.snapTo(slidePx)
+                        lowerBodyOffsetX.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                        ) {
+                            liveBodyOffsetXState.floatValue = value
+                        }
+                        liveBodyOffsetXState.floatValue = 0f
+                    }
+                } else {
+                    lowerBodyOffsetX.snapTo(0f)
+                    liveBodyOffsetXState.floatValue = 0f
+                }
             }
         }
     }
@@ -510,6 +596,7 @@ private fun rememberOnlineDetailLowerTabController(
     SideEffect {
         lowerTabBridge?.let { bridge ->
             bridge.showCommentsTabState.value = derived.showCommentsTab
+            bridge.activeTabState.intValue = derived.effectiveLowerTab
             bridge.progressProvider = { lowerPagerProgress.value }
             bridge.onSelectTab = { targetTab -> animateToLowerTab(targetTab, 0f) }
         }
@@ -612,6 +699,11 @@ private fun rememberOnlineDetailLowerTabController(
     return remember(
         lowerBodyAlpha,
         lowerBodyOffsetX,
+        liveBodyAlphaState,
+        liveBodyOffsetXState,
+        liveBodyOffsetYPxState,
+        outgoingSkeletonActiveState,
+        outgoingSkeletonAlphaState,
         lowerPagerProgress,
         containerTopInRootPxState,
         dividerBottomInRootPxState,
@@ -624,6 +716,11 @@ private fun rememberOnlineDetailLowerTabController(
         OnlineDetailLowerTabController(
             lowerBodyAlpha = lowerBodyAlpha,
             lowerBodyOffsetX = lowerBodyOffsetX,
+            liveBodyAlphaState = liveBodyAlphaState,
+            liveBodyOffsetXState = liveBodyOffsetXState,
+            liveBodyOffsetYPxState = liveBodyOffsetYPxState,
+            outgoingSkeletonActiveState = outgoingSkeletonActiveState,
+            outgoingSkeletonAlphaState = outgoingSkeletonAlphaState,
             lowerPagerProgress = lowerPagerProgress,
             containerTopInRootPxState = containerTopInRootPxState,
             dividerBottomInRootPxState = dividerBottomInRootPxState,
@@ -991,6 +1088,7 @@ internal fun OnlineComicDetailMainBody(
                 ) {
                 OnlineComicDetailTopHeaderColumn(
                     summaryKey = summaryKey,
+                    heroBookId = deterministicHeroBookId,
                     summary = summary,
                     loadedDetails = loadedDetails,
                     novelDetails = novelDetails,
@@ -1119,8 +1217,9 @@ internal fun OnlineComicDetailMainBody(
                 heroAnnotationSlotAlpha = heroAnnotationSlotAlpha,
                 lowerPagerOffsetXProvider = activeLowerPagerOffsetXProvider,
                 lowerRevealAlphaProvider = { detailContentRevealAlphaState.value },
-                lowerBodyAlphaProvider = { pagerCtrl.lowerBodyAlpha.value * detailContentRevealAlphaState.value },
-                lowerBodyOffsetXProvider = { activeLowerPagerOffsetXProvider() + pagerCtrl.lowerBodyOffsetX.value },
+                lowerBodyAlphaProvider = { pagerCtrl.liveBodyAlphaState.floatValue * detailContentRevealAlphaState.value },
+                lowerBodyOffsetXProvider = { activeLowerPagerOffsetXProvider() + pagerCtrl.liveBodyOffsetXState.floatValue },
+                lowerBodyOffsetYProvider = { pagerCtrl.liveBodyOffsetYPxState.floatValue },
                 palette = theme.palette,
                 comicPalette = theme.comicPalette,
                 canvasBg = theme.canvasBg,
@@ -1148,6 +1247,43 @@ internal fun OnlineComicDetailMainBody(
                 item(key = "lower_scroll_pin_fill") {
                     androidx.compose.foundation.layout.Spacer(
                         modifier = Modifier.height(with(density) { windowHeightPx.toDp() }),
+                    )
+                }
+            }
+        }
+
+        if (pagerCtrl.outgoingSkeletonActiveState.value &&
+            derived.effectiveLowerTab == 0 &&
+            !pagerCtrl.isShowingDualLowerPanesState.value
+        ) {
+            val divBottom = pagerCtrl.dividerBottomInRootPxState.floatValue
+            val overlayTopPx = if (lazyListState.firstVisibleItemIndex == 0 && divBottom > 0f) {
+                (divBottom - pagerCtrl.containerTopInRootPxState.floatValue).coerceAtLeast(topVisibleThresholdPx)
+            } else {
+                topVisibleThresholdPx
+            }
+            val overlayTopDp = with(density) { overlayTopPx.toDp() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = overlayTopDp)
+                    .clipToBounds()
+                    .graphicsLayer {
+                        alpha = pagerCtrl.outgoingSkeletonAlphaState.floatValue * detailContentRevealAlphaState.value
+                        translationX = activeLowerPagerOffsetXProvider()
+                    },
+            ) {
+                if (isLightNovel) {
+                    OnlineNovelDirectoryShimmerList(
+                        palette = theme.palette,
+                        dividerColor = derived.dividerInk,
+                        animateShimmer = false,
+                    )
+                } else {
+                    OnlineComicChapterShimmerGrid(
+                        isDark = theme.isDark,
+                        dividerColor = derived.dividerInk,
+                        animateShimmer = false,
                     )
                 }
             }
@@ -1183,6 +1319,7 @@ internal fun OnlineComicDetailMainBody(
 @Composable
 internal fun OnlineComicDetailTopHeaderColumn(
     summaryKey: String,
+    heroBookId: String = summaryKey,
     summary: VeneraComicSummary,
     loadedDetails: VeneraComicDetails?,
     novelDetails: com.squartor.reader.novel.OnlineNovelDetails?,
@@ -1237,6 +1374,7 @@ internal fun OnlineComicDetailTopHeaderColumn(
     Column(modifier = Modifier.fillMaxWidth()) {
         OnlineDetailHeroCoverSection(
             summaryKey = summaryKey,
+            heroBookId = heroBookId,
             summary = summary,
             loadedDetails = loadedDetails,
             novelDetails = novelDetails,
@@ -1337,11 +1475,21 @@ internal fun OnlineComicDetailFlightOverlays(
     summary: VeneraComicSummary,
     novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
     existingInShelf: BookEntry?,
+    heroBookId: String = existingInShelf?.id ?: "",
+    heroCoverWidthDp: androidx.compose.ui.unit.Dp = 148.dp,
     palette: AppPalette,
     launch: ActiveOnlineComicLaunch,
     matchedOrbIconInk: Color,
 ) {
     val density = LocalDensity.current
+    val t2sEnabled = com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified
+    val isLightNovel = novelSummary != null || existingInShelf?.format == com.squartor.reader.model.BookFormat.webNovel
+    val detailFormatLabel = remember(isLightNovel, summary.sourceName) {
+        resolveOnlineTypographicFormatEyebrow(
+            isLightNovel = isLightNovel,
+            sourceName = summary.sourceName,
+        )
+    }
     val restingLibrarySlotCoverless = launch.sourceBookId != null &&
         existingInShelf != null &&
         existingInShelf.coverPath.isNullOrBlank()
@@ -1406,63 +1554,162 @@ internal fun OnlineComicDetailFlightOverlays(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                // Match source slot's exact resting dp dimensions & typography 1:1 (BookCoverView /
-                // OnlineBrowseCards / OnlineBrowseListRows) so typographic title lines NEVER reflow on exit handoff.
-                val startRect = resolveLiveStartRect()
-                val slotBaseWDp = with(density) { startRect.width.coerceAtLeast(48f).toDp() }
-                val slotBaseHDp = with(density) { startRect.height.coerceAtLeast(64f).toDp() }
-                val baseCoverWPx = with(density) { slotBaseWDp.toPx().coerceAtLeast(1f) }
-                val baseCoverHPx = with(density) { slotBaseHDp.toPx().coerceAtLeast(1f) }
-                val isDetailCoverSlot = launch.sourceSlotKind == HeroLandingSlotKind.ComicDetailCover
-                val isBookCoverViewSlot = launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero ||
-                    launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowRecent
-                val isCompactBookCover = isBookCoverViewSlot && (slotBaseWDp < 72.dp || slotBaseHDp < 96.dp)
-                val isOnlineListSlot = !isBookCoverViewSlot && launch.sourceSlotKind == HeroLandingSlotKind.ShelfList
-                val typoFontSize = when {
-                    isDetailCoverSlot -> 13.5.sp
-                    isBookCoverViewSlot -> if (isCompactBookCover) 10.sp else 12.sp
-                    isOnlineListSlot -> 11.sp
-                    else -> 11.5.sp
-                }
-                val typoLineHeight = when {
-                    isDetailCoverSlot -> 18.5.sp
-                    isBookCoverViewSlot -> if (isCompactBookCover) 13.5.sp else 16.5.sp
-                    isOnlineListSlot -> 15.sp
-                    else -> 16.sp
-                }
-                val typoMaxLines = when {
-                    isDetailCoverSlot -> 4
-                    isBookCoverViewSlot -> if (isCompactBookCover) 2 else 4
-                    else -> 3
-                }
-                val typoPadding = when {
-                    isDetailCoverSlot -> 12.dp
-                    isBookCoverViewSlot -> if (isCompactBookCover) 6.dp else 9.dp
-                    else -> 8.dp
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize(),
+                val isStatsPosterSlot = launch.sourceSlotKind == HeroLandingSlotKind.StatsPosterTile
+                val statsPosterTypoBitmap = remember(
+                    isStatsPosterSlot,
+                    existingInShelf?.id,
+                    existingInShelf?.title,
+                    existingInShelf?.author,
+                    existingInShelf?.format,
+                    palette.primary,
+                    t2sEnabled,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = slotBaseWDp, height = slotBaseHDp)
-                            .graphicsLayer {
-                                scaleX = (fitW / baseCoverWPx).coerceAtLeast(0.1f)
-                                scaleY = (fitH / baseCoverHPx).coerceAtLeast(0.1f)
-                            },
-                    ) {
-                        UnifiedTypographicBookCover(
-                            title = existingInShelf?.title ?: novelSummary?.title ?: summary.title,
-                            author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
+                    if (isStatsPosterSlot && existingInShelf != null) {
+                        StatsTypographicCoverCache.getOrCreate(
+                            book = existingInShelf,
                             palette = palette,
-                            isCompact = isCompactBookCover,
-                            fontSize = typoFontSize,
-                            lineHeight = typoLineHeight,
-                            maxLines = typoMaxLines,
-                            contentPadding = typoPadding,
+                            convertToSimplified = t2sEnabled,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                if (statsPosterTypoBitmap != null) {
+                    // Stats Poster Wall -> Online Detail coverless Hero flight:
+                    // Start 100% pixel-identical to StatsTypographicCoverCache (0px jump on launch/landing),
+                    // and crossfade smoothly mid-flight into the exact Online Detail cover typography!
+                    val detailCoverHDp = heroCoverWidthDp / 0.71f
+                    val detailBaseWPx = with(density) { heroCoverWidthDp.toPx().coerceAtLeast(1f) }
+                    val detailBaseHPx = with(density) { detailCoverHDp.toPx().coerceAtLeast(1f) }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Image(
+                            bitmap = statsPosterTypoBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alignment = androidx.compose.ui.BiasAlignment(0f, -0.64f),
                             modifier = Modifier.fillMaxSize(),
                         )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val p = ((heroProgress.value - 0.18f) / 0.56f).coerceIn(0f, 1f)
+                                    val smooth = p * p * (3f - 2f * p)
+                                    alpha = smooth
+                                    compositingStrategy = if (smooth in 0.001f..0.999f) {
+                                        androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                    } else {
+                                        androidx.compose.ui.graphics.CompositingStrategy.Auto
+                                    }
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = heroCoverWidthDp, height = detailCoverHDp)
+                                    .graphicsLayer {
+                                        scaleX = (fitW / detailBaseWPx).coerceAtLeast(0.1f)
+                                        scaleY = (fitH / detailBaseHPx).coerceAtLeast(0.1f)
+                                    },
+                            ) {
+                                UnifiedTypographicBookCover(
+                                    title = existingInShelf?.title ?: novelSummary?.title ?: summary.title,
+                                    author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
+                                    palette = palette,
+                                    isCompact = false,
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp,
+                                    maxLines = 4,
+                                    contentPadding = 12.dp,
+                                    formatLabel = detailFormatLabel,
+                                    bookId = heroBookId,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Match source slot's exact resting dp dimensions & typography 1:1 (Shelf BookCover /
+                    // BookCoverView / OnlineBrowseCards / OnlineBrowseListRows / OnlineDetail) so title
+                    // lines, font size, and format eyebrow (`| LIGHT NOVEL`) NEVER jump on open or close.
+                    val startRect = resolveLiveStartRect()
+                    val slotBaseWDp = with(density) { startRect.width.coerceAtLeast(48f).toDp() }
+                    val slotBaseHDp = with(density) { startRect.height.coerceAtLeast(64f).toDp() }
+                    val baseCoverWPx = with(density) { slotBaseWDp.toPx().coerceAtLeast(1f) }
+                    val baseCoverHPx = with(density) { slotBaseHDp.toPx().coerceAtLeast(1f) }
+                    val isDetailCoverSlot = launch.sourceSlotKind == HeroLandingSlotKind.ComicDetailCover
+                    val isLibraryBookCoverSlot = !isDetailCoverSlot && (
+                        launch.sourceBookId != null ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowRecent ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.SeriesGrid ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.SeriesList
+                        )
+                    val isCompactBookCover = slotBaseWDp < 72.dp || slotBaseHDp < 96.dp
+                    val isOnlineListSlot = !isLibraryBookCoverSlot &&
+                        launch.sourceSlotKind == HeroLandingSlotKind.ShelfList
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = slotBaseWDp, height = slotBaseHDp)
+                                .graphicsLayer {
+                                    scaleX = (fitW / baseCoverWPx).coerceAtLeast(0.1f)
+                                    scaleY = (fitH / baseCoverHPx).coerceAtLeast(0.1f)
+                                },
+                        ) {
+                            val shelfBookForFlight = if (isLibraryBookCoverSlot) existingInShelf else null
+                            if (shelfBookForFlight != null) {
+                                TypographicCoverPlaceholder(
+                                    book = shelfBookForFlight,
+                                    palette = palette,
+                                    isCompact = isCompactBookCover,
+                                    isLarge = false,
+                                )
+                            } else {
+                                val typoCompact = isLibraryBookCoverSlot && isCompactBookCover
+                                val typoFontSize = when {
+                                    isDetailCoverSlot -> 14.sp
+                                    isLibraryBookCoverSlot -> if (typoCompact) 10.sp else 12.sp
+                                    isOnlineListSlot -> 11.sp
+                                    else -> 11.5.sp
+                                }
+                                val typoLineHeight = when {
+                                    isDetailCoverSlot -> 19.sp
+                                    isLibraryBookCoverSlot -> if (typoCompact) 13.5.sp else 16.sp
+                                    isOnlineListSlot -> 15.sp
+                                    else -> 16.sp
+                                }
+                                val typoMaxLines = when {
+                                    isDetailCoverSlot -> 4
+                                    isLibraryBookCoverSlot -> if (typoCompact) 2 else 3
+                                    else -> 3
+                                }
+                                val typoPadding = when {
+                                    isDetailCoverSlot -> 12.dp
+                                    isLibraryBookCoverSlot -> if (typoCompact) 6.dp else 9.dp
+                                    else -> 8.dp
+                                }
+                                UnifiedTypographicBookCover(
+                                    title = existingInShelf?.title ?: novelSummary?.title ?: summary.title,
+                                    author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
+                                    palette = palette,
+                                    isCompact = typoCompact,
+                                    fontSize = typoFontSize,
+                                    lineHeight = typoLineHeight,
+                                    maxLines = typoMaxLines,
+                                    contentPadding = typoPadding,
+                                    formatLabel = if (isDetailCoverSlot || isLibraryBookCoverSlot) detailFormatLabel else "",
+                                    bookId = heroBookId,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                     }
                 }
             }

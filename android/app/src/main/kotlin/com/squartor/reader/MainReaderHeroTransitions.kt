@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
@@ -120,7 +121,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
     val heroBlurPyramidEffects = remember(rootDensity) {
         val radiiDp = floatArrayOf(3.5f, 10f, HeroMotionSpec.BACKDROP_MAX_BLUR_DP)
         Array<androidx.compose.ui.graphics.RenderEffect>(3) { i ->
-            val dsRadiusPx = (with(rootDensity) { radiiDp[i].dp.toPx() } / 4f).coerceAtLeast(0.5f)
+            val dsRadiusPx = (with(rootDensity) { radiiDp[i].dp.toPx() } / 2f).coerceAtLeast(0.5f)
             android.graphics.RenderEffect.createBlurEffect(
                 dsRadiusPx,
                 dsRadiusPx,
@@ -200,6 +201,9 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 layer: GraphicsLayer,
                 effect: androidx.compose.ui.graphics.RenderEffect,
             ) {
+                // Keep `scratch.renderEffect` intact after recording: GraphicsLayer.record() captures a
+                // deferred DisplayList referencing `scratch`, so clearing it synchronously on the UI thread
+                // stripped the Gaussian blur before RenderThread ever rasterized `layer`!
                 scratch.compositingStrategy = LayerCompositingStrategy.Auto
                 scratch.clip = true
                 scratch.renderEffect = effect
@@ -213,7 +217,6 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 layer.record(density = rootDensity, layoutDirection = heroLayoutDirection, size = dsSize) {
                     drawLayer(scratch)
                 }
-                scratch.renderEffect = null
             }
             if (!heroUnifiedFreezeState.bakedL3 &&
                 foregroundOpaqueForIdleBakeState.value &&
@@ -362,8 +365,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     val bypassFreeze = isDoubleBackSeriesCollapsing
                     if (wPx > 0 && hPx > 0 && !bypassFreeze) {
                         val sizeInt = IntSize(wPx, hPx)
-                        val dsW = (wPx / 4).coerceAtLeast(1)
-                        val dsH = (hPx / 4).coerceAtLeast(1)
+                        val dsW = (wPx / 2).coerceAtLeast(1)
+                        val dsH = (hPx / 2).coerceAtLeast(1)
                         val curWashSeedValue = palette.primary.value
                         // Preserve Online Detail's already-warm backdrop freeze while Reader opens over
                         // an opaque Detail page, so returning Reader -> Detail -> Online Feed reuses the
@@ -379,6 +382,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             ""
                         }
                         val activeHeroFreezeKey = when {
+                            hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive ->
+                                "annotZoom:${chromeState.sharedTopChromeHost.tab2AnnotationsZoomSessionIdState.intValue}"
                             hasOpenDetail && primaryDetailDepth >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD -> {
                                 val detailId = chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value?.launchId
                                     ?: chromeState.homeSearchFlipHost.activeDetailLaunchIdState.longValue
@@ -455,8 +460,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 effect: androidx.compose.ui.graphics.RenderEffect,
                             ) {
                                 // Each pyramid level owns its own dedicated Auto scratch layer so baking
-                                // L2/L3 NEVER mutates or invalidates L1/L2's recorded DisplayList, and
-                                // samples the pre-downsampled 270x600 quarter layer (16x less GPU bandwidth!).
+                                // L2/L3 NEVER mutates L1/L2's DisplayList. Never clear `scratch.renderEffect`
+                                // synchronously after `record()` or RenderThread skips Gaussian blur completely!
                                 scratch.compositingStrategy = LayerCompositingStrategy.Auto
                                 scratch.clip = true
                                 scratch.renderEffect = effect
@@ -470,7 +475,6 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 layer.record(size = dsSizeNow) {
                                     drawLayer(scratch)
                                 }
-                                scratch.renderEffect = null
                             }
                             // 懒烘焙模糊金字塔：首帧 (tAvg <= 0.004f) 仅录 sharp 层；
                             // 关书首帧 (tAvg >= 0.90f) L3 已接近 100% 不透明，先只烘焙 L3，待 tAvg 落入 0.90f 下再错峰烘焙 L2，
@@ -511,13 +515,14 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             // For floating Annotations Today Zoom Modal, fill behind the scaled blur layer
                             // with the exact canvas color (0px bezel seam!) so the underlying Bento grid
                             // smoothly breathes in depth (`1.0 <-> 0.945`, matching iOS 26 UIZoomTransition).
-                            val isAnnotZoomOnly = hasActiveAnnotZoomDepth &&
-                                currentBookId == null &&
-                                !hasActiveRetiringDepth &&
-                                !hasActiveDetailDepth
+                            val isAnnotZoomOnly = (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ||
+                                (hasActiveAnnotZoomDepth &&
+                                    currentBookId == null &&
+                                    !hasActiveRetiringDepth &&
+                                    !hasActiveDetailDepth)
                             val sinkDepth = smooth01(tAvg)
                             val sinkScale = if (isAnnotZoomOnly) {
-                                1f - com.squartor.reader.ui.screens.Ios26ZoomSpec.COVERED_PAGE_RECESSION_SCALE * sinkDepth
+                                1f
                             } else {
                                 1f - 0.055f * sinkDepth
                             }
@@ -591,9 +596,9 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                         }
                                         else -> {
                                             val u = smooth01((tAvg - 0.52f) / 0.48f)
-                                            // Above u >= 0.90 (tAvg >= 0.88), L3 is already effectively opaque:
-                                            // skip drawing L2 underneath to save a full 1080x2400 upscaled GPU pass!
-                                            if ((l2BmpNow != null || heroUnifiedFreezeState.bakedL2) && u < 0.90f) {
+                                            // Keep continuous L2 -> L3 alpha blend all the way to u >= 0.995 so
+                                            // repeated predictive-back drags across tAvg=0.88 never flash!
+                                            if ((l2BmpNow != null || heroUnifiedFreezeState.bakedL2) && u < 0.995f) {
                                                 if (l2BmpNow != null) {
                                                     drawImage(
                                                         image = l2BmpNow,
@@ -653,10 +658,11 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 drawRect(color = Color.Black.copy(alpha = depthScrimAlpha))
                             }
                         } else {
-                            val isAnnotZoomOnly = hasActiveAnnotZoomDepth &&
-                                currentBookId == null &&
-                                !hasActiveRetiringDepth &&
-                                !hasActiveDetailDepth
+                            val isAnnotZoomOnly = (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ||
+                                (hasActiveAnnotZoomDepth &&
+                                    currentBookId == null &&
+                                    !hasActiveRetiringDepth &&
+                                    !hasActiveDetailDepth)
                             val sinkDepth = if (isAnnotZoomOnly) 0f else tAvg.coerceIn(0f, 1f)
                             if (sinkDepth > 0.004f) {
                                 val sinkScale = 1f - 0.055f * sinkDepth
@@ -719,6 +725,13 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val pushP = chromeState.rootSubpageParallaxState.floatValue.coerceIn(0f, 1f)
+                    translationX = com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX(
+                        widthPx = size.width,
+                        foregroundPresence = pushP,
+                    )
+                }
                 .drawWithContent {
                     if (isThemeRevealing) {
                         val wPx = size.width.roundToInt()
@@ -796,6 +809,16 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                         heroBgFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     }
                     drawContent()
+                    if (!isThemeRevealing) {
+                        val pushP = chromeState.rootSubpageParallaxState.floatValue.coerceIn(0f, 1f)
+                        val scrimA = com.squartor.reader.ui.components.computeUnderlyingParallaxScrimAlpha(
+                            foregroundPresence = pushP,
+                            isLight = isLight,
+                        )
+                        if (scrimA > 0.002f) {
+                            drawRect(color = Color.Black.copy(alpha = scrimA))
+                        }
+                    }
                 },
         ) {
             innerFrozenContent()

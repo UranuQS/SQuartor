@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -81,6 +82,8 @@ uniform float4 uAnchorTint;  // anchor frost/color tint (rgb + alpha)
 uniform float uRimGain;      // specular rim restoration gain matching resting Chrome / Dock AGSL
 uniform float3 uShadow;      // (spreadPx, offsetYPx, opacity)
 uniform float4 uPointer;     // (px, py, radiusPx, strength)
+uniform float4 uGlowPosRad;  // (cx, cy, rx, ry) in layer px
+uniform float4 uGlowParams;  // (bigOpacity, littleOpacity, dodgeGain, targetMask)
 uniform float uAlpha;        // overall opacity (0..1)
 
 float2 safeNorm(float2 v) {
@@ -269,6 +272,31 @@ half4 main(float2 coord) {
         color = mix(color, float3(1.0), clamp(pGlow, 0.0, 0.45));
     }
 
+    // Glasmio dual-layer backdrop-aware BigGlow + LittleGlow opening/press illumination
+    if (uGlowParams.x > 0.001 || uGlowParams.y > 0.001) {
+        float bigA = uGlowParams.x;
+        if (bigA > 0.001) {
+            float3 bigC = float3(
+                dot(color, float3(1.1575, -0.1431, -0.0144)),
+                dot(color, float3(-0.0425, 1.0570, -0.0145)),
+                dot(color, float3(-0.0426, -0.1430, 1.1856))
+            ) + float3(0.05);
+            color = mix(color, max(bigC, 0.0), bigA);
+        }
+        if (uGlowParams.y > 0.001) {
+            float2 dg = (coord - uGlowPosRad.xy) / max(uGlowPosRad.zw, float2(1.0));
+            float d2 = min(dot(dg, dg), 25.0);
+            float gMask = exp(-0.5 * d2);
+            float litA = uGlowParams.y * gMask;
+            float3 litC = float3(
+                dot(color, float3(1.3937, -0.3577, -0.0360)),
+                dot(color, float3(-0.1063, 1.1424, -0.0361)),
+                dot(color, float3(-0.1064, -0.3575, 1.4639))
+            ) * uGlowParams.z + float3(0.065 * uDark);
+            color = mix(color, max(litC, 0.0), litA);
+        }
+    }
+
     color = clamp(color, 0.0, 1.0);
     float outCover = cover * uAlpha;
     float outShadow = shadowA * uAlpha;
@@ -344,6 +372,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     pointerOverlayProvider: () -> Offset = { Offset.Unspecified },
     pointerPressedProvider: () -> Boolean = { false },
     reserveRectProvider: () -> Rect? = { null },
+    openGlowProvider: (Density.(boxLeft: Float, boxTop: Float) -> DockAgslPressGlow)? = null,
     modifier: Modifier = Modifier,
 ) {
     val latestHolder by rememberUpdatedState(holder)
@@ -359,6 +388,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     val latestPointer by rememberUpdatedState(pointerOverlayProvider)
     val latestPressed by rememberUpdatedState(pointerPressedProvider)
     val latestReserveRect by rememberUpdatedState(reserveRectProvider)
+    val latestOpenGlowProvider by rememberUpdatedState(openGlowProvider)
 
     val popoverLayer = rememberGraphicsLayer()
     val drawCache = remember { PopoverAgslDrawCache() }
@@ -687,6 +717,18 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val ptrRad = max(pRect.width, pRect.height) * 0.45f
                     val ptrStr = if (ptrActive) (if (latestIsDark) 0.14f else 0.18f) else 0f
 
+                    val openGlow = latestOpenGlowProvider?.invoke(this, boxLeft.toFloat(), boxTop.toFloat())
+                        ?: DockAgslPressGlow.None
+                    val glowActive = openGlow.isActive
+                    val glowCx = if (glowActive) openGlow.centerX else 0f
+                    val glowCy = if (glowActive) openGlow.centerY else 0f
+                    val glowRx = if (glowActive) openGlow.radiusX.coerceAtLeast(1f) else 1f
+                    val glowRy = if (glowActive) openGlow.radiusY.coerceAtLeast(1f) else 1f
+                    val glowBig = if (glowActive) openGlow.bigOpacity.coerceIn(0f, 1f) else 0f
+                    val glowLit = if (glowActive) openGlow.littleOpacity.coerceIn(0f, 1f) else 0f
+                    val glowGain = if (glowActive) openGlow.dodgeGain else 1.667f
+                    val glowTarget = if (glowActive) openGlow.targetMask else 0f
+
                     shader.setFloatUniform("uViewSize", boxW.toFloat(), boxH.toFloat())
                     if (settledOnAnchor) {
                         // Once fully retracted into the anchor capsule (contentAlpha <= 0.045f), evaluate
@@ -750,6 +792,8 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     shader.setFloatUniform("uRimGain", effRimGain)
                     shader.setFloatUniform("uShadow", shadowSpreadPx, shadowOffYPx, shadowOp)
                     shader.setFloatUniform("uPointer", ptrX, ptrY, ptrRad.coerceAtLeast(24f), ptrStr)
+                    shader.setFloatUniform("uGlowPosRad", glowCx, glowCy, glowRx, glowRy)
+                    shader.setFloatUniform("uGlowParams", glowBig, glowLit, glowGain, glowTarget)
                     shader.setFloatUniform("uAlpha", alphaNow)
 
                     val thickGlassT = when {

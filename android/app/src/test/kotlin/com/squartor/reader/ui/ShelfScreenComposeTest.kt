@@ -200,12 +200,12 @@ class ShelfScreenComposeTest {
         composeRule.onNodeWithContentDescription("更多操作").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("批量选择").assertDoesNotExist()
-        composeRule.onNodeWithText("视图样式").assertIsDisplayed()
-        composeRule.onNodeWithText("浏览方式").assertIsDisplayed()
-        composeRule.onNodeWithText("视图样式").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithText("视图样式").assertDoesNotExist()
+        composeRule.onNodeWithText("浏览方式").assertDoesNotExist()
         composeRule.onNodeWithText("三列网格").assertIsDisplayed()
         composeRule.onNodeWithText("列表视图").assertIsDisplayed()
+        composeRule.onNodeWithText("分页切换").assertIsDisplayed()
+        composeRule.onNodeWithText("连续滚动").assertIsDisplayed()
     }
 
     @Test

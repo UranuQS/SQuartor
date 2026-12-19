@@ -1077,8 +1077,8 @@ class BugfixAndPerformanceRegressionPart3Test {
             unifiedCanvasBackground = lightCanvas,
         )
         assertEquals(androidx.compose.ui.graphics.Color.White, dLightCol)
-        assertEquals(0.90f, dLightPeak, 0.001f)
-        assertEquals(188f, dLightH, 0.01f)
+        assertEquals(0.44f, dLightPeak, 0.001f)
+        assertEquals(84f, dLightH, 0.01f)
 
         val (sLightCol, sLightPeak, sLightH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
             useShelfSpec = true,
@@ -1086,8 +1086,8 @@ class BugfixAndPerformanceRegressionPart3Test {
             unifiedCanvasBackground = lightCanvas,
         )
         assertEquals(lightCanvas, sLightCol)
-        assertEquals(0.94f, sLightPeak, 0.001f)
-        assertEquals(188f, sLightH, 0.01f)
+        assertEquals(0.44f, sLightPeak, 0.001f)
+        assertEquals(84f, sLightH, 0.01f)
 
         val expectedDarkCoolBlack = androidx.compose.ui.graphics.Color(0xFF0C0C11)
         val (dDarkCol, dDarkPeak, dDarkH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
@@ -1107,6 +1107,51 @@ class BugfixAndPerformanceRegressionPart3Test {
         assertEquals(expectedDarkCoolBlack, sDarkCol)
         assertEquals(0.96f, sDarkPeak, 0.001f)
         assertEquals(188f, sDarkH, 0.01f)
+
+        // Mini-Dock-only subpages (RecentReading, Updates, Single-Source Search):
+        // Dark #0C0C11 @ 0.96f across 136dp; Light canvasBg/White @ 0.44f across 72dp.
+        val (miniDarkCol, miniDarkPeak, miniDarkH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+            useShelfSpec = true,
+            isLight = false,
+            unifiedCanvasBackground = darkCanvas,
+            miniDockOnly = true,
+        )
+        assertEquals(expectedDarkCoolBlack, miniDarkCol)
+        assertEquals(0.96f, miniDarkPeak, 0.001f)
+        assertEquals(136f, miniDarkH, 0.01f)
+
+        val (miniSearchDarkCol, miniSearchDarkPeak, miniSearchDarkH) =
+            com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+                useShelfSpec = false,
+                isLight = false,
+                unifiedCanvasBackground = darkCanvas,
+                miniDockOnly = true,
+            )
+        assertEquals(expectedDarkCoolBlack, miniSearchDarkCol)
+        assertEquals(0.96f, miniSearchDarkPeak, 0.001f)
+        assertEquals(136f, miniSearchDarkH, 0.01f)
+
+        val (miniShelfLightCol, miniShelfLightPeak, miniShelfLightH) =
+            com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+                useShelfSpec = true,
+                isLight = true,
+                unifiedCanvasBackground = lightCanvas,
+                miniDockOnly = true,
+            )
+        assertEquals(lightCanvas, miniShelfLightCol)
+        assertEquals(0.44f, miniShelfLightPeak, 0.001f)
+        assertEquals(72f, miniShelfLightH, 0.01f)
+
+        val (miniSearchLightCol, miniSearchLightPeak, miniSearchLightH) =
+            com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+                useShelfSpec = false,
+                isLight = true,
+                unifiedCanvasBackground = lightCanvas,
+                miniDockOnly = true,
+            )
+        assertEquals(androidx.compose.ui.graphics.Color.White, miniSearchLightCol)
+        assertEquals(0.44f, miniSearchLightPeak, 0.001f)
+        assertEquals(72f, miniSearchLightH, 0.01f)
     }
 
     @Test
@@ -1812,5 +1857,242 @@ class BugfixAndPerformanceRegressionPart3Test {
                 assertTrue("No overlap between brick $i and $j", overlapW <= 0.05f || overlapH <= 0.05f)
             }
         }
+    }
+
+    @Test
+    fun subpageBottomMiniDockHost_registerReplaceUnregisterAndPushLockstep() {
+        val host = com.squartor.reader.ui.screens.SubpageBottomMiniDockHost()
+        assertTrue(host.entries.isEmpty())
+
+        val recentV1 = com.squartor.reader.ui.screens.SubpageBottomMiniDockEntry(
+            key = "recent_reading",
+            presenceProvider = { 1f },
+            content = {},
+        )
+        val updatesV1 = com.squartor.reader.ui.screens.SubpageBottomMiniDockEntry(
+            key = "comic_updates",
+            presenceProvider = { 0.5f },
+            content = {},
+        )
+        host.register(recentV1)
+        host.register(recentV1) // idempotent same-instance register
+        host.register(updatesV1)
+        assertEquals(2, host.entries.size)
+        assertTrue(host.entries[0] === recentV1)
+        assertTrue(host.entries[1] === updatesV1)
+
+        // Rapid re-open replaces existing slot by key in-place
+        val recentV2 = com.squartor.reader.ui.screens.SubpageBottomMiniDockEntry(
+            key = "recent_reading",
+            presenceProvider = { 0.75f },
+            content = {},
+        )
+        host.register(recentV2)
+        assertEquals(2, host.entries.size)
+        assertTrue(host.entries[0] === recentV2)
+
+        // Identity-guarded unregister: stale recentV1 disposal MUST NOT remove recentV2
+        host.unregister(recentV1)
+        assertEquals(2, host.entries.size)
+        assertTrue(host.entries[0] === recentV2)
+
+        // Unregistering live instances removes cleanly
+        host.unregister(recentV2)
+        assertEquals(1, host.entries.size)
+        assertTrue(host.entries[0] === updatesV1)
+        host.unregister(updatesV1)
+        assertTrue(host.entries.isEmpty())
+
+        // Verify 0.00px horizontal push lockstep with PredictiveBackSubpageHost
+        assertEquals(
+            1080f,
+            com.squartor.reader.ui.components.computeForegroundPushTranslationX(1080f, 0f),
+            0.01f,
+        )
+        assertEquals(
+            540f,
+            com.squartor.reader.ui.components.computeForegroundPushTranslationX(1080f, 0.5f),
+            0.01f,
+        )
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.components.computeForegroundPushTranslationX(1080f, 1f),
+            0.01f,
+        )
+    }
+
+    @Test
+    fun heroBackdropPatchOverlayHost_tracksFreezeSignatureAndVersionCallbacks() {
+        var freezeActive = false
+        var sig = 0L
+        var recordedCount = 0
+        val host = com.squartor.reader.ui.glass.HeroBackdropPatchOverlayHost(
+            isFreezeActive = { freezeActive },
+            patchSignature = { sig },
+            drawPatches = {},
+            onBackdropRecorded = { recordedCount++ },
+        )
+        assertFalse(host.isFreezeActive())
+        assertEquals(0L, host.patchSignature())
+
+        freezeActive = true
+        sig = 123456789L
+        assertTrue(host.isFreezeActive())
+        assertEquals(123456789L, host.patchSignature())
+        host.onBackdropRecorded()
+        assertEquals(1, recordedCount)
+    }
+
+    @Test
+    fun contactGroupTrimmedBox_preservesZeroPxBackdropAlignmentAtScreenEdges() {
+        // ReaderDockBar Row 1 on 1080x2400: group sits at x=18px, width=1044px, shadow pad=44px.
+        // Without viewport trimming, rawSampleX = 18 - 44 = -26px gets clamped to 0px -> +26px jump
+        // whenever [≡] or [Aa] hides/unhides or hands off from SinglePassAgslPopoverGlassLayer!
+        val all3 = com.squartor.reader.ui.glass.computeTrimmedContactGroupBox(
+            minX = 0f,
+            minY = 42f,
+            maxX = 1044f,
+            maxY = 204f,
+            padPx = 44,
+            groupRelX = 18f,
+            groupRelY = 2000f,
+            rawBackdropW = 1080f,
+            rawBackdropH = 2400f,
+        )
+        val sampleAll3 = com.squartor.reader.ui.glass.computeClampedBackdropSampleOrigin(
+            rawSampleX = 18f + all3.left,
+            rawSampleY = 2000f + all3.top,
+            boxW = all3.width,
+            boxH = all3.height,
+            backdropW = 1080f,
+            backdropH = 2400f,
+        )
+        assertEquals(18f + all3.left, sampleAll3.x, 0.001f)
+        assertEquals(2000f + all3.top, sampleAll3.y, 0.001f)
+
+        // When left [≡] orb hides (minX jumps to 186px), center capsule's backdrop origin still has 0.00px drift
+        val tocHidden = com.squartor.reader.ui.glass.computeTrimmedContactGroupBox(
+            minX = 186f,
+            minY = 42f,
+            maxX = 1044f,
+            maxY = 204f,
+            padPx = 44,
+            groupRelX = 18f,
+            groupRelY = 2000f,
+            rawBackdropW = 1080f,
+            rawBackdropH = 2400f,
+        )
+        val sampleTocHidden = com.squartor.reader.ui.glass.computeClampedBackdropSampleOrigin(
+            rawSampleX = 18f + tocHidden.left,
+            rawSampleY = 2000f + tocHidden.top,
+            boxW = tocHidden.width,
+            boxH = tocHidden.height,
+            backdropW = 1080f,
+            backdropH = 2400f,
+        )
+        assertEquals(18f + tocHidden.left, sampleTocHidden.x, 0.001f)
+        assertEquals(2000f + tocHidden.top, sampleTocHidden.y, 0.001f)
+    }
+
+    @Test
+    fun updatesListSlot_matchesCompactListShadowAnd8dpCorner() {
+        val density = androidx.compose.ui.unit.Density(3f)
+        val rect = androidx.compose.ui.geometry.Rect(0f, 0f, 174f, 234f)
+        assertEquals(
+            with(density) { 8.dp.toPx() },
+            com.squartor.reader.HeroMotionSpec.resolveHeroStartCornerPx(
+                com.squartor.reader.ui.glass.HeroLandingSlotKind.UpdatesList,
+                rect,
+                density,
+            ),
+            0.01f,
+        )
+        val lightShadow = com.squartor.reader.resolveHeroSlotShadowConfig(
+            com.squartor.reader.ui.glass.HeroLandingSlotKind.UpdatesList,
+            isLight = true,
+            readingNowAmbientColor = Color.Transparent,
+        )
+        val shelfListLightShadow = com.squartor.reader.resolveHeroSlotShadowConfig(
+            com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfList,
+            isLight = true,
+            readingNowAmbientColor = Color.Transparent,
+        )
+        assertEquals(shelfListLightShadow.elevationDp, lightShadow.elevationDp, 0.01f)
+        assertEquals(shelfListLightShadow.tint, lightShadow.tint)
+    }
+
+    @Test
+    fun updatesBookReadSync_requiresRealReaderActivityAndIgnoresDetailOnlyPeek() {
+        val baseline = com.squartor.reader.ui.screens.PendingUpdateSyncBaseline(
+            bookId = "comic-1",
+            baselineLastReadMillis = 10_000L,
+            baselineChapterIndex = 19,
+            baselinePage = 2,
+            baselineProgress = 0.25,
+        )
+        val unchangedBook = BookEntry(
+            id = "comic-1",
+            title = "Test Comic",
+            author = "Author",
+            format = BookFormat.webComic,
+            bookDir = "/tmp/comic-1",
+            sourcePath = "/tmp/comic-1/source",
+            importedAtMillis = 1_000L,
+            chapters = emptyList(),
+            currentChapterIndex = 19,
+            currentPage = 2,
+            progress = 0.25,
+            lastReadAtMillis = 10_000L,
+        )
+        // 1. Detail-only peek (never opened Reader): MUST NOT mark as read/synced!
+        assertFalse(
+            com.squartor.reader.ui.screens.hasUpdatesBookEarnedReadActivity(
+                baseline = baseline,
+                sawReaderOpen = false,
+                liveBook = unchangedBook,
+                pendingChapterIndex = null,
+                hasEarnedTimestampAdvance = false,
+            ),
+        )
+        // 2. Accidental Reader open (<3s dwell, 0 page turns, same chapter): MUST NOT mark as read!
+        assertFalse(
+            com.squartor.reader.ui.screens.hasUpdatesBookEarnedReadActivity(
+                baseline = baseline,
+                sawReaderOpen = true,
+                liveBook = unchangedBook,
+                pendingChapterIndex = 19,
+                hasEarnedTimestampAdvance = false,
+            ),
+        )
+        // 3. Earned 3s+ reading dwell in Reader: MUST mark synced!
+        assertTrue(
+            com.squartor.reader.ui.screens.hasUpdatesBookEarnedReadActivity(
+                baseline = baseline,
+                sawReaderOpen = true,
+                liveBook = unchangedBook,
+                pendingChapterIndex = null,
+                hasEarnedTimestampAdvance = true,
+            ),
+        )
+        // 4. Switched to a new chapter from Detail / Reader: MUST mark synced!
+        assertTrue(
+            com.squartor.reader.ui.screens.hasUpdatesBookEarnedReadActivity(
+                baseline = baseline,
+                sawReaderOpen = true,
+                liveBook = unchangedBook,
+                pendingChapterIndex = 20,
+                hasEarnedTimestampAdvance = false,
+            ),
+        )
+        // 5. Turned page inside Reader: MUST mark synced!
+        assertTrue(
+            com.squartor.reader.ui.screens.hasUpdatesBookEarnedReadActivity(
+                baseline = baseline,
+                sawReaderOpen = true,
+                liveBook = unchangedBook.copy(currentPage = 3),
+                pendingChapterIndex = null,
+                hasEarnedTimestampAdvance = false,
+            ),
+        )
     }
 }

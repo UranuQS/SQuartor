@@ -197,13 +197,16 @@ internal fun VitroGlassMorphingPanelCore(
     animateOnEnter: Boolean,
     onPresentingChanged: ((Boolean) -> Unit)?,
     onOrbVisibilityChanged: ((Float) -> Unit)?,
+    onNearRestChanged: ((Boolean) -> Unit)? = null,
     onSettled: (() -> Unit)?,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
+    val popoverHost = LocalVitroPopoverHost.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnPresentingChanged by rememberUpdatedState(onPresentingChanged)
     val currentOnOrbVisibilityChanged by rememberUpdatedState(onOrbVisibilityChanged)
+    val currentOnNearRestChanged by rememberUpdatedState(onNearRestChanged)
 
     var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var lastValidAnchorBounds by remember { mutableStateOf<Rect?>(null) }
@@ -355,18 +358,27 @@ internal fun VitroGlassMorphingPanelCore(
         }
 
         val coroutineScope = rememberCoroutineScope()
+        val openGlowDriver = rememberGlasmioPressGlowDriver()
+        val openGlowTapRootRef = remember { arrayOf(Offset.Unspecified) }
+        var prevVisibleForOpenGlow by remember { mutableStateOf(false) }
         val dragPullX = remember { Animatable(0f) }
         val dragPullY = remember { Animatable(0f) }
         var isTouching by remember { mutableStateOf(false) }
         var localPointer by remember { mutableStateOf(Offset.Unspecified) }
 
         LaunchedEffect(visible) {
-            if (!visible) {
+            if (visible && !prevVisibleForOpenGlow) {
+                currentOnNearRestChanged?.invoke(false)
+                openGlowTapRootRef[0] = popoverHost?.lastTriggerTapRoot ?: Offset.Unspecified
+                openGlowDriver.triggerOpeningPulse(coroutineScope)
+            } else if (!visible) {
+                openGlowTapRootRef[0] = Offset.Unspecified
                 isTouching = false
                 localPointer = Offset.Unspecified
                 launch { dragPullX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f)) }
                 launch { dragPullY.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f)) }
             }
+            prevVisibleForOpenGlow = visible
         }
 
         val marginPx = with(density) { horizontalMarginDp.toPx() }
@@ -385,7 +397,7 @@ internal fun VitroGlassMorphingPanelCore(
             val a = anchorRectRef[0] ?: return null
             val t = targetRectRef[0] ?: return null
             val neckLocalX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x }
-            return driver.evaluateSnapshot(
+            val snap = driver.evaluateSnapshot(
                 anchorRect = a,
                 targetRect = t,
                 anchorCornerPx = anchorCornerPx,
@@ -394,6 +406,23 @@ internal fun VitroGlassMorphingPanelCore(
                 sourceHasGlassBackground = !hasBorderlessAnchor,
                 neckAnchorCenterX = neckLocalX,
             )
+            currentOnNearRestChanged?.let { cb ->
+                if (visible) {
+                    cb(false)
+                } else {
+                    val pad16 = 16f * density.density
+                    val p = snap.panelRect
+                    val aRect = snap.anchorBodyRect
+                    cb(
+                        snap.contentAlpha < 0.12f &&
+                            p.left >= aRect.left - pad16 &&
+                            p.top >= aRect.top - pad16 &&
+                            p.right <= aRect.right + pad16 &&
+                            p.bottom <= aRect.bottom + pad16,
+                    )
+                }
+            }
+            return snap
         }
 
         val dynamicGlassShape = remember(anchorCornerDp, panelCornerDp, driver) {
@@ -471,6 +500,36 @@ internal fun VitroGlassMorphingPanelCore(
                         },
                         pointerPressedProvider = { isTouching },
                         reserveRectProvider = { targetRectRef[0] },
+                        openGlowProvider = { boxLeft, boxTop ->
+                            val aOverlay = anchorRectRef[0]
+                            val rawTapRoot = openGlowTapRootRef[0]
+                            val aRoot = lastValidAnchorBounds
+                            val tapOverlay = if (rawTapRoot != Offset.Unspecified && aRoot != null) {
+                                val pad = 16f * this.density
+                                if (rawTapRoot.x >= aRoot.left - pad &&
+                                    rawTapRoot.x <= aRoot.right + pad &&
+                                    rawTapRoot.y >= aRoot.top - pad &&
+                                    rawTapRoot.y <= aRoot.bottom + pad
+                                ) {
+                                    Offset(
+                                        x = rawTapRoot.x - overlayOriginInRoot.x,
+                                        y = rawTapRoot.y - overlayOriginInRoot.y,
+                                    )
+                                } else {
+                                    Offset.Unspecified
+                                }
+                            } else {
+                                Offset.Unspecified
+                            }
+                            openGlowDriver.buildOverlayPressGlow(
+                                density = this.density,
+                                boxLeft = boxLeft,
+                                boxTop = boxTop,
+                                anchorRect = aOverlay,
+                                isDark = isDark,
+                                overlayTapPos = tapOverlay,
+                            )
+                        },
                     )
                 } else {
                     val morphingBoundsState = remember { mutableStateOf(false) }

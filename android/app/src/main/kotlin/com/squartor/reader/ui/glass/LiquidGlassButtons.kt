@@ -53,6 +53,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.graphicsLayer
@@ -381,6 +386,7 @@ fun Ios27GlassToggle(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val parentKyantBackdrop = LocalKyantBackdrop.current
     val isLight = isDarkOverride?.let { !it } ?: palette.isLight
     val isRobolectric = remember { isRobolectricRuntime() }
@@ -390,6 +396,16 @@ fun Ios27GlassToggle(
 
     var isPressed by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
+    var tapHoldActive by remember { mutableStateOf(false) }
+    var tapHoldJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            tapHoldJob?.cancel()
+            tapHoldJob = null
+            tapHoldActive = false
+        }
+    }
 
     val targetProgress = dragFraction ?: if (checked) 1f else 0f
     val thumbProgressState = animateFloatAsState(
@@ -397,9 +413,14 @@ fun Ios27GlassToggle(
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
         label = "ios27ToggleProgress",
     )
+    val isStretched = isPressed || dragFraction != null || tapHoldActive
     val stretchFactorState = animateFloatAsState(
-        targetValue = if (isPressed || dragFraction != null) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
+        targetValue = if (isStretched) 1f else 0f,
+        animationSpec = if (isStretched) {
+            spring(dampingRatio = 0.625f, stiffness = 541.5f)
+        } else {
+            spring(dampingRatio = 0.70f, stiffness = 157.9f)
+        },
         label = "ios27ToggleStretch",
     )
 
@@ -461,15 +482,23 @@ fun Ios27GlassToggle(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x
                     val startY = down.position.y
+                    val downUptimeMs = down.uptimeMillis
+                    var upUptimeMs = downUptimeMs
                     var pointerId = down.id
                     var dragging = false
                     var aborted = false
+                    tapHoldJob?.cancel()
+                    tapHoldJob = null
+                    tapHoldActive = false
                     isPressed = true
 
                     try {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
                             val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                            if (change != null) {
+                                upUptimeMs = change.uptimeMillis
+                            }
                             if (change == null || !change.pressed) {
                                 aborted = change == null || change.isConsumed
                                 break
@@ -494,6 +523,19 @@ fun Ios27GlassToggle(
                     } finally {
                         val finalDrag = dragFraction
                         dragFraction = null
+                        if (!aborted && !dragging) {
+                            val heldMs = (upUptimeMs - downUptimeMs).coerceAtLeast(0L)
+                            if (heldMs < 180L) {
+                                val holdMs = (180L - heldMs).coerceIn(50L, 180L)
+                                tapHoldActive = true
+                                tapHoldJob?.cancel()
+                                tapHoldJob = scope.launch {
+                                    delay(holdMs)
+                                    tapHoldActive = false
+                                    tapHoldJob = null
+                                }
+                            }
+                        }
                         isPressed = false
 
                         if (!aborted) {
@@ -515,7 +557,7 @@ fun Ios27GlassToggle(
         // 手指按下/拖拽/弹性形变期间即时激活完整 Kyant0 layerBackdrop + blur/vibrancy/lens 色散水滴。
         val isLensActive by remember {
             androidx.compose.runtime.derivedStateOf {
-                isPressed || dragFraction != null || stretchFactorState.value > 0.008f
+                isPressed || dragFraction != null || tapHoldActive || stretchFactorState.value > 0.008f
             }
         }
         val activeKyantGlass = useKyantGlass && isLensActive

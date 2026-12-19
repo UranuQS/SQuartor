@@ -62,6 +62,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -122,7 +123,7 @@ import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdropWithHeroPatchFreeze
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -140,12 +141,43 @@ import kotlinx.coroutines.withContext
  * - Accurate 4-state follow classification (`有新章节 / 追更中 / 已追平 / 未开始`) for both
  *   online comics (`+N 话`) and online light novels (`+N 章`), with Hero flight into unified Detail.
  */
+internal data class PendingUpdateSyncBaseline(
+    val bookId: String,
+    val baselineLastReadMillis: Long,
+    val baselineChapterIndex: Int,
+    val baselinePage: Int,
+    val baselineProgress: Double,
+)
+
+/**
+ * Determines whether a book opened from the Updates page's「有新章节」bucket actually received
+ * real reading activity (entering Reader AND earning dwell/page-turn/chapter progress), so
+ * merely peeking at the Detail page or an accidental `< 3s` 0-turn Reader bounce NEVER clears
+ * its `+N` new-chapter badge or marks it as read.
+ */
+internal fun hasUpdatesBookEarnedReadActivity(
+    baseline: PendingUpdateSyncBaseline,
+    sawReaderOpen: Boolean,
+    liveBook: BookEntry?,
+    pendingChapterIndex: Int?,
+    hasEarnedTimestampAdvance: Boolean,
+): Boolean {
+    if (!sawReaderOpen) return false
+    if (hasEarnedTimestampAdvance) return true
+    if (pendingChapterIndex != null && pendingChapterIndex != baseline.baselineChapterIndex) return true
+    if (liveBook == null) return false
+    return liveBook.currentChapterIndex != baseline.baselineChapterIndex ||
+        liveBook.currentPage != baseline.baselinePage ||
+        kotlin.math.abs(liveBook.progress - baseline.baselineProgress) >= 0.001
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OnlineComicUpdatesFullScreenPage(
     shelfBooks: List<BookEntry>,
     palette: AppPalette,
     flipHost: HomeSearchFlipHost,
+    hasEarnedTimestampAdvance: (bookId: String, baselineMillis: Long) -> Boolean = { _, _ -> false },
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -223,9 +255,12 @@ internal fun OnlineComicUpdatesFullScreenPage(
     }
 
     var records by remember { mutableStateOf(OnlineComicUpdateStore.peekCached() ?: emptyMap()) }
-    var pendingSyncBookId by remember { mutableStateOf<String?>(null) }
+    var pendingSyncBaseline by remember { mutableStateOf<PendingUpdateSyncBaseline?>(null) }
     var pendingSyncSawOverlay by remember { mutableStateOf(false) }
+    var pendingSyncSawReader by remember { mutableStateOf(false) }
     var dissolvingBookId by remember { mutableStateOf<String?>(null) }
+    val latestCollectedBooks by rememberUpdatedState(collectedBooks)
+    val latestHasEarnedTimestampAdvance by rememberUpdatedState(hasEarnedTimestampAdvance)
     val storeVersion by OnlineComicUpdateStore.recordsVersion.collectAsState()
     LaunchedEffect(context, storeVersion) {
         val loaded = OnlineComicUpdateStore.peekCached()
@@ -236,7 +271,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
     // Freeze displayed update buckets while Detail / Reader is open or closing (and during the
     // post-landing dissolve beat) so the Hero cover ALWAYS lands on its exact original row in
     // 「有新章节」 before smoothly dissolving and gliding remaining rows up (ZERO wild mid-flight jumps!).
-    val holdRecordsFrozen = overlayObscuringUpdates || pendingSyncBookId != null
+    val holdRecordsFrozen = overlayObscuringUpdates || pendingSyncBaseline != null
     val frozenRecordsHolder = remember { arrayOf(records) }
     if (!holdRecordsFrozen || frozenRecordsHolder[0].isEmpty()) {
         frozenRecordsHolder[0] = records
@@ -288,15 +323,39 @@ internal fun OnlineComicUpdatesFullScreenPage(
         syncBadgeCount(loaded)
     }
 
-    LaunchedEffect(overlayObscuringUpdates, pendingSyncBookId) {
-        val targetId = pendingSyncBookId ?: return@LaunchedEffect
+    LaunchedEffect(flipHost.isReaderOpenState.value, pendingSyncBaseline) {
+        if (pendingSyncBaseline != null && flipHost.isReaderOpenState.value) {
+            pendingSyncSawReader = true
+        }
+    }
+
+    LaunchedEffect(overlayObscuringUpdates, pendingSyncBaseline) {
+        val baseline = pendingSyncBaseline ?: return@LaunchedEffect
+        val targetId = baseline.bookId
         if (overlayObscuringUpdates) {
             pendingSyncSawOverlay = true
             return@LaunchedEffect
         }
         if (!pendingSyncSawOverlay) return@LaunchedEffect
-        // Hero cover has landed cleanly at alpha == 1f on its exact original row in 「有新章节」.
-        // Hold 120ms grounded, dissolve cleanly IN PLACE over 220ms, then commit the synced bucket move!
+        val liveBook = latestCollectedBooks.firstOrNull { it.id == targetId }
+        val pendingCh = flipHost.pendingChapterIndexByBookIdState.value[targetId]
+        val earnedRead = hasUpdatesBookEarnedReadActivity(
+            baseline = baseline,
+            sawReaderOpen = pendingSyncSawReader,
+            liveBook = liveBook,
+            pendingChapterIndex = pendingCh,
+            hasEarnedTimestampAdvance = latestHasEarnedTimestampAdvance(targetId, baseline.baselineLastReadMillis),
+        )
+        if (!earnedRead) {
+            pendingSyncBaseline = null
+            pendingSyncSawOverlay = false
+            pendingSyncSawReader = false
+            dissolvingBookId = null
+            return@LaunchedEffect
+        }
+        // User genuinely read inside Reader and Hero cover has landed cleanly at alpha == 1f on its
+        // exact original row in「有新章节」. Hold 120ms grounded, dissolve cleanly IN PLACE over 220ms,
+        // then commit the synced bucket move!
         delay(120L)
         dissolvingBookId = targetId
         delay(230L)
@@ -320,23 +379,36 @@ internal fun OnlineComicUpdatesFullScreenPage(
             records = next
             syncBadgeCount(next)
         }
-        pendingSyncBookId = null
+        pendingSyncBaseline = null
         pendingSyncSawOverlay = false
+        pendingSyncSawReader = false
         dissolvingBookId = null
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            val targetId = pendingSyncBookId
-            if (targetId != null) {
-                val rec = records[targetId]
-                if (rec != null && rec.newChapters > 0) {
-                    OnlineComicUpdateStore.markBookSynced(
-                        context,
-                        targetId,
-                        rec.remoteChapterCount,
-                        rec.latestChapterTitle,
-                    )
+            val baseline = pendingSyncBaseline
+            if (baseline != null) {
+                val targetId = baseline.bookId
+                val liveBook = latestCollectedBooks.firstOrNull { it.id == targetId }
+                val pendingCh = flipHost.pendingChapterIndexByBookIdState.value[targetId]
+                val earnedRead = hasUpdatesBookEarnedReadActivity(
+                    baseline = baseline,
+                    sawReaderOpen = pendingSyncSawReader,
+                    liveBook = liveBook,
+                    pendingChapterIndex = pendingCh,
+                    hasEarnedTimestampAdvance = latestHasEarnedTimestampAdvance(targetId, baseline.baselineLastReadMillis),
+                )
+                if (earnedRead) {
+                    val rec = records[targetId]
+                    if (rec != null && rec.newChapters > 0) {
+                        OnlineComicUpdateStore.markBookSynced(
+                            context,
+                            targetId,
+                            rec.remoteChapterCount,
+                            rec.latestChapterTitle,
+                        )
+                    }
                 }
             }
         }
@@ -578,12 +650,13 @@ internal fun OnlineComicUpdatesFullScreenPage(
         com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides updatesPreBlurredBackdrops,
         com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides updatesPreBlurredLayers,
     ) {
+    val heroPatchHost = com.squartor.reader.ui.glass.LocalHeroBackdropPatchOverlayHost.current
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(canvasBg),
     ) {
-        // Layer 0: Open-Canvas Content (recorded into pageBackdrop & pre-blurred into pagePreBlur for single-pass AGSL glass!)
+        // Layer 0: Open-Canvas Content (recorded into pageBackdrop with Hero cover patch freeze & pre-blurred into pagePreBlur!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -596,6 +669,13 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 .drawWithContent {
                     this@drawWithContent.drawContent()
                     if (usePagePreBlur) {
+                        val heroFreeze = heroPatchHost != null && heroPatchHost.isFreezeActive()
+                        val curHeroPatchSig = if (heroFreeze) {
+                            heroPatchHost.patchSignature()
+                        } else {
+                            0L
+                        }
+                        val heroPatchDirty = curHeroPatchSig != pagePreBlur.bakedHeroPatchSignature
                         val fullBlurPx = pagePreBlurDp.dp.toPx()
                         val popoverOpenNow = showSourceMenu || sourceCommittedPresenting || sourceRawPresentingState.value
                         val modeTransitioned = lastPopoverOpenBakeRef[0] != popoverOpenNow
@@ -603,30 +683,37 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             lastPopoverOpenBakeRef[0] = popoverOpenNow
                             pagePreBlur.requestGlassPaneRefresh()
                         }
-                        if (popoverOpenNow) {
-                            pagePreBlur.bakeFrom(
-                                drawScope = this,
-                                sourceBackdrop = pageBackdrop,
-                                fullResBlurPx = fullBlurPx,
-                                downsampleScale = pagePreBlurScale,
-                                sourceCoords = pageCoordsRef[0],
-                                minBakeIntervalMs = if (modeTransitioned) 0L else 48L,
-                            )
-                        } else {
-                            pagePreBlur.bakeDualBands(
-                                drawScope = this,
-                                sourceBackdrop = pageBackdrop,
-                                fullResBlurPx = fullBlurPx,
-                                downsampleScale = pagePreBlurScale,
-                                topBandPx = 156.dp.toPx(),
-                                bottomBandPx = 188.dp.toPx(),
-                                sourceCoords = pageCoordsRef[0],
-                                minBakeIntervalMs = if (modeTransitioned) 0L else 28L,
-                            )
+                        if (!(heroFreeze && pagePreBlur.hasBaked) || heroPatchDirty || modeTransitioned) {
+                            if (popoverOpenNow) {
+                                pagePreBlur.bakeFrom(
+                                    drawScope = this,
+                                    sourceBackdrop = pageBackdrop,
+                                    fullResBlurPx = fullBlurPx,
+                                    downsampleScale = pagePreBlurScale,
+                                    sourceCoords = pageCoordsRef[0],
+                                    minBakeIntervalMs = if (modeTransitioned || heroPatchDirty) 0L else 48L,
+                                    heroPatchSignature = curHeroPatchSig,
+                                )
+                            } else {
+                                pagePreBlur.bakeDualBands(
+                                    drawScope = this,
+                                    sourceBackdrop = pageBackdrop,
+                                    fullResBlurPx = fullBlurPx,
+                                    downsampleScale = pagePreBlurScale,
+                                    topBandPx = 156.dp.toPx(),
+                                    bottomBandPx = 188.dp.toPx(),
+                                    sourceCoords = pageCoordsRef[0],
+                                    minBakeIntervalMs = if (modeTransitioned || heroPatchDirty) 0L else 28L,
+                                    heroPatchSignature = curHeroPatchSig,
+                                )
+                            }
+                            if (heroPatchDirty) {
+                                heroPatchHost?.onBackdropRecorded?.invoke()
+                            }
                         }
                     }
                 }
-                .glassSceneBackdrop(pageBackdrop)
+                .glassSceneBackdropWithHeroPatchFreeze(pageBackdrop)
                 .background(canvasBg),
         ) {
             DarkTopCoolBlackHeaderBand(
@@ -709,9 +796,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         val catchingUpItems = remember(classified) {
                             classified.filter { it.second.bucket == ComicFollowBucket.CatchingUp }
                         }
-                        val caughtUpItems = remember(classified) {
-                            classified.filter { it.second.bucket == ComicFollowBucket.CaughtUp }
-                        }
                         val notStartedItems = remember(classified) {
                             classified.filter { it.second.bucket == ComicFollowBucket.NotStarted }
                         }
@@ -723,10 +807,17 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             if (clearPendingDelta) {
                                 val rec = records[book.id]
                                 if (rec != null && rec.newChapters > 0) {
-                                    // Defer bucket removal until Detail's Hero close flight lands cleanly
-                                    // on this exact row, eliminating mid-flight row jump & wrong-slot landing.
-                                    pendingSyncBookId = book.id
+                                    // Snapshot baseline reading state and defer bucket removal until Detail's
+                                    // Hero close flight lands cleanly AND real reading occurred in Reader.
+                                    pendingSyncBaseline = PendingUpdateSyncBaseline(
+                                        bookId = book.id,
+                                        baselineLastReadMillis = book.lastReadAtMillis ?: book.importedAtMillis,
+                                        baselineChapterIndex = book.currentChapterIndex,
+                                        baselinePage = book.currentPage,
+                                        baselineProgress = book.progress,
+                                    )
                                     pendingSyncSawOverlay = false
+                                    pendingSyncSawReader = false
                                     dissolvingBookId = null
                                 }
                             }
@@ -737,10 +828,12 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                 flipHost.pendingOpenDetailNovelSummaryState.value = novelSummary
                                 flipHost.pendingOpenDetailOriginRectState.value = rect
                                 flipHost.pendingOpenDetailSourceBookIdState.value = book.id
-                                flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.Other
+                                flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.UpdatesList
                                 flipHost.pendingOpenDetailInitialCoverState.value = bmp?.takeIf { !it.isRecycled }
                                 flipHost.pendingOpenDetailInstantState.value = false
-                                flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = false
+                                flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = true
+                                flipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = true
+                                flipHost.pendingOpenDetailLandingBottomFadeMiniDockOnlyState.value = true
                                 flipHost.pendingOpenDetailTokenState.intValue += 1
                                 return
                             }
@@ -749,10 +842,12 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             flipHost.pendingOpenDetailNovelSummaryState.value = null
                             flipHost.pendingOpenDetailOriginRectState.value = rect
                             flipHost.pendingOpenDetailSourceBookIdState.value = book.id
-                            flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.Other
+                            flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.UpdatesList
                             flipHost.pendingOpenDetailInitialCoverState.value = bmp
                             flipHost.pendingOpenDetailInstantState.value = false
-                            flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = false
+                            flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = true
+                            flipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = true
+                            flipHost.pendingOpenDetailLandingBottomFadeMiniDockOnlyState.value = true
                             flipHost.pendingOpenDetailTokenState.intValue += 1
                         }
 
@@ -774,6 +869,29 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                     fontWeight = FontWeight.Medium,
                                 )
                             }
+                        } else if (updatedItems.isEmpty() && catchingUpItems.isEmpty() && notStartedItems.isEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 32.dp),
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "已全部追平",
+                                        color = palette.text,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "可点击右上角刷新按钮拉取最新章节",
+                                        color = palette.muted,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Normal,
+                                    )
+                                }
+                            }
                         } else {
                             var firstSectionClaimed = false
                             fun claimFirstSection(): Boolean {
@@ -786,7 +904,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
 
                             val hasUpdatedFirst = updatedItems.isNotEmpty() && claimFirstSection()
                             val hasCatchingUpFirst = catchingUpItems.isNotEmpty() && claimFirstSection()
-                            val hasCaughtUpFirst = caughtUpItems.isNotEmpty() && claimFirstSection()
                             val hasNotStartedFirst = notStartedItems.isNotEmpty() && claimFirstSection()
 
                             CompositionLocalProvider(LocalOverscrollFactory provides null) {
@@ -894,41 +1011,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                         }
                                     }
 
-                                    if (caughtUpItems.isNotEmpty()) {
-                                        item(key = "hdr_caught_up") {
-                                            ComicUpdatesSectionHeader(
-                                                title = "已追平",
-                                                count = caughtUpItems.size,
-                                                accentDot = null,
-                                                countColor = palette.muted,
-                                                trailingStatus = if (hasCaughtUpFirst) statusTrailText else null,
-                                                trailingStatusColor = if (isChecking) accentText else palette.muted,
-                                                showCheckingBar = hasCaughtUpFirst && isChecking,
-                                                checkingProgress = checkProgressFraction,
-                                                palette = animatedPalette,
-                                                topPadding = if (hasCaughtUpFirst) 0.dp else 18.dp,
-                                            )
-                                        }
-                                        itemsIndexed(caughtUpItems, key = { _, (book, _) -> "done_${book.id}" }) { idx, (book, follow) ->
-                                            ComicUpdateListRow(
-                                                book = book,
-                                                record = effectiveRecords[book.id],
-                                                follow = follow,
-                                                showSourceInMeta = showSourceInMeta,
-                                                showDivider = idx < caughtUpItems.lastIndex,
-                                                dividerColor = dividerColor,
-                                                palette = animatedPalette,
-                                                accentText = accentText,
-                                                onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
-                                                modifier = Modifier.animateItem(
-                                                    fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                                    fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
-                                                ),
-                                            )
-                                        }
-                                    }
-
                                     if (notStartedItems.isNotEmpty()) {
                                         item(key = "hdr_not_started") {
                                             ComicUpdatesSectionHeader(
@@ -1012,9 +1094,9 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         backdrop = isolatedHeaderBackdrop,
                         disableVitroBackdrop = isolatedHeaderBackdrop == null,
                         verticalOnly = false,
-                        maxPullDp = 24.dp,
+                        maxPullDp = 16.dp,
                         useLayoutOffset = true,
-                        pressScaleTarget = 1.06f,
+                        pressScaleTarget = null,
                         showFingerHighlight = true,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1033,7 +1115,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxHeight()
+                    .size(44.dp)
                     .drawBehind {
                         syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
                     }
@@ -1045,9 +1127,9 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         backdrop = isolatedHeaderBackdrop,
                         disableVitroBackdrop = isolatedHeaderBackdrop == null,
                         verticalOnly = false,
-                        maxPullDp = 20.dp,
+                        maxPullDp = 16.dp,
                         useLayoutOffset = true,
-                        pressScaleTarget = 1.06f,
+                        pressScaleTarget = null,
                         showFingerHighlight = true,
                         onClick = {
                             if (!isChecking && activeBooksForCheck.isNotEmpty()) {
@@ -1055,8 +1137,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                 runCheckTargets(activeBooksForCheck)
                             }
                         },
-                    )
-                    .padding(horizontal = 14.dp),
+                    ),
             ) {
                 AnimatedContent(
                     targetState = isChecking,
@@ -1066,160 +1147,145 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     },
                     label = "updatesCheckActionContent",
                 ) { checking ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (checking) {
-                            CircularProgressIndicator(
-                                color = accentText,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = if (checkedTotal > 0) "$checkedProgress/$checkedTotal" else "检查中",
-                                color = accentText,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(
-                                    fontFeatureSettings = "tnum",
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                                maxLines = 1,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "检查更新",
-                                tint = if (activeBooksForCheck.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Text(
-                                text = "检查",
-                                color = if (activeBooksForCheck.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                maxLines = 1,
-                            )
-                        }
+                    if (checking) {
+                        CircularProgressIndicator(
+                            color = accentText,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "检查更新",
+                            tint = if (activeBooksForCheck.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
         }
 
-        // Layer 2.5: Unified Bottom Floating Liquid Glass Mini-Dock ([ 全部 | 漫画 | 轻小说 ] + [ 书源 ⌄ ])
-        if (collectedBooks.isNotEmpty()) {
-            val unreadDotIndices = remember(mediaTabCounts) {
-                mediaTabCounts.mapIndexedNotNull { idx, (_, _, upd) -> if (upd > 0) idx else null }.toSet()
-            }
-            val bottomDockPad = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom)
-            val segPillWidthDp = 64.dp * updatesMiniDockLabels.size + MINI_DOCK_PAD * 2
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomDockPad),
+        // Layer 2.5: Unified Bottom Floating Liquid Glass Mini-Dock ([ 全部 | 漫画 | 轻小说 ] + [ 书源 ⌄ ]),
+        // hoisted to root z=66f dockHeroTransitLayer for 1:1 Hero retreat/return parity with Discovery.
+        SubpageBottomMiniDockPortal(slotKey = "comic_updates") {
+            CompositionLocalProvider(
+                com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides updatesPreBlurredBackdrops,
+                com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides updatesPreBlurredLayers,
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .width(segPillWidthDp)
-                        .height(MINI_DOCK_HEIGHT)
-                        .drawBehind {
-                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
-                        },
-                ) {
-                    LiquidGlassSegmentedDock(
-                        labels = updatesMiniDockLabels,
-                        selectedIndex = activeTabIdx,
-                        onSelectIndex = { idx ->
-                            UpdatesMediaTab.entries.getOrNull(idx)?.let { next ->
-                                if (selectedMediaTab != next) {
-                                    selectedMediaTab = next
-                                }
-                            }
-                        },
-                        palette = animatedPalette,
-                        backdrop = isolatedBottomBackdrop,
-                        dotIndices = unreadDotIndices,
-                        slotWidth = 64.dp,
-                        style = readingStyle,
-                        modifier = Modifier.wrapContentSize(unbounded = true),
-                    )
-                }
-                if (availableSourcesForTab.isNotEmpty()) {
-                    // Sibling Glass Shell (`isInteractive = false` + ios27DockMilkyTintColor matching
-                    // StandaloneFloatingSegmentedMiniDock & SinglePassAgslPopoverGlassLayer 1:1) + Live GPU
-                    // PopoverAnchorPortal: pure Glasmio Grow morph with zero legacy close-landing bounce!
-                    val sourcePillDockTint = ios27DockMilkyTintColor(palette = palette, style = readingStyle)
-                    Box(
-                        contentAlignment = Alignment.Center,
+                if (collectedBooks.isNotEmpty()) {
+                    val unreadDotIndices = remember(mediaTabCounts) {
+                        mediaTabCounts.mapIndexedNotNull { idx, (_, _, upd) -> if (upd > 0) idx else null }.toSet()
+                    }
+                    val bottomDockPad = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom)
+                    val segPillWidthDp = 64.dp * updatesMiniDockLabels.size + MINI_DOCK_PAD * 2
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
-                            .height(44.dp)
-                            .onGloballyPositioned { coords ->
-                                if (coords.isAttached) sourceAnchorBounds = coords.boundsInRoot()
-                            }
-                            .onSizeChanged { sz ->
-                                sourcePillSizeRef[0] = sz.width.toFloat()
-                                sourcePillSizeRef[1] = sz.height.toFloat()
-                            }
-                            .glassPressable(
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = isDark,
-                                onClick = { showSourceMenu = true },
-                            ),
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = bottomDockPad),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .drawBehind {
-                                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
-                                }
-                                .graphicsLayer {
-                                    alpha = resolveSourcePillVis()
-                                }
-                                .drawWithContent {
-                                    if (resolveSourcePillVis() > 0.005f) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                }
-                                .ios27GlassSurface(
-                                    shape = CircleShape,
-                                    palette = palette,
-                                    style = readingStyle,
-                                    variant = Ios27GlassVariant.Chrome,
-                                    backdrop = isolatedBottomBackdrop,
-                                    tintOverride = sourcePillDockTint,
-                                    isInteractive = false,
-                                    showContrastBorder = false,
-                                    shadowScale = 1f,
-                                    suspendVitroBlur = isolatedBottomBackdrop == null,
-                                    showFingerHighlight = false,
-                                ),
-                        )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .zIndex(1f)
-                                .graphicsLayer()
-                                .drawWithContent {
-                                    val recW = ceil(size.width).toInt().coerceAtLeast(1)
-                                    val recH = ceil(size.height).toInt().coerceAtLeast(1)
-                                    sourceFgLayer.record(size = IntSize(recW, recH)) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    sourceFgPortal.markUpdated()
-                                    val vis = resolveSourcePillVis()
-                                    if (vis > 0.01f) {
-                                        drawLayer(sourceFgLayer)
-                                    }
+                                .width(segPillWidthDp)
+                                .height(MINI_DOCK_HEIGHT)
+                                .drawBehind {
+                                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
                                 },
                         ) {
-                            sourceAnchorInlineContent()
+                            LiquidGlassSegmentedDock(
+                                labels = updatesMiniDockLabels,
+                                selectedIndex = activeTabIdx,
+                                onSelectIndex = { idx ->
+                                    UpdatesMediaTab.entries.getOrNull(idx)?.let { next ->
+                                        if (selectedMediaTab != next) {
+                                            selectedMediaTab = next
+                                        }
+                                    }
+                                },
+                                palette = animatedPalette,
+                                backdrop = isolatedBottomBackdrop,
+                                dotIndices = unreadDotIndices,
+                                slotWidth = 64.dp,
+                                style = readingStyle,
+                                modifier = Modifier.wrapContentSize(unbounded = true),
+                            )
+                        }
+                        if (availableSourcesForTab.isNotEmpty()) {
+                            // Sibling Glass Shell (`isInteractive = false` + ios27DockMilkyTintColor matching
+                            // StandaloneFloatingSegmentedMiniDock & SinglePassAgslPopoverGlassLayer 1:1) + Live GPU
+                            // PopoverAnchorPortal: pure Glasmio Grow morph with zero legacy close-landing bounce!
+                            val sourcePillDockTint = ios27DockMilkyTintColor(palette = palette, style = readingStyle)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) sourceAnchorBounds = coords.boundsInRoot()
+                                    }
+                                    .onSizeChanged { sz ->
+                                        sourcePillSizeRef[0] = sz.width.toFloat()
+                                        sourcePillSizeRef[1] = sz.height.toFloat()
+                                    }
+                                    .glassPressable(
+                                        shape = CircleShape,
+                                        tier = GlassPressTier.CapsuleItem,
+                                        enabled = !showSourceMenu && !sourceCommittedPresenting,
+                                        isDarkSurface = isDark,
+                                        onClick = { showSourceMenu = true },
+                                    ),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .drawBehind {
+                                            syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
+                                        }
+                                        .graphicsLayer {
+                                            alpha = resolveSourcePillVis()
+                                        }
+                                        .drawWithContent {
+                                            if (resolveSourcePillVis() > 0.005f) {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                        }
+                                        .ios27GlassSurface(
+                                            shape = CircleShape,
+                                            palette = palette,
+                                            style = readingStyle,
+                                            variant = Ios27GlassVariant.Chrome,
+                                            backdrop = isolatedBottomBackdrop,
+                                            tintOverride = sourcePillDockTint,
+                                            isInteractive = false,
+                                            showContrastBorder = false,
+                                            shadowScale = 1f,
+                                            suspendVitroBlur = isolatedBottomBackdrop == null,
+                                            showFingerHighlight = false,
+                                        ),
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .zIndex(1f)
+                                        .graphicsLayer()
+                                        .drawWithContent {
+                                            val recW = ceil(size.width).toInt().coerceAtLeast(1)
+                                            val recH = ceil(size.height).toInt().coerceAtLeast(1)
+                                            sourceFgLayer.record(size = IntSize(recW, recH)) {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                            sourceFgPortal.markUpdated()
+                                            val vis = resolveSourcePillVis()
+                                            if (vis > 0.01f) {
+                                                drawLayer(sourceFgLayer)
+                                            }
+                                        },
+                                ) {
+                                    sourceAnchorInlineContent()
+                                }
+                            }
                         }
                     }
                 }

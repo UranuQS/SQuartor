@@ -829,6 +829,22 @@ internal fun MainTabsStageContent(
                     stageVisualInteractionTickState.intValue++
                 }
             },
+            onRenameBookmark = { bookId, bookmarkId, customTitle ->
+                viewModel.renameBookmark(bookId, bookmarkId, customTitle)
+                tabLayerCaches[2].dirtyRevision++
+                tabLayerCaches[2].bitmap = null
+                if (settledDisplayTabState.intValue == 2) {
+                    stageVisualInteractionTickState.intValue++
+                }
+            },
+            onUpdateAnnotation = { annotation ->
+                viewModel.upsertBookAnnotation(annotation)
+                tabLayerCaches[2].dirtyRevision++
+                tabLayerCaches[2].bitmap = null
+                if (settledDisplayTabState.intValue == 2) {
+                    stageVisualInteractionTickState.intValue++
+                }
+            },
             onOpenDetail = { showStatsDetailState.value = true },
             onSavePosterImage = { bytes, name -> latestSaveImageToGallery(bytes, name) },
             onUpdateStatsGroupBySeries = viewModel::updateStatsGroupBySeries,

@@ -4,13 +4,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.LayerBackdrop
@@ -50,6 +60,99 @@ fun rememberGlassSceneBackdrop(): GlassSceneBackdrop = rememberGlassBackdrop()
 
 fun Modifier.glassSceneBackdrop(backdrop: GlassSceneBackdrop): Modifier =
     this.glassBackdrop(backdrop)
+
+/**
+ * Root-provided Hero backdrop cover patch overlay host so hoisted subpage Liquid Glass docks
+ * (`RecentReadingFullScreenPage`, `OnlineComicUpdatesPage`) NEVER refract an empty canvas hole
+ * when the origin cover hides (`heroSlotAlpha == 0f`) during Hero launch and close landing.
+ */
+@Stable
+internal class HeroBackdropPatchOverlayHost(
+    val isFreezeActive: () -> Boolean,
+    val patchSignature: () -> Long,
+    val drawPatches: DrawScope.(LayoutCoordinates?) -> Unit,
+    val onBackdropRecorded: () -> Unit,
+)
+
+internal val LocalHeroBackdropPatchOverlayHost =
+    staticCompositionLocalOf<HeroBackdropPatchOverlayHost?> { null }
+
+/**
+ * Records [backdrop] for a subpage open-canvas layer and automatically freezes ONE Offscreen
+ * snapshot with active Hero cover patches stamped back into the glass backdrop during Hero
+ * flights, while keeping the on-screen draw untouched (zero double cover, zero white/black hole
+ * snap inside hoisted `z=66f` Liquid Glass Mini-Docks on Open Frame 0 or Close unmount).
+ */
+@Composable
+fun Modifier.glassSceneBackdropWithHeroPatchFreeze(
+    backdrop: GlassSceneBackdrop,
+    freezeDirectWhen: () -> Boolean = { true },
+): Modifier {
+    val heroPatchHost = LocalHeroBackdropPatchOverlayHost.current
+    val sharedLayer = remember(backdrop) {
+        com.squartor.reader.extractVitroBackdropLayer(backdrop)
+    }
+    if (heroPatchHost == null || sharedLayer == null) {
+        return this.glassSceneBackdrop(backdrop)
+    }
+    val coordsRef = remember(backdrop) { arrayOfNulls<LayoutCoordinates>(1) }
+    val freezeState = remember(sharedLayer) {
+        object {
+            var recorded = false
+            var size = IntSize.Zero
+            var patchSig = Long.MIN_VALUE
+            fun release() {
+                if (recorded) {
+                    recorded = false
+                    size = IntSize.Zero
+                    patchSig = Long.MIN_VALUE
+                    sharedLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                }
+            }
+        }
+    }
+    DisposableEffect(sharedLayer) {
+        onDispose { freezeState.release() }
+    }
+    return this
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                coordsRef[0] = coords
+                writeAttachedVitroBackdropCoordinates(backdrop, coords)
+            }
+        }
+        .drawWithContent {
+            if (freezeDirectWhen() && heroPatchHost.isFreezeActive()) {
+                val w = size.width.toInt().coerceAtLeast(1)
+                val h = size.height.toInt().coerceAtLeast(1)
+                val sz = IntSize(w, h)
+                val curPatchSig = heroPatchHost.patchSignature()
+                if (!freezeState.recorded ||
+                    freezeState.size != sz ||
+                    freezeState.patchSig != curPatchSig
+                ) {
+                    sharedLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                    sharedLayer.record(size = sz) {
+                        this@drawWithContent.drawContent()
+                        heroPatchHost.drawPatches(this, coordsRef[0])
+                    }
+                    freezeState.recorded = true
+                    freezeState.size = sz
+                    freezeState.patchSig = curPatchSig
+                    heroPatchHost.onBackdropRecorded()
+                }
+                this@drawWithContent.drawContent()
+            } else {
+                freezeState.release()
+                val w = size.width.toInt().coerceAtLeast(1)
+                val h = size.height.toInt().coerceAtLeast(1)
+                sharedLayer.record(size = IntSize(w, h)) {
+                    this@drawWithContent.drawContent()
+                }
+                drawLayer(sharedLayer)
+            }
+        }
+}
 
 @Composable
 fun rememberGlassLayerBackdrop(): GlassSceneLayerBackdrop = rememberLayerBackdrop()

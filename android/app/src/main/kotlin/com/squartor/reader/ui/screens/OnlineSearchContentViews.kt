@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -61,7 +62,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -401,14 +401,18 @@ internal fun OnlineGroupedSearchResultsView(
                                 .fillMaxWidth()
                                 .padding(vertical = 56.dp, horizontal = 24.dp),
                         ) {
-                            Text(
-                                text = if (isNovelBrowseMode) "未找到相关轻小说" else "未找到相关漫画",
-                                color = palette.muted,
-                                fontSize = 14.sp,
-                                textAlign = TextAlign.Center,
+                            AppleEmptyStateView(
+                                icon = Icons.Rounded.Search,
+                                headline = if (isNovelBrowseMode) "未找到相关轻小说" else "未找到相关漫画",
+                                subtitle = if (failedSections.isNotEmpty()) {
+                                    "部分书源请求异常，可检查下方失败原因，或更换关键词重试。"
+                                } else {
+                                    "试试简化书名、搜索作者原名，或检查已启用的书源。"
+                                },
+                                palette = palette,
                             )
                             if (failedSections.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(18.dp))
+                                Spacer(modifier = Modifier.height(22.dp))
                                 OnlineSearchFailedSourcesList(
                                     failedSections = failedSections,
                                     listRowDividerColor = listRowDividerColor,

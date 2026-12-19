@@ -6,7 +6,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -43,6 +42,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,6 +107,8 @@ internal fun LiquidDockActionOrb(
     orbRevealState: State<Float>,
     actionGapDpState: State<Dp>,
     slideProgressState: State<Float>,
+    feedCompactShrinkState: State<Float>? = null,
+    orbCenterOffsetXPxState: State<Float>? = null,
     orbDragX: Animatable<Float, AnimationVector1D>,
     orbDragY: Animatable<Float, AnimationVector1D>,
     vitroBackdrop: GlassBackdrop?,
@@ -142,7 +144,10 @@ internal fun LiquidDockActionOrb(
     lastReportedOrbBoundsState: MutableState<Rect?>,
     performConfirmHaptic: () -> Unit,
     onBatchExit: () -> Unit,
+    onOrbPressDown: () -> Unit = {},
+    onOrbPressUp: () -> Unit = {},
     statsDualWallModeState: State<Boolean>? = null,
+    suppressAddOrbIconState: State<Boolean>? = null,
     statsAnnotationsFaceState: State<Boolean>? = null,
     statsWallFlipTickState: State<Int>? = null,
     onStatsToggleWallFace: (() -> Unit)? = null,
@@ -155,6 +160,8 @@ internal fun LiquidDockActionOrb(
     val latestImportSpinActive = rememberUpdatedState(importSpinActive)
     val currentBatchMode by rememberUpdatedState(batchMode)
     val currentBatchExit by rememberUpdatedState(onBatchExit)
+    val latestOnOrbPressDown by rememberUpdatedState(onOrbPressDown)
+    val latestOnOrbPressUp by rememberUpdatedState(onOrbPressUp)
     val latestStatsToggleWallFace = rememberUpdatedState(onStatsToggleWallFace)
     val isStatsDualWallActive by remember(statsDualWallModeState, batchMode) {
         derivedStateOf { !batchMode && statsDualWallModeState?.value == true }
@@ -172,10 +179,10 @@ internal fun LiquidDockActionOrb(
         derivedStateOf { isHomeSearchModeActive && homeSearchActiveFaceState?.value == true }
     }
     val statsFlipMorphAnim = remember {
-        Animatable(if (Snapshot.withoutReadObservation { statsDualWallModeState?.value == true } && !batchMode) 1f else 0f)
+        Animatable(if (Snapshot.withoutReadObservation { statsDualWallModeState?.value == true }) 1f else 0f)
     }
-    LaunchedEffect(statsDualWallModeState, batchMode) {
-        snapshotFlow { !batchMode && statsDualWallModeState?.value == true }
+    LaunchedEffect(statsDualWallModeState) {
+        snapshotFlow { statsDualWallModeState?.value == true }
             .collectLatest { isDualWall ->
                 val target = if (isDualWall) 1f else 0f
                 if (abs(statsFlipMorphAnim.value - target) > 0.001f) {
@@ -271,18 +278,10 @@ internal fun LiquidDockActionOrb(
     val batchCloseMorphAnim = remember {
         Animatable(if (batchMode) 1f else 0f)
     }
-    LaunchedEffect(batchMode) {
-        val target = if (batchMode) 1f else 0f
-        if (abs(batchCloseMorphAnim.value - target) > 0.001f) {
-            batchCloseMorphAnim.animateTo(
-                targetValue = target,
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
-            )
-        }
-    }
-    val showAddOrbIcon by remember {
+    val showAddOrbIcon by remember(suppressAddOrbIconState) {
         derivedStateOf {
-            statsFlipMorphAnim.value < 0.99f &&
+            suppressAddOrbIconState?.value != true &&
+                statsFlipMorphAnim.value < 0.99f &&
                 homeSearchMorphAnim.value < 0.99f &&
                 batchCloseMorphAnim.value < 0.99f
         }
@@ -290,7 +289,9 @@ internal fun LiquidDockActionOrb(
     val showBatchCloseOrbIcon by remember {
         derivedStateOf { batchCloseMorphAnim.value > 0.01f }
     }
-    val showSwapOrbIcon by remember { derivedStateOf { statsFlipMorphAnim.value > 0.01f } }
+    val showSwapOrbIcon by remember {
+        derivedStateOf { statsFlipMorphAnim.value > 0.01f && batchCloseMorphAnim.value < 0.99f }
+    }
     val showSearchOrbIcon by remember { derivedStateOf { homeSearchMorphAnim.value > 0.01f } }
     val actionGlassVisibleState = remember {
         derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 18f }
@@ -312,32 +313,44 @@ internal fun LiquidDockActionOrb(
     val latestOrbVisibilityProvider by rememberUpdatedState(activeAction?.orbVisibilityProvider)
     val latestHideOrbProvider by rememberUpdatedState(activeAction?.hideOrbProvider)
     val staticHideOrb = activeAction?.hideOrb == true
-    val orbHiddenFlagState = remember(batchMode, staticHideOrb) {
+    val popoverHidingOrbState = remember(staticHideOrb) {
         derivedStateOf {
-            !batchMode && (staticHideOrb || latestHideOrbProvider?.invoke() == true)
+            staticHideOrb ||
+                latestHideOrbProvider?.invoke() == true ||
+                (latestOrbVisibilityProvider?.invoke() ?: 1f) < 0.99f
+        }
+    }
+    val orbHiddenFlagState = remember(staticHideOrb) {
+        derivedStateOf {
+            staticHideOrb || latestHideOrbProvider?.invoke() == true
         }
     }
     // Effective orb presence = reveal fade * popover handoff visibility. While the `+` popover is
-    // presenting (hideOrb / orbVisibilityProvider -> 0f), the orb's Vitro glassEffect node must be
-    // fully DETACHED so its pane (with the stale rasterized `+` icon) is dropped from the shared
-    // rootBackdrop and can never be sampled/blurred into the opened popover's corner. On close, the
-    // popover ramps orbVisibility 0f -> 1f across collapse 0.12f -> 0.01f, so the glass re-attaches at
-    // <= 2% alpha (invisible) and the tail stays seamless.
+    // presenting or closing (even when entering `batchMode` via `批量选择`), keep the underlying orb
+    // detached until the popover lands on `+`, then smoothly rotate `+` 45° into `×` right before the user!
     val effectiveOrbPresenceState = remember(batchMode, staticHideOrb) {
         derivedStateOf {
             val clamped = orbRevealState.value.coerceIn(0f, 1f)
             val revealAlpha = ((clamped - 0.08f) / 0.35f).coerceIn(0f, 1f)
             val hiddenNow = orbHiddenFlagState.value
-            val presence = if (batchMode) {
-                1f
-            } else {
-                (latestOrbVisibilityProvider?.invoke() ?: if (hiddenNow) 0f else 1f).coerceIn(0f, 1f)
-            }
+            val presence = (latestOrbVisibilityProvider?.invoke() ?: if (hiddenNow) 0f else 1f).coerceIn(0f, 1f)
             (revealAlpha * presence).coerceIn(0f, 1f)
         }
     }
     val orbGlassHiddenState = remember(effectiveOrbPresenceState) {
         derivedStateOf { effectiveOrbPresenceState.value <= 0.01f }
+    }
+    LaunchedEffect(batchMode, popoverHidingOrbState.value) {
+        val target = if (batchMode) 1f else 0f
+        if (batchMode && popoverHidingOrbState.value && batchCloseMorphAnim.value < 0.01f) {
+            return@LaunchedEffect
+        }
+        if (abs(batchCloseMorphAnim.value - target) > 0.001f) {
+            batchCloseMorphAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
+            )
+        }
     }
     val orbSlotActiveState = remember(hidden, isSlideVisible, batchMode, activeAction, orbVisibleState) {
         derivedStateOf {
@@ -358,11 +371,10 @@ internal fun LiquidDockActionOrb(
         active = useLiveVitroOrb && actionGlassAttachedState.value && !orbGlassHiddenState.value,
     )
     val orbLandScale = remember { Animatable(1f) }
-    val actionPressScaleState = animateFloatAsState(
-        targetValue = if (actionPressed) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 540f),
-        label = "dockOrbPressScale",
-    )
+    val actionPressScaleAnim = remember { Animatable(1f) }
+    var orbPressDownMs by remember { mutableLongStateOf(0L) }
+    val orbPressScaleJobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val actionPressScaleState = actionPressScaleAnim.asState()
     if (dockFusionGeo != null) {
         SideEffect {
             dockFusionGeo.orbScaleProvider = {
@@ -451,16 +463,36 @@ internal fun LiquidDockActionOrb(
                     }
                 }
                 .graphicsLayer {
-                    if (zeroLayoutMode) {
+                    val shrinkRaw = (feedCompactShrinkState?.value ?: 0f).coerceIn(-0.10f, 1.10f)
+                    val revealShiftX = if (zeroLayoutMode) {
                         val clamped = orbRevealState.value.coerceIn(0f, 1f)
-                        translationX = (ORB_SIZE_DP * 0.5f).dp.toPx() * (1f - clamped)
+                        (ORB_SIZE_DP * 0.5f).dp.toPx() * (1f - clamped)
                     } else {
-                        translationX = 0f
+                        0f
                     }
+                    // Pin outer right edge flush at `end = 16.dp` and align centerY with 44dp Mini-Dock,
+                    // then shift symmetrically inward during centered 44dp batch multi-select mode!
+                    val compactShiftX = ((ORB_SIZE_DP - MINI_DOCK_HEIGHT.value) * 0.5f).dp.toPx() * shrinkRaw
+                    val compactShiftY = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f).dp.toPx() * shrinkRaw
+                    val batchShiftX = orbCenterOffsetXPxState?.value ?: 0f
+                    translationX = revealShiftX + compactShiftX + batchShiftX
+                    translationY = compactShiftY
                 }
                 .onGloballyPositioned { coords ->
                     if (!currentBatchMode && orbVisibleState.value && orbRevealState.value > 0.85f) {
-                        val rect = coords.boundsInRoot()
+                        val rawRect = coords.boundsInRoot()
+                        val shrinkT = feedCompactShrinkState?.value?.coerceIn(0f, 1f) ?: 0f
+                        val rect = if (shrinkT > 0.01f && rawRect.width > 4f) {
+                            val inset = rawRect.width * (1f - MINI_DOCK_HEIGHT.value / ORB_SIZE_DP) * 0.5f * shrinkT
+                            Rect(
+                                left = rawRect.left + inset,
+                                top = rawRect.top + inset,
+                                right = rawRect.right - inset,
+                                bottom = rawRect.bottom - inset,
+                            )
+                        } else {
+                            rawRect
+                        }
                         if (rect != lastReportedOrbBoundsState.value) {
                             lastReportedOrbBoundsState.value = rect
                             activeAction?.onAnchorBoundsChanged?.invoke(rect)
@@ -482,54 +514,120 @@ internal fun LiquidDockActionOrb(
                         val startScreenY = down.position.y + orbDragY.value
                         val press = PressInteraction.Press(down.position)
                         if (!isHiddenClosingTap) {
+                            orbPressDownMs = android.os.SystemClock.uptimeMillis()
+                            latestOnOrbPressDown()
+                            orbPressScaleJobRef[0]?.cancel()
+                            orbPressScaleJobRef[0] = orbCoroutineScope.launch {
+                                actionPressScaleAnim.animateTo(
+                                    targetValue = 1.20f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.625f,
+                                        stiffness = 575f,
+                                        visibilityThreshold = 0.001f,
+                                    ),
+                                )
+                            }
                             actionInteractionSource.tryEmit(press)
                         }
                         var totalDx = 0f
                         var totalDy = 0f
+                        var handledRelease = false
 
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val active = event.changes.firstOrNull { it.id == pointerId }
-                                ?: event.changes.firstOrNull()
-                            if (active == null || !active.pressed) {
-                                active?.consume()
-                                val lifted = active != null
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val active = event.changes.firstOrNull { it.id == pointerId }
+                                    ?: event.changes.firstOrNull()
+                                if (active == null || !active.pressed) {
+                                    active?.consume()
+                                    val lifted = active != null
+                                    handledRelease = true
+                                    if (!isHiddenClosingTap) {
+                                        latestOnOrbPressUp()
+                                        val heldMs = (android.os.SystemClock.uptimeMillis() - orbPressDownMs).coerceAtLeast(0L)
+                                        orbPressScaleJobRef[0]?.cancel()
+                                        orbPressScaleJobRef[0] = orbCoroutineScope.launch {
+                                            if (heldMs < 110L && (currentBatchMode || !popoverHidingOrbState.value)) {
+                                                val holdJob = launch {
+                                                    actionPressScaleAnim.animateTo(
+                                                        targetValue = 1.20f,
+                                                        animationSpec = spring(
+                                                            dampingRatio = 0.625f,
+                                                            stiffness = 575f,
+                                                            visibilityThreshold = 0.001f,
+                                                        ),
+                                                    )
+                                                }
+                                                kotlinx.coroutines.delay((110L - heldMs).coerceIn(45L, 110L))
+                                                holdJob.cancel()
+                                            }
+                                            actionPressScaleAnim.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.375f,
+                                                    stiffness = 247f,
+                                                    visibilityThreshold = 0.001f,
+                                                ),
+                                            )
+                                        }
+                                        actionInteractionSource.tryEmit(
+                                            if (lifted) PressInteraction.Release(press) else PressInteraction.Cancel(press),
+                                        )
+                                        orbCoroutineScope.launch {
+                                            orbDragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                        }
+                                        orbCoroutineScope.launch {
+                                            orbDragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                        }
+                                    }
+                                    if (lifted && hypot(totalDx, totalDy) <= commitRadiusPx) {
+                                        performConfirmHaptic()
+                                        if (currentBatchMode) {
+                                            currentBatchExit()
+                                        } else if (latestStatsDualWallActive.value && latestStatsToggleWallFace.value != null) {
+                                            latestStatsToggleWallFace.value?.invoke()
+                                        } else if (latestHomeSearchModeActive.value && latestHomeToggleSearchFace.value != null) {
+                                            latestHomeToggleSearchFace.value?.invoke()
+                                        } else {
+                                            latestActionOnClick?.invoke()
+                                        }
+                                    }
+                                    break
+                                }
+                                active.consume()
+                                val curScreenX = active.position.x + orbDragX.value
+                                val curScreenY = active.position.y + orbDragY.value
+                                totalDx = curScreenX - startScreenX
+                                totalDy = curScreenY - startScreenY
                                 if (!isHiddenClosingTap) {
-                                    actionInteractionSource.tryEmit(
-                                        if (lifted) PressInteraction.Release(press) else PressInteraction.Cancel(press),
-                                    )
+                                    val pullX = maxPullPx * tanh(totalDx * 0.34f / maxPullPx.coerceAtLeast(1f))
+                                    val pullY = maxPullPx * tanh(totalDy * 0.34f / maxPullPx.coerceAtLeast(1f))
                                     orbCoroutineScope.launch {
-                                        orbDragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
-                                    }
-                                    orbCoroutineScope.launch {
-                                        orbDragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                        orbDragX.snapTo(pullX)
+                                        orbDragY.snapTo(pullY)
                                     }
                                 }
-                                if (lifted && hypot(totalDx, totalDy) <= commitRadiusPx) {
-                                    performConfirmHaptic()
-                                    if (currentBatchMode) {
-                                        currentBatchExit()
-                                    } else if (latestStatsDualWallActive.value && latestStatsToggleWallFace.value != null) {
-                                        latestStatsToggleWallFace.value?.invoke()
-                                    } else if (latestHomeSearchModeActive.value && latestHomeToggleSearchFace.value != null) {
-                                        latestHomeToggleSearchFace.value?.invoke()
-                                    } else {
-                                        latestActionOnClick?.invoke()
-                                    }
-                                }
-                                break
                             }
-                            active.consume()
-                            val curScreenX = active.position.x + orbDragX.value
-                            val curScreenY = active.position.y + orbDragY.value
-                            totalDx = curScreenX - startScreenX
-                            totalDy = curScreenY - startScreenY
-                            if (!isHiddenClosingTap) {
-                                val pullX = maxPullPx * tanh(totalDx * 0.34f / maxPullPx.coerceAtLeast(1f))
-                                val pullY = maxPullPx * tanh(totalDy * 0.34f / maxPullPx.coerceAtLeast(1f))
+                        } finally {
+                            if (!handledRelease && !isHiddenClosingTap) {
+                                latestOnOrbPressUp()
+                                orbPressScaleJobRef[0]?.cancel()
+                                orbPressScaleJobRef[0] = orbCoroutineScope.launch {
+                                    actionPressScaleAnim.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.375f,
+                                            stiffness = 247f,
+                                            visibilityThreshold = 0.001f,
+                                        ),
+                                    )
+                                }
+                                actionInteractionSource.tryEmit(PressInteraction.Cancel(press))
                                 orbCoroutineScope.launch {
-                                    orbDragX.snapTo(pullX)
-                                    orbDragY.snapTo(pullY)
+                                    orbDragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                }
+                                orbCoroutineScope.launch {
+                                    orbDragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
                                 }
                             }
                         }
@@ -550,7 +648,13 @@ internal fun LiquidDockActionOrb(
                         }
                     }
                     .drawWithContent {
-                        val landScale = (orbLandScale.value * actionPressScaleState.value).coerceIn(0.6f, 1.35f)
+                        val shrinkRaw = (feedCompactShrinkState?.value ?: 0f).coerceIn(-0.10f, 1.10f)
+                        val compactDrawScale = if (useFusedAgslOrb) {
+                            1f - 0.06f * shrinkRaw
+                        } else {
+                            1f + (MINI_DOCK_HEIGHT.value / ORB_SIZE_DP - 1f) * shrinkRaw
+                        }
+                        val landScale = (orbLandScale.value * actionPressScaleState.value * compactDrawScale).coerceIn(0.55f, 1.35f)
                         if (abs(landScale - 1f) > 0.001f) {
                             scale(scaleX = landScale, scaleY = landScale, pivot = center) {
                                 this@drawWithContent.drawContent()
@@ -662,7 +766,7 @@ internal fun LiquidDockActionOrb(
                         shape = CircleShape,
                         accentColor = palette.primary,
                         isDarkSurface = !appIsLight,
-                        enabled = if (useFusedAgslOrb) (!hidden && (batchMode || activeAction != null)) else (!orbGlassHiddenState.value && actionEnabledState.value),
+                        enabled = !useFusedAgslOrb && !orbGlassHiddenState.value && actionEnabledState.value,
                         maxRadiusDp = 56.dp,
                         intensity = 1.15f,
                     ),
@@ -876,7 +980,11 @@ internal fun LiquidDockActionOrb(
                                                     .graphicsLayer {
                                                         val bt = batchCloseMorphAnim.value.coerceIn(0f, 1f)
                                                         val mt = maxOf(statsFlipMorphAnim.value, homeSearchMorphAnim.value).coerceIn(0f, 1f)
-                                                        val addAlpha = ((1f - mt * 1.45f) * (1f - bt)).coerceIn(0f, 1f)
+                                                        val addAlpha = if (suppressAddOrbIconState?.value == true) {
+                                                            0f
+                                                        } else {
+                                                            ((1f - mt * 1.45f) * (1f - dockSmoothstep01(0.35f, 0.65f, bt))).coerceIn(0f, 1f)
+                                                        }
                                                         alpha = addAlpha
                                                         rotationZ = importSpinAngle.value + mt * 180f + bt * 45f
                                                         val dip = 1f - 0.14f * kotlin.math.sin(bt * kotlin.math.PI).toFloat()
@@ -925,11 +1033,20 @@ internal fun LiquidDockActionOrb(
                                                     )
                                                     .graphicsLayer {
                                                         val bt = batchCloseMorphAnim.value.coerceIn(0f, 1f)
-                                                        alpha = bt
-                                                        rotationZ = (bt - 1f) * 45f
-                                                        val dip = 1f - 0.14f * kotlin.math.sin(bt * kotlin.math.PI).toFloat()
-                                                        scaleX = dip
-                                                        scaleY = dip
+                                                        if (suppressAddOrbIconState?.value == true) {
+                                                            val closeVis = ((bt - 0.46f) / 0.54f).coerceIn(0f, 1f)
+                                                            alpha = closeVis
+                                                            val s = 0.72f + 0.28f * closeVis
+                                                            scaleX = s
+                                                            scaleY = s
+                                                            rotationZ = (1f - closeVis) * -32f
+                                                        } else {
+                                                            alpha = dockSmoothstep01(0.35f, 0.65f, bt)
+                                                            rotationZ = (bt - 1f) * 45f
+                                                            val dip = 1f - 0.14f * kotlin.math.sin(bt * kotlin.math.PI).toFloat()
+                                                            scaleX = dip
+                                                            scaleY = dip
+                                                        }
                                                     },
                                             )
                                         }
@@ -1011,7 +1128,7 @@ internal fun LiquidDockActionOrb(
                                                 contentDescription = if (isStatsDualWallActive) flipDesc else null,
                                                 tintProvider = {
                                                     val df = darkSurfaceFracState.value.coerceIn(0f, 1f)
-                                                    if (isStatsAnnotationsFace) {
+                                                    if (statsAnnotationsFaceState?.value == true) {
                                                         lerpColor(
                                                             palette.accentText,
                                                             lerpColor(palette.primarySoft, Color.White, 0.28f),
@@ -1045,9 +1162,11 @@ internal fun LiquidDockActionOrb(
                                                     )
                                                     .graphicsLayer {
                                                         val t = statsFlipMorphAnim.value.coerceIn(0f, 1f)
-                                                        alpha = ((t - 0.30f) / 0.70f).coerceIn(0f, 1f)
-                                                        rotationZ = -180f * (1f - t) + statsFlipImpulseRotation.value
-                                                        val s = (0.72f + 0.28f * t) * statsFlipImpulseScale.value
+                                                        val bt = batchCloseMorphAnim.value.coerceIn(0f, 1f)
+                                                        val swapBatchOut = (1f - (bt / 0.38f)).coerceIn(0f, 1f)
+                                                        alpha = ((t - 0.30f) / 0.70f).coerceIn(0f, 1f) * swapBatchOut
+                                                        rotationZ = -180f * (1f - t) + (1f - swapBatchOut) * 24f + statsFlipImpulseRotation.value
+                                                        val s = (0.72f + 0.28f * t) * (1f - 0.24f * (1f - swapBatchOut)) * statsFlipImpulseScale.value
                                                         scaleX = s
                                                         scaleY = s
                                                     },
@@ -1069,4 +1188,9 @@ internal fun LiquidDockActionOrb(
             }
         }
     }
+}
+
+private fun dockSmoothstep01(edge0: Float, edge1: Float, x: Float): Float {
+    val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
 }

@@ -115,7 +115,6 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.tanh
@@ -980,7 +979,7 @@ internal fun StatsMangaRealPageImage(
     pageThumb: ImageBitmap?,
     bookTitle: String,
     pageNumber: Int,
-    secondaryText: Color,
+    @Suppress("UNUSED_PARAMETER") secondaryText: Color,
 ) {
     if (pageThumb != null) {
         Image(
@@ -990,13 +989,7 @@ internal fun StatsMangaRealPageImage(
             modifier = Modifier.fillMaxSize(),
         )
     } else {
-        Text(
-            text = "P.${String.format(Locale.US, "%02d", pageNumber)}",
-            color = secondaryText.copy(alpha = 0.72f),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-        )
+        Spacer(modifier = Modifier.fillMaxSize())
     }
 }
 

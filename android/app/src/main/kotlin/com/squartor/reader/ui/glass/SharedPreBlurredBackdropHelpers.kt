@@ -419,7 +419,7 @@ internal class HeroBackdropPatchDrawCache {
         style = AndroidPaint.Style.FILL
     }
     val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-    val lightWeights: FloatArray = floatArrayOf(0.00f, 0.07f, 0.21f, 0.44f, 0.68f, 0.85f, 0.95f, 0.99f, 1.00f)
+    val lightWeights: FloatArray = floatArrayOf(0.00f, 0.02f, 0.06f, 0.14f, 0.26f, 0.44f, 0.66f, 0.86f, 1.00f)
     val darkWeights: FloatArray = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
     val colors: IntArray = IntArray(9)
     var rimStrokeWidthPx: Float = -1f

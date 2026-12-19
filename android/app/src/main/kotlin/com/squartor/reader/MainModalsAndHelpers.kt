@@ -1,7 +1,6 @@
 package com.squartor.reader
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
@@ -9,8 +8,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import com.squartor.reader.ui.components.PredictiveBackSubpageHost
+import com.squartor.reader.ui.components.computeUnderlyingParallaxScrimAlpha
+import com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -212,6 +212,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     heroDockRetreatDepthProvider: (() -> Float)? = null,
     isHeroDockFreezeActiveProvider: (() -> Boolean)? = null,
     dockBackdropVersionProvider: (() -> Long)? = null,
+    rootSubpageParallaxState: MutableFloatState = remember { mutableFloatStateOf(0f) },
 ) {
     if (renderTopChromeAndSubpages) {
     val lastStorageRefreshMsState = remember { mutableLongStateOf(0L) }
@@ -239,6 +240,13 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                val pushP = rootSubpageParallaxState.floatValue.coerceIn(0f, 1f)
+                translationX = computeUnderlyingParallaxTranslationX(
+                    widthPx = size.width,
+                    foregroundPresence = pushP,
+                )
+            }
             .drawWithContent {
                 val shouldFreezeTopChrome = shelfSeriesSheetRenderedState.value &&
                     selectedTabState.intValue == 1 &&
@@ -269,6 +277,14 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     seriesTopChromeFreezeState.release()
                 }
                 drawContent()
+                val pushP = rootSubpageParallaxState.floatValue.coerceIn(0f, 1f)
+                val scrimA = computeUnderlyingParallaxScrimAlpha(
+                    foregroundPresence = pushP,
+                    isLight = isLight,
+                )
+                if (scrimA > 0.002f) {
+                    drawRect(color = Color.Black.copy(alpha = scrimA))
+                }
             },
     ) {
         MainSharedTopChromeSlot(
@@ -315,20 +331,30 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         }
     }
 
-        // 统计详情二级页（标准返回手势 + 内部作用域化 detailBackdrop）
-        BackHandler(enabled = showStatsDetailState.value) {
-            showStatsDetailState.value = false
+        val subpagePresenceSlots = remember { FloatArray(4) }
+        val publishSubpageParallax: (Int, Float) -> Unit = remember(rootSubpageParallaxState) {
+            { slot, presence ->
+                val clamped = presence.coerceIn(0f, 1f)
+                if (subpagePresenceSlots[slot] != clamped) {
+                    subpagePresenceSlots[slot] = clamped
+                    var peak = 0f
+                    for (i in subpagePresenceSlots.indices) {
+                        if (subpagePresenceSlots[i] > peak) peak = subpagePresenceSlots[i]
+                    }
+                    rootSubpageParallaxState.floatValue = peak
+                }
+            }
         }
-        AnimatedVisibility(
+
+        // 统计详情二级页（Android 16 预测性侧滑返回 + iOS -33% 底层视差 + 内部作用域化 detailBackdrop）
+        PredictiveBackSubpageHost(
             visible = showStatsDetailState.value,
-            enter = slideInHorizontally(
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                initialOffsetX = { it },
-            ),
-            exit = slideOutHorizontally(
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
-                targetOffsetX = { it },
-            ),
+            isLight = isLight,
+            onDismiss = { showStatsDetailState.value = false },
+            onPresenceChanged = { p -> publishSubpageParallax(0, p) },
+            enterDampingRatio = 0.86f,
+            enterStiffness = 380f,
+            exitStiffness = 420f,
         ) {
             val detailBackdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
@@ -356,24 +382,20 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             }
         }
 
-        // 最近阅读全屏页（无底部 Dock 栏，从 Tab 0 `[ • 最近阅读 › ]` 胶囊推入，支持 Hero 一镜到底开书）
+        // 最近阅读全屏页（无底部 Dock 栏，从 Tab 0 `[ • 最近阅读 › ]` 胶囊推入，支持预测性侧滑返回与 Hero 一镜到底开书）
         val recentFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
         val recentHiddenBeforeMillis by viewModel.recentHiddenBeforeMillis.collectAsState()
         val recentHiddenBookIds by viewModel.recentHiddenBookIds.collectAsState()
         val showRecentReadingPage = recentFlipHost?.showRecentReadingPageState?.value == true
-        BackHandler(enabled = showRecentReadingPage && activeReaderBookIdState.value == null) {
-            recentFlipHost?.showRecentReadingPageState?.value = false
-        }
-        AnimatedVisibility(
+        PredictiveBackSubpageHost(
             visible = showRecentReadingPage,
-            enter = slideInHorizontally(
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                initialOffsetX = { it },
-            ),
-            exit = slideOutHorizontally(
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
-                targetOffsetX = { it },
-            ),
+            backEnabled = showRecentReadingPage && activeReaderBookIdState.value == null,
+            isLight = isLight,
+            onDismiss = { recentFlipHost?.showRecentReadingPageState?.value = false },
+            onPresenceChanged = { p -> publishSubpageParallax(1, p) },
+            enterDampingRatio = 0.86f,
+            enterStiffness = 380f,
+            exitStiffness = 420f,
             modifier = Modifier.zIndex(28f),
         ) {
             val recentLaunchTracker = LocalBookLaunchTracker.current
@@ -522,19 +544,15 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     novelEnabled = latestNovelEnabledForAutoCheck,
                 )
         }
-        BackHandler(enabled = showComicUpdatesPage && activeReaderBookIdState.value == null) {
-            recentFlipHost?.showComicUpdatesPageState?.value = false
-        }
-        AnimatedVisibility(
+        PredictiveBackSubpageHost(
             visible = showComicUpdatesPage,
-            enter = slideInHorizontally(
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                initialOffsetX = { it },
-            ),
-            exit = slideOutHorizontally(
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
-                targetOffsetX = { it },
-            ),
+            backEnabled = showComicUpdatesPage && activeReaderBookIdState.value == null,
+            isLight = isLight,
+            onDismiss = { recentFlipHost?.showComicUpdatesPageState?.value = false },
+            onPresenceChanged = { p -> publishSubpageParallax(2, p) },
+            enterDampingRatio = 0.86f,
+            enterStiffness = 380f,
+            exitStiffness = 420f,
             modifier = Modifier.zIndex(28f),
         ) {
             if (recentFlipHost != null) {
@@ -542,25 +560,23 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     shelfBooks = displayTabBooks,
                     palette = palette,
                     flipHost = recentFlipHost,
+                    hasEarnedTimestampAdvance = { bookId, baselineMillis ->
+                        viewModel.hasEarnedRecentTimestampAdvance(bookId, baselineMillis)
+                    },
                     onBack = { recentFlipHost.showComicUpdatesPageState.value = false },
                 )
             }
         }
 
-        // 添加书籍二级页（全屏 iOS 27 液态玻璃导入工作台，标准返回手势）
-        BackHandler(enabled = showImportPageState.value) {
-            showImportPageState.value = false
-        }
-        AnimatedVisibility(
+        // 添加书籍二级页（全屏 iOS 27 液态玻璃导入工作台，Android 16 预测性侧滑返回 + -33% 视差）
+        PredictiveBackSubpageHost(
             visible = showImportPageState.value,
-            enter = slideInHorizontally(
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f),
-                initialOffsetX = { it },
-            ),
-            exit = slideOutHorizontally(
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
-                targetOffsetX = { it },
-            ),
+            isLight = isLight,
+            onDismiss = { showImportPageState.value = false },
+            onPresenceChanged = { p -> publishSubpageParallax(3, p) },
+            enterDampingRatio = 0.88f,
+            enterStiffness = 400f,
+            exitStiffness = 440f,
         ) {
             ImportBooksScreen(
                 palette = palette,
@@ -605,8 +621,18 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 activeReaderBookIdState.value == null
         }
     }
-    LaunchedEffect(hideDockState.value, isShelfBatchDockActive) {
-        if (hideDockState.value || isShelfBatchDockActive) {
+    val isAnnotBatchDockActive by remember(sharedTopChromeHost) {
+        derivedStateOf {
+            selectedTabState.intValue == 2 &&
+                sharedTopChromeHost.tab2AnnotIsSelectionMode &&
+                !showStatsDetailState.value &&
+                !showImportPageState.value &&
+                activeReaderBookIdState.value == null
+        }
+    }
+    val isAnyBatchDockActive = isShelfBatchDockActive || isAnnotBatchDockActive
+    LaunchedEffect(hideDockState.value, isAnyBatchDockActive) {
+        if (hideDockState.value || isAnyBatchDockActive) {
             showAddBookMenuState.value = false
         }
     }
@@ -652,6 +678,8 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             showImportPageState.value = false
             showAddBookMenuState.value = false
             shelfSelectionModeState.value = false
+            sharedTopChromeHost.tab2AnnotOnExitSelection?.invoke()
+            sharedTopChromeHost.tab2AnnotIsSelectionMode = false
             shelfSeriesSheetOpenState.value = false
             shelfSeriesSheetRenderedState.value = false
             settingsSubPageOpenState.value = false
@@ -695,7 +723,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             ),
         )
     }
-    val addMenuTargetVisible = showAddBookMenuState.value && !hideDockState.value && !isShelfBatchDockActive
+    val addMenuTargetVisible = showAddBookMenuState.value && !hideDockState.value && !isAnyBatchDockActive
 
     val docksRetreatedOffscreenState = remember(heroDockRetreatDepthProvider) {
         derivedStateOf { (heroDockRetreatDepthProvider?.invoke() ?: 0f) >= 0.19f }
@@ -704,6 +732,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     // 0 idle VRAM): captures the resting Big Dock + Mini-Dock at `translationY = 0` over the already-frozen
     // `rootBackdrop` / `rootPreBlur` (with resting Row-4 covers intact), eliminating BOTH 0%-blur Vitro
     // coordinate drift/smear AND black-hole flashes while applying smooth depth-matched dimming during transit!
+    val subpageMiniDockHost = com.squartor.reader.ui.screens.LocalSubpageBottomMiniDockHost.current
     val dockHeroTransitLayer = rememberGraphicsLayer()
     val dockHeroTransitState = remember {
         object {
@@ -713,12 +742,14 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             var tab = -1
             var lastGain = 1f
             var lastBackdropVersion = Long.MIN_VALUE
+            var lastSubpageDockKeysHash = 0
             fun release() {
                 if (recorded) {
                     recorded = false
                     size = IntSize.Zero
                     lastGain = 1f
                     lastBackdropVersion = Long.MIN_VALUE
+                    lastSubpageDockKeysHash = 0
                     dockHeroTransitLayer.colorFilter = null
                     dockHeroTransitLayer.alpha = 1f
                     dockHeroTransitLayer.translationY = 0f
@@ -771,11 +802,19 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 val sz = IntSize(wPx, hPx)
                 val curTab = selectedTabState.intValue
                 val curBackdropVer = dockBackdropVersionProvider?.invoke() ?: 0L
+                var curSubpageDockKeysHash = 0
+                val subpageEntries = subpageMiniDockHost?.entries
+                if (subpageEntries != null) {
+                    for (i in subpageEntries.indices) {
+                        curSubpageDockKeysHash = curSubpageDockKeysHash * 31 + subpageEntries[i].key.hashCode()
+                    }
+                }
                 if (!dockHeroTransitState.recorded ||
                     dockHeroTransitState.size != sz ||
                     dockHeroTransitState.light != isLight ||
                     dockHeroTransitState.tab != curTab ||
-                    dockHeroTransitState.lastBackdropVersion != curBackdropVer
+                    dockHeroTransitState.lastBackdropVersion != curBackdropVer ||
+                    dockHeroTransitState.lastSubpageDockKeysHash != curSubpageDockKeysHash
                 ) {
                     dockHeroTransitLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                     dockHeroTransitLayer.colorFilter = null
@@ -790,6 +829,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     dockHeroTransitState.tab = curTab
                     dockHeroTransitState.lastGain = 1f
                     dockHeroTransitState.lastBackdropVersion = curBackdropVer
+                    dockHeroTransitState.lastSubpageDockKeysHash = curSubpageDockKeysHash
                 }
                 val slideT = computeHeroBottomDockRetreatSlide(depth)
                 val fadeA = computeHeroBottomDockRetreatAlpha(depth)
@@ -828,6 +868,14 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         )
     }
 
+    // 子页（最近阅读 / 追更更新）真实提升至 z=66f 的底部悬浮小 Dock 宿主层：
+    // 严格位于 heroUnifiedSharpLayer 之外，与发现页 / 书架 / 统计页共享同一套 dockHeroTransitLayer 退场与返场！
+    if (subpageMiniDockHost != null) {
+        com.squartor.reader.ui.screens.SubpageBottomMiniDockHostOverlay(
+            host = subpageMiniDockHost,
+        )
+    }
+
     // 全站统一底部悬浮小 Dock（发现页 / 书架 / 统计海报墙 / 标注墙）：严格置于 LiquidNavigationDock 正后方 Z 轴，
     // 单一常驻 AGSL 液态玻璃壳（与主 Dock 材质/冷灰字色 1:1 统一），跨 Tab 与 3D 翻转连续形变，无小 Dock 页平滑沉入主 Dock 背后。
     MainStatsMiniDockSlot(
@@ -854,6 +902,8 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         selectedTabState = selectedTabState,
         palette = palette,
         isShelfBatchDockActive = isShelfBatchDockActive,
+        isAnnotBatchDockActive = isAnnotBatchDockActive,
+        sharedTopChromeHost = sharedTopChromeHost,
         hideDockState = hideDockState,
         onSelected = onDockTabSelected,
         contextualAction = dockContextualAction,

@@ -877,6 +877,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
     lowerRevealAlphaProvider: () -> Float,
     lowerBodyAlphaProvider: () -> Float,
     lowerBodyOffsetXProvider: () -> Float,
+    lowerBodyOffsetYProvider: () -> Float = { 0f },
     palette: AppPalette,
     comicPalette: AppPalette,
     canvasBg: Color,
@@ -1016,6 +1017,9 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                     modifier = Modifier.graphicsLayer {
                         alpha = lowerRevealAlphaProvider()
                         translationX = lowerPagerOffsetXProvider()
+                        if (chapterBodyState == "ready") {
+                            translationY = lowerBodyOffsetYProvider()
+                        }
                     },
                 )
             }
@@ -1028,6 +1032,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         .graphicsLayer {
                             alpha = lowerBodyAlphaProvider()
                             translationX = lowerBodyOffsetXProvider()
+                            translationY = lowerBodyOffsetYProvider()
                         },
                 ) {
                 when (chapterBodyState) {
@@ -1158,6 +1163,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         .graphicsLayer {
                             alpha = lowerBodyAlphaProvider()
                             translationX = lowerBodyOffsetXProvider()
+                            translationY = lowerBodyOffsetYProvider()
                         },
                 ) {
                     Row(
@@ -1235,6 +1241,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                             .graphicsLayer {
                                 alpha = lowerBodyAlphaProvider()
                                 translationX = lowerBodyOffsetXProvider()
+                                translationY = lowerBodyOffsetYProvider()
                             },
                     ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1285,6 +1292,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                             .graphicsLayer {
                                 alpha = lowerBodyAlphaProvider()
                                 translationX = lowerBodyOffsetXProvider()
+                                translationY = lowerBodyOffsetYProvider()
                             },
                     )
                 }
@@ -1298,6 +1306,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                                 .graphicsLayer {
                                     alpha = lowerBodyAlphaProvider()
                                     translationX = lowerBodyOffsetXProvider()
+                                    translationY = lowerBodyOffsetYProvider()
                                 },
                         )
                     }
@@ -1318,6 +1327,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                     .graphicsLayer {
                         alpha = lowerBodyAlphaProvider()
                         translationX = lowerBodyOffsetXProvider()
+                        translationY = lowerBodyOffsetYProvider()
                     },
             ) {
                 rowItems.forEach { ch ->

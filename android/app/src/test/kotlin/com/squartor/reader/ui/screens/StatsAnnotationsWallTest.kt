@@ -704,4 +704,252 @@ class StatsAnnotationsWallTest {
             ),
         )
     }
+
+    @Test
+    fun adaptiveAnnotationItemModalRect_scalesTightlyWithInformationVolume() {
+        val now = utcMillis(2026, 12, 18, 22, 30)
+        val novel = novelBook("n_adapt", "安达与岛村 第一卷")
+        val manga = mangaBook("m_adapt", "总之就是非常想做", pageCount = 40)
+
+        val shortBookmark = StatsAnnotationWallItem(
+            key = "bm_short",
+            id = "bm_short",
+            kind = StatsAnnotationItemKind.Bookmark,
+            book = novel,
+            bookTitle = novel.title,
+            chapterIndex = 0,
+            chapterTitle = "第 7 章",
+            pageIndex = 0,
+            pageCount = 1,
+            charOffset = 0,
+            progress = 0.42,
+            excerptText = "",
+            noteText = null,
+            customTitle = null,
+            highlightColorArgb = null,
+            highlightColorIndex = null,
+            annotationStyle = null,
+            createdAtMillis = now,
+            isMangaBook = false,
+        )
+        val noteItem = shortBookmark.copy(
+            key = "note_mid",
+            id = "note_mid",
+            kind = StatsAnnotationItemKind.Note,
+            excerptText = "适合在二楼这个小小的空间偷偷玩，入学至今彼此都不太认真却又莫名在意对方。",
+            noteText = "当时有点热血，节奏非常温柔。",
+            highlightColorArgb = STATS_HIGHLIGHT_SWATCHES[0].argb,
+            highlightColorIndex = 0,
+        )
+        val hugeQuote = noteItem.copy(
+            key = "hl_long",
+            id = "hl_long",
+            kind = StatsAnnotationItemKind.Highlight,
+            excerptText = (1..26).joinToString("\n") { "第 $it 段非常长的精读摘录内容用于验证最大安全视口夹紧与内部滚动能力。" },
+            noteText = null,
+        )
+        val mangaItem = shortBookmark.copy(
+            key = "bm_manga",
+            id = "bm_manga",
+            book = manga,
+            bookTitle = manga.title,
+            isMangaBook = true,
+        )
+
+        val fullModal = computeFloatingTodayModalRect(
+            rootWidthPx = 1080f,
+            rootHeightPx = 2400f,
+            statusBarPx = 108f,
+            navBarPx = 66f,
+            density = 3f,
+        )
+        val shortRect = computeAdaptiveAnnotationItemModalRect(
+            item = shortBookmark,
+            rootWidthPx = 1080f,
+            rootHeightPx = 2400f,
+            statusBarPx = 108f,
+            navBarPx = 66f,
+            density = 3f,
+        )
+        val midRect = computeAdaptiveAnnotationItemModalRect(
+            item = noteItem,
+            rootWidthPx = 1080f,
+            rootHeightPx = 2400f,
+            statusBarPx = 108f,
+            navBarPx = 66f,
+            density = 3f,
+        )
+        val longRect = computeAdaptiveAnnotationItemModalRect(
+            item = hugeQuote,
+            rootWidthPx = 1080f,
+            rootHeightPx = 2400f,
+            statusBarPx = 108f,
+            navBarPx = 66f,
+            density = 3f,
+        )
+        val portraitMangaRect = computeAdaptiveAnnotationItemModalRect(
+            item = mangaItem,
+            rootWidthPx = 1080f,
+            rootHeightPx = 2400f,
+            statusBarPx = 108f,
+            navBarPx = 66f,
+            density = 3f,
+            mangaPageAspectRatio = 0.70f,
+        )
+        val landscapeMangaRect = computeAdaptiveAnnotationItemModalRect(
+            item = mangaItem,
+            rootWidthPx = 1080f,
+            rootHeightPx = 2400f,
+            statusBarPx = 108f,
+            navBarPx = 66f,
+            density = 3f,
+            mangaPageAspectRatio = 1.40f,
+        )
+
+        assertTrue("Short bookmark must stay compact (< 55% of full modal)", shortRect.height < fullModal.height * 0.55f)
+        assertTrue("Rich note item must grow taller than bare bookmark", midRect.height > shortRect.height + 80f)
+        assertTrue("Long quote must expand taller than mid note and stay inside safe insets", longRect.height > midRect.height)
+        assertTrue("Long quote must not exceed safe bounds", longRect.top >= 108f && longRect.bottom <= 2400f - 66f)
+        assertTrue("Portrait manga page modal must be taller than landscape manga spread", portraitMangaRect.height > landscapeMangaRect.height + 120f)
+        // Vertically centered within safe area
+        val safeCenterY = (108f + 20f * 3f + (2400f - 66f - 24f * 3f)) * 0.5f
+        assertEquals(safeCenterY, shortRect.center.y, 1.5f)
+        assertEquals(safeCenterY, midRect.center.y, 1.5f)
+    }
+
+    @Test
+    fun scrapbookZoomCrossFadeAlphas_guaranteeZeroBlankDipAndExactEndpointHandoff() {
+        // Opening flight: Frame 0 is 100% source, settled is 100% detail, no blank dip anywhere
+        val open0 = computeScrapbookZoomCrossFadeAlphas(progress = 0f, pushing = true)
+        assertEquals(1f, open0.sourceAlpha, 0.0001f)
+        assertEquals(0f, open0.detailAlpha, 0.0001f)
+        val open1 = computeScrapbookZoomCrossFadeAlphas(progress = 1f, pushing = true)
+        assertEquals(0f, open1.sourceAlpha, 0.0001f)
+        assertEquals(1f, open1.detailAlpha, 0.0001f)
+
+        // Closing flight: final landing approach (t <= 0.12) is 100% opaque source card (0 blank tail)
+        val close0 = computeScrapbookZoomCrossFadeAlphas(progress = 0f, pushing = false)
+        assertEquals(1f, close0.sourceAlpha, 0.0001f)
+        assertEquals(0f, close0.detailAlpha, 0.0001f)
+        val closeLanding = computeScrapbookZoomCrossFadeAlphas(progress = 0.10f, pushing = false)
+        assertEquals(1f, closeLanding.sourceAlpha, 0.0001f)
+        assertEquals(0f, closeLanding.detailAlpha, 0.0001f)
+
+        for (step in 0..100) {
+            val t = step / 100f
+            val pushA = computeScrapbookZoomCrossFadeAlphas(progress = t, pushing = true)
+            assertTrue(
+                "Opening cross-fade must never dip blank at t=$t (sum=${pushA.sourceAlpha + pushA.detailAlpha})",
+                pushA.sourceAlpha + pushA.detailAlpha >= 0.999f,
+            )
+            val popA = computeScrapbookZoomCrossFadeAlphas(progress = t, pushing = false)
+            assertTrue(
+                "Closing cross-fade must never dip blank at t=$t (sum=${popA.sourceAlpha + popA.detailAlpha})",
+                popA.sourceAlpha + popA.detailAlpha >= 0.999f,
+            )
+            val landA = computeScrapbookZoomCrossFadeAlphas(
+                progress = 0f,
+                pushing = false,
+                interactiveLandingU = t,
+            )
+            assertTrue(
+                "Interactive landing must never dip blank at u=$t (sum=${landA.sourceAlpha + landA.detailAlpha})",
+                landA.sourceAlpha + landA.detailAlpha >= 0.999f,
+            )
+        }
+        val landDone = computeScrapbookZoomCrossFadeAlphas(progress = 0f, pushing = false, interactiveLandingU = 0.85f)
+        assertEquals(1f, landDone.sourceAlpha, 0.0001f)
+        assertEquals(0f, landDone.detailAlpha, 0.0001f)
+    }
+
+    @Test
+    fun annotationHeroMorphAlphas_holdCardUntilReaderRevealsAndEliminateCloseWhiteGap() {
+        // Opening: card stays 100% opaque while Reader is warming (revealT = 0) and cross-fades cleanly
+        assertEquals(1f, com.squartor.reader.computeAnnotationHeroOpenCardAlpha(0f), 0.0001f)
+        assertEquals(0f, com.squartor.reader.computeAnnotationHeroOpenCardAlpha(1f), 0.0001f)
+        for (step in 0..100) {
+            val r = step / 100f
+            val cardA = com.squartor.reader.computeAnnotationHeroOpenCardAlpha(r)
+            val readerA = r * r * (3f - 2f * r)
+            assertTrue(
+                "Opening Hero must never drop into blank white gap at revealT=$r (card=$cardA, reader=$readerA)",
+                cardA + readerA >= 0.92f,
+            )
+        }
+
+        // Closing: Reader (0.86->0.30) and Modal Card (0.66->0.22) overlap cleanly with zero dead gap at t=0.50
+        val midClose = com.squartor.reader.computeAnnotationHeroCloseAlphas(
+            tAvg = 0.50f,
+            closeEntryReveal = 1f,
+            centerContentVertically = false,
+        )
+        assertTrue("Reader and modal card must both be visible at tAvg=0.50 (no white flash gap)", midClose.first > 0.15f && midClose.second > 0.15f)
+        val landingClose = com.squartor.reader.computeAnnotationHeroCloseAlphas(
+            tAvg = 0.20f,
+            closeEntryReveal = 1f,
+            centerContentVertically = false,
+        )
+        assertEquals(0f, landingClose.first, 0.0001f)
+        assertEquals(1f, landingClose.second, 0.0001f)
+    }
+
+    @Test
+    fun scrapbookBentoClusters_alternateWideNarrowAndPairTallMangaWithTwoStacked() {
+        val now = utcMillis(2026, 12, 18, 23, 30)
+        val novel = novelBook("n_bento", "安达与岛村 第一卷")
+        val manga = mangaBook("m_bento", "总之就是非常想做", pageCount = 40)
+        fun textItem(id: String) = StatsAnnotationWallItem(
+            key = id,
+            id = id,
+            kind = StatsAnnotationItemKind.Highlight,
+            book = novel,
+            bookTitle = novel.title,
+            chapterIndex = 0,
+            chapterTitle = "第一章",
+            pageIndex = 0,
+            pageCount = 1,
+            charOffset = 10,
+            progress = 0.2,
+            excerptText = "摘录 $id",
+            noteText = null,
+            customTitle = null,
+            highlightColorArgb = STATS_HIGHLIGHT_SWATCHES[0].argb,
+            highlightColorIndex = 0,
+            annotationStyle = AnnotationStyle.highlight,
+            createdAtMillis = now,
+            isMangaBook = false,
+        )
+        val mangaItem = textItem("m1").copy(
+            kind = StatsAnnotationItemKind.Bookmark,
+            book = manga,
+            bookTitle = manga.title,
+            isMangaBook = true,
+        )
+
+        val clusters = buildStatsScrapbookBentoClusters(
+            listOf(mangaItem, textItem("t1"), textItem("t2"), textItem("t3"), textItem("t4"), textItem("t5"), textItem("t6"), textItem("t7")),
+        )
+        assertEquals(4, clusters.size)
+        val c0 = clusters[0] as StatsScrapbookBentoCluster.TallMangaWithTwoStacked
+        assertTrue(c0.mangaOnLeft)
+        assertEquals("m1", c0.manga.id)
+        assertEquals("t1", c0.topText.id)
+        assertEquals("t2", c0.bottomText.id)
+
+        val c1 = clusters[1] as StatsScrapbookBentoCluster.AlternatingPair
+        assertEquals(SCRAPBOOK_BENTO_NARROW_WEIGHT, c1.leftWeight, 0.0001f)
+        assertEquals(SCRAPBOOK_BENTO_WIDE_WEIGHT, c1.rightWeight, 0.0001f)
+
+        val c2 = clusters[2] as StatsScrapbookBentoCluster.AlternatingPair
+        assertEquals(SCRAPBOOK_BENTO_WIDE_WEIGHT, c2.leftWeight, 0.0001f)
+        assertEquals(SCRAPBOOK_BENTO_NARROW_WEIGHT, c2.rightWeight, 0.0001f)
+
+        val c3 = clusters[3] as StatsScrapbookBentoCluster.Solo
+        assertEquals("t7", c3.item.id)
+
+        // Neutral card surfaces across all kinds & colors in both Light & Dark modes
+        assertEquals(androidx.compose.ui.graphics.Color.White, resolveScrapbookCardSurfaceColor(textItem("t1"), isDark = false))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF17181E), resolveScrapbookCardSurfaceColor(textItem("t1"), isDark = true))
+        assertEquals(4, STATS_HIGHLIGHT_SWATCHES.size)
+    }
 }

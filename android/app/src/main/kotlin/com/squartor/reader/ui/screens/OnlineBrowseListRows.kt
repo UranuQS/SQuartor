@@ -77,6 +77,8 @@ internal fun OnlineTypographicPlaceholderCover(
     lineHeight: androidx.compose.ui.unit.TextUnit = 16.sp,
     maxLines: Int = 3,
     contentPadding: Dp = 9.dp,
+    formatLabel: String = "",
+    bookId: String = "",
     modifier: Modifier = Modifier,
 ) {
     UnifiedTypographicBookCover(
@@ -88,6 +90,8 @@ internal fun OnlineTypographicPlaceholderCover(
         lineHeight = lineHeight,
         maxLines = maxLines,
         contentPadding = contentPadding,
+        formatLabel = formatLabel,
+        bookId = bookId,
         modifier = modifier,
     )
 }

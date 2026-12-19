@@ -105,6 +105,7 @@ import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.glass.glassSceneBackdrop
@@ -453,7 +454,7 @@ internal fun AboutSubPage(
                                 text = brandTitle,
                                 fontSize = 27.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.6).sp,
+                                letterSpacing = appleOpticalTracking(27.sp, isCjk = false),
                                 maxLines = 1,
                             )
                             Text(
@@ -790,7 +791,7 @@ internal fun AboutSubPage(
                             showFloatingCapsuleChrome = true,
                             verticalOnly = false,
                             maxPullDp = 14.dp,
-                            pressScaleTarget = 1.12f,
+                            pressScaleTarget = null,
                             onClick = onBack,
                         ),
                     contentAlignment = Alignment.Center,

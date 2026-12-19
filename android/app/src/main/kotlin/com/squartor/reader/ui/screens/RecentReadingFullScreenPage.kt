@@ -102,7 +102,7 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.vitroInteractiveCard
-import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdropWithHeroPatchFreeze
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.time.Instant
 import java.time.LocalDate
@@ -449,11 +449,12 @@ fun RecentReadingFullScreenPage(
             .fillMaxSize()
             .background(canvasBg),
     ) {
-        // Layer 0 (recorded into pageBackdrop so top Liquid Glass controls refract live scrolling content!)
+        // Layer 0 (recorded into pageBackdrop so top & hoisted bottom Liquid Glass controls refract
+        // live scrolling content and keep Hero cover patches during open/close with zero white-hole snap!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .glassSceneBackdrop(pageBackdrop)
+                .glassSceneBackdropWithHeroPatchFreeze(pageBackdrop)
                 .background(canvasBg),
         ) {
             DarkTopCoolBlackHeaderBand(
@@ -932,40 +933,42 @@ fun RecentReadingFullScreenPage(
             }
         }
 
-        // Layer 2.5: 底部居中悬浮液态玻璃小 Dock（[ 全部 | 书架 | 漫画 ]，与书架/统计页同源物理引擎与色散液滴）
-        androidx.compose.animation.AnimatedVisibility(
-            visible = !searchExpanded && !isSelectionMode,
-            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                androidx.compose.animation.slideInVertically(spring(dampingRatio = 0.84f, stiffness = 460f)) { h -> h / 2 },
-            exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                androidx.compose.animation.slideOutVertically(
-                    spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy, stiffness = 520f),
-                ) { h -> h / 2 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = (com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) - 18.dp).coerceAtLeast(0.dp)),
-        ) {
-            Box(
-                modifier = Modifier.drawBehind {
-                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
-                },
+        // Layer 2.5: 底部居中悬浮液态玻璃小 Dock（[ 全部 | 书架 | 漫画 ]，提升至 z=66f 与主发现页共享 Hero 退场/返场）
+        SubpageBottomMiniDockPortal(slotKey = "recent_reading") {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !searchExpanded && !isSelectionMode,
+                enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                    androidx.compose.animation.slideInVertically(spring(dampingRatio = 0.84f, stiffness = 460f)) { h -> h / 2 },
+                exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                    androidx.compose.animation.slideOutVertically(
+                        spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy, stiffness = 520f),
+                    ) { h -> h / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = (com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) - 18.dp).coerceAtLeast(0.dp)),
             ) {
-                LiquidGlassSegmentedDock(
-                    labels = recentMiniDockLabels,
-                    selectedIndex = selectedFilter.ordinal,
-                    onSelectIndex = { idx ->
-                        RecentReadingFilterTab.entries.getOrNull(idx)?.let { next ->
-                            if (selectedFilter != next) {
-                                exitSelection()
-                                selectedFilter = next
-                            }
-                        }
+                Box(
+                    modifier = Modifier.drawBehind {
+                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
                     },
-                    palette = palette,
-                    backdrop = isolatedBottomBackdrop,
-                    slotWidth = 68.dp,
-                    style = readingStyle,
-                )
+                ) {
+                    LiquidGlassSegmentedDock(
+                        labels = recentMiniDockLabels,
+                        selectedIndex = selectedFilter.ordinal,
+                        onSelectIndex = { idx ->
+                            RecentReadingFilterTab.entries.getOrNull(idx)?.let { next ->
+                                if (selectedFilter != next) {
+                                    exitSelection()
+                                    selectedFilter = next
+                                }
+                            }
+                        },
+                        palette = palette,
+                        backdrop = isolatedBottomBackdrop,
+                        slotWidth = 68.dp,
+                        style = readingStyle,
+                    )
+                }
             }
         }
 

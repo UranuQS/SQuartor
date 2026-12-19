@@ -76,6 +76,7 @@ import com.squartor.reader.ui.glass.FusedCapsuleAction
 import com.squartor.reader.ui.glass.FusedGlassCapsule
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LiquidGlassCapsule
+import com.squartor.reader.ui.glass.LiquidGlassContactGroup
 import com.squartor.reader.ui.glass.LiquidGlassOrb
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
@@ -321,47 +322,60 @@ internal fun BoxScope.ChromeTopBarHost(
                     onStepSearchHit = { latestOnStepSearchHit(it) },
                 )
 
-                // Top-right Fused Glass Capsule (canonical Shelf 132x44dp geometry): whole capsule morphs into window.
-                FusedGlassCapsule(
-                    actions = topCapsuleActions,
+                // Top-right contact-fusion group: [FusedGlassCapsule (🔍 🖼 📑)] + 8dp + [Bookmark Orb (🔖)].
+                LiquidGlassContactGroup(
                     palette = effectiveGlassPalette,
                     style = style,
                     variant = READER_HUD_GLASS_VARIANT,
                     backdrop = readerBackdrop,
                     darkPaperOverride = isPaperDark,
-                    wholeVisibilityProvider = topCapsuleMorphState.topCapsuleRevealProvider,
-                    wholeHidden = false,
-                    receiveTrigger = topCapsuleMorphState.receiveTrigger,
-                    showFloatingCapsuleShadow = true,
                     tintOverride = readerHudLightTint,
-                    onCapsulePlaced = { coords ->
-                        // Freeze resting anchor bounds once TopBar begins exiting off-screen so
-                        // Search/Gallery/PageWheel collapse animations never chase y < 0 off-screen.
-                        if (coords.isAttached && latestTopBarVisible.value) {
-                            val rect = coords.boundsInRoot()
-                            if (rect.top >= 0f && rect.width > 0f && rect.height > 0f) {
-                                onTopFusedCapsuleBoundsChanged(rect)
-                            }
-                        }
-                    },
-                )
+                    fusionSpacing = 10.dp,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Top-right Fused Glass Capsule (canonical Shelf 132x44dp geometry): whole capsule morphs into window.
+                        FusedGlassCapsule(
+                            actions = topCapsuleActions,
+                            palette = effectiveGlassPalette,
+                            style = style,
+                            variant = READER_HUD_GLASS_VARIANT,
+                            backdrop = readerBackdrop,
+                            darkPaperOverride = isPaperDark,
+                            wholeVisibilityProvider = topCapsuleMorphState.topCapsuleRevealProvider,
+                            wholeHidden = false,
+                            receiveTrigger = topCapsuleMorphState.receiveTrigger,
+                            showFloatingCapsuleShadow = true,
+                            tintOverride = readerHudLightTint,
+                            onCapsulePlaced = { coords ->
+                                // Freeze resting anchor bounds once TopBar begins exiting off-screen so
+                                // Search/Gallery/PageWheel collapse animations never chase y < 0 off-screen.
+                                if (coords.isAttached && latestTopBarVisible.value) {
+                                    val rect = coords.boundsInRoot()
+                                    if (rect.top >= 0f && rect.width > 0f && rect.height > 0f) {
+                                        onTopFusedCapsuleBoundsChanged(rect)
+                                    }
+                                }
+                            },
+                        )
 
-                Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                ChromeTopBookmarkOrb(
-                    enabled = topBarButtonsEnabled,
-                    hasBookmarkHere = hasBookmarkHere,
-                    bookmarkPulseSeq = bookmarkPulseSeq,
-                    sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
-                    effectiveGlassPalette = effectiveGlassPalette,
-                    style = style,
-                    readerBackdrop = readerBackdrop,
-                    readerHudLightTint = readerHudLightTint,
-                    isPaperDark = isPaperDark,
-                    dockActiveTint = dockActiveTint,
-                    iconTint = glass.text,
-                    onToggleBookmark = { latestOnToggleBookmark() },
-                )
+                        ChromeTopBookmarkOrb(
+                            enabled = topBarButtonsEnabled,
+                            hasBookmarkHere = hasBookmarkHere,
+                            bookmarkPulseSeq = bookmarkPulseSeq,
+                            sideOrbsAlphaProvider = topCapsuleMorphState.sideOrbsAlphaProvider,
+                            effectiveGlassPalette = effectiveGlassPalette,
+                            style = style,
+                            readerBackdrop = readerBackdrop,
+                            readerHudLightTint = readerHudLightTint,
+                            isPaperDark = isPaperDark,
+                            dockActiveTint = dockActiveTint,
+                            iconTint = glass.text,
+                            onToggleBookmark = { latestOnToggleBookmark() },
+                        )
+                    }
+                }
             }
         }
     }
@@ -488,6 +502,8 @@ private fun ChromeTopSearchQuickJumpPill(
                                 enabled = enabled,
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = isPaperDark,
+                                haloColor = Color.Transparent,
+                                scaleOnPress = false,
                                 contentDescription = "展开搜索结果",
                             )
                             .padding(horizontal = 3.dp, vertical = 6.dp),
@@ -504,6 +520,8 @@ private fun ChromeTopSearchQuickJumpPill(
                                 enabled = enabled,
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = isPaperDark,
+                                haloColor = Color.Transparent,
+                                scaleOnPress = false,
                                 contentDescription = "上一处搜索结果",
                             ),
                     ) {
@@ -526,6 +544,8 @@ private fun ChromeTopSearchQuickJumpPill(
                                 enabled = enabled,
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = isPaperDark,
+                                haloColor = Color.Transparent,
+                                scaleOnPress = false,
                                 contentDescription = "下一处搜索结果",
                             ),
                     ) {

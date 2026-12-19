@@ -28,9 +28,11 @@ import kotlin.math.sqrt
  *   compact controlled-height hero header so low-res covers stay crisp).
  */
 internal object Ios26ZoomSpec {
-    // Bento outer card & floating modal continuous corner radii (Apple continuous squircle)
+    // Bento / scrapbook outer card & floating modal continuous corner radii (Apple continuous squircle)
     const val BENTO_CARD_CORNER_DP = 10f
+    const val SCRAPBOOK_CARD_CORNER_DP = 18f
     const val FLOATING_MODAL_CORNER_DP = 22f
+    const val SCRAPBOOK_MODAL_CORNER_DP = 26f
 
     // Floating modal breathing margins (Apple Today floating card over colorful blurred bokeh backdrop)
     const val FLOATING_MODAL_H_INSET_DP = 18f
@@ -43,8 +45,8 @@ internal object Ios26ZoomSpec {
     const val HERO_HEADER_MIN_HEIGHT_DP = 208f
     const val HERO_HEADER_MAX_HEIGHT_DP = 248f
 
-    // kZoomPushSpring: critically damped, ω = 19 rad/s (mass = 1, stiffness = 361, damping = 38)
-    const val PUSH_STIFFNESS = 361f
+    // Brisk critically-damped iOS 26 card zoom spring (snappy landing with zero sluggish tail)
+    const val PUSH_STIFFNESS = 440f
     const val PUSH_DAMPING_RATIO = 1.0f
 
     // Aspect lead/lag along the flight line (`zoomVerticalProgress`)
@@ -95,6 +97,12 @@ internal object Ios26ZoomSpec {
         dampingRatio = PUSH_DAMPING_RATIO,
         stiffness = PUSH_STIFFNESS,
         visibilityThreshold = 0.0005f,
+    )
+
+    fun popCloseSpringSpec(): SpringSpec<Float> = spring(
+        dampingRatio = PUSH_DAMPING_RATIO,
+        stiffness = 480f,
+        visibilityThreshold = 0.002f,
     )
 
     fun returnSpringSpec(): SpringSpec<Float> = spring(
@@ -161,6 +169,140 @@ internal fun computeFloatingTodayModalRect(
     val bottom = (safeH - navBarPx - Ios26ZoomSpec.FLOATING_MODAL_BOTTOM_EXTRA_DP * density)
         .coerceIn((top + 160f).coerceAtMost(safeH), safeH)
     return Rect(left = left, top = top, right = left + modalW, bottom = bottom)
+}
+
+/**
+ * Estimates wrapped line count for mixed CJK/ASCII editorial prose without Android TextMeasurer
+ * so Frame-0 adaptive Zoom modal bounds are deterministic and pure-JVM unit-testable.
+ */
+internal fun estimateWrappedEditorialLineCount(
+    text: String,
+    maxLineWidthDp: Float,
+    fontSizeSp: Float,
+): Int {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return 0
+    val safeWidth = max(maxLineWidthDp, fontSizeSp * 3f)
+    val safeFont = max(fontSizeSp, 8f)
+    var totalLines = 0
+    for (paragraph in trimmed.split('\n')) {
+        val p = paragraph.trimEnd()
+        if (p.isEmpty()) {
+            totalLines += 1
+            continue
+        }
+        var lineWidth = 0f
+        var pLines = 1
+        for (ch in p) {
+            val chWidth = if (ch.code > 0x2E7F) safeFont * 1.02f else safeFont * 0.56f
+            if (lineWidth + chWidth > safeWidth && lineWidth > 0f) {
+                pLines += 1
+                lineWidth = chWidth
+            } else {
+                lineWidth += chWidth
+            }
+        }
+        totalLines += pLines
+    }
+    return max(1, totalLines)
+}
+
+/**
+ * Computes a vertically centered floating Zoom modal [Rect] whose height strictly fits the
+ * clicked annotation item's real information volume (short bookmarks/notes stay crisp & compact
+ * with zero awkward blank void; long quotes or tall manga pages expand cleanly up to safe bounds).
+ */
+internal fun computeAdaptiveAnnotationItemModalRect(
+    item: StatsAnnotationWallItem,
+    rootWidthPx: Float,
+    rootHeightPx: Float,
+    statusBarPx: Float,
+    navBarPx: Float,
+    density: Float,
+    mangaPageAspectRatio: Float? = null,
+): Rect {
+    val safeW = rootWidthPx.coerceAtLeast(1f)
+    val safeH = rootHeightPx.coerceAtLeast(1f)
+    val safeDensity = density.coerceAtLeast(0.5f)
+    val hInsetPx = Ios26ZoomSpec.FLOATING_MODAL_H_INSET_DP * safeDensity
+    val maxModalWPx = min(Ios26ZoomSpec.FLOATING_MODAL_MAX_WIDTH_DP, 440f) * safeDensity
+    val modalW = (safeW - hInsetPx * 2f).coerceIn(120f.coerceAtMost(safeW), maxModalWPx)
+    val modalWDp = modalW / safeDensity
+    val left = (safeW - modalW) * 0.5f
+
+    val safeTop = (statusBarPx + Ios26ZoomSpec.FLOATING_MODAL_TOP_EXTRA_DP * safeDensity)
+        .coerceIn(0f, (safeH - 160f).coerceAtLeast(0f))
+    val safeBottom = (safeH - navBarPx - Ios26ZoomSpec.FLOATING_MODAL_BOTTOM_EXTRA_DP * safeDensity)
+        .coerceIn((safeTop + 160f).coerceAtMost(safeH), safeH)
+    val availHPx = (safeBottom - safeTop).coerceAtLeast(160f)
+    val maxHDp = availHPx / safeDensity
+
+    val isMangaBookmark = item.isMangaBook && item.kind == StatsAnnotationItemKind.Bookmark
+    val desiredHDp = if (isMangaBookmark) {
+        val aspect = (mangaPageAspectRatio ?: 0.74f).coerceIn(0.60f, 1.45f)
+        val footerDp = 116f
+        val imageMaxDp = (maxHDp - footerDp - 10f).coerceAtLeast(180f)
+        val imageDp = ((modalWDp - 20f).coerceAtLeast(120f) / aspect).coerceIn(210f, imageMaxDp)
+        (imageDp + 10f + footerDp).coerceIn(min(320f, maxHDp), maxHDp)
+    } else {
+        // Tight content-hugging layout: full symmetric width (close button sits in bottom action row)
+        val innerTextWidthDp = (modalWDp - 36f).coerceAtLeast(130f) // 18dp*2 horizontal pad
+        val section1Dp = when (item.kind) {
+            StatsAnnotationItemKind.Highlight -> {
+                val lines = estimateWrappedEditorialLineCount(
+                    text = item.excerptText.ifBlank { item.chapterTitle },
+                    maxLineWidthDp = (innerTextWidthDp - 16f).coerceAtLeast(96f),
+                    fontSizeSp = 14.5f,
+                )
+                lines * 21.5f
+            }
+            StatsAnnotationItemKind.Bookmark -> {
+                val titleText = item.customTitle?.takeIf { it.isNotBlank() }
+                    ?: item.chapterTitle.ifBlank { "第 ${item.chapterIndex + 1} 章" }
+                val titleLines = estimateWrappedEditorialLineCount(
+                    text = titleText,
+                    maxLineWidthDp = innerTextWidthDp,
+                    fontSizeSp = 14.5f,
+                )
+                val excerptDp = if (item.excerptText.isNotBlank()) {
+                    val lines = estimateWrappedEditorialLineCount(
+                        text = item.excerptText,
+                        maxLineWidthDp = innerTextWidthDp,
+                        fontSizeSp = 13f,
+                    )
+                    6f + lines * 19f
+                } else {
+                    0f
+                }
+                titleLines * 20.5f + excerptDp
+            }
+            StatsAnnotationItemKind.Note -> {
+                val excerptDp = if (item.excerptText.isNotBlank()) {
+                    val lines = estimateWrappedEditorialLineCount(
+                        text = item.excerptText,
+                        maxLineWidthDp = (innerTextWidthDp - 16f).coerceAtLeast(96f),
+                        fontSizeSp = 12.5f,
+                    )
+                    lines * 18.5f + 9f
+                } else {
+                    0f
+                }
+                val noteLines = estimateWrappedEditorialLineCount(
+                    text = item.noteText.orEmpty().ifBlank { item.excerptText },
+                    maxLineWidthDp = (innerTextWidthDp - 24f).coerceAtLeast(96f),
+                    fontSizeSp = 15f,
+                )
+                excerptDp + noteLines * 22f + 16f
+            }
+        }
+        // topPad(16) + gap(12) + bookRow(35) + gap(14) + hairline(1) + gap(12) + actionBar(40) + bottomPad(16) = 146dp
+        val rawDp = section1Dp + 146f
+        rawDp.coerceIn(min(168f, maxHDp), maxHDp)
+    }
+
+    val clampedHPx = (desiredHDp * safeDensity).coerceIn(min(160f, availHPx), availHPx)
+    val top = safeTop + (availHPx - clampedHPx) * 0.5f
+    return Rect(left = left, top = top, right = left + modalW, bottom = top + clampedHPx)
 }
 
 /**
@@ -347,9 +489,10 @@ internal fun ios26FlightFrame(
     pushing: Boolean,
     sourceCornerDp: Float = Ios26ZoomSpec.BENTO_CARD_CORNER_DP,
     modalCornerDp: Float = Ios26ZoomSpec.FLOATING_MODAL_CORNER_DP,
+    verticalLead: Boolean = true,
 ): Ios26ZoomFrame {
     val clamped = t.coerceIn(0f, 1f)
-    val ty = ios26VerticalProgress(clamped, pushing = pushing)
+    val ty = if (verticalLead) ios26VerticalProgress(clamped, pushing = pushing) else clamped
     val rect = Rect(
         left = lerp(sourceRect.left, targetRect.left, clamped),
         top = lerp(sourceRect.top, targetRect.top, ty),
@@ -405,6 +548,56 @@ internal fun ios26DepartureFrame(
         cornerDp = cornerDp,
         sourceOpacity = sourceOpacity,
     )
+}
+
+@Immutable
+internal data class ScrapbookZoomCrossFadeAlphas(
+    val sourceAlpha: Float,
+    val detailAlpha: Float,
+)
+
+internal fun zoomSmoothstep01(edge0: Float, edge1: Float, x: Float): Float {
+    if (edge1 <= edge0) return if (x >= edge1) 1f else 0f
+    val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
+}
+
+/**
+ * Computes strictly overlap-guaranteed source-card <-> expanded-detail cross-fade alphas across
+ * open flight (`pushing = true`), programmatic close (`pushing = false`), and interactive
+ * landing (`interactiveLandingU != null`), guaranteeing:
+ * - `t = 0`: `sourceAlpha == 1f, detailAlpha == 0f` (0-pixel-diff Frame-0 & close handoff);
+ * - `t = 1`: `sourceAlpha == 0f, detailAlpha == 1f`;
+ * - Everywhere on `[0, 1]`: `sourceAlpha + detailAlpha >= 1f` (zero blank white dip).
+ */
+internal fun computeScrapbookZoomCrossFadeAlphas(
+    progress: Float,
+    pushing: Boolean,
+    interactiveHoldOrReturn: Boolean = false,
+    interactiveLandingU: Float? = null,
+): ScrapbookZoomCrossFadeAlphas {
+    if (interactiveHoldOrReturn) {
+        return ScrapbookZoomCrossFadeAlphas(sourceAlpha = 0f, detailAlpha = 1f)
+    }
+    if (interactiveLandingU != null) {
+        val u = interactiveLandingU.coerceIn(0f, 1f)
+        return ScrapbookZoomCrossFadeAlphas(
+            sourceAlpha = zoomSmoothstep01(0.10f, 0.50f, u),
+            detailAlpha = 1f - zoomSmoothstep01(0.12f, 0.52f, u),
+        )
+    }
+    val t = progress.coerceIn(0f, 1f)
+    return if (pushing) {
+        ScrapbookZoomCrossFadeAlphas(
+            sourceAlpha = 1f - zoomSmoothstep01(0.06f, 0.38f, t),
+            detailAlpha = zoomSmoothstep01(0.04f, 0.36f, t),
+        )
+    } else {
+        ScrapbookZoomCrossFadeAlphas(
+            sourceAlpha = 1f - zoomSmoothstep01(0.14f, 0.48f, t),
+            detailAlpha = zoomSmoothstep01(0.12f, 0.46f, t),
+        )
+    }
 }
 
 /**

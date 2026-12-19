@@ -1,12 +1,22 @@
 package com.squartor.reader.ui.glass
 
+import androidx.compose.ui.unit.dp
+import com.squartor.reader.ui.theme.SquartorDimensions
+import com.squartor.reader.ui.theme.SquartorGlassTier
+import com.squartor.reader.ui.theme.SquartorMotion
+import com.squartor.reader.ui.theme.SquartorRadius
+import com.squartor.reader.ui.theme.SquartorSpacing
+import com.squartor.reader.ui.theme.SquartorZLayer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 /**
- * Automated Phase B3-4 architecture guardrails ensuring business screens (`ui/screens`) and reader
- * modules (`ui/reader`) stay strictly isolated behind `ui/glass` primitives and facade APIs.
+ * Automated architecture & design-system guardrails ensuring business screens (`ui/screens`)
+ * and reader modules (`ui/reader`) stay strictly isolated behind `ui/glass` primitives and
+ * remain 1:1 consistent with root `DESIGN.md` and `SquartorDesignTokens`.
  */
 class GlassArchitectureGuardrailTest {
 
@@ -28,11 +38,27 @@ class GlassArchitectureGuardrailTest {
             ?: error("Could not locate main kotlin root from ${File(".").absolutePath}")
     }
 
+    private fun resolveRepoRoot(): File {
+        var cursor: File? = resolveMainKotlinRoot().canonicalFile
+        while (cursor != null) {
+            if (File(cursor, "AGENTS.md").isFile && File(cursor, "DESIGN.md").isFile) {
+                return cursor
+            }
+            cursor = cursor.parentFile
+        }
+        error("Could not locate repository root containing AGENTS.md and DESIGN.md")
+    }
+
     private fun businessKotlinFiles(): List<File> {
         val root = resolveMainKotlinRoot()
         return listOf("ui/screens", "ui/reader").flatMap { sub ->
             File(root, sub).walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         }
+    }
+
+    private fun allMainKotlinFiles(): List<File> {
+        val root = resolveMainKotlinRoot()
+        return root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
     }
 
     @Test
@@ -79,7 +105,7 @@ class GlassArchitectureGuardrailTest {
         val root = resolveMainKotlinRoot()
         val forbidden = Regex("""\b(LocalPowerSaveMode|LocalSurfaceMaterialMode|SurfaceMaterialMode)\b""")
         val violations = mutableListOf<String>()
-        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+        for (file in allMainKotlinFiles()) {
             file.readLines().forEachIndexed { idx, line ->
                 if (forbidden.containsMatchIn(line)) {
                     violations += "${file.relativeTo(root)}:${idx + 1}: ${line.trim()}"
@@ -111,5 +137,190 @@ class GlassArchitectureGuardrailTest {
             "StatsChromeBottomCapsules.kt must stay deleted in favor of ui/glass/LiquidGlassSegmentedDock.kt",
             !legacyFile.exists(),
         )
+    }
+
+    @Test
+    fun businessModules_mustNotIntroduceMaterialAlertDialogOrRawModalDialogs() {
+        val violations = mutableListOf<String>()
+        val forbiddenModalRegex = Regex("""\b(AlertDialog|ModalBottomSheet|Dialog)\s*\(""")
+        for (file in businessKotlinFiles()) {
+            file.readLines().forEachIndexed { idx, line ->
+                if (forbiddenModalRegex.containsMatchIn(line)) {
+                    violations += "${file.name}:${idx + 1}: ${line.trim()}"
+                }
+            }
+        }
+        assertTrue(
+            "Centered Material AlertDialog / raw Dialog / ModalBottomSheet are forbidden in ui/screens and ui/reader (use LiquidGlassSheet / LiquidGlassPopover):\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun mainSources_mustNotHardcodeOpaqueGlassSheetsOrInwardGlassPressScale() {
+        val root = resolveMainKotlinRoot()
+        val opaqueSheetRegex = Regex("""\bpreferOpaqueIosSheet\s*=\s*true\b""")
+        val inwardGlassPressRegex = Regex("""\bpressScaleTarget\s*=\s*0\.\d+f?\b""")
+        val violations = mutableListOf<String>()
+        for (file in allMainKotlinFiles()) {
+            file.readLines().forEachIndexed { idx, line ->
+                if (opaqueSheetRegex.containsMatchIn(line)) {
+                    violations += "${file.relativeTo(root)}:${idx + 1}: preferOpaqueIosSheet = true forbidden (use real LiquidGlassSheet backdrop)"
+                }
+                if (inwardGlassPressRegex.containsMatchIn(line)) {
+                    violations += "${file.relativeTo(root)}:${idx + 1}: inward pressScaleTarget < 1f forbidden on Liquid Glass controls"
+                }
+            }
+        }
+        assertTrue(
+            "Opaque sheet overrides or inward-shrinking Liquid Glass press scales are forbidden:\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun designSystemFiles_existAndEliminateRetiredWholePage3DFlipFossils() {
+        val repoRoot = resolveRepoRoot()
+        val requiredFiles = listOf(
+            "AGENTS.md",
+            "DESIGN.md",
+            "docs/UI_DESIGN_SPEC.md",
+            "docs/design-references/ios26/INDEX.md",
+            "docs/design-references/patterns/glass-and-hwui.md",
+            "docs/design-references/patterns/motion-and-back.md",
+            "docs/design-references/patterns/screens-and-reader.md",
+            "android/app/src/main/kotlin/com/squartor/reader/ui/theme/SquartorDesignTokens.kt",
+        )
+        for (rel in requiredFiles) {
+            assertTrue("Required design system file missing: $rel", File(repoRoot, rel).isFile)
+        }
+        val agentsText = File(repoRoot, "AGENTS.md").readText()
+        val designText = File(repoRoot, "DESIGN.md").readText()
+        val screensText = File(repoRoot, "docs/design-references/patterns/screens-and-reader.md").readText()
+        assertFalse("AGENTS.md must not retain retired skipFor3DFlip reference", agentsText.contains("skipFor3DFlip"))
+        assertFalse("AGENTS.md must not describe retired 3D 翻转 transitions", agentsText.contains("3D 翻转"))
+        assertFalse("DESIGN.md must not describe retired 3D 翻转背面", designText.contains("3D 翻转背面"))
+        assertTrue(
+            "screens-and-reader.md must codify Settings Option B (PredictiveBackSubpageHost horizontal iOS Push)",
+            screensText.contains("方案 B") && screensText.contains("PredictiveBackSubpageHost"),
+        )
+    }
+
+    @Test
+    fun designMdYaml_matchesKotlinDesignTokensOneToOne() {
+        val repoRoot = resolveRepoRoot()
+        val designText = File(repoRoot, "DESIGN.md").readText()
+        val yamlMatch = Regex("""(?s)^---\R(.*?)\R---""").find(designText)
+            ?: error("DESIGN.md must start with YAML front-matter delimited by ---")
+        val yaml = yamlMatch.groupValues[1]
+
+        fun yamlSection(section: String): String {
+            val match = Regex("""(?ms)^${Regex.escape(section)}:\s*\R((?:[ \t]+.*\R?)*)""").find(yaml)
+                ?: error("Missing YAML section '$section' in DESIGN.md front-matter")
+            return match.groupValues[1]
+        }
+
+        fun yamlFloat(section: String, key: String): Float {
+            val block = yamlSection(section)
+            val match = Regex("""(?m)^\s*${Regex.escape(key)}:\s*([0-9]+(?:\.[0-9]+)?)\s*$""").find(block)
+                ?: error("Missing YAML scalar key '$section.$key' in DESIGN.md front-matter")
+            return match.groupValues[1].toFloat()
+        }
+
+        assertEquals(SquartorSpacing.ScreenHorizontal.value, yamlFloat("spacing_dp", "screen_horizontal"), 0.001f)
+        assertEquals(SquartorSpacing.SectionGap.value, yamlFloat("spacing_dp", "section_gap"), 0.001f)
+        assertEquals(SquartorSpacing.GridColumnGap.value, yamlFloat("spacing_dp", "grid_column_gap"), 0.001f)
+        assertEquals(SquartorDimensions.TopBarHeight.value, yamlFloat("dimensions_dp", "top_bar"), 0.001f)
+        assertEquals(SquartorDimensions.TopBarOffset.value, yamlFloat("dimensions_dp", "top_bar_offset"), 0.001f)
+        assertEquals(SquartorDimensions.MiniDockHeight.value, yamlFloat("dimensions_dp", "mini_dock"), 0.001f)
+        assertEquals(SquartorDimensions.MainDockHeight.value, yamlFloat("dimensions_dp", "main_dock"), 0.001f)
+        assertEquals(SquartorDimensions.SystemEdgeReserve.value, yamlFloat("dimensions_dp", "system_edge_reserve"), 0.001f)
+
+        val expectedZLayers = linkedMapOf(
+            "content_base" to SquartorZLayer.ContentBase,
+            "series_inner" to SquartorZLayer.SeriesInner,
+            "subpage" to SquartorZLayer.Subpage,
+            "reader_footnote" to SquartorZLayer.ReaderFootnote,
+            "folder_import" to SquartorZLayer.FolderImport,
+            "online_detail" to SquartorZLayer.OnlineDetail,
+            "reader_hero_book" to SquartorZLayer.ReaderHeroBook,
+            "main_dock" to SquartorZLayer.MainDock,
+            "annotation_zoom" to SquartorZLayer.AnnotationZoom,
+            "popover" to SquartorZLayer.Popover,
+            "popover_confirm" to SquartorZLayer.PopoverConfirm,
+            "popover_prompt" to SquartorZLayer.PopoverPrompt,
+            "reader_hero_annotation" to SquartorZLayer.ReaderHeroAnnotation,
+            "audiobook_mini_bar" to SquartorZLayer.AudiobookMiniBar,
+            "detail_sheet" to SquartorZLayer.DetailSheet,
+            "root_modal" to SquartorZLayer.RootModal,
+            "reader_detail_overlay" to SquartorZLayer.ReaderDetailOverlay,
+            "audiobook_full_screen" to SquartorZLayer.AudiobookFullScreen,
+            "perf_hud" to SquartorZLayer.PerfHud,
+            "theme_reveal_prewarm" to SquartorZLayer.ThemeRevealPrewarm,
+        )
+        for ((yamlKey, tokenValue) in expectedZLayers) {
+            assertEquals(
+                "DESIGN.md YAML z_layers.$yamlKey drifted from SquartorZLayer",
+                tokenValue,
+                yamlFloat("z_layers", yamlKey),
+                0.001f,
+            )
+        }
+        assertTrue(
+            "DESIGN.md YAML hero_close must encode close_visibility_threshold: 0.0005",
+            yaml.contains("close_visibility_threshold: 0.0005"),
+        )
+    }
+
+    @Test
+    fun designTokens_matchCanonicalGeometryAndZLayerOrdering() {
+        assertEquals(16.dp, SquartorSpacing.ScreenHorizontal)
+        assertEquals(44.dp, SquartorDimensions.TopBarHeight)
+        assertEquals(SquartorDimensions.TopBarHeight, SquartorDimensions.MiniDockHeight)
+        assertEquals(SquartorDimensions.MiniDockHeight, SquartorGlassTier.BatchMultiSelectDock.height)
+        assertEquals(Ios27GlassVariant.Chrome, SquartorGlassTier.TopBarOrb.glassVariant)
+        assertEquals(Ios27GlassVariant.ReaderSheet, SquartorGlassTier.BottomSheet.glassVariant)
+        assertEquals(16.dp, SquartorGlassTier.TopBarOrb.maxPull)
+        assertTrue(SquartorGlassTier.TopBarOrb.adaptivePressPuff)
+        assertTrue(SquartorMotion.HeroCloseVisibilityThreshold <= 0.0005f)
+        for (tier in SquartorGlassTier.entries) {
+            assertTrue(
+                "Liquid Glass tier ${tier.name} must never press-shrink inward (maxPressScale=${tier.maxPressScale})",
+                tier.maxPressScale >= 1f,
+            )
+        }
+        assertEquals(20.dp, SquartorRadius.concentricInner(SquartorRadius.BottomSheet, 10.dp))
+        assertEquals(8.dp, SquartorRadius.concentricInner(10.dp, 6.dp))
+
+        val zStack = listOf(
+            SquartorZLayer.ContentBase,
+            SquartorZLayer.SeriesInner,
+            SquartorZLayer.Subpage,
+            SquartorZLayer.ReaderFootnote,
+            SquartorZLayer.FolderImport,
+            SquartorZLayer.OnlineDetail,
+            SquartorZLayer.ReaderHeroBook,
+            SquartorZLayer.MainDock,
+            SquartorZLayer.AnnotationZoom,
+            SquartorZLayer.Popover,
+            SquartorZLayer.PopoverConfirm,
+            SquartorZLayer.PopoverPrompt,
+            SquartorZLayer.ReaderHeroAnnotation,
+            SquartorZLayer.AudiobookMiniBar,
+            SquartorZLayer.DetailSheet,
+            SquartorZLayer.RootModal,
+            SquartorZLayer.ReaderDetailOverlay,
+            SquartorZLayer.AudiobookFullScreen,
+            SquartorZLayer.PerfHud,
+            SquartorZLayer.ThemeRevealPrewarm,
+        )
+        for (i in 0 until zStack.lastIndex) {
+            assertTrue(
+                "SquartorZLayer must stay strictly ascending at index $i (${zStack[i]} >= ${zStack[i + 1]})",
+                zStack[i] < zStack[i + 1],
+            )
+        }
     }
 }

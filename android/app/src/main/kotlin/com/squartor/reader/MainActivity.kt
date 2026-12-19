@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
@@ -13,8 +14,10 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -45,6 +48,61 @@ import java.io.File
 class MainActivity : ComponentActivity() {
 
     private val viewModel: AppViewModel by viewModels()
+
+    /**
+     * On Android 15+ (API 35+), AOSP BackAnimationController suppresses SystemUI Binder
+     * `onBackProgressed` IPC whenever `window.getFrame() == mTouchableArea`, expecting client-side
+     * `DecorView.onInterceptTouchEvent(ACTION_MOVE)` to compute progress. OEM gesture layers that
+     * drop hardware-touch `ACTION_MOVE` at InputReader once the edge gesture triggers (e.g. Flyme
+     * 12) leave app-generated progress frozen at 0. Extending the fullscreen window height by 1
+     * offscreen pixel (`FLAG_LAYOUT_NO_LIMITS`) opts into Android's official SystemUI Binder
+     * progress path with zero visible gap, while restoring `MATCH_PARENT` in multi-window mode.
+     */
+    private fun syncPredictiveBackWindowFrame() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) return
+        val lp = window.attributes
+        val desiredWidth: Int
+        val desiredHeight: Int
+        val desiredFlags: Int
+        val desiredGravity: Int
+        val desiredDimAmount: Float
+        if (isInMultiWindowMode) {
+            desiredWidth = WindowManager.LayoutParams.MATCH_PARENT
+            desiredHeight = WindowManager.LayoutParams.MATCH_PARENT
+            desiredFlags = lp.flags and
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv() and
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+            desiredGravity = Gravity.NO_GRAVITY
+            desiredDimAmount = 0f
+        } else {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            if (bounds.width() <= 0 || bounds.height() <= 0) return
+            desiredWidth = bounds.width()
+            desiredHeight = bounds.height() + 1
+            // FLAG_DIM_BEHIND with dimAmount=0f keeps WindowState.isDimming() true so AOSP
+            // DisplayPolicy continues applying APPEARANCE_LIGHT_STATUS_BARS to this window even
+            // though explicit pixel height makes LayoutParams.isFullscreen() return false.
+            desiredFlags = lp.flags or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND
+            desiredGravity = Gravity.TOP or Gravity.START
+            desiredDimAmount = 0f
+        }
+        if (lp.width != desiredWidth ||
+            lp.height != desiredHeight ||
+            lp.flags != desiredFlags ||
+            lp.gravity != desiredGravity ||
+            lp.dimAmount != desiredDimAmount
+        ) {
+            lp.width = desiredWidth
+            lp.height = desiredHeight
+            lp.flags = desiredFlags
+            lp.gravity = desiredGravity
+            lp.dimAmount = desiredDimAmount
+            window.attributes = lp
+        }
+    }
 
     private data class ResolvedPickedSources(
         val sources: List<String>,
@@ -313,6 +371,7 @@ class MainActivity : ComponentActivity() {
         viewModel.books.value
         com.squartor.reader.ui.glass.CoverAssetCache.versionTick
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        syncPredictiveBackWindowFrame()
         requestHighestRefreshRate()
         handleIncomingBookIntent(intent)
 
@@ -397,9 +456,20 @@ class MainActivity : ComponentActivity() {
         handleIncomingBookIntent(intent)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        syncPredictiveBackWindowFrame()
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        syncPredictiveBackWindowFrame()
+    }
+
     override fun onResume() {
         super.onResume()
         resumePendingAllFilesActionsIfGranted()
+        syncPredictiveBackWindowFrame()
         requestHighestRefreshRate()
     }
 
@@ -417,6 +487,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            syncPredictiveBackWindowFrame()
             requestHighestRefreshRate()
         }
     }

@@ -192,6 +192,8 @@ fun FusedGlassCapsule(
                                 enabled = action.enabled && !action.hidden && !wholeHidden,
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = isDark,
+                                haloColor = Color.Transparent,
+                                scaleOnPress = false,
                                 contentDescription = action.contentDescription,
                             ),
                     ) {

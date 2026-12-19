@@ -20,6 +20,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
@@ -306,74 +307,177 @@ fun Modifier.scrollEdgeVeil(
  * feeds (Discovery & Shelf only; Stats excluded) while lowering the floating Mini-Dock into
  * the Main Dock's bottom slot. Zero per-frame recompositions: mutates state only on threshold crossings.
  */
+internal fun createDockAutoHideNestedScrollConnection(
+    hideThresholdPx: Float,
+    showThresholdPx: Float,
+    isEnabled: () -> Boolean,
+    isAtTop: () -> Boolean,
+    onScrollHiddenChanged: (Boolean) -> Unit,
+    isHiddenProvider: (() -> Boolean?)? = null,
+    onScrollHintChanged: ((progress: Float, isTracking: Boolean) -> Unit)? = null,
+): androidx.compose.ui.input.nestedscroll.NestedScrollConnection =
+    object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+        private var accumulatedDy = 0f
+        private var hiddenNow = false
+        private var lastHint = 0f
+        private var lastTracking = false
+        private var waitingForFreshUserDrag = false
+
+        private fun emitHint(progress: Float, isTracking: Boolean) {
+            val clamped = progress.coerceIn(0f, 1f)
+            if (kotlin.math.abs(clamped - lastHint) > 0.001f || isTracking != lastTracking) {
+                lastHint = clamped
+                lastTracking = isTracking
+                onScrollHintChanged?.invoke(clamped, isTracking)
+            }
+        }
+
+        private fun syncExternalHidden() {
+            val ext = isHiddenProvider?.invoke()
+            if (ext != null && ext != hiddenNow) {
+                // External expand (e.g. tapping the compact 44dp left orb mid-fling): ignore
+                // residual SideEffect inertia until a fresh UserInput drag or post-fling settle.
+                if (hiddenNow && !ext) {
+                    waitingForFreshUserDrag = true
+                }
+                hiddenNow = ext
+                accumulatedDy = 0f
+                emitHint(0f, false)
+            }
+        }
+
+        override fun onPreScroll(
+            available: androidx.compose.ui.geometry.Offset,
+            source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+        ): androidx.compose.ui.geometry.Offset {
+            syncExternalHidden()
+            if (!isEnabled()) {
+                waitingForFreshUserDrag = false
+                accumulatedDy = 0f
+                emitHint(0f, false)
+                if (hiddenNow) {
+                    hiddenNow = false
+                    onScrollHiddenChanged(false)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+            if (waitingForFreshUserDrag) {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                    waitingForFreshUserDrag = false
+                } else {
+                    accumulatedDy = 0f
+                    emitHint(0f, false)
+                    return androidx.compose.ui.geometry.Offset.Zero
+                }
+            }
+            val dy = available.y
+            if (kotlin.math.abs(dy) < 0.5f) return androidx.compose.ui.geometry.Offset.Zero
+            if (isAtTop() && dy >= 0f) {
+                accumulatedDy = 0f
+                emitHint(0f, false)
+                if (hiddenNow) {
+                    hiddenNow = false
+                    onScrollHiddenChanged(false)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+            if ((accumulatedDy > 0f && dy < 0f) || (accumulatedDy < 0f && dy > 0f)) {
+                accumulatedDy = 0f
+                if (dy > 0f) {
+                    emitHint(0f, false)
+                }
+            }
+            accumulatedDy += dy
+            if (!hiddenNow && accumulatedDy <= -hideThresholdPx && !isAtTop()) {
+                hiddenNow = true
+                accumulatedDy = 0f
+                emitHint(0f, false)
+                onScrollHiddenChanged(true)
+            } else if (hiddenNow && accumulatedDy >= showThresholdPx) {
+                hiddenNow = false
+                accumulatedDy = 0f
+                emitHint(0f, false)
+                onScrollHiddenChanged(false)
+            } else if (!hiddenNow && accumulatedDy < 0f && !isAtTop()) {
+                val isTracking = source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput
+                emitHint((-accumulatedDy / hideThresholdPx).coerceIn(0f, 1f), isTracking)
+            } else if (lastHint > 0f) {
+                emitHint(0f, false)
+            }
+            return androidx.compose.ui.geometry.Offset.Zero
+        }
+
+        override fun onPostScroll(
+            consumed: androidx.compose.ui.geometry.Offset,
+            available: androidx.compose.ui.geometry.Offset,
+            source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+        ): androidx.compose.ui.geometry.Offset {
+            syncExternalHidden()
+            if (hiddenNow && isAtTop()) {
+                hiddenNow = false
+                accumulatedDy = 0f
+                emitHint(0f, false)
+                onScrollHiddenChanged(false)
+            } else if (!hiddenNow && isAtTop() && lastHint > 0f) {
+                emitHint(0f, false)
+            }
+            return androidx.compose.ui.geometry.Offset.Zero
+        }
+
+        override suspend fun onPreFling(
+            available: androidx.compose.ui.unit.Velocity,
+        ): androidx.compose.ui.unit.Velocity {
+            syncExternalHidden()
+            if (!hiddenNow && lastHint > 0f) {
+                if (kotlin.math.abs(available.y) > 1f) {
+                    emitHint(lastHint, false)
+                } else {
+                    accumulatedDy = 0f
+                    emitHint(0f, false)
+                }
+            }
+            return androidx.compose.ui.unit.Velocity.Zero
+        }
+
+        override suspend fun onPostFling(
+            consumed: androidx.compose.ui.unit.Velocity,
+            available: androidx.compose.ui.unit.Velocity,
+        ): androidx.compose.ui.unit.Velocity {
+            waitingForFreshUserDrag = false
+            accumulatedDy = 0f
+            emitHint(0f, false)
+            return androidx.compose.ui.unit.Velocity.Zero
+        }
+    }
+
 @Composable
 internal fun rememberDockAutoHideNestedScrollConnection(
     enabled: Boolean,
     isAtTopProvider: () -> Boolean,
     onScrollHiddenChanged: (Boolean) -> Unit,
+    isHiddenProvider: (() -> Boolean?)? = null,
+    onScrollHintChanged: ((progress: Float, isTracking: Boolean) -> Unit)? = null,
 ): androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
     val density = LocalDensity.current
     val latestEnabled = androidx.compose.runtime.rememberUpdatedState(enabled)
     val latestIsAtTop = androidx.compose.runtime.rememberUpdatedState(isAtTopProvider)
     val latestOnChanged = androidx.compose.runtime.rememberUpdatedState(onScrollHiddenChanged)
-    val hideThresholdPx = with(density) { 36.dp.toPx() }
+    val latestIsHidden = androidx.compose.runtime.rememberUpdatedState(isHiddenProvider)
+    val latestOnScrollHintChanged = androidx.compose.runtime.rememberUpdatedState(onScrollHintChanged)
+    val hideThresholdPx = with(density) { 56.dp.toPx() }
     val showThresholdPx = with(density) { 20.dp.toPx() }
     return remember(hideThresholdPx, showThresholdPx) {
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            private var accumulatedDy = 0f
-            private var hiddenNow = false
-
-            override fun onPreScroll(
-                available: androidx.compose.ui.geometry.Offset,
-                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
-            ): androidx.compose.ui.geometry.Offset {
-                if (!latestEnabled.value) {
-                    accumulatedDy = 0f
-                    if (hiddenNow) {
-                        hiddenNow = false
-                        latestOnChanged.value(false)
-                    }
-                    return androidx.compose.ui.geometry.Offset.Zero
-                }
-                val dy = available.y
-                if (kotlin.math.abs(dy) < 0.5f) return androidx.compose.ui.geometry.Offset.Zero
-                if (latestIsAtTop.value() && dy >= 0f) {
-                    accumulatedDy = 0f
-                    if (hiddenNow) {
-                        hiddenNow = false
-                        latestOnChanged.value(false)
-                    }
-                    return androidx.compose.ui.geometry.Offset.Zero
-                }
-                if ((accumulatedDy > 0f && dy < 0f) || (accumulatedDy < 0f && dy > 0f)) {
-                    accumulatedDy = 0f
-                }
-                accumulatedDy += dy
-                if (!hiddenNow && accumulatedDy <= -hideThresholdPx && !latestIsAtTop.value()) {
-                    hiddenNow = true
-                    accumulatedDy = 0f
-                    latestOnChanged.value(true)
-                } else if (hiddenNow && accumulatedDy >= showThresholdPx) {
-                    hiddenNow = false
-                    accumulatedDy = 0f
-                    latestOnChanged.value(false)
-                }
-                return androidx.compose.ui.geometry.Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: androidx.compose.ui.geometry.Offset,
-                available: androidx.compose.ui.geometry.Offset,
-                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
-            ): androidx.compose.ui.geometry.Offset {
-                if (hiddenNow && latestIsAtTop.value()) {
-                    hiddenNow = false
-                    accumulatedDy = 0f
-                    latestOnChanged.value(false)
-                }
-                return androidx.compose.ui.geometry.Offset.Zero
-            }
-        }
+        createDockAutoHideNestedScrollConnection(
+            hideThresholdPx = hideThresholdPx,
+            showThresholdPx = showThresholdPx,
+            isEnabled = { latestEnabled.value },
+            isAtTop = { latestIsAtTop.value() },
+            onScrollHiddenChanged = { latestOnChanged.value(it) },
+            isHiddenProvider = { latestIsHidden.value?.invoke() },
+            onScrollHintChanged = { progress, isTracking ->
+                latestOnScrollHintChanged.value?.invoke(progress, isTracking)
+            },
+        )
     }
 }
 
@@ -442,20 +546,21 @@ fun BottomMiniDockScrollEdgeFade(
                 style = AndroidPaint.Style.FILL
             }
             val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-            val lightWeights: FloatArray = floatArrayOf(0.00f, 0.07f, 0.21f, 0.44f, 0.68f, 0.85f, 0.95f, 0.99f, 1.00f)
+            val lightWeights: FloatArray = floatArrayOf(0.00f, 0.02f, 0.06f, 0.14f, 0.26f, 0.44f, 0.66f, 0.86f, 1.00f)
             val darkWeights: FloatArray = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
             val colors: IntArray = IntArray(9)
         }
     }
+    val effectiveExtraDp = if (isLight) heightExtraDp.coerceAtMost(72.dp) else heightExtraDp
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(bottomInset + heightExtraDp)
+            .height(bottomInset + effectiveExtraDp)
             .drawBehind {
                 val vis = visibilityAlphaState.value.coerceIn(0f, 1f)
                 if (vis <= 0.004f || size.height <= 1f) return@drawBehind
                 val color = if (isLight) lightColor else DarkCoolEdgeBlack
-                val peak = (if (isLight) 0.92f else 0.96f) * vis
+                val peak = (if (isLight) 0.44f else 0.96f) * vis
                 if (ditherCache.paint.shader == null ||
                     ditherCache.color != color ||
                     ditherCache.isLightMode != isLight ||
@@ -485,4 +590,56 @@ fun BottomMiniDockScrollEdgeFade(
                 }
             },
     )
+}
+
+@org.intellij.lang.annotations.Language("AGSL")
+private const val AGSL_GLASS_SAFE_HORIZONTAL_EDGE_FADE_SHADER = """
+uniform shader content;
+uniform float width;
+uniform float fadeLeftPx;
+uniform float fadeRightPx;
+
+half4 main(float2 coord) {
+    half4 c = content.eval(coord);
+    float leftMask = fadeLeftPx > 0.5 ? smoothstep(0.0, fadeLeftPx, coord.x) : 1.0;
+    float rightMask = fadeRightPx > 0.5 ? smoothstep(0.0, fadeRightPx, width - coord.x) : 1.0;
+    float mask = clamp(leftMask * rightMask, 0.0, 1.0);
+    return c * half(mask);
+}
+"""
+
+/**
+ * Android 16 HWUI-safe horizontal alpha feathering for marquee text inside live Liquid Glass
+ * capsules. Uses a premultiplied-alpha AGSL `RenderEffect` instead of `CompositingStrategy.Offscreen`
+ * + `BlendMode.DstIn` so underlying live glass refraction is never punched white.
+ */
+@Composable
+fun Modifier.glassSafeHorizontalEdgeFade(
+    fadeWidth: Dp = 14.dp,
+    enabled: Boolean = true,
+): Modifier {
+    if (!enabled || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+        return this
+    }
+    val shader = remember {
+        android.graphics.RuntimeShader(AGSL_GLASS_SAFE_HORIZONTAL_EDGE_FADE_SHADER)
+    }
+    return this.graphicsLayer {
+        val w = size.width
+        if (w > 2f) {
+            val fadePx = fadeWidth.toPx().coerceIn(0f, w * 0.30f)
+            if (fadePx > 0.5f) {
+                shader.setFloatUniform("width", w)
+                shader.setFloatUniform("fadeLeftPx", fadePx)
+                shader.setFloatUniform("fadeRightPx", fadePx)
+                renderEffect = android.graphics.RenderEffect
+                    .createRuntimeShaderEffect(shader, "content")
+                    .asComposeRenderEffect()
+            } else {
+                renderEffect = null
+            }
+        } else {
+            renderEffect = null
+        }
+    }
 }

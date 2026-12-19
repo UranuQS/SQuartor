@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -16,11 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -28,14 +33,18 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -43,6 +52,10 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -58,11 +71,21 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private fun smoothstep01(edge0: Float, edge1: Float, x: Float): Float {
+    val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
+}
 
 internal class LiquidDockTouchState {
     var glowAt: Offset = Offset.Zero
     var pressedIndex: Int? = null
     var dropping: Boolean = false
+    var liftRequested: Boolean = false
+    var liftedForSec: Float = 0f
     var pillSpotlightPos: Offset = Offset.Unspecified
 }
 
@@ -84,8 +107,10 @@ internal fun LiquidDockExpandedTabsOverlay(
     currentBatchMode: Boolean,
     isSlideVisible: Boolean,
     compactProgressState: State<Float>,
+    feedCompactShrinkState: State<Float>? = null,
     slideProgressState: State<Float>,
     animatedPillWidthState: State<Dp>,
+    expandedPillWidthState: State<Dp>,
     maxWidthState: State<Dp>,
     orbRevealState: State<Float>,
     safeSelectedState: State<Int>,
@@ -106,7 +131,6 @@ internal fun LiquidDockExpandedTabsOverlay(
     stretch: DockSpring,
     glow: DockSpring,
     glowSpread: DockSpring,
-    buoyancyReboundSpring: SpringSpec,
     performTickHaptic: () -> Unit,
     performConfirmHaptic: () -> Unit,
     performEdgeHaptic: () -> Unit,
@@ -137,11 +161,36 @@ internal fun LiquidDockExpandedTabsOverlay(
     latestOnExpandFromCompact: State<(() -> Unit)?>,
     audiobookCompactState: AudiobookDockCompactState?,
 ) {
-    val showExpandedTabs by remember {
-        derivedStateOf { compactProgressState.value < 0.96f }
+    val density = LocalDensity.current
+    val compactBlurSteps = remember(density) {
+        Array<RenderEffect?>(17) { step ->
+            if (step == 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                null
+            } else {
+                val px = (step * 0.5f * density.density).coerceAtLeast(0.5f)
+                BlurEffect(px, px, TileMode.Decal)
+            }
+        }
     }
-    val showCompactOrbIcon by remember {
-        derivedStateOf { compactProgressState.value > 0.20f }
+    val compactExpandPuffSpring = remember {
+        SpringSpec(mass = 1.0, stiffness = 260.0, dampingRatio = 0.42)
+    }
+    val puffCoroutineScope = rememberCoroutineScope()
+    val puffReleaseJobRef = remember { arrayOfNulls<Job>(1) }
+    DisposableEffect(Unit) {
+        onDispose {
+            puffReleaseJobRef[0]?.cancel()
+            puffReleaseJobRef[0] = null
+        }
+    }
+    val expandedTabsTouchEnabled by remember {
+        derivedStateOf { compactProgressState.value <= 0.35f }
+    }
+    LaunchedEffect(batchMode, effectiveHidden, expandedTabsTouchEnabled) {
+        if (batchMode || effectiveHidden || !expandedTabsTouchEnabled) {
+            puffReleaseJobRef[0]?.cancel()
+            puffReleaseJobRef[0] = null
+        }
     }
     val compactOrbInteractive by remember {
         derivedStateOf {
@@ -151,25 +200,17 @@ internal fun LiquidDockExpandedTabsOverlay(
         }
     }
     Box(modifier = Modifier.fillMaxSize()) {
-        if (showExpandedTabs) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val t = compactProgressState.value.coerceIn(0f, 1f)
-                        if (t > 0.001f) {
-                            val f = (1f - t * 2.2f).coerceIn(0f, 1f)
-                            alpha = f
-                            val s = 0.86f + 0.14f * f
-                            scaleX = s
-                            scaleY = s
-                        } else {
-                            alpha = 1f
-                            scaleX = 1f
-                            scaleY = 1f
-                        }
-                    }
-                    .pointerInput(destinations.size, effectiveHidden, batchMode) {
+        // Keep the 4-Tab icon row mounted continuously across compactT in [0, 1]:
+        // - Non-selected tabs dynamically glide leftward in a compressed train inside the
+        //   shrinking glass capsule as they fade (exact iOS 26 suction, never frozen & hard-chopped!);
+        // - The selected tab icon is a SINGLE continuous entity that glides smoothly from its
+        //   expanded slot straight into dead-center of the 44dp/62dp left orb (zero crossfade dip!).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (expandedTabsTouchEnabled) {
+                        Modifier.pointerInput(destinations.size, effectiveHidden, batchMode) {
                         if (effectiveHidden || currentBatchMode) return@pointerInput
                         val bottomGestureGuardPx = 1.5.dp.toPx()
                         val topHitMarginPx = 3.dp.toPx()
@@ -187,11 +228,12 @@ internal fun LiquidDockExpandedTabsOverlay(
                             val livePitchPx = liveInnerSpan / max(1, destinations.size)
                             val liveTrackStartX = padPx * 2f
 
-                            fun livePositionAt(xPx: Float): Float {
-                                val pos = (xPx - liveTrackStartX) / livePitchPx - 0.5f
-                                if (pos < 0f) return rubberBand(pos, OVERDRAG)
-                                if (pos > lastIndex) return lastIndex + rubberBand(pos - lastIndex, OVERDRAG)
-                                return pos
+                            fun rawPositionAt(xPx: Float): Float = (xPx - liveTrackStartX) / livePitchPx - 0.5f
+
+                            fun clampedPosition(rawPos: Float): Float {
+                                if (rawPos < 0f) return rubberBand(rawPos, OVERDRAG)
+                                if (rawPos > lastIndex) return lastIndex + rubberBand(rawPos - lastIndex, OVERDRAG)
+                                return rawPos
                             }
 
                             fun liveIndexAt(pos: Float): Int = pos.roundToInt().coerceIn(0, lastIndex)
@@ -208,25 +250,36 @@ internal fun LiquidDockExpandedTabsOverlay(
                             }
 
                             val tracker = VelocityTracker()
-                            tracker.addPosition(down.uptimeMillis, down.position)
+                            val downUptimeMs = down.uptimeMillis
+                            var upUptimeMs = downUptimeMs
+                            tracker.addPosition(downUptimeMs, down.position)
                             var dragging = false
                             var abortedByVerticalGesture = false
                             var lastX = startX
                             var wasOverdragging = false
                             var wasLimitReached = false
 
-                            val initialIdx = liveIndexAt(livePositionAt(startX))
+                            val dockLongDimDp = max(animatedPillWidthState.value.value, BAR_HEIGHT_DP)
+                            val startRawPos = rawPositionAt(startX)
+                            val initialIdx = liveIndexAt(clampedPosition(startRawPos))
+                            val touchAnchorSlots = (startRawPos - initialIdx.toFloat()).coerceIn(-0.45f, 0.45f)
                             touchState.pressedIndex = initialIdx
                             touchState.dropping = false
                             onDragScrubbingChanged(false)
                             touchState.glowAt = down.position
                             glowSpread.jumpTo(0f)
-                            glow.springTo(1f, glowInSpring)
+                            glow.springTo(1f, GLASMIO_GLOW_IN_SPRING)
                             if (allowTapDropletLiftState.value) {
-                                lift.springTo(1f, liftUpSpring)
+                                if (!touchState.liftRequested || lift.value <= 0.01f) {
+                                    touchState.liftedForSec = 0f
+                                }
+                                touchState.liftRequested = true
+                                lift.springTo(1f, GLASMIO_LENS_LIFT_UP_SPRING)
                             }
-                            buoyancy.springTo(1f, pressSpring)
-                            lens.springTo(initialIdx.toFloat(), travelSpring)
+                            puffReleaseJobRef[0]?.cancel()
+                            puffReleaseJobRef[0] = null
+                            buoyancy.springTo(1f, glasmioPuffPressSpring(dockLongDimDp))
+                            lens.springTo(initialIdx.toFloat(), GLASMIO_MAIN_RESTING_CENTER_SPRING)
 
                             var pointerId = down.id
                             var committed = true
@@ -237,6 +290,7 @@ internal fun LiquidDockExpandedTabsOverlay(
                                     committed = false
                                     break
                                 }
+                                upUptimeMs = change.uptimeMillis
                                 if (change.isConsumed && !dragging) {
                                     abortedByVerticalGesture = true
                                     committed = false
@@ -255,10 +309,13 @@ internal fun LiquidDockExpandedTabsOverlay(
                                         dragging = true
                                         onDragScrubbingChanged(true)
                                         if (allowDragDropletLiftState.value) {
-                                            lift.springTo(1f, liftUpSpring)
+                                            if (!touchState.liftRequested || lift.value <= 0.01f) {
+                                                touchState.liftedForSec = 0f
+                                            }
+                                            touchState.liftRequested = true
+                                            lift.springTo(1f, GLASMIO_LENS_LIFT_UP_SPRING)
                                         }
                                         swell.springTo(1f, pressSpring)
-                                        buoyancy.springTo(0f, pressSpring)
                                     } else if (rawDy < -upSwipeAbortThresholdPx && abs(rawDy) > abs(rawDx) * 1.6f) {
                                         abortedByVerticalGesture = true
                                         committed = false
@@ -283,8 +340,14 @@ internal fun LiquidDockExpandedTabsOverlay(
                                     }
 
                                     val maxPullPx = barHeightPx * PULL_LIMIT
+                                    val parallaxPx = computeGlasmioDragParallaxPx(
+                                        displacementPx = dx - startX,
+                                        barWidthPx = liveBarWidthPx,
+                                        maxParallaxPx = 4.dp.toPx(),
+                                    )
+                                    val overdragPx = if (overshoot != 0f) rubberBand(overshoot, maxPullPx) else 0f
                                     stretch.springTo(
-                                        rubberBand(overshoot, maxPullPx),
+                                        parallaxPx + overdragPx,
                                         trackSpring,
                                     )
 
@@ -296,8 +359,8 @@ internal fun LiquidDockExpandedTabsOverlay(
                                         wasLimitReached = false
                                     }
 
-                                    val pos = livePositionAt(dx)
-                                    lens.springTo(pos, followSpring)
+                                    val pos = clampedPosition(rawPositionAt(dx) - touchAnchorSlots)
+                                    lens.springTo(pos, GLASMIO_TRACKING_CENTER_SPRING)
                                     val idx = liveIndexAt(pos)
                                     if (idx != touchState.pressedIndex) {
                                         performTickHaptic()
@@ -309,15 +372,19 @@ internal fun LiquidDockExpandedTabsOverlay(
 
                             if (abortedByVerticalGesture) {
                                 touchState.pressedIndex = null
-                                touchState.dropping = true
+                                touchState.dropping = false
+                                touchState.liftRequested = false
+                                touchState.liftedForSec = 0f
                                 onDragScrubbingChanged(false)
-                                lens.springTo(safeSelectedState.value.toFloat(), travelSpring)
-                                lift.springTo(0f, liftDownSpring)
-                                glow.springTo(0f, glowOutSpring)
-                                glowSpread.springTo(1f, glowOutSpring)
-                                stretch.springTo(0f, pressSpring)
+                                lens.springTo(safeSelectedState.value.toFloat(), GLASMIO_MAIN_RESTING_CENTER_SPRING)
+                                lift.springTo(0f, GLASMIO_LENS_LIFT_DOWN_SPRING)
+                                glow.springTo(0f, GLASMIO_GLOW_OUT_SPRING)
+                                glowSpread.springTo(1f, GLASMIO_GLOW_OUT_SPRING)
+                                stretch.springTo(0f, GLASMIO_DRAG_SETTLE_SPRING)
                                 swell.springTo(0f, pressSpring)
-                                buoyancy.springTo(0f, pressSpring)
+                                puffReleaseJobRef[0]?.cancel()
+                                puffReleaseJobRef[0] = null
+                                buoyancy.springTo(0f, glasmioPuffReleaseSpring(dockLongDimDp))
                                 return@awaitEachGesture
                             }
 
@@ -326,7 +393,7 @@ internal fun LiquidDockExpandedTabsOverlay(
                             if (dragging && currentPressed != null && committed) {
                                 val vx = tracker.calculateVelocity().x
                                 val velSlots = (vx / livePitchPx).coerceIn(-12f, 12f)
-                                val endPos = livePositionAt(lastX)
+                                val endPos = clampedPosition(rawPositionAt(lastX) - touchAnchorSlots)
                                 val deltaFromStart = endPos - initialIdx.toFloat()
                                 val lead = (vx / livePitchPx * 0.16f).coerceIn(-1.25f, 1.25f)
                                 var flingIdx = (endPos + lead).roundToInt().coerceIn(0, lastIndex)
@@ -352,21 +419,42 @@ internal fun LiquidDockExpandedTabsOverlay(
                             onDragScrubbingChanged(false)
                             val currentSelected = safeSelectedState.value
                             val settleIdx = if (committed && finalIdx != null) finalIdx else currentSelected
-                            lens.springTo(settleIdx.toFloat(), travelSpring, velocityOverride = releaseVelocityOverride)
-                            if (lift.value >= LIFT_SNAP && abs(lens.target - lens.value) <= LIFT_RELEASE) {
-                                touchState.dropping = false
-                                lift.springTo(0f, liftDownSpring)
-                            }
-                            glow.springTo(0f, glowOutSpring)
-                            glowSpread.springTo(1f, glowOutSpring)
-                            stretch.springTo(0f, pressSpring)
-                            swell.springTo(0f, pressSpring)
-                            // iOS Dock Z 轴沉浮回弹：按下压入景深（~0.965x），松手向屏幕外弹性浮起过冲（~1.022x）后稳落 1.0x
-                            buoyancy.springTo(
-                                0f,
-                                buoyancyReboundSpring,
-                                velocityOverride = if (committed && !dragging) -2.8f else 0f,
+                            lens.springTo(
+                                settleIdx.toFloat(),
+                                GLASMIO_MAIN_RESTING_CENTER_SPRING,
+                                velocityOverride = releaseVelocityOverride,
                             )
+                            glow.springTo(0f, GLASMIO_GLOW_OUT_SPRING)
+                            glowSpread.springTo(1f, GLASMIO_GLOW_OUT_SPRING)
+                            stretch.springTo(0f, GLASMIO_DRAG_SETTLE_SPRING)
+                            swell.springTo(0f, pressSpring)
+                            // Glasmio iOS 26/27 outward press-puff: quick taps complete a crisp ~130ms
+                            // outward pulse before springing home; held presses / drags release immediately.
+                            val releaseLongDp = max(animatedPillWidthState.value.value, BAR_HEIGHT_DP)
+                            val releaseSpring = glasmioPuffReleaseSpring(releaseLongDp)
+                            if (committed && !dragging) {
+                                val heldMs = (upUptimeMs - downUptimeMs).coerceAtLeast(0L)
+                                if (heldMs < 130L) {
+                                    if (buoyancy.value < 0.85f) {
+                                        buoyancy.springTo(
+                                            1f,
+                                            glasmioPuffPressSpring(releaseLongDp),
+                                            velocityOverride = max(buoyancy.velocity, 3.0f),
+                                        )
+                                    }
+                                    val holdDelayMs = (130L - heldMs).coerceIn(45L, 130L)
+                                    puffReleaseJobRef[0]?.cancel()
+                                    puffReleaseJobRef[0] = puffCoroutineScope.launch {
+                                        delay(holdDelayMs)
+                                        buoyancy.springTo(0f, releaseSpring)
+                                        puffReleaseJobRef[0] = null
+                                    }
+                                } else {
+                                    buoyancy.springTo(0f, releaseSpring)
+                                }
+                            } else {
+                                buoyancy.springTo(0f, releaseSpring)
+                            }
 
                             if (committed && finalIdx != null) {
                                 if (finalIdx != currentSelected) {
@@ -377,20 +465,36 @@ internal fun LiquidDockExpandedTabsOverlay(
                                 onSelected(finalIdx)
                             }
                         }
-                    },
+                    }
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 // 外部未选中图标文字层（静止时跳过 clipPath 离屏裁切，保留语义节点 count = 2）
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawWithContent {
-                            if (isLensSettledAtRestNow()) {
+                            if (isLensSettledAtRestNow() || compactProgressState.value > 0.005f) {
                                 this@drawWithContent.drawContent()
                             } else {
-                                val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
-                                val r = lensRectPx.height / 2f
+                                val rawLensRect = computeLensRectPx(expandedPillWidthState.value.toPx())
+                                val liftVal = lift.value.coerceIn(0f, 1f)
+                                val padX = if (liftVal > 0.05f) 1.5.dp.toPx() * liftVal else 0f
+                                val punchRect = if (padX > 0.1f) {
+                                    Rect(
+                                        left = rawLensRect.left - padX,
+                                        top = rawLensRect.top,
+                                        right = rawLensRect.right + padX,
+                                        bottom = rawLensRect.bottom,
+                                    )
+                                } else {
+                                    rawLensRect
+                                }
+                                val r = punchRect.height / 2f
                                 cachedInactiveClipPath.reset()
-                                cachedInactiveClipPath.addRoundRect(RoundRect(lensRectPx, CornerRadius(r, r)))
+                                cachedInactiveClipPath.addRoundRect(RoundRect(punchRect, CornerRadius(r, r)))
                                 clipPath(cachedInactiveClipPath, clipOp = ClipOp.Difference) {
                                     this@drawWithContent.drawContent()
                                 }
@@ -411,35 +515,107 @@ internal fun LiquidDockExpandedTabsOverlay(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .graphicsLayer {
-                                        if (useZeroLayoutOrbMorph) {
-                                            val deltaW = animatedPillWidthState.value.toPx() - maxWidthState.value.toPx()
-                                            translationX = ((idx + 0.5f) / destinations.size.coerceAtLeast(1)) * deltaW
+                                        val rawT = compactProgressState.value
+                                        val t = rawT.coerceIn(0f, 1f)
+                                        val shrinkRaw = (feedCompactShrinkState?.value ?: 0f).coerceIn(-0.10f, 1.10f)
+                                        val count = destinations.size.coerceAtLeast(1)
+                                        val rowW = if (useZeroLayoutOrbMorph) {
+                                            maxWidthState.value.toPx()
                                         } else {
-                                            translationX = 0f
+                                            expandedPillWidthState.value.toPx()
+                                        }
+                                        val expandedW = expandedPillWidthState.value.toPx()
+                                        val layoutCenterX = padPx * 2f + ((idx + 0.5f) / count) * (rowW - padPx * 4f)
+                                        val expandedCenterX = padPx * 2f + ((idx + 0.5f) / count) * (expandedW - padPx * 4f)
+                                        if (t <= 0.0005f) {
+                                            renderEffect = null
+                                            val bloomW = if (rawT < -0.0005f) animatedPillWidthState.value.toPx() else expandedW
+                                            val bloomCenterX = padPx * 2f + ((idx + 0.5f) / count) * (bloomW - padPx * 4f)
+                                            translationX = bloomCenterX - layoutCenterX
+                                            translationY = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                                            scaleX = 1f
+                                            scaleY = 1f
+                                            alpha = 1f
+                                        } else {
+                                            val livePillW = animatedPillWidthState.value.toPx()
+                                            val orbW = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw.coerceIn(-0.10f, 1.10f)).dp.toPx()
+                                            val orbCenterX = orbW * 0.5f
+                                            val u = smoothstep01(0f, 0.85f, t)
+                                            val maxInsideX = (livePillW - 14.dp.toPx()).coerceAtLeast(orbCenterX)
+                                            val compressedCenterX = (orbCenterX + (expandedCenterX - orbCenterX) * (1f - 0.58f * u))
+                                                .coerceAtMost(maxInsideX)
+                                            translationX = compressedCenterX - layoutCenterX
+                                            translationY = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                                            val s = 1f - 0.26f * u
+                                            scaleX = s
+                                            scaleY = s
+                                            val blurT = smoothstep01(0.05f, 0.66f, t)
+                                            val blurIdx = (blurT * 11f).roundToInt().coerceIn(0, 16)
+                                            renderEffect = if (t >= 0.72f) null else compactBlurSteps[blurIdx]
+                                            alpha = (1f - smoothstep01(0.08f, 0.72f, t)).coerceIn(0f, 1f)
                                         }
                                     }
                                     .drawWithContent {
-                                        if (!(isLensSettledAtRestNow() && idx == safeSelectedState.value)) {
-                                            this@drawWithContent.drawContent()
+                                        val t = compactProgressState.value.coerceIn(0f, 1f)
+                                        val isSettledOrCompact = isLensSettledAtRestNow() || t > 0.005f
+                                        if (t > 0.74f || (isSettledOrCompact && idx == safeSelectedState.value)) {
+                                            return@drawWithContent
                                         }
+                                        this@drawWithContent.drawContent()
                                     },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
+                                val baseSlotTintProvider: () -> Color = {
+                                    if (idx == safeSelectedState.value) {
+                                        val lt = lift.value.coerceIn(0f, 1f)
+                                        if (lt >= 0.995f) {
+                                            inactiveTintResolver()
+                                        } else {
+                                            lerpColor(activeTintResolver(), inactiveTintResolver(), lt)
+                                        }
+                                    } else {
+                                        inactiveTintResolver()
+                                    }
+                                }
+                                val baseSlotLabelColor = remember(idx, activeTintResolver, inactiveLabelColorProducer) {
+                                    ColorProducer {
+                                        if (idx == safeSelectedState.value) {
+                                            val lt = lift.value.coerceIn(0f, 1f)
+                                            if (lt >= 0.995f) {
+                                                inactiveLabelColorProducer()
+                                            } else {
+                                                lerpColor(activeTintResolver(), inactiveLabelColorProducer(), lt)
+                                            }
+                                        } else {
+                                            inactiveLabelColorProducer()
+                                        }
+                                    }
+                                }
                                 LiquidDockTabIcon(
                                     idx = idx,
                                     dest = dest,
                                     safeSelectedState = safeSelectedState,
-                                    tintProvider = inactiveTintResolver,
+                                    tintProvider = baseSlotTintProvider,
                                     modifier = Modifier.size(23.dp),
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 BasicText(
                                     text = dest.label,
                                     style = inactiveLabelStyle,
-                                    color = inactiveLabelColorProducer,
+                                    color = baseSlotLabelColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.graphicsLayer {
+                                        val t = compactProgressState.value.coerceIn(0f, 1f)
+                                        if (t > 0.0005f) {
+                                            alpha = (1f - smoothstep01(0.02f, 0.68f, t)).coerceIn(0f, 1f)
+                                            translationY = 2.5.dp.toPx() * t
+                                        } else {
+                                            alpha = 1f
+                                            translationY = 0f
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -489,11 +665,10 @@ internal fun LiquidDockExpandedTabsOverlay(
                                         activeIconsRecordCache.appIsLight = appIsLight
                                     }
                                     // In-place seamless unrefracted bridge while Kyant0 droplet alpha
-                                    // ramps 0 -> 1 on tap-lift and 1 -> 0 on tap-land: guarantees 100%
-                                    // icon opacity with ZERO cross-sibling layer race and ZERO blink,
-                                    // and skips completely during full drag (t >= 0.985) for 0ms cost.
-                                    if (t < 0.985f) {
-                                        val bridgeAlpha = ((1f - t) / 0.28f).coerceIn(0f, 1f)
+                                    // ramps 0 -> 1 on tap-lift and 1 -> 0 on tap-land (0..0.25 fast optical handoff):
+                                    // guarantees 100% icon opacity with ZERO blink and skips completely for t >= 0.25.
+                                    if (t < 0.25f) {
+                                        val bridgeAlpha = (1f - t / 0.25f).coerceIn(0f, 1f)
                                         val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
                                         if (lensRectPx.width > 1f && lensRectPx.height > 1f && bridgeAlpha > 0.005f) {
                                             val r = lensRectPx.height * 0.5f
@@ -514,7 +689,7 @@ internal fun LiquidDockExpandedTabsOverlay(
                                 }
                             } else {
                                 activeIconsRecordCache.recorded = false
-                                if (isLensSettledAtRestNow()) {
+                                if (isLensSettledAtRestNow() || compactProgressState.value > 0.005f) {
                                     this@drawWithContent.drawContent()
                                 } else {
                                     val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
@@ -542,29 +717,64 @@ internal fun LiquidDockExpandedTabsOverlay(
                         ) {
                             destinations.forEachIndexed { idx, dest ->
                                 val isCenterAnchorDest = idx == if (destinations.size >= 4) 2 else destinations.size / 2
+                                val labelHeightPxState = remember(idx) { mutableFloatStateOf(0f) }
+                                val columnCenterXPxState = remember(idx) { mutableFloatStateOf(0f) }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
+                                        .onPlaced { coords ->
+                                            columnCenterXPxState.floatValue =
+                                                coords.positionInParent().x + coords.size.width * 0.5f
+                                        }
                                         .drawWithContent {
-                                            if (!isLensSettledAtRestNow() || idx == safeSelectedState.value) {
+                                            val isSettledOrCompact = isLensSettledAtRestNow() ||
+                                                compactProgressState.value > 0.005f
+                                            if (!isSettledOrCompact || idx == safeSelectedState.value) {
                                                 this@drawWithContent.drawContent()
                                             }
                                         }
                                         .graphicsLayer {
+                                            val rawT = compactProgressState.value
+                                            val t = rawT.coerceIn(0f, 1f)
+                                            val shrinkRaw = (feedCompactShrinkState?.value ?: 0f).coerceIn(-0.10f, 1.10f)
                                             val useAgslZoom = useKyantDockDroplet
-                                            val magnifyScale = if (useAgslZoom) {
+                                            val magnifyScale = if (useAgslZoom || t > 0.005f) {
                                                 1f
                                             } else {
                                                 1f + LENS_MAGNIFY * lift.value.coerceIn(0f, 1.08f)
                                             }
+                                            renderEffect = null
+                                            alpha = 1f
                                             scaleX = magnifyScale
                                             scaleY = magnifyScale
-                                            if (useZeroLayoutOrbMorph) {
-                                                val deltaW = animatedPillWidthState.value.toPx() - maxWidthState.value.toPx()
-                                                translationX = ((idx + 0.5f) / destinations.size.coerceAtLeast(1)) * deltaW
+                                            val count = destinations.size.coerceAtLeast(1)
+                                            val rowW = if (useZeroLayoutOrbMorph) {
+                                                maxWidthState.value.toPx()
                                             } else {
-                                                translationX = 0f
+                                                expandedPillWidthState.value.toPx()
+                                            }
+                                            val expandedW = expandedPillWidthState.value.toPx()
+                                            val padIntPx = (BAR_PADDING_DP * 2f).dp.roundToPx().toFloat()
+                                            val measuredColCenter = columnCenterXPxState.floatValue
+                                            val layoutCenterX = if (measuredColCenter > 0.5f) {
+                                                padIntPx + measuredColCenter
+                                            } else {
+                                                padPx * 2f + ((idx + 0.5f) / count) * (rowW - padPx * 4f)
+                                            }
+                                            val expandedCenterX = padPx * 2f + ((idx + 0.5f) / count) * (expandedW - padPx * 4f)
+                                            if (t <= 0.0005f) {
+                                                val bloomW = if (rawT < -0.0005f) animatedPillWidthState.value.toPx() else expandedW
+                                                val bloomCenterX = padPx * 2f + ((idx + 0.5f) / count) * (bloomW - padPx * 4f)
+                                                translationX = bloomCenterX - layoutCenterX
+                                                translationY = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
+                                            } else {
+                                                val livePillW = animatedPillWidthState.value.toPx()
+                                                val orbW = (BAR_HEIGHT_DP + (MINI_DOCK_HEIGHT.value - BAR_HEIGHT_DP) * shrinkRaw).dp.toPx()
+                                                val orbCenterX = minOf(orbW * 0.5f, livePillW * 0.5f)
+                                                val desiredCenterX = expandedCenterX * (1f - t) + orbCenterX * t
+                                                translationX = desiredCenterX - layoutCenterX
+                                                translationY = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f * shrinkRaw).dp.toPx()
                                             }
                                         },
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -577,6 +787,28 @@ internal fun LiquidDockExpandedTabsOverlay(
                                         tintProvider = activeTintResolver,
                                         modifier = Modifier
                                             .size(23.dp)
+                                            .graphicsLayer {
+                                                val t = compactProgressState.value.coerceIn(0f, 1f)
+                                                if (t > 0.0005f) {
+                                                    val shrinkRaw = (feedCompactShrinkState?.value ?: 0f).coerceIn(-0.10f, 1.10f)
+                                                    val centerU = smoothstep01(0.04f, 0.76f, t)
+                                                    val iconScale = (1f - 0.13f * shrinkRaw).coerceIn(0.80f, 1.06f)
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                    // Exact geometric vertical centering from actual measured BasicText height
+                                                    // (accounts for CJK includeFontPadding & system fontScale) while preserving
+                                                    // Material's optical 24x24 visual-mass grid alignment:
+                                                    val measuredLabelPx = labelHeightPxState.floatValue.takeIf { it > 1f }
+                                                        ?: 12.dp.toPx()
+                                                    translationX = 0f
+                                                    translationY = (2.dp.toPx() + measuredLabelPx) * 0.5f * centerU
+                                                } else {
+                                                    scaleX = 1f
+                                                    scaleY = 1f
+                                                    translationX = 0f
+                                                    translationY = 0f
+                                                }
+                                            }
                                             .then(
                                                 if (isCenterAnchorDest && onCenterDestinationCenterXChanged != null) {
                                                     Modifier.onGloballyPositioned { coords ->
@@ -602,6 +834,27 @@ internal fun LiquidDockExpandedTabsOverlay(
                                         color = activeLabelColorProducer,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .onSizeChanged { labelHeightPxState.floatValue = it.height.toFloat() }
+                                            .graphicsLayer {
+                                                val t = compactProgressState.value.coerceIn(0f, 1f)
+                                                if (t > 0.0005f) {
+                                                    val labelFade = 1f - smoothstep01(0.02f, 0.68f, t)
+                                                    alpha = labelFade
+                                                    val ls = 1f - 0.16f * smoothstep01(0f, 0.70f, t)
+                                                    scaleX = ls
+                                                    scaleY = ls
+                                                    translationY = 2.5.dp.toPx() * t
+                                                    val lblBlurIdx = (smoothstep01(0.04f, 0.64f, t) * 6f).roundToInt().coerceIn(0, 16)
+                                                    renderEffect = if (labelFade <= 0.005f) null else compactBlurSteps[lblBlurIdx]
+                                                } else {
+                                                    alpha = 1f
+                                                    scaleX = 1f
+                                                    scaleY = 1f
+                                                    translationY = 0f
+                                                    renderEffect = null
+                                                }
+                                            },
                                     )
                                 }
                             }
@@ -609,21 +862,21 @@ internal fun LiquidDockExpandedTabsOverlay(
                     }
                 }
             }
-        }
-        if (showCompactOrbIcon) {
-            val compactDest = destinations[safeSelectedState.value]
+        // Transparent clickable hit target over the compacted left orb (zero duplicate icon drawn!).
+        if (compactOrbInteractive) {
             val compactInteraction = remember { MutableInteractionSource() }
+            val compactOrbSizeDp = androidx.compose.ui.unit.lerp(
+                BAR_HEIGHT_DP.dp,
+                MINI_DOCK_HEIGHT,
+                feedCompactShrinkState?.value?.coerceIn(0f, 1f) ?: 0f,
+            )
             Box(
-                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(BAR_HEIGHT_DP.dp)
+                    .align(Alignment.CenterStart)
+                    .size(width = compactOrbSizeDp, height = BAR_HEIGHT_DP.dp)
                     .graphicsLayer {
-                        val f = ((compactProgressState.value - 0.30f) / 0.55f).coerceIn(0f, 1f)
-                        alpha = f
-                        val s = 0.72f + 0.28f * f
-                        scaleX = s
-                        scaleY = s
+                        val shrinkT = feedCompactShrinkState?.value?.coerceIn(0f, 1f) ?: 0f
+                        translationY = ((BAR_HEIGHT_DP - MINI_DOCK_HEIGHT.value) * 0.5f).dp.toPx() * shrinkT
                     }
                     .semantics {
                         contentDescription = "展开导航栏"
@@ -637,22 +890,15 @@ internal fun LiquidDockExpandedTabsOverlay(
                             performConfirmHaptic()
                             buoyancy.springTo(
                                 0f,
-                                buoyancyReboundSpring,
-                                velocityOverride = -2.8f,
+                                compactExpandPuffSpring,
+                                velocityOverride = 3.4f,
                             )
                             val expandAction = latestOnExpandFromCompact.value
                                 ?: audiobookCompactState?.onExpandFromCompactOrb
                             expandAction?.invoke()
                         },
                     ),
-            ) {
-                LiquidDockVectorTintIcon(
-                    imageVector = compactDest.filled,
-                    contentDescription = null,
-                    tintProvider = activeTintResolver,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            )
         }
     }
 }

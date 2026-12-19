@@ -79,6 +79,7 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
 import com.squartor.reader.ui.glass.VitroPopoverOverlayHost
+import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
@@ -454,7 +455,7 @@ internal fun SubPageScaffold(
                         color = palette.text,
                         fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
+                        letterSpacing = appleOpticalTracking(30.sp, isCjk = true),
                         modifier = Modifier
                             .padding(start = 0.dp, top = 2.dp, bottom = 0.dp)
                             .graphicsLayer { alpha = largeTitleAlphaState.value },
@@ -497,7 +498,7 @@ internal fun SubPageScaffold(
                                 showFloatingCapsuleChrome = true,
                                 verticalOnly = false,
                                 maxPullDp = 14.dp,
-                                pressScaleTarget = 1.12f,
+                                pressScaleTarget = null,
                                 showFingerHighlight = true,
                                 onClick = onBack,
                             ),

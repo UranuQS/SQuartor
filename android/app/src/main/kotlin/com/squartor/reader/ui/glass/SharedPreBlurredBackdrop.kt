@@ -11,12 +11,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
@@ -263,6 +270,7 @@ internal class SharedPreBlurredVitroBackdrop(
     private var lastTopOverrideIdentity: Int = 0
     private var lastCompositedWaterfallVersion: Long = -1L
     private var lastCompositeWasTab0: Boolean = false
+    private val topReuseFeatherPaint: Paint = Paint()
 
     var bakeVersion: Long = 0L
         private set
@@ -505,6 +513,9 @@ internal class SharedPreBlurredVitroBackdrop(
         contentSignature: Long = Long.MIN_VALUE,
         heroPatchSignature: Long = 0L,
         bottomBandOverlay: (DrawScope.() -> Unit)? = null,
+        topReuseSource: SharedPreBlurredVitroBackdrop? = null,
+        topReuseHeightPx: Float = 0f,
+        topReuseFeatherPx: Float = 0f,
     ) {
         bakeTopRegion(
             drawScope = drawScope,
@@ -517,6 +528,9 @@ internal class SharedPreBlurredVitroBackdrop(
             contentSignature = contentSignature,
             heroPatchSignature = heroPatchSignature,
             bandOverlay = bottomBandOverlay,
+            topReuseSource = topReuseSource,
+            topReuseHeightPx = topReuseHeightPx,
+            topReuseFeatherPx = topReuseFeatherPx,
         )
     }
 
@@ -709,6 +723,9 @@ internal class SharedPreBlurredVitroBackdrop(
         contentSignature: Long = Long.MIN_VALUE,
         heroPatchSignature: Long = 0L,
         bandOverlay: (DrawScope.() -> Unit)? = null,
+        topReuseSource: SharedPreBlurredVitroBackdrop? = null,
+        topReuseHeightPx: Float = 0f,
+        topReuseFeatherPx: Float = 0f,
     ) {
         val targetBackdrop = backdrop ?: return
         val wPx = drawScope.size.width.roundToInt()
@@ -716,11 +733,20 @@ internal class SharedPreBlurredVitroBackdrop(
         if (wPx <= 4 || hPx <= 4 || downsampleScale <= 0.01f) return
         val clampedFrac = heightFraction.coerceIn(0.20f, 1f)
         val regionHPx = (hPx * clampedFrac).roundToInt().coerceIn(4, hPx)
+        val activeTopReuse = topReuseSource?.takeIf {
+            it.hasBaked && it.bakedFullWidthPx == wPx && topReuseHeightPx > 1f
+        }
+        val topReuseVersionMatches = if (activeTopReuse != null) {
+            lastCompositedWaterfallVersion == activeTopReuse.bakeVersion
+        } else {
+            lastCompositedWaterfallVersion == -1L
+        }
 
         val nowMs = if (minBakeIntervalMs > 0L) SystemClock.uptimeMillis() else 0L
         if (minBakeIntervalMs > 0L &&
             hasBaked &&
             !lastCompositeWasTab0 &&
+            topReuseVersionMatches &&
             bakedFullWidthPx == wPx &&
             bakedRegionHeightPx == regionHPx &&
             bakedHeroPatchSignature == heroPatchSignature &&
@@ -765,6 +791,43 @@ internal class SharedPreBlurredVitroBackdrop(
                 }) {
                     drawLayer(bakedLayer)
                 }
+                if (activeTopReuse != null) {
+                    val wfInvSx = activeTopReuse.bakedInvSx
+                    val wfInvSy = activeTopReuse.bakedInvSy
+                    val wfBaked = activeTopReuse.bakedLayer
+                    val solidBottom = topReuseHeightPx.coerceIn(1f, hPx.toFloat())
+                    val featherH = topReuseFeatherPx.coerceIn(0f, (hPx.toFloat() - solidBottom).coerceAtLeast(0f))
+                    clipRect(left = 0f, top = 0f, right = wPx.toFloat(), bottom = solidBottom) {
+                        withTransform({
+                            scale(scaleX = wfInvSx, scaleY = wfInvSy, pivot = Offset.Zero)
+                        }) {
+                            drawLayer(wfBaked)
+                        }
+                    }
+                    if (featherH > 1f) {
+                        val featherRect = Rect(0f, solidBottom, wPx.toFloat(), solidBottom + featherH)
+                        drawContext.canvas.saveLayer(featherRect, topReuseFeatherPaint)
+                        clipRect(left = 0f, top = solidBottom, right = wPx.toFloat(), bottom = solidBottom + featherH) {
+                            withTransform({
+                                scale(scaleX = wfInvSx, scaleY = wfInvSy, pivot = Offset.Zero)
+                            }) {
+                                drawLayer(wfBaked)
+                            }
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Black,
+                                    1f to Color.Transparent,
+                                    startY = solidBottom,
+                                    endY = solidBottom + featherH,
+                                ),
+                                topLeft = Offset(0f, solidBottom),
+                                size = Size(wPx.toFloat(), featherH),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                        drawContext.canvas.restore()
+                    }
+                }
             }
         }
         val notifyReady = !hasBaked || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
@@ -782,7 +845,7 @@ internal class SharedPreBlurredVitroBackdrop(
         cachedBottomBaseSig = Long.MIN_VALUE
         hasBakedBottom = false
         lastCompositeWasTab0 = false
-        lastCompositedWaterfallVersion = -1L
+        lastCompositedWaterfallVersion = activeTopReuse?.bakeVersion ?: -1L
         hasBaked = true
         bakedHeroPatchSignature = heroPatchSignature
         bakeVersion++

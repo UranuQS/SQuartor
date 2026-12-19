@@ -665,7 +665,7 @@ fun Modifier.glassPressable(
         .then(semanticsModifier)
         .then(gestureModifier)
         .graphicsLayer {
-            val s = scaleAnim.value
+            val s = if (latestEnabled) scaleAnim.value else 1f
             scaleX = s
             scaleY = s
         }
@@ -678,7 +678,7 @@ fun Modifier.glassPressable(
             val cachedOutline = shape.createOutline(outlineSize, layoutDirection, this)
             onDrawWithContent {
                 drawContent()
-                val h = haloAnim.value.coerceIn(0f, 1f)
+                val h = if (latestEnabled) haloAnim.value.coerceIn(0f, 1f) else 0f
                 if (h > 0.004f) {
                     val c = latestHaloColor
                     val drawColor = c.copy(alpha = c.alpha * h)

@@ -524,6 +524,16 @@ internal fun CoverSkeletonShimmer(palette: AppPalette) {
  * Deterministic 6-hue muted editorial gradient + subtle left book-spine crease + centered title
  * + optional subtle bottom author caption (100% pixel-identical across Hero handoff & local/online).
  */
+internal fun resolveOnlineTypographicFormatEyebrow(
+    isLightNovel: Boolean,
+    sourceName: String,
+): String = if (isLightNovel) {
+    "LIGHT NOVEL"
+} else {
+    val src = sourceName.trim()
+    if (src.isNotBlank()) "ONLINE · ${src.uppercase().take(10)}" else "ONLINE COMIC"
+}
+
 private fun resolveTypographicFormatEyebrow(book: BookEntry): String = when {
     book.format == BookFormat.txt -> "TXT"
     book.format == BookFormat.pdf -> "PDF"
@@ -531,10 +541,10 @@ private fun resolveTypographicFormatEyebrow(book: BookEntry): String = when {
     book.format == BookFormat.mobi -> "MOBI"
     book.format == BookFormat.cbz -> "CBZ"
     book.format == BookFormat.webNovel -> "LIGHT NOVEL"
-    book.format == BookFormat.webComic -> {
-        val src = book.remoteComicMeta?.sourceName?.trim().orEmpty()
-        if (src.isNotBlank()) "ONLINE · ${src.uppercase().take(10)}" else "ONLINE COMIC"
-    }
+    book.format == BookFormat.webComic -> resolveOnlineTypographicFormatEyebrow(
+        isLightNovel = false,
+        sourceName = book.remoteComicMeta?.sourceName.orEmpty(),
+    )
     else -> book.format.name.uppercase()
 }
 
@@ -779,7 +789,11 @@ internal fun TypographicCoverPlaceholder(
             isLarge -> 19.sp
             else -> 16.sp
         },
-        maxLines = if (isCompact) 2 else 3,
+        maxLines = when {
+            isCompact -> 2
+            isLarge -> 4
+            else -> 3
+        },
         contentPadding = when {
             isCompact -> 6.dp
             isLarge -> 12.dp
@@ -862,9 +876,9 @@ internal fun ShelfUnifiedActionPillBar(
                 backdrop = vitroBackdrop,
                 disableVitroBackdrop = disableVitro,
                 verticalOnly = false,
-                maxPullDp = 24.dp,
+                maxPullDp = 16.dp,
                 useLayoutOffset = true,
-                pressScaleTarget = 1.06f,
+                pressScaleTarget = null,
                 showFingerHighlight = true,
                 onClick = null,
             ),
@@ -915,38 +929,27 @@ internal fun ShelfUnifiedActionPillButton(
     animateIconChange: Boolean = false,
     isScrubHighlighted: Boolean = false,
     clickableEnabled: Boolean = true,
+    scaleOnPress: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val active = pressed || isScrubHighlighted
     val pressScale by animateFloatAsState(
         targetValue = when {
             isScrubHighlighted -> 1.08f
-            pressed -> 0.86f
+            pressed && scaleOnPress -> 0.86f
             else -> 1f
         },
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
         label = "unifiedPillBtnScale",
     )
-    val pressHaloAlpha by animateFloatAsState(
-        targetValue = if (active && !isScrubHighlighted) 1f else 0f,
-        animationSpec = tween(durationMillis = 90),
-        label = "unifiedPillBtnHalo",
-    )
-    val haloColor = if (isLight) Color.Black.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.14f)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(width = 40.dp, height = 40.dp)
             .clip(CircleShape)
-            .drawBehind {
-                if (pressHaloAlpha > 0.01f) {
-                    drawCircle(color = haloColor.copy(alpha = haloColor.alpha * pressHaloAlpha))
-                }
-            }
             .graphicsLayer {
                 val vis = orbVisibility().coerceIn(0f, 1f)
                 alpha = if (hidden && vis <= 0.01f) 0f else vis

@@ -597,14 +597,9 @@ internal fun rememberMainReaderHeroCoordinator(
                                     readerContentReveal.snapTo(0f)
                                 }
                             }
-                            val closeAxisThreshold = if (launchSlotKindState.value == HeroLandingSlotKind.AnnotationCard ||
-                                launchSlotKindState.value == HeroLandingSlotKind.ShelfGrid3 ||
-                                launchSlotKindState.value == HeroLandingSlotKind.ShelfList
-                            ) {
-                                0.0012f
-                            } else {
-                                HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD
-                            }
+                            // Tight sub-pixel landing threshold (0.0005f <= ~1.0px even on bottom-row covers at 2400px)
+                            // across ALL cover Hero origins so unmount never teleports the cover by 3–4px.
+                            val closeAxisThreshold = 0.0005f
                             launch {
                                 runTrackedCloseSpring(
                                     heroExpandX,

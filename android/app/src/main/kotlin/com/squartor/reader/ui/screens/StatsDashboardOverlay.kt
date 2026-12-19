@@ -85,6 +85,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import java.time.LocalDate
@@ -544,7 +545,7 @@ private fun EditorialHeroDuration(
                 color = titleInk,
                 fontSize = numSize,
                 fontWeight = FontWeight.Medium,
-                letterSpacing = (-0.8).sp,
+                letterSpacing = appleOpticalTracking(numSize, isCjk = false),
                 maxLines = 1,
                 softWrap = false,
                 style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),

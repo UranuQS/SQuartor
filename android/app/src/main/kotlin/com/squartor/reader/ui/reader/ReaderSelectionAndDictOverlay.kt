@@ -99,11 +99,10 @@ internal data class HighlightSwatch(
 )
 
 internal val SquartorHighlightPalette = listOf(
-    HighlightSwatch(0xFFE8B04B.toInt(), "金句"), // 琥珀
-    HighlightSwatch(0xFF8DB580.toInt(), "共鸣"), // 苔绿
-    HighlightSwatch(0xFF6FA8DC.toInt(), "伏笔"), // 湖蓝
-    HighlightSwatch(0xFFE39AAE.toInt(), "喜爱"), // 藕粉
-    HighlightSwatch(0xFFA59BD8.toInt(), "存疑"), // 雾紫
+    HighlightSwatch(0xFFE8B04B.toInt(), "暖黄"),
+    HighlightSwatch(0xFF8DB580.toInt(), "浅绿"),
+    HighlightSwatch(0xFF6FA8DC.toInt(), "天蓝"),
+    HighlightSwatch(0xFFE39AAE.toInt(), "柔粉"),
 )
 
 internal enum class SelectionPanelMode {
@@ -115,18 +114,10 @@ internal enum class SelectionPanelMode {
     CharacterEditor,
 }
 
-private val LegacySemanticLabelAliases = mapOf(
-    "金句摘录" to "金句",
-    "人物描写" to "共鸣",
-    "伏笔线索" to "伏笔",
-    "核心冲突" to "喜爱",
-    "个人感想" to "存疑",
-)
-
 internal fun resolveSemanticLabel(argb: Int, customMap: Map<Int, String>): String {
     val custom = customMap[argb]?.trim()
     if (!custom.isNullOrEmpty()) {
-        return LegacySemanticLabelAliases[custom] ?: custom
+        return custom
     }
     return SquartorHighlightPalette.firstOrNull { it.argb == argb }?.defaultLabel ?: "标记"
 }
@@ -136,7 +127,7 @@ internal fun estimateSelectionPanelMaxHeightDp(
     hasExistingCharacterNote: Boolean = false,
 ): Float = when (mode) {
     SelectionPanelMode.CompactBar -> 48f
-    SelectionPanelMode.StyleAndColor -> 132f
+    SelectionPanelMode.StyleAndColor -> 104f
     SelectionPanelMode.MoreMenu -> 168f
     SelectionPanelMode.NoteEditor -> 266f
     SelectionPanelMode.Dictionary -> if (hasExistingCharacterNote) 268f else 288f
@@ -247,8 +238,6 @@ internal fun ReaderSelectionToolbarOverlay(
             }
         }
     }
-    var editingSemanticColorArgb by remember { mutableStateOf<Int?>(null) }
-    var semanticDraft by remember { mutableStateOf("") }
 
     var charNameDraft by remember(selectedText, existingCharacterNote?.id) {
         mutableStateOf(existingCharacterNote?.name ?: selectedText.trim().take(16))
@@ -290,6 +279,7 @@ internal fun ReaderSelectionToolbarOverlay(
         densityVal = density.density,
         panelRadiusPx = cardCornerPx,
         largeSheetMode = false,
+        useNativeGlasmioOptics = false,
         onSettledClosedSync = {
             if (latestIsDismissing && !dismissedNotifiedRef[0]) {
                 dismissedNotifiedRef[0] = true
@@ -834,10 +824,7 @@ internal fun ReaderSelectionToolbarOverlay(
                                         HighlightStyleAndColorPanel(
                                             chosenStyle = chosenStyle,
                                             chosenColorArgb = chosenColorArgb,
-                                            colorSemantics = colorSemantics,
                                             hasExisting = existingAnnotation != null,
-                                            editingSemanticColorArgb = editingSemanticColorArgb,
-                                            semanticDraft = semanticDraft,
                                             glass = glass,
                                             selectedAccent = selectedAccent,
                                             onSelectStyle = { nextStyle ->
@@ -850,21 +837,6 @@ internal fun ReaderSelectionToolbarOverlay(
                                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                                 onApplyHighlight(chosenStyle, nextArgb)
                                             },
-                                            onLongPressColor = { argb ->
-                                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                                editingSemanticColorArgb = argb
-                                                semanticDraft = resolveSemanticLabel(argb, colorSemantics)
-                                            },
-                                            onSemanticDraftChange = { semanticDraft = it },
-                                            onCommitSemantic = {
-                                                val targetArgb = editingSemanticColorArgb
-                                                val cleaned = semanticDraft.trim().take(8)
-                                                if (targetArgb != null && cleaned.isNotEmpty()) {
-                                                    onUpdateColorSemantic(targetArgb, cleaned)
-                                                }
-                                                editingSemanticColorArgb = null
-                                            },
-                                            onCancelSemantic = { editingSemanticColorArgb = null },
                                             onDelete = {
                                                 existingAnnotation?.id?.let { onDeleteAnnotation(it) }
                                                 onDismissRequest()
@@ -879,7 +851,6 @@ internal fun ReaderSelectionToolbarOverlay(
                                             noteDraft = noteDraft,
                                             accentColor = Color(chosenColorArgb),
                                             chosenColorArgb = chosenColorArgb,
-                                            colorSemantics = colorSemantics,
                                             hasExisting = existingAnnotation != null,
                                             bookFontFamily = bookFontFamily,
                                             glass = glass,

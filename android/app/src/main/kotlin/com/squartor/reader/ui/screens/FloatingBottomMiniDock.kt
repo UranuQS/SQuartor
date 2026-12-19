@@ -10,8 +10,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
@@ -62,6 +65,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -83,21 +88,31 @@ import androidx.compose.ui.util.lerp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.DiscoveryMiniDockInnerRow
+import com.squartor.reader.ui.glass.DockAgslPressGlow
 import com.squartor.reader.ui.glass.DockBatchedGlassGeometry
 import com.squartor.reader.ui.glass.DockSpring
+import com.squartor.reader.ui.glass.GlasmioPressGlowDriver
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.MINI_DOCK_DARK_INACTIVE_INK
 import com.squartor.reader.ui.glass.MINI_DOCK_HEIGHT
+import com.squartor.reader.ui.glass.MINI_DOCK_LENS_GROWTH_DP
 import com.squartor.reader.ui.glass.MINI_DOCK_LIGHT_INACTIVE_INK
 import com.squartor.reader.ui.glass.MINI_DOCK_OVERFLOW_PAD
 import com.squartor.reader.ui.glass.MINI_DOCK_PAD
 import com.squartor.reader.ui.glass.MiniDockLiftedPrismDropletOverlay
 import com.squartor.reader.ui.glass.MiniDockScrubSession
 import com.squartor.reader.ui.glass.MiniDockSegmentedInnerTrack
+import com.squartor.reader.ui.glass.ShelfCountTransitionText
+import com.squartor.reader.ui.glass.computeGlasmioControlPressScale
+import com.squartor.reader.ui.glass.computeGlasmioDragDeformExtra
+import com.squartor.reader.ui.glass.computeGlasmioPressGlowParams
+import com.squartor.reader.ui.glass.computeGlasmioPressScale
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
+import com.squartor.reader.ui.glass.glasmioControlPressSpring
+import com.squartor.reader.ui.glass.glasmioControlReleaseSpring
 import com.squartor.reader.ui.glass.glassLayerBackdrop
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
 import com.squartor.reader.ui.glass.ios27DockMilkyTintColor
@@ -111,9 +126,14 @@ import com.squartor.reader.ui.glass.resolveDiscoveryMiniDockSegmentWidths
 import com.squartor.reader.ui.glass.trueRefractionFusedDockGlass
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.tanh
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 internal const val MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA: Float = 0.28f
 
@@ -155,6 +175,23 @@ internal fun resolveTab0MiniDockMode(
     discoveryVisible: Boolean,
 ): UnifiedMiniDockMode =
     if (flipProgress >= 0.5f && discoveryVisible) UnifiedMiniDockMode.Discovery else UnifiedMiniDockMode.None
+
+/**
+ * Only Tab 1 (Shelf) at rest may hide [UnifiedFloatingBottomMiniDock] for its straddle upward
+ * handover. Scoping strictly to `selectedTab == 1 && !isTabTransitioning` guarantees background
+ * cold-start shelf book loading (where Tab 1 flips `hasWaterfallHeader: false -> true` while the
+ * user is still on Tab 0) can never suppress Tab 0 Discovery or Tab 2 Stats Mini-Dock.
+ */
+internal fun shouldHideMiniDockForShelfUpwardTakeover(
+    selectedTab: Int,
+    isTabTransitioning: Boolean,
+    shelfHandoffHidden: Boolean,
+    shelfFlightEpoch: Int,
+    consumedShelfFlightEpoch: Int,
+    shelfFlightToBottom: Boolean,
+): Boolean = selectedTab == 1 &&
+    !isTabTransitioning &&
+    (shelfHandoffHidden || (shelfFlightEpoch > consumedShelfFlightEpoch && !shelfFlightToBottom))
 
 private val SHELF_MINI_LABELS = listOf("在读", "未读", "全部")
 
@@ -226,7 +263,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     transitionFromTabState: State<Int>,
     transitionToTabState: State<Int>,
     transitionProgressState: State<Float>,
-    isShelfBatchDockActive: Boolean,
+    @Suppress("UNUSED_PARAMETER") isShelfBatchDockActive: Boolean,
     hideDockState: State<Boolean>,
     showStatsDetailState: State<Boolean>,
     showImportPageState: State<Boolean>,
@@ -298,7 +335,6 @@ internal fun UnifiedFloatingBottomMiniDock(
     val latestOnShelfFlightActiveChanged by rememberUpdatedState(onShelfFlightActiveChanged)
     val statsAdaptiveChrome = LocalStatsAdaptiveChromeHost.current
 
-    val latestBatchActive by rememberUpdatedState(isShelfBatchDockActive)
     val latestReaderOpaque by rememberUpdatedState(readerFullyOpaque)
     val latestDiscoveryVisible by rememberUpdatedState(discoveryVisible)
     val latestShelfVisible by rememberUpdatedState(shelfVisible)
@@ -365,7 +401,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             flipProgress = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f,
             discoveryVisible = latestDiscoveryVisible,
         )
-        1 -> if (!latestBatchActive && latestShelfVisible) UnifiedMiniDockMode.Shelf else UnifiedMiniDockMode.None
+        1 -> if (latestShelfVisible) UnifiedMiniDockMode.Shelf else UnifiedMiniDockMode.None
         2 -> {
             // Keep Tab 2 Mini-Dock permanently on `周 | 月 | 年 | 全部` across both PosterWall and AnnotationsWall
             // (zero width morph / zero cross-slide during T1 flip; hides cleanly only while searching annotations or camera-focused).
@@ -496,20 +532,21 @@ internal fun UnifiedFloatingBottomMiniDock(
         }
     }
     LaunchedEffect(homeSearchFlipHost) {
-        snapshotFlow {
-            latestDiscoveryVisible to (homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f)
-        }.collectLatest { (vis, fp) ->
-            if (!vis) {
-                tab0DiscoveryReadyAnim.snapTo(0f)
-            } else if (selectedTabState.value == 0 && fp > 0.08f && tab0DiscoveryReadyAnim.value < 0.99f) {
-                tab0DiscoveryReadyAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                )
-            } else {
-                tab0DiscoveryReadyAnim.snapTo(1f)
+        snapshotFlow { latestDiscoveryVisible }
+            .distinctUntilChanged()
+            .collectLatest { vis ->
+                val fp = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+                if (!vis) {
+                    tab0DiscoveryReadyAnim.snapTo(0f)
+                } else if (selectedTabState.value == 0 && fp > 0.08f && tab0DiscoveryReadyAnim.value < 0.99f) {
+                    tab0DiscoveryReadyAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    )
+                } else {
+                    tab0DiscoveryReadyAnim.snapTo(1f)
+                }
             }
-        }
     }
 
     LaunchedEffect(statsAdaptiveChrome, homeSearchFlipHost) {
@@ -613,7 +650,13 @@ internal fun UnifiedFloatingBottomMiniDock(
         } else {
             shelfStraddleDeltaYPx.coerceAtMost(0f)
         }
-        if (exactStartDeltaY >= -2f || isTabPagerTransitioningState.value || selectedTabState.value != 1) {
+        if (isTabPagerTransitioningState.value || selectedTabState.value != 1) {
+            shelfRelocationOffsetY.snapTo(0f)
+            shelfHandoffHiddenState.value = false
+            latestOnShelfFlightActiveChanged(false)
+            return@LaunchedEffect
+        }
+        if (exactStartDeltaY >= -2f) {
             shelfRelocationOffsetY.snapTo(0f)
             if (!shelfFlightToBottom) {
                 shelfHandoffHiddenState.value = true
@@ -659,15 +702,19 @@ internal fun UnifiedFloatingBottomMiniDock(
     val mainDockBottom = dockBottom
     val normalPillBottom = mainDockBottom + 62.dp + 12.dp
     val dropDistancePx = with(density) { (normalPillBottom - mainDockBottom).coerceAtLeast(0.dp).toPx() }
-    val isPureAllShowcase = settledModeState.value == UnifiedMiniDockMode.StatsPoster &&
+    val isStatsMiniDock = settledModeState.value == UnifiedMiniDockMode.StatsPoster
+    val isPureAllShowcase = isStatsMiniDock &&
         statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true
-    val shouldDropToBottom = isPureAllShowcase || (lowerToMainDockBottom && settledModeState.value != UnifiedMiniDockMode.None)
+    val shouldDropTarget = isPureAllShowcase || (lowerToMainDockBottom && settledModeState.value != UnifiedMiniDockMode.None)
+    // Lock Tab 2 Stats (`周/月/年 <-> 全部`) Mini-Dock onto the exact same critically-damped `460f`
+    // curve as Top Bar, Annotations Wall padding, and Main Dock so every layer glides in lockstep!
+    // Discover/Shelf scroll compaction retains its brisk asymmetric suction/lift choreography.
     val dropProgressState = animateFloatAsState(
-        targetValue = if (shouldDropToBottom) 1f else 0f,
+        targetValue = if (shouldDropTarget) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.84f,
-            stiffness = if (shouldDropToBottom) 400f else 540f,
-            visibilityThreshold = 0.002f,
+            dampingRatio = if (isStatsMiniDock) Spring.DampingRatioNoBouncy else if (shouldDropTarget) 0.78f else 0.84f,
+            stiffness = if (isStatsMiniDock) 460f else if (shouldDropTarget) 330f else 780f,
+            visibilityThreshold = 0.001f,
         ),
         label = "unifiedMiniDockDropProgress",
     )
@@ -1082,12 +1129,52 @@ internal fun UnifiedFloatingBottomMiniDock(
         }
     }
     val nextOrbInteraction = remember { MutableInteractionSource() }
-    val nextOrbPressed by nextOrbInteraction.collectIsPressedAsState()
-    val nextOrbPressScale by animateFloatAsState(
-        targetValue = if (nextOrbPressed) 1.10f else 1f,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 480f),
-        label = "miniDockNextOrbPressScale",
+    val discScope = rememberCoroutineScope()
+    val discPuffAnim = remember { Animatable(0f) }
+    val discDragX = remember { Animatable(0f) }
+    val discDragY = remember { Animatable(0f) }
+    val discGlowDriver = remember { GlasmioPressGlowDriver() }
+    val discPuffJobRef = remember { arrayOfNulls<Job>(1) }
+    val discDragJobRef = remember { arrayOfNulls<Job>(1) }
+    val discPressDownMsRef = remember { longArrayOf(0L) }
+    val discDraggedBeyondTapRef = remember { booleanArrayOf(false) }
+    val nextOrbPuffAnim = remember { Animatable(0f) }
+    val nextOrbGlowDriver = remember { GlasmioPressGlowDriver() }
+    val nextOrbPuffJobRef = remember { arrayOfNulls<Job>(1) }
+    val nextOrbPressDownMsRef = remember { longArrayOf(0L) }
+    fun evalNextOrbPressScale(): Float = computeGlasmioControlPressScale(
+        widthDp = MINI_DOCK_NEXT_ORB_SIZE.value,
+        heightDp = MINI_DOCK_NEXT_ORB_SIZE.value,
+        puff = nextOrbPuffAnim.value,
+        maxOrbScale = 1.20f,
     )
+    fun evalDiscoveryDragDeform(): Offset {
+        if (settledModeState.value != UnifiedMiniDockMode.Discovery) return Offset.Zero
+        return with(density) {
+            computeGlasmioDragDeformExtra(
+                widthPx = evalLiveWidthDp().dp.toPx(),
+                heightPx = MINI_DOCK_HEIGHT.toPx(),
+                dragOffsetX = discDragX.value,
+                dragOffsetY = discDragY.value,
+                density = density.density,
+            )
+        }
+    }
+    LaunchedEffect(curSettledMode, isTabPagerTransitioningState.value, discoveryPopoverHiddenState.value) {
+        if (isTabPagerTransitioningState.value || curSettledMode != UnifiedMiniDockMode.Discovery || discoveryPopoverHiddenState.value) {
+            discPuffJobRef[0]?.cancel()
+            discDragJobRef[0]?.cancel()
+            discDraggedBeyondTapRef[0] = false
+            discGlowDriver.cancel(discScope)
+            launch { discPuffAnim.animateTo(0f, glasmioControlReleaseSpring(evalLiveWidthDp())) }
+            val settle = spring<Float>(dampingRatio = 0.52f, stiffness = 420f, visibilityThreshold = 0.25f)
+            launch { discDragX.animateTo(0f, settle) }
+            launch { discDragY.animateTo(0f, settle) }
+            nextOrbPuffJobRef[0]?.cancel()
+            nextOrbGlowDriver.cancel(discScope)
+            launch { nextOrbPuffAnim.animateTo(0f, glasmioControlReleaseSpring(MINI_DOCK_NEXT_ORB_SIZE.value)) }
+        }
+    }
     // Coarse mount flag: flips ONLY on start/settle so the 144Hz orb spring causes 0 recompositions!
     val mountNextOrbState = remember(
         settledModeState,
@@ -1110,9 +1197,20 @@ internal fun UnifiedFloatingBottomMiniDock(
         miniDockGlassGeo.orbVisibleProvider = { evalNextOrbReveal() > 0.01f }
         miniDockGlassGeo.zeroLayoutOrbRevealProvider = { evalNextOrbReveal() }
         miniDockGlassGeo.zeroLayoutOrbGapPxProvider = { with(density) { MINI_DOCK_NEXT_ORB_GAP.toPx() } }
-        miniDockGlassGeo.orbScaleProvider = { nextOrbPressScale }
-        miniDockGlassGeo.zeroLayoutPillWidthPxProvider = { with(density) { evalLiveWidthDp().dp.toPx() } }
-        miniDockGlassGeo.zeroLayoutStretchPxProvider = { physics.stretchSpring.value + evalDiscoveryPillShiftXPx() }
+        miniDockGlassGeo.orbScaleProvider = ::evalNextOrbPressScale
+        miniDockGlassGeo.zeroLayoutPillWidthPxProvider = {
+            with(density) { evalLiveWidthDp().dp.toPx() * (1f + evalDiscoveryDragDeform().x) }
+        }
+        miniDockGlassGeo.zeroLayoutPillHeightPxProvider = {
+            with(density) { MINI_DOCK_HEIGHT.toPx() * (1f + evalDiscoveryDragDeform().y) }
+        }
+        miniDockGlassGeo.zeroLayoutStretchPxProvider = {
+            physics.stretchSpring.value + evalDiscoveryPillShiftXPx() +
+                if (settledModeState.value == UnifiedMiniDockMode.Discovery) discDragX.value else 0f
+        }
+        miniDockGlassGeo.zeroLayoutPillOffsetYPxProvider = {
+            if (settledModeState.value == UnifiedMiniDockMode.Discovery) discDragY.value else 0f
+        }
     }
 
     // Match LiquidNavigationDock 1:1: always record miniDockKyantBackdrop with Auto compositing so HWUI never
@@ -1128,7 +1226,7 @@ internal fun UnifiedFloatingBottomMiniDock(
 
     val padPx = with(density) { MINI_DOCK_PAD.toPx() }
     val barHeightPx = with(density) { MINI_DOCK_HEIGHT.toPx() }
-    val growthPx = with(density) { 6.5.dp.toPx() }
+    val growthPx = with(density) { MINI_DOCK_LENS_GROWTH_DP.toPx() }
     val riseOffsetPx = with(density) { 66.dp.toPx() }
     val dockTopRimOffsetFromBoxBottomPx = with(density) { 3.dp.toPx() }
     val clipHorizontalMarginPx = with(density) { 64.dp.toPx() }
@@ -1166,6 +1264,9 @@ internal fun UnifiedFloatingBottomMiniDock(
     val latestActiveSegMode by rememberUpdatedState(activeSegmentedMode)
     val latestActiveSegIdx by rememberUpdatedState(activeSegSelectedIdx)
     val activeSegSlotWidthPx = with(density) { activeSegSlotWidthDp.toPx() }
+    SideEffect {
+        physics.slotPitchDp = activeSegSlotWidthDp.value
+    }
 
     fun evalEffectiveDarkFrac(): Float {
         val cleanDark = if (appPalette.isLight) 0f else 1f
@@ -1305,8 +1406,14 @@ internal fun UnifiedFloatingBottomMiniDock(
                 }
             }
             .drawWithContent {
-                val hideForUpwardTakeover = shelfHandoffHiddenState.value ||
-                    (shelfFlightEpoch > consumedShelfFlightEpochState.intValue && !shelfFlightToBottom)
+                val hideForUpwardTakeover = shouldHideMiniDockForShelfUpwardTakeover(
+                    selectedTab = selectedTabState.value,
+                    isTabTransitioning = isTabPagerTransitioningState.value,
+                    shelfHandoffHidden = shelfHandoffHiddenState.value,
+                    shelfFlightEpoch = shelfFlightEpoch,
+                    consumedShelfFlightEpoch = consumedShelfFlightEpochState.intValue,
+                    shelfFlightToBottom = shelfFlightToBottom,
+                )
                 if (hideForUpwardTakeover) return@drawWithContent
                 val p = evalLiveRise()
                 val revealAlpha = computeStatsMiniDockRevealAlpha(p, isBehindMainDockSlot = true)
@@ -1315,9 +1422,11 @@ internal fun UnifiedFloatingBottomMiniDock(
                     return@drawWithContent
                 }
                 // Clip cleanly at Main Dock's top rim during rise/retract; disable clip when intentionally dropped to Main Dock bottom or flying vertically
-                val isVerticallyRelocating = abs(shelfRelocationOffsetY.value) > 0.5f ||
-                    shelfFlightEpoch > consumedShelfFlightEpochState.intValue
-                if (!shouldDropToBottom && dropP < 0.02f && !isVerticallyRelocating) {
+                val isVerticallyRelocating = selectedTabState.value == 1 &&
+                    !isTabPagerTransitioningState.value &&
+                    curSettledMode == UnifiedMiniDockMode.Shelf &&
+                    (abs(shelfRelocationOffsetY.value) > 0.5f || shelfFlightEpoch > consumedShelfFlightEpochState.intValue)
+                if (!shouldDropTarget && dropP < 0.02f && !isVerticallyRelocating) {
                     val clipBottomY = (size.height - dockTopRimOffsetFromBoxBottomPx).coerceAtLeast(0f)
                     if (clipBottomY <= 0.5f) return@drawWithContent
                     clipRect(
@@ -1342,11 +1451,34 @@ internal fun UnifiedFloatingBottomMiniDock(
                     val revealAlpha = computeStatsMiniDockRevealAlpha(p, isBehindMainDockSlot = true)
                     translationY = (1f - p) * riseOffsetPx
                     val riseScale = 0.80f + 0.20f * p.coerceIn(0f, 1.06f)
+                    // Responsive narrow-screen cushion when centered between the two compacted 44dp orbs
+                    // (scale stays 1.0f on 392dp+ phones like MEIZU 20, gracefully fits on 360dp devices).
+                    val dropP = dropProgressState.value.coerceIn(0f, 1f)
+                    val dropFitScale = if (dropP > 0.005f && !isPureAllShowcase) {
+                        val screenWdp = (view.width.takeIf { it > 0 }?.toFloat() ?: (392f * density.density)) / density.density
+                        val availMidDp = (screenWdp - 132f).coerceAtLeast(160f)
+                        val nextOrbExtraDp = 52f * evalNextOrbReveal()
+                        val liveTotalDp = evalLiveWidthDp() + nextOrbExtraDp
+                        if (liveTotalDp > availMidDp) {
+                            lerp(1f, (availMidDp / liveTotalDp).coerceIn(0.76f, 1f), dropP)
+                        } else {
+                            1f
+                        }
+                    } else {
+                        1f
+                    }
+                    val finalScale = riseScale * dropFitScale
                     transformOrigin = TransformOrigin(0.5f, capsuleCenterPivotY)
-                    scaleX = riseScale
-                    scaleY = riseScale
-                    val hideForUpwardTakeover = shelfHandoffHiddenState.value ||
-                        (shelfFlightEpoch > consumedShelfFlightEpochState.intValue && !shelfFlightToBottom)
+                    scaleX = finalScale
+                    scaleY = finalScale
+                    val hideForUpwardTakeover = shouldHideMiniDockForShelfUpwardTakeover(
+                        selectedTab = selectedTabState.value,
+                        isTabTransitioning = isTabPagerTransitioningState.value,
+                        shelfHandoffHidden = shelfHandoffHiddenState.value,
+                        shelfFlightEpoch = shelfFlightEpoch,
+                        consumedShelfFlightEpoch = consumedShelfFlightEpochState.intValue,
+                        shelfFlightToBottom = shelfFlightToBottom,
+                    )
                     alpha = if (hideForUpwardTakeover) 0f else revealAlpha.coerceIn(0f, 1f)
                 },
         ) {
@@ -1403,7 +1535,13 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     appIsLight = appPalette.isLight,
                                     blurLevel = blurLevel,
                                     darkSurfaceFracProvider = { evalEffectiveDarkFrac() },
-                                    buoyancyProvider = { physics.buoyancySpring.value - physics.swellSpring.value * 0.6f },
+                                    buoyancyProvider = {
+                                        if (settledModeState.value == UnifiedMiniDockMode.Discovery) {
+                                            discPuffAnim.value
+                                        } else {
+                                            physics.buoyancySpring.value
+                                        }
+                                    },
                                     adaptiveVeilProvider = {
                                         val photoW = evalPhotoWallWeight()
                                         val cleanW = 1f - photoW
@@ -1446,6 +1584,95 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     suspended = false,
                                     shadowScaleProvider = { 1f },
                                     pillVisibleProvider = { evalDiscoveryPopoverVis() > 0.5f },
+                                    pressGlowProvider = { pillW, pillH, pillCx, pillCy, orbCx, orbCy, orbHalf ->
+                                        val isDisc = settledModeState.value == UnifiedMiniDockMode.Discovery
+                                        val discG = if (isDisc) discGlowDriver.glowAnim.value.coerceIn(0f, 1f) else 0f
+                                        val orbG = if (isDisc) nextOrbGlowDriver.glowAnim.value.coerceIn(0f, 1f) else 0f
+                                        val g = physics.glowSpring.value.coerceIn(0f, 1f)
+                                        when {
+                                            discG > 0.002f && pillW > 1f && pillH > 1f -> {
+                                                val pillWDp = pillW / this.density
+                                                val pillHDp = pillH / this.density
+                                                val gp = computeGlasmioPressGlowParams(
+                                                    widthDp = pillWDp,
+                                                    heightDp = pillHDp,
+                                                    glow = discG,
+                                                    dissipation = discGlowDriver.dissipationAnim.value,
+                                                    darkFrac = evalEffectiveDarkFrac(),
+                                                )
+                                                val zScale = computeGlasmioPressScale(pillWDp, pillHDp, discPuffAnim.value)
+                                                val rawPos = discGlowDriver.pointerPosState.value
+                                                val rawX = (if (rawPos != Offset.Unspecified) rawPos.x else pillW * 0.5f)
+                                                    .coerceIn(0f, pillW)
+                                                val rawY = (if (rawPos != Offset.Unspecified) rawPos.y else pillH * 0.5f)
+                                                    .coerceIn(0f, pillH)
+                                                val liveCenterX = pillCx + (rawX - pillW * 0.5f) * zScale
+                                                val liveCenterY = pillCy + (rawY - pillH * 0.5f) * zScale
+                                                val baseRad = minOf(pillH * 0.75f, 80.dp.toPx())
+                                                val r = baseRad * gp.radiusScale
+                                                DockAgslPressGlow(
+                                                    centerX = liveCenterX,
+                                                    centerY = liveCenterY,
+                                                    radiusX = r,
+                                                    radiusY = r,
+                                                    bigOpacity = gp.bigOpacity,
+                                                    littleOpacity = gp.littleOpacity,
+                                                    dodgeGain = gp.dodgeGain,
+                                                    targetMask = 0f,
+                                                )
+                                            }
+                                            orbG > 0.002f && orbHalf > 1f -> {
+                                                val orbDiaDp = MINI_DOCK_NEXT_ORB_SIZE.value
+                                                val gp = computeGlasmioPressGlowParams(
+                                                    widthDp = orbDiaDp,
+                                                    heightDp = orbDiaDp,
+                                                    glow = orbG,
+                                                    dissipation = nextOrbGlowDriver.dissipationAnim.value,
+                                                    darkFrac = evalEffectiveDarkFrac(),
+                                                )
+                                                val baseRad = minOf(orbHalf * 1.5f, 80.dp.toPx())
+                                                val r = baseRad * gp.radiusScale
+                                                DockAgslPressGlow(
+                                                    centerX = orbCx,
+                                                    centerY = orbCy,
+                                                    radiusX = r,
+                                                    radiusY = r,
+                                                    bigOpacity = gp.bigOpacity,
+                                                    littleOpacity = gp.littleOpacity,
+                                                    dodgeGain = gp.dodgeGain,
+                                                    targetMask = 1f,
+                                                )
+                                            }
+                                            g <= 0.002f || pillW <= 1f || pillH <= 1f -> DockAgslPressGlow.None
+                                            else -> {
+                                                val pillWDp = pillW / this.density
+                                                val pillHDp = pillH / this.density
+                                                val gp = computeGlasmioPressGlowParams(
+                                                    widthDp = pillWDp,
+                                                    heightDp = pillHDp,
+                                                    glow = g,
+                                                    dissipation = physics.glowSpreadSpring.value,
+                                                    darkFrac = evalEffectiveDarkFrac(),
+                                                )
+                                                val zScale = computeGlasmioPressScale(pillWDp, pillHDp, physics.buoyancySpring.value)
+                                                val rawCenterX = (MINI_DOCK_PAD.toPx() + (activeSegLens.value + 0.5f) * activeSegSlotWidthPx)
+                                                    .coerceIn(0f, pillW)
+                                                val liveCenterX = pillCx + (rawCenterX - pillW * 0.5f) * zScale
+                                                val baseRad = minOf(pillH * 0.75f, 80.dp.toPx())
+                                                val r = baseRad * gp.radiusScale
+                                                DockAgslPressGlow(
+                                                    centerX = liveCenterX,
+                                                    centerY = pillCy,
+                                                    radiusX = r,
+                                                    radiusY = r,
+                                                    bigOpacity = gp.bigOpacity,
+                                                    littleOpacity = gp.littleOpacity,
+                                                    dodgeGain = gp.dodgeGain,
+                                                    targetMask = 0f,
+                                                )
+                                            }
+                                        }
+                                    },
                                 ),
                         )
                     }
@@ -1458,12 +1685,19 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 .width(fallbackWidthDp)
                                 .height(MINI_DOCK_HEIGHT)
                                 .graphicsLayer {
-                                    val s = physics.swellSpring.value
-                                    val b = physics.buoyancySpring.value
-                                    val zScale = 1f - b * 0.028f + s * 0.018f
-                                    scaleX = zScale
-                                    scaleY = zScale
-                                    translationX = physics.stretchSpring.value + evalDiscoveryPillShiftXPx()
+                                    val isDisc = settledModeState.value == UnifiedMiniDockMode.Discovery
+                                    val puff = if (isDisc) discPuffAnim.value else physics.buoyancySpring.value
+                                    val deform = evalDiscoveryDragDeform()
+                                    val zScale = computeGlasmioPressScale(
+                                        widthDp = evalLiveWidthDp(),
+                                        heightDp = MINI_DOCK_HEIGHT.value,
+                                        puff = puff,
+                                    )
+                                    scaleX = zScale * (1f + deform.x)
+                                    scaleY = zScale * (1f + deform.y)
+                                    translationX = physics.stretchSpring.value + evalDiscoveryPillShiftXPx() +
+                                        if (isDisc) discDragX.value else 0f
+                                    translationY = if (isDisc) discDragY.value else 0f
                                     alpha = evalDiscoveryPopoverVis()
                                 }
                                 .ios27GlassSurface(
@@ -1489,7 +1723,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                             orbReveal = r,
                                         )
                                         translationX = orbLayout.orbCenterOffsetXDp.dp.toPx()
-                                        val sc = (0.72f + 0.28f * r) * nextOrbPressScale
+                                        val sc = (0.72f + 0.28f * r) * evalNextOrbPressScale()
                                         scaleX = sc
                                         scaleY = sc
                                         alpha = smoothStep(((r - 0.18f) / 0.55f).coerceIn(0f, 1f))
@@ -1515,13 +1749,20 @@ internal fun UnifiedFloatingBottomMiniDock(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawWithContent {
-                                val s = physics.swellSpring.value
-                                val b = physics.buoyancySpring.value
-                                val zScale = 1f - b * 0.028f + s * 0.018f
-                                val curW = (evalLiveWidthDp().dp.toPx() * zScale).coerceIn(2f, size.width)
-                                val curH = (size.height * zScale).coerceIn(2f, size.height)
-                                val cx = size.width * 0.5f + physics.stretchSpring.value + evalDiscoveryPillShiftXPx()
-                                val cy = size.height * 0.5f
+                                val isDisc = settledModeState.value == UnifiedMiniDockMode.Discovery
+                                val liveWDp = evalLiveWidthDp()
+                                val puff = if (isDisc) discPuffAnim.value else physics.buoyancySpring.value
+                                val deform = evalDiscoveryDragDeform()
+                                val zScale = computeGlasmioPressScale(
+                                    widthDp = liveWDp,
+                                    heightDp = MINI_DOCK_HEIGHT.value,
+                                    puff = puff,
+                                )
+                                val curW = (liveWDp.dp.toPx() * zScale * (1f + deform.x)).coerceAtLeast(2f)
+                                val curH = (size.height * zScale * (1f + deform.y)).coerceAtLeast(2f)
+                                val cx = size.width * 0.5f + physics.stretchSpring.value + evalDiscoveryPillShiftXPx() +
+                                    if (isDisc) discDragX.value else 0f
+                                val cy = size.height * 0.5f + if (isDisc) discDragY.value else 0f
                                 capsuleClipPath.rewind()
                                 capsuleClipPath.addRoundRect(
                                     RoundRect(
@@ -1559,19 +1800,108 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     isLoading = discoveryLoading,
                                     appPalette = appPalette,
                                     interactive = isPrimary,
-                                    onCategoryClick = onDiscoveryCategoryClick,
+                                    onCategoryClick = {
+                                        if (!discDraggedBeyondTapRef[0]) onDiscoveryCategoryClick()
+                                    },
                                     onPrevPage = onDiscoveryPrevPage,
                                     onNextPage = onDiscoveryNextPage,
-                                    onPageJumpClick = onDiscoveryPageJumpClick,
+                                    onPageJumpClick = {
+                                        if (!discDraggedBeyondTapRef[0]) onDiscoveryPageJumpClick()
+                                    },
                                     modifier = Modifier
                                         .then(if (!isPrimary) Modifier.clearAndSetSemantics {} else Modifier)
                                         .offset {
                                             IntOffset(evalDiscoveryPillShiftXPx().roundToInt(), 0)
                                         }
+                                        .pointerInput(isPrimary, globallySuppressedState.value, discoveryPopoverHiddenState.value) {
+                                            if (!isPrimary || globallySuppressedState.value || discoveryPopoverHiddenState.value) {
+                                                return@pointerInput
+                                            }
+                                            val maxPullXPx = 14.dp.toPx()
+                                            val maxPullYPx = 10.dp.toPx()
+                                            val startPullPx = viewConfiguration.touchSlop * 0.5f
+                                            val dragGuardPx = maxOf(viewConfiguration.touchSlop * 1.5f, 16.dp.toPx())
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(
+                                                    requireUnconsumed = false,
+                                                    pass = PointerEventPass.Initial,
+                                                )
+                                                discDraggedBeyondTapRef[0] = false
+                                                discPressDownMsRef[0] = android.os.SystemClock.uptimeMillis()
+                                                discGlowDriver.onPressDown(discScope, down.position)
+                                                discPuffJobRef[0]?.cancel()
+                                                discPuffJobRef[0] = discScope.launch {
+                                                    discPuffAnim.animateTo(1f, glasmioControlPressSpring(evalLiveWidthDp()))
+                                                }
+                                                var rawX = 0f
+                                                var rawY = 0f
+                                                try {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                        if (!change.pressed) break
+                                                        val delta = change.position - change.previousPosition
+                                                        rawX += delta.x
+                                                        rawY += delta.y
+                                                        discGlowDriver.onPointerMove(change.position)
+                                                        val dist = hypot(rawX, rawY)
+                                                        if (!discDraggedBeyondTapRef[0] && dist > dragGuardPx) {
+                                                            discDraggedBeyondTapRef[0] = true
+                                                        }
+                                                        if (dist > startPullPx) {
+                                                            val tx = maxPullXPx * tanh(rawX / (maxPullXPx * 2.2f))
+                                                            val ty = maxPullYPx * tanh(rawY / (maxPullYPx * 2.2f))
+                                                            discDragJobRef[0]?.cancel()
+                                                            discDragJobRef[0] = discScope.launch {
+                                                                discDragX.snapTo(tx)
+                                                                discDragY.snapTo(ty)
+                                                            }
+                                                        }
+                                                    }
+                                                } finally {
+                                                    discGlowDriver.onPressUp(discScope)
+                                                    val settle = spring<Float>(
+                                                        dampingRatio = 0.52f,
+                                                        stiffness = 420f,
+                                                        visibilityThreshold = 0.25f,
+                                                    )
+                                                    discDragJobRef[0]?.cancel()
+                                                    discDragJobRef[0] = discScope.launch {
+                                                        launch { discDragX.animateTo(0f, settle) }
+                                                        launch { discDragY.animateTo(0f, settle) }
+                                                    }
+                                                    val heldMs = (android.os.SystemClock.uptimeMillis() - discPressDownMsRef[0]).coerceAtLeast(0L)
+                                                    discPuffJobRef[0]?.cancel()
+                                                    discPuffJobRef[0] = discScope.launch {
+                                                        if (heldMs < 85L && !discoveryPopoverHiddenState.value) {
+                                                            val holdJob = launch {
+                                                                discPuffAnim.animateTo(1f, glasmioControlPressSpring(evalLiveWidthDp()))
+                                                            }
+                                                            delay((85L - heldMs).coerceIn(30L, 85L))
+                                                            holdJob.cancel()
+                                                        }
+                                                        discPuffAnim.animateTo(0f, glasmioControlReleaseSpring(evalLiveWidthDp()))
+                                                    }
+                                                }
+                                            }
+                                        }
                                         .graphicsLayer {
                                             val (a, dxDp) = evalModeVisual(UnifiedMiniDockMode.Discovery)
+                                            val deform = evalDiscoveryDragDeform()
+                                            val zScale = if (isPrimary) {
+                                                computeGlasmioPressScale(
+                                                    widthDp = evalLiveWidthDp(),
+                                                    heightDp = MINI_DOCK_HEIGHT.value,
+                                                    puff = discPuffAnim.value,
+                                                )
+                                            } else {
+                                                1f
+                                            }
                                             alpha = a
-                                            translationX = dxDp.dp.toPx()
+                                            translationX = dxDp.dp.toPx() + if (isPrimary) discDragX.value else 0f
+                                            translationY = if (isPrimary) discDragY.value else 0f
+                                            scaleX = zScale * (1f + deform.x)
+                                            scaleY = zScale * (1f + deform.y)
                                         }
                                         .drawWithContent {
                                             if (size.width > 1f && size.height > 1f) {
@@ -1607,6 +1937,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     lensSpring = lensSpring,
                                     liftSpring = if (activeSegmentedMode == mode) physics.liftSpring else null,
                                     jellySpring = if (activeSegmentedMode == mode) physics.jellySpring else null,
+                                    dropletFlex = if (activeSegmentedMode == mode) physics.dropletFlex else null,
                                     useKyantDroplet = activeSegmentedMode == mode,
                                     growthPx = growthPx,
                                     barHeightPx = barHeightPx,
@@ -1638,9 +1969,15 @@ internal fun UnifiedFloatingBottomMiniDock(
                                         .then(if (!isPrimary) Modifier.clearAndSetSemantics {} else Modifier)
                                         .graphicsLayer {
                                             val (a, dxDp) = evalModeVisual(mode)
-                                            val s = physics.swellSpring.value
-                                            val b = physics.buoyancySpring.value
-                                            val zScale = if (isPrimary) 1f - b * 0.028f + s * 0.018f else 1f
+                                            val zScale = if (isPrimary) {
+                                                computeGlasmioPressScale(
+                                                    widthDp = evalLiveWidthDp(),
+                                                    heightDp = MINI_DOCK_HEIGHT.value,
+                                                    puff = physics.buoyancySpring.value,
+                                                )
+                                            } else {
+                                                1f
+                                            }
                                             alpha = a
                                             translationX = dxDp.dp.toPx() + if (isPrimary) physics.stretchSpring.value else 0f
                                             scaleX = zScale
@@ -1675,9 +2012,15 @@ internal fun UnifiedFloatingBottomMiniDock(
                                             .then(if (!isPrimary) Modifier.clearAndSetSemantics {} else Modifier)
                                             .graphicsLayer {
                                                 val (a, dxDp) = evalModeVisual(UnifiedMiniDockMode.Shelf)
-                                                val s = physics.swellSpring.value
-                                                val b = physics.buoyancySpring.value
-                                                val zScale = if (isPrimary) 1f - b * 0.028f + s * 0.018f else 1f
+                                                val zScale = if (isPrimary) {
+                                                    computeGlasmioPressScale(
+                                                        widthDp = evalLiveWidthDp(),
+                                                        heightDp = MINI_DOCK_HEIGHT.value,
+                                                        puff = physics.buoyancySpring.value,
+                                                    )
+                                                } else {
+                                                    1f
+                                                }
                                                 alpha = a
                                                 translationX = dxDp.dp.toPx() + if (isPrimary) physics.stretchSpring.value else 0f
                                                 scaleX = zScale
@@ -1698,6 +2041,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                                 lensSpring = shelfLens,
                                                 liftSpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) physics.liftSpring else null,
                                                 jellySpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) physics.jellySpring else null,
+                                                dropletFlex = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) physics.dropletFlex else null,
                                                 useKyantDroplet = activeSegmentedMode == UnifiedMiniDockMode.Shelf,
                                                 growthPx = growthPx,
                                                 barHeightPx = barHeightPx,
@@ -1730,13 +2074,10 @@ internal fun UnifiedFloatingBottomMiniDock(
                                                     .width(shelfTrailingSlotWidthDp)
                                                     .fillMaxHeight(),
                                             ) {
-                                                BasicText(
+                                                ShelfCountTransitionText(
                                                     text = shelfTrailingLabel.orEmpty(),
                                                     style = trailingStyle,
-                                                    color = ColorProducer { trailingInk },
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Clip,
+                                                    colorProvider = { trailingInk },
                                                 )
                                             }
                                         }
@@ -1788,7 +2129,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                             interactionSource = nextOrbInteraction,
                             revealProvider = ::evalNextOrbReveal,
                             pillWidthDpProvider = ::evalLiveWidthDp,
-                            pressScaleProvider = { nextOrbPressScale },
+                            pressScaleProvider = ::evalNextOrbPressScale,
                             canInvokeProvider = {
                                 evalNextOrbReveal() > 0.45f &&
                                     evalDiscoveryPopoverVis() > 0.5f &&
@@ -1796,6 +2137,29 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     !discoveryLoading
                             },
                             onNextPage = onDiscoveryNextPage,
+                            onPressDown = { pos ->
+                                nextOrbPressDownMsRef[0] = android.os.SystemClock.uptimeMillis()
+                                nextOrbGlowDriver.onPressDown(discScope, pos)
+                                nextOrbPuffJobRef[0]?.cancel()
+                                nextOrbPuffJobRef[0] = discScope.launch {
+                                    nextOrbPuffAnim.animateTo(1f, glasmioControlPressSpring(MINI_DOCK_NEXT_ORB_SIZE.value))
+                                }
+                            },
+                            onPressUp = {
+                                nextOrbGlowDriver.onPressUp(discScope)
+                                val heldMs = (android.os.SystemClock.uptimeMillis() - nextOrbPressDownMsRef[0]).coerceAtLeast(0L)
+                                nextOrbPuffJobRef[0]?.cancel()
+                                nextOrbPuffJobRef[0] = discScope.launch {
+                                    if (heldMs < 85L && !discoveryPopoverHiddenState.value) {
+                                        val holdJob = launch {
+                                            nextOrbPuffAnim.animateTo(1f, glasmioControlPressSpring(MINI_DOCK_NEXT_ORB_SIZE.value))
+                                        }
+                                        delay((85L - heldMs).coerceIn(30L, 85L))
+                                        holdJob.cancel()
+                                    }
+                                    nextOrbPuffAnim.animateTo(0f, glasmioControlReleaseSpring(MINI_DOCK_NEXT_ORB_SIZE.value))
+                                }
+                            },
                         )
                     }
                 }
@@ -1944,9 +2308,13 @@ private fun MiniDockNextPageOrbButton(
     pressScaleProvider: () -> Float,
     canInvokeProvider: () -> Boolean,
     onNextPage: () -> Unit,
+    onPressDown: (Offset) -> Unit = {},
+    onPressUp: () -> Unit = {},
 ) {
     val latestCanInvoke by rememberUpdatedState(canInvokeProvider)
     val latestOnNextPage by rememberUpdatedState(onNextPage)
+    val latestOnPressDown by rememberUpdatedState(onPressDown)
+    val latestOnPressUp by rememberUpdatedState(onPressUp)
     val orbIconTint = if (isLightApp) Color(0xFF1F232C) else Color(0xFFF2F4FA)
     Box(
         contentAlignment = Alignment.Center,
@@ -1960,6 +2328,25 @@ private fun MiniDockNextPageOrbButton(
                 IntOffset(orbLayout.orbCenterOffsetXDp.dp.toPx().roundToInt(), 0)
             }
             .size(MINI_DOCK_NEXT_ORB_SIZE)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    latestOnPressDown(down.position)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                        }
+                    } finally {
+                        latestOnPressUp()
+                    }
+                }
+            }
             .graphicsLayer {
                 val r = revealProvider()
                 val sc = (0.60f + 0.40f * smoothStep(((r - 0.18f) / 0.82f).coerceIn(0f, 1f))) * pressScaleProvider()

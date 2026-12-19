@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -55,6 +56,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
@@ -73,6 +75,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
@@ -104,12 +107,14 @@ data class VitroGlassPopoverItem(
     val label: String,
     val selected: Boolean = false,
     val icon: ImageVector? = null,
+    val leadingThumbnail: ImageBitmap? = null,
     val tint: Color = Color.Unspecified,
     val subItems: List<VitroGlassPopoverItem> = emptyList(),
     val closeParentOnClick: Boolean = false,
     val dismissOnClick: Boolean = true,
     val armedHighlight: Boolean = false,
     val reserveLabel: String? = null,
+    val sectionBreakBefore: Boolean = false,
     val onClick: () -> Unit = {},
 )
 
@@ -660,7 +665,17 @@ internal fun VitroPopoverParentMenuContent(
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (item.icon != null) {
+                        if (item.leadingThumbnail != null) {
+                            Image(
+                                bitmap = item.leadingThumbnail,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 18.dp, height = 24.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                        } else if (item.icon != null) {
                             AnimatedContent(
                                 targetState = item.icon,
                                 transitionSpec = {
@@ -729,7 +744,7 @@ internal fun VitroPopoverParentMenuContent(
                         }
                     }
                 }
-                if (index < items.lastIndex) {
+                if (index < items.lastIndex && items[index + 1].sectionBreakBefore) {
                     val nextKey = "p_${index + 1}"
                     val nextVisibleIdx = visibleRows.indexOfFirst { it.key == nextKey }
                     val hideDivider = isMenuTouching && !submenuShowTarget &&
@@ -737,8 +752,8 @@ internal fun VitroPopoverParentMenuContent(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .height(0.5.dp)
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .height(0.75.dp)
                             .background(if (hideDivider) Color.Transparent else dividerColor),
                     )
                 }

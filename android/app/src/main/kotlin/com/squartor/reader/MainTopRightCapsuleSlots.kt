@@ -5,7 +5,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,7 +16,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -53,7 +51,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -237,12 +234,6 @@ internal fun SharedTopRightStatsSlot(
                     },
             ) {
                 val seriesInteraction = remember { MutableInteractionSource() }
-                val seriesPressed by seriesInteraction.collectIsPressedAsState()
-                val seriesBtnScale by animateFloatAsState(
-                    targetValue = if (seriesPressed) 0.90f else 1f,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
-                    label = "sharedStatsSeriesBtnScale",
-                )
                 val pillFill by animateColorAsState(
                     targetValue = if (host.tab2GroupBySeries) palette.primary.copy(alpha = 0.88f) else Color.Transparent,
                     animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
@@ -252,10 +243,6 @@ internal fun SharedTopRightStatsSlot(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .height(34.dp)
-                        .graphicsLayer {
-                            scaleX = seriesBtnScale
-                            scaleY = seriesBtnScale
-                        }
                         .clip(CircleShape)
                         .background(pillFill)
                         .then(
@@ -324,21 +311,11 @@ internal fun SharedTopRightStatsSlot(
                 )
 
                 val exportInteraction = remember { MutableInteractionSource() }
-                val exportPressed by exportInteraction.collectIsPressedAsState()
-                val exportBtnScale by animateFloatAsState(
-                    targetValue = if (exportPressed) 0.86f else 1f,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
-                    label = "sharedStatsExportBtnScale",
-                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .graphicsLayer {
-                            scaleX = exportBtnScale
-                            scaleY = exportBtnScale
-                        }
                         .then(
                             if (statsRightClickableState.value && !isStatsAnnotationsWall) {
                                 Modifier.clickable(
@@ -567,33 +544,12 @@ internal fun Tab0FrontIconPillButton(
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
-        label = "tab0FrontPillBtnScale",
-    )
-    val pressHaloAlpha by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = tween(durationMillis = 90),
-        label = "tab0FrontPillBtnHalo",
-    )
-    val haloColor = if (isLight) Color.Black.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.14f)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(width = 40.dp, height = 40.dp)
             .clip(CircleShape)
-            .drawBehind {
-                if (pressHaloAlpha > 0.01f) {
-                    drawCircle(color = haloColor.copy(alpha = haloColor.alpha * pressHaloAlpha))
-                }
-            }
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
             .then(
                 if (clickableEnabled) {
                     Modifier.clickable(

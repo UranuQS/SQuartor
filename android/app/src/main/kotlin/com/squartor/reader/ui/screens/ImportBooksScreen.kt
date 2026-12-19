@@ -75,6 +75,7 @@ import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.AmbientSubpageBackground
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
@@ -180,7 +181,7 @@ fun ImportBooksScreen(
                             color = palette.text,
                             fontSize = 30.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.6).sp,
+                            letterSpacing = appleOpticalTracking(30.sp, isCjk = true),
                             style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         )
                         Box(

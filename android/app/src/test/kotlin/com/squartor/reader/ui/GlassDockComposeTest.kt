@@ -432,6 +432,59 @@ class GlassDockComposeTest {
     }
 
     @Test
+    fun vitroGlassPopoverMenu_inlineSectionBreakSeparatesGroupsAndDispatchesClicks() {
+        val palette = darkAppPalettes[AppThemeId.blue]!!
+        var menuOpen by mutableStateOf(true)
+        var pickedMode = ""
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
+            Box(modifier = Modifier.size(412.dp, 880.dp)) {
+                CompositionLocalProvider(
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                ) {
+                    VitroGlassPopoverMenu(
+                        visible = menuOpen,
+                        anchorBoundsInRoot = Rect(312f, 52f, 388f, 96f),
+                        items = listOf(
+                            VitroGlassPopoverItem(label = "三列网格", selected = true, onClick = { pickedMode = "grid" }),
+                            VitroGlassPopoverItem(label = "列表视图", onClick = { pickedMode = "list" }),
+                            VitroGlassPopoverItem(
+                                label = "分页切换",
+                                selected = true,
+                                sectionBreakBefore = true,
+                                onClick = { pickedMode = "paged" },
+                            ),
+                            VitroGlassPopoverItem(label = "连续滚动", onClick = { pickedMode = "scroll" }),
+                        ),
+                        palette = palette,
+                        onDismiss = { menuOpen = false },
+                        backdrop = backdrop,
+                        width = 204.dp,
+                        anchorCornerDp = 22.dp,
+                    )
+                }
+                VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
+            }
+        }
+
+        composeRule.waitForIdle()
+        val listBounds = composeRule.onNodeWithText("列表视图").fetchSemanticsNode().boundsInRoot
+        val pagedBounds = composeRule.onNodeWithText("分页切换").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected inline section break to add extra vertical separation (${listBounds.bottom} vs ${pagedBounds.top})",
+            pagedBounds.top - listBounds.bottom >= 6f,
+        )
+        composeRule.onNodeWithText("连续滚动").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("scroll", pickedMode)
+        assertFalse(menuOpen)
+    }
+
+    @Test
     fun ios27FilterPillTints_differentiatesSelectedAccentFromUnselectedPillInLightAndDark() {
         val lightPalette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
         val darkPalette = darkAppPalettes[AppThemeId.blue]!!
@@ -1173,5 +1226,129 @@ class GlassDockComposeTest {
         composeRule.onNodeWithContentDescription("添加书籍").assertIsDisplayed().performTouchInput { click() }
         composeRule.waitForIdle()
         assertEquals(1, actionClicks)
+    }
+
+    @Test
+    fun miniDock_backgroundShelfUpwardFlightOnColdStart_neverHidesTab0DiscoveryMiniDock() {
+        // Pure guard invariant: Tab 1 upward takeover flag may only suppress Tab 1 at rest.
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldHideMiniDockForShelfUpwardTakeover(
+                selectedTab = 0,
+                isTabTransitioning = false,
+                shelfHandoffHidden = true,
+                shelfFlightEpoch = 2,
+                consumedShelfFlightEpoch = 1,
+                shelfFlightToBottom = false,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldHideMiniDockForShelfUpwardTakeover(
+                selectedTab = 1,
+                isTabTransitioning = true,
+                shelfHandoffHidden = true,
+                shelfFlightEpoch = 2,
+                consumedShelfFlightEpoch = 1,
+                shelfFlightToBottom = false,
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.ui.screens.shouldHideMiniDockForShelfUpwardTakeover(
+                selectedTab = 1,
+                isTabTransitioning = false,
+                shelfHandoffHidden = true,
+                shelfFlightEpoch = 1,
+                consumedShelfFlightEpoch = 1,
+                shelfFlightToBottom = false,
+            ),
+        )
+
+        // End-to-end cold start regression: Tab 0 starts on ReadingNow (fp = 0), Tab 1 loads books in
+        // background and emits shelfFlightEpoch = 1 (toBottom = false), then user flips Tab 0 to Discover.
+        val flipHost = com.squartor.reader.ui.screens.HomeSearchFlipHost(appContext = null)
+        val selectedTab = mutableIntStateOf(0)
+        val isTransitioning = mutableStateOf(false)
+        val fromTab = mutableIntStateOf(0)
+        val toTab = mutableIntStateOf(0)
+        val transProgress = mutableFloatStateOf(0f)
+        val hideDock = mutableStateOf(false)
+        val showStatsDetail = mutableStateOf(false)
+        val showImport = mutableStateOf(false)
+        var discoveryVisible by mutableStateOf(false)
+        var shelfFlightEpoch by mutableIntStateOf(0)
+        var shelfFlightToBottom by mutableStateOf(true)
+
+        composeRule.setContent {
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                com.squartor.reader.ui.screens.LocalHomeSearchFlipHost provides flipHost,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 240.dp)) {
+                    com.squartor.reader.ui.screens.UnifiedFloatingBottomMiniDock(
+                        selectedTabState = selectedTab,
+                        isTabPagerTransitioningState = isTransitioning,
+                        transitionFromTabState = fromTab,
+                        transitionToTabState = toTab,
+                        transitionProgressState = transProgress,
+                        isShelfBatchDockActive = false,
+                        hideDockState = hideDock,
+                        showStatsDetailState = showStatsDetail,
+                        showImportPageState = showImport,
+                        readerFullyOpaque = false,
+                        appPalette = palette,
+                        style = ReadingStyle(),
+                        backdrop = null,
+                        dockBottom = 16.dp,
+                        discoveryVisible = discoveryVisible,
+                        discoveryPage = 1,
+                        discoveryMaxPage = null,
+                        discoveryHasNext = true,
+                        discoveryLoading = false,
+                        discoveryCategoryLabel = "分类",
+                        discoveryCategoryActive = false,
+                        discoveryCategoryIsRanking = false,
+                        discoveryLeftVisProvider = { 1f },
+                        discoveryCenterVisProvider = { 1f },
+                        onDiscoveryLeftPlaced = {},
+                        onDiscoveryCenterPlaced = {},
+                        onDiscoveryCategoryClick = {},
+                        onDiscoveryPrevPage = {},
+                        onDiscoveryNextPage = {},
+                        onDiscoveryPageJumpClick = {},
+                        shelfVisible = false,
+                        shelfSelectedIndex = 0,
+                        onShelfSelectIndex = {},
+                        shelfFlightEpoch = shelfFlightEpoch,
+                        shelfFlightToBottom = shelfFlightToBottom,
+                        posterCameraFocused = false,
+                        posterGranularity = com.squartor.reader.ui.screens.StatsGranularity.Month,
+                        onPosterSelectGranularity = {},
+                        posterBotIsLightState = null,
+                        posterBotLuminanceState = null,
+                        annotVisible = false,
+                        annotSelectedIndex = 0,
+                        onAnnotSelectIndex = {},
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Background Tab 1 finishes cold loading books: hasWaterfallHeader false -> true
+        shelfFlightToBottom = false
+        shelfFlightEpoch = 1
+        composeRule.waitForIdle()
+
+        // First-ever flip from ReadingNow -> Discover on Tab 0 (without ever switching tabs)
+        flipHost.isSearchFaceState.value = true
+        flipHost.flipProgressState.floatValue = 0.55f
+        discoveryVisible = true
+        composeRule.waitForIdle()
+        flipHost.flipProgressState.floatValue = 1f
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("分类").assertIsDisplayed()
+        composeRule.onNodeWithText("第 1 页").assertIsDisplayed()
     }
 }

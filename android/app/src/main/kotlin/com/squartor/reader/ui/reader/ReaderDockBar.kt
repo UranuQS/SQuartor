@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassCapsule
+import com.squartor.reader.ui.glass.LiquidGlassContactGroup
 import com.squartor.reader.ui.glass.LiquidGlassOrb
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 
@@ -196,7 +198,7 @@ internal fun ReaderBottomDockBar(
 ) {
     val orbSize = 54.dp
     val barHeight = 54.dp
-    val actionGap = 9.dp
+    val actionGap = 8.dp
     val overflowPad = 14.dp
     val bottomShadowSlack = 12.dp
     val row1OuterHeight = barHeight + overflowPad * 2
@@ -283,123 +285,135 @@ internal fun ReaderBottomDockBar(
                     .height(row2Height),
             )
 
-            // Row 1: shifted upward — [TOC Orb] [Apple-Music Book + Progress Capsule] [Aa Orb]
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(actionGap),
+            // Row 1: shifted upward — [TOC Orb] + 8dp + [Apple-Music Book + Progress Capsule] + 8dp + [Aa Orb]
+            // Unified single-pass AGSL contact-fusion host so adjacent orbs & capsule form glistening smin bridges on press/drag.
+            LiquidGlassContactGroup(
+                palette = effectiveGlassPalette,
+                style = style,
+                variant = READER_HUD_GLASS_VARIANT,
+                backdrop = backdrop,
+                darkPaperOverride = isPaperDark,
+                tintOverride = lightDockTintOverride,
+                fusionSpacing = 10.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = row2Height + rowGap - overflowPad + bottomShadowSlack)
                     .fillMaxWidth()
                     .height(row1OuterHeight),
             ) {
-                ReaderDockActionOrb(
-                    orbSize = orbSize,
-                    outerHeight = row1OuterHeight,
-                    semanticLabel = "目录与书签",
-                    actionLabel = "打开目录与书签",
-                    style = style,
-                    isPaperDark = isPaperDark,
-                    isLight = isLight,
-                    backdrop = backdrop,
-                    effectiveGlassPalette = effectiveGlassPalette,
-                    lightDockTintOverride = lightDockTintOverride,
-                    dockInteractive = dockInteractive,
-                    sheetTargetOpen = tocTargetOpen,
-                    hideOrbGlass = hideTocOrbGlass,
-                    dockRevealProvider = combinedTocRevealProvider,
-                    landScaleProvider = tocLandScaleProvider,
-                    interactionSource = tocInteraction,
-                    isPressed = tocPressed,
-                    isDragging = tocDragging,
-                    onDraggingChanged = onTocDraggingChanged,
-                    onBoundsChanged = onTocOrbBoundsChanged,
-                    onTap = onTapToc,
-                ) { glyphScaleProvider ->
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                        contentDescription = "目录与书签",
-                        tint = tocIconColor,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(actionGap),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    ReaderDockActionOrb(
+                        orbSize = orbSize,
+                        outerHeight = row1OuterHeight,
+                        semanticLabel = "目录与书签",
+                        actionLabel = "打开目录与书签",
+                        style = style,
+                        isPaperDark = isPaperDark,
+                        isLight = isLight,
+                        backdrop = backdrop,
+                        effectiveGlassPalette = effectiveGlassPalette,
+                        lightDockTintOverride = lightDockTintOverride,
+                        dockInteractive = dockInteractive,
+                        sheetTargetOpen = tocTargetOpen,
+                        hideOrbGlass = hideTocOrbGlass,
+                        dockRevealProvider = combinedTocRevealProvider,
+                        landScaleProvider = tocLandScaleProvider,
+                        interactionSource = tocInteraction,
+                        isPressed = tocPressed,
+                        isDragging = tocDragging,
+                        onDraggingChanged = onTocDraggingChanged,
+                        onBoundsChanged = onTocOrbBoundsChanged,
+                        onTap = onTapToc,
+                    ) { glyphScaleProvider ->
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = "目录与书签",
+                            tint = tocIconColor,
+                            modifier = Modifier
+                                .size(21.dp)
+                                .graphicsLayer {
+                                    alpha = tocOrbIconRevealProvider().coerceIn(0f, 1f)
+                                    val gs = glyphScaleProvider()
+                                    scaleX = gs
+                                    scaleY = gs
+                                },
+                        )
+                    }
+
+                    ReaderAppleMusicBookCapsule(
+                        book = book,
+                        bookTitle = bookTitleText,
+                        percent = percent,
+                        progress = progress,
+                        barHeight = barHeight,
+                        outerHeight = row1OuterHeight,
+                        style = style,
+                        isPaperDark = isPaperDark,
+                        isLight = isLight,
+                        backdrop = backdrop,
+                        effectiveGlassPalette = effectiveGlassPalette,
+                        activeTint = activeTint,
+                        chapterTitleInk = chapterTitleInk,
+                        lightDockTintOverride = lightDockTintOverride,
+                        dockInteractive = dockInteractive,
+                        wheelTargetOpen = pageWheelTargetOpen,
+                        hideCapsuleGlass = hidePageWheelCapsuleGlass,
+                        dockRevealProvider = combinedCenterRevealProvider,
+                        landScaleProvider = centerLandScaleProvider,
+                        interactionSource = centerInteraction,
+                        isPressed = centerPressed,
+                        isDragging = centerDragging,
+                        onDraggingChanged = onCenterDraggingChanged,
+                        onBoundsChanged = onChapterCapsuleBoundsChanged,
+                        onTap = onTapChapterCapsule,
                         modifier = Modifier
-                            .size(21.dp)
-                            .graphicsLayer {
-                                alpha = tocOrbIconRevealProvider().coerceIn(0f, 1f)
+                            .weight(1f)
+                            .height(row1OuterHeight),
+                    )
+
+                    ReaderDockActionOrb(
+                        orbSize = orbSize,
+                        outerHeight = row1OuterHeight,
+                        semanticLabel = "阅读排版与设置",
+                        actionLabel = "打开阅读排版与设置",
+                        style = style,
+                        isPaperDark = isPaperDark,
+                        isLight = isLight,
+                        backdrop = backdrop,
+                        effectiveGlassPalette = effectiveGlassPalette,
+                        lightDockTintOverride = lightDockTintOverride,
+                        dockInteractive = dockInteractive,
+                        sheetTargetOpen = settingsTargetOpen,
+                        hideOrbGlass = hideAaOrbGlass,
+                        dockRevealProvider = combinedAaRevealProvider,
+                        landScaleProvider = aaLandScaleProvider,
+                        interactionSource = aaInteraction,
+                        isPressed = aaPressed,
+                        isDragging = aaDragging,
+                        onDraggingChanged = onAaDraggingChanged,
+                        onBoundsChanged = onAaPillBoundsChanged,
+                        onTap = onTapSettings,
+                    ) { glyphScaleProvider ->
+                        Text(
+                            text = "Aa",
+                            color = aaLabelColor,
+                            fontSize = 17.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.5).sp,
+                            maxLines = 1,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            modifier = Modifier.graphicsLayer {
+                                alpha = aaOrbIconRevealProvider().coerceIn(0f, 1f)
                                 val gs = glyphScaleProvider()
                                 scaleX = gs
                                 scaleY = gs
                             },
-                    )
-                }
-
-                ReaderAppleMusicBookCapsule(
-                    book = book,
-                    bookTitle = bookTitleText,
-                    percent = percent,
-                    progress = progress,
-                    barHeight = barHeight,
-                    outerHeight = row1OuterHeight,
-                    style = style,
-                    isPaperDark = isPaperDark,
-                    isLight = isLight,
-                    backdrop = backdrop,
-                    effectiveGlassPalette = effectiveGlassPalette,
-                    activeTint = activeTint,
-                    chapterTitleInk = chapterTitleInk,
-                    lightDockTintOverride = lightDockTintOverride,
-                    dockInteractive = dockInteractive,
-                    wheelTargetOpen = pageWheelTargetOpen,
-                    hideCapsuleGlass = hidePageWheelCapsuleGlass,
-                    dockRevealProvider = combinedCenterRevealProvider,
-                    landScaleProvider = centerLandScaleProvider,
-                    interactionSource = centerInteraction,
-                    isPressed = centerPressed,
-                    isDragging = centerDragging,
-                    onDraggingChanged = onCenterDraggingChanged,
-                    onBoundsChanged = onChapterCapsuleBoundsChanged,
-                    onTap = onTapChapterCapsule,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(row1OuterHeight),
-                )
-
-                ReaderDockActionOrb(
-                    orbSize = orbSize,
-                    outerHeight = row1OuterHeight,
-                    semanticLabel = "阅读排版与设置",
-                    actionLabel = "打开阅读排版与设置",
-                    style = style,
-                    isPaperDark = isPaperDark,
-                    isLight = isLight,
-                    backdrop = backdrop,
-                    effectiveGlassPalette = effectiveGlassPalette,
-                    lightDockTintOverride = lightDockTintOverride,
-                    dockInteractive = dockInteractive,
-                    sheetTargetOpen = settingsTargetOpen,
-                    hideOrbGlass = hideAaOrbGlass,
-                    dockRevealProvider = combinedAaRevealProvider,
-                    landScaleProvider = aaLandScaleProvider,
-                    interactionSource = aaInteraction,
-                    isPressed = aaPressed,
-                    isDragging = aaDragging,
-                    onDraggingChanged = onAaDraggingChanged,
-                    onBoundsChanged = onAaPillBoundsChanged,
-                    onTap = onTapSettings,
-                ) { glyphScaleProvider ->
-                    Text(
-                        text = "Aa",
-                        color = aaLabelColor,
-                        fontSize = 17.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.5).sp,
-                        maxLines = 1,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        modifier = Modifier.graphicsLayer {
-                            alpha = aaOrbIconRevealProvider().coerceIn(0f, 1f)
-                            val gs = glyphScaleProvider()
-                            scaleX = gs
-                            scaleY = gs
-                        },
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -452,7 +466,6 @@ internal fun ReaderDockActionOrb(
             allowPressLift = !sheetTargetOpen,
             visibilityProvider = dockRevealProvider,
             scaleProvider = landScaleProvider,
-            pressSwellScale = 1.06f,
             maxPullX = 14.dp,
             maxPullY = 14.dp,
             commitRadius = 44.dp,
@@ -529,7 +542,6 @@ internal fun ReaderAppleMusicBookCapsule(
             allowPressLift = !wheelTargetOpen,
             visibilityProvider = dockRevealProvider,
             scaleProvider = landScaleProvider,
-            pressSwellScale = 1.02f,
             maxPullX = 10.dp,
             maxPullY = 12.dp,
             commitRadius = 46.dp,

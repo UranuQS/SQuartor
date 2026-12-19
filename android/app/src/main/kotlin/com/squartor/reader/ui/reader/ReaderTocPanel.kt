@@ -659,14 +659,6 @@ internal fun ReaderTocFloatingPanel(
                                         }
                                     }
                                 }
-                                if (activeColorFilterArgb != null) {
-                                    Text(
-                                        text = resolveSemanticLabel(activeColorFilterArgb!!, colorSemantics),
-                                        color = glass.muted,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
                             }
                         }
 
@@ -758,7 +750,7 @@ internal fun ReaderTocFloatingPanel(
                                             SwipeableAnnotationRow(
                                                 annotation = ann,
                                                 chapterTitle = chTitle,
-                                                semanticLabel = resolveSemanticLabel(ann.colorArgb, colorSemantics),
+                                                semanticLabel = if (ann.noteText.isNullOrBlank()) "划线" else "想法",
                                                 bookFontFamily = bookExcerptFontFamily,
                                                 glass = glass,
                                                 isInteractive = isInteractive,

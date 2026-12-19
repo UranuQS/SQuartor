@@ -2,25 +2,25 @@ package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -30,42 +30,42 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorProducer
-import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.MINI_DOCK_DARK_INACTIVE_INK
-import com.squartor.reader.ui.glass.MINI_DOCK_LIGHT_INACTIVE_INK
-import com.squartor.reader.ui.glass.displayAppZh
-import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
-import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
-import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LiquidGlassSegmentedDock
+import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.MINI_DOCK_HEIGHT
+import com.squartor.reader.ui.glass.MINI_DOCK_PAD
+import com.squartor.reader.ui.glass.computeMainDockBottomDp
+import com.squartor.reader.ui.glass.displayAppZh
+import com.squartor.reader.ui.glass.glassSafeHorizontalEdgeFade
+import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
+import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
+import com.squartor.reader.ui.glass.vitroInteractiveCard
 
 /**
  * Lightweight state bridge connecting [OnlineComicDetailMainBody]'s lower tab pager and scroll
@@ -76,6 +76,7 @@ import com.squartor.reader.ui.glass.GlassSceneBackdrop
 internal class OnlineDetailLowerTabBridge {
     val showCommentsTabState = mutableStateOf(false)
     val tabHeaderOffScreenState = mutableStateOf(false)
+    val activeTabState = mutableIntStateOf(0)
     var progressProvider: () -> Float = { 0f }
     var onSelectTab: ((Int) -> Unit)? = null
 }
@@ -108,27 +109,58 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val topBarVeilAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (showCollapsedBarTitle) 1f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "detailTopBarVeilAlpha",
+    // Synchronize all 3 floating detail capsules (top title pill, bottom-left back-to-top orb, and
+    // bottom-center tab switcher) onto ONE shared scroll visibility trigger so they enter/exit together.
+    val showFloatingScrollChrome by remember(summaryKey, showCollapsedBarTitle, lowerTabBridge, isClosing) {
+        derivedStateOf {
+            val heroReady = heroProgressProvider() > 0.85f && !isClosing
+            if (!heroReady) return@derivedStateOf false
+            val bridge = lowerTabBridge
+            if (bridge != null && bridge.showCommentsTabState.value) {
+                bridge.tabHeaderOffScreenState.value
+            } else {
+                showCollapsedBarTitle
+            }
+        }
+    }
+    // Single shared reveal fraction driving all 3 floating capsules + top veil simultaneously
+    // with CompositingStrategy.ModulateAlpha (0 grey shadow-clipping rectangles in Light Mode!).
+    val floatingChromeVis by animateFloatAsState(
+        targetValue = if (showFloatingScrollChrome) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (showFloatingScrollChrome) 190 else 140,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "detailFloatingChromeVis",
     )
-    if (topBarVeilAlpha > 0.005f) {
-        val veilBrush = remember(canvasBg) {
-            androidx.compose.ui.graphics.Brush.verticalGradient(
-                0.00f to canvasBg.copy(alpha = 0.96f),
-                0.76f to canvasBg.copy(alpha = 0.94f),
-                0.90f to canvasBg.copy(alpha = 0.45f),
-                1.00f to Color.Transparent,
-            )
+    if (floatingChromeVis > 0.005f) {
+        val isLightMode = palette.isLight
+        val veilBrush = remember(canvasBg, isLightMode) {
+            if (isLightMode) {
+                // Airy iOS 26 .soft status-bar fade: protects status-bar legibility without
+                // casting a milky white fog curtain over comments below the floating pills.
+                Brush.verticalGradient(
+                    0.00f to canvasBg.copy(alpha = 0.64f),
+                    0.42f to canvasBg.copy(alpha = 0.36f),
+                    0.75f to canvasBg.copy(alpha = 0.10f),
+                    1.00f to Color.Transparent,
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.00f to canvasBg.copy(alpha = 0.88f),
+                    0.52f to canvasBg.copy(alpha = 0.68f),
+                    0.82f to canvasBg.copy(alpha = 0.24f),
+                    1.00f to Color.Transparent,
+                )
+            }
         }
         Spacer(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(topInset + 72.dp)
+                .height(topInset + if (isLightMode) 54.dp else 64.dp)
                 .drawBehind {
-                    drawRect(brush = veilBrush, alpha = topBarVeilAlpha)
+                    drawRect(brush = veilBrush, alpha = floatingChromeVis)
                 },
         )
     }
@@ -139,6 +171,8 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
         Color(0xFF161922).copy(alpha = 0.52f)
     }
     val topOrbIconTint = if (palette.isLight) Color(0xFF161922) else Color.White
+    val bottomDockPad = computeMainDockBottomDp(navBottom)
+    val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveDetailBackdrop)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -168,7 +202,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                     showFloatingCapsuleChrome = true,
                     verticalOnly = false,
                     maxPullDp = 14.dp,
-                    pressScaleTarget = 1.12f,
+                    pressScaleTarget = null,
                     onClick = onBackClick,
                 ),
         ) {
@@ -180,19 +214,26 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
             )
         }
 
-        // Center Collapsing Liquid Glass Title Pill (fades in once scrolled past cover)
+        // Center Collapsing Liquid Glass Title Pill (fades in simultaneously with bottom capsules,
+        // marquee-scrolling overflowing book titles with glass-safe AGSL soft horizontal edge fade).
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.weight(1f),
         ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showCollapsedBarTitle,
-                enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(140)),
-            ) {
+            if (floatingChromeVis > 0.004f) {
+                var marqueeViewportWidthPx by remember(displayTitle) { mutableIntStateOf(0) }
+                var titleTextWidthPx by remember(displayTitle) { mutableIntStateOf(0) }
+                val titleOverflows = marqueeViewportWidthPx > 0 && titleTextWidthPx > marqueeViewportWidthPx
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .graphicsLayer {
+                            alpha = floatingChromeVis
+                            val sc = lerp(0.86f, 1f, floatingChromeVis)
+                            scaleX = sc
+                            scaleY = sc
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        }
                         .height(44.dp)
                         .ios27GlassSurface(
                             shape = CircleShape,
@@ -206,16 +247,39 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                             showFingerHighlight = false,
                             tintOverride = topOrbTint,
                         )
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = if (titleOverflows) 4.dp else 14.dp),
                 ) {
-                    Text(
-                        text = displayTitle.displayAppZh(),
-                        color = topOrbIconTint,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .onSizeChanged { marqueeViewportWidthPx = it.width }
+                            .glassSafeHorizontalEdgeFade(
+                                fadeWidth = 14.dp,
+                                enabled = titleOverflows,
+                            )
+                            .basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                initialDelayMillis = 1200,
+                                repeatDelayMillis = 1800,
+                                spacing = MarqueeSpacing(36.dp),
+                                velocity = 34.dp,
+                            )
+                            .padding(horizontal = if (titleOverflows) 12.dp else 0.dp),
+                    ) {
+                        Text(
+                            text = displayTitle.displayAppZh(),
+                            color = topOrbIconTint,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                            onTextLayout = { res ->
+                                val w = res.size.width
+                                if (w != titleTextWidthPx) titleTextWidthPx = w
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -225,22 +289,19 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     }
 
     // Bottom-Left Floating Liquid Glass Back-to-Top Orb (1:1 visual parity with Top-Left Back Orb!)
-    val showBackToTopOrb by remember(summaryKey, showCollapsedBarTitle, isClosing) {
-        derivedStateOf { showCollapsedBarTitle && heroProgressProvider() > 0.85f && !isClosing }
-    }
-    AnimatedVisibility(
-        visible = showBackToTopOrb,
-        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-            scaleIn(initialScale = 0.86f, animationSpec = tween(200, easing = FastOutSlowInEasing)),
-        exit = fadeOut(tween(140)) +
-            scaleOut(targetScale = 0.88f, animationSpec = tween(140)),
-        modifier = Modifier
-            .align(Alignment.BottomStart)
-            .padding(start = 20.dp, bottom = navBottom + 24.dp),
-    ) {
+    if (floatingChromeVis > 0.004f) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 20.dp, bottom = bottomDockPad)
+                .graphicsLayer {
+                    alpha = floatingChromeVis
+                    val sc = lerp(0.86f, 1f, floatingChromeVis)
+                    scaleX = sc
+                    scaleY = sc
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
                 .size(44.dp)
                 .semantics(mergeDescendants = true) {
                     contentDescription = "回到顶部"
@@ -257,10 +318,12 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                     showFloatingCapsuleChrome = true,
                     verticalOnly = false,
                     maxPullDp = 14.dp,
-                    pressScaleTarget = 1.12f,
+                    pressScaleTarget = null,
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBackToTopClick()
+                        if (showFloatingScrollChrome) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBackToTopClick()
+                        }
                     },
                 ),
         ) {
@@ -273,116 +336,52 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
         }
     }
 
-    // Bottom-Center Floating Liquid Glass Tab Switcher (`章节目录 | 吐槽`/`评论`):
-    // appears naturally alongside the 44.dp Back-to-Top orb with matching 44.dp height once the
-    // inline lower tab header scrolls off screen, tracking live horizontal swipes at 120Hz.
-    val showBottomTabPill by remember(summaryKey, lowerTabBridge, isClosing) {
-        derivedStateOf {
-            val bridge = lowerTabBridge ?: return@derivedStateOf false
-            bridge.showCommentsTabState.value &&
-                bridge.tabHeaderOffScreenState.value &&
-                heroProgressProvider() > 0.85f &&
-                !isClosing
-        }
-    }
-    AnimatedVisibility(
-        visible = showBottomTabPill,
-        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-            scaleIn(initialScale = 0.86f, animationSpec = tween(200, easing = FastOutSlowInEasing)),
-        exit = fadeOut(tween(140)) +
-            scaleOut(targetScale = 0.88f, animationSpec = tween(140)),
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = navBottom + 24.dp),
-    ) {
+    // Bottom-Center Canonical Floating Liquid Glass Segmented Mini-Dock (`章节目录 | 吐槽`/`评论`):
+    // 1:1 spec parity with Shelf / Recent Reading / Comic Updates (`LiquidGlassSegmentedDock`),
+    // combining 144Hz scrub/droplet physics with live 120Hz horizontal-pager tracking.
+    val showBottomTabPill = showFloatingScrollChrome &&
+        (lowerTabBridge?.showCommentsTabState?.value == true)
+    if (floatingChromeVis > 0.004f && lowerTabBridge?.showCommentsTabState?.value == true) {
         val bridge = lowerTabBridge
-        val isDarkGlass = !palette.isLight
-        val activePillColor = remember(palette, readingStyle.glassBlurLevel) {
-            ios27DockRestingPillColorFor(
-                palette = palette,
-                blurLevel = readingStyle.glassBlurLevel,
-                isDark = isDarkGlass,
-            )
-        }
-        val activeInk = topOrbIconTint
-        val inactiveInk = if (palette.isLight) MINI_DOCK_LIGHT_INACTIVE_INK else MINI_DOCK_DARK_INACTIVE_INK
-        val labelStyle = remember {
-            opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold)
-        }
-        val slotWidthDp = 80.dp
-        val padDp = 4.dp
         val labels = remember(isLightNovel) {
             listOf("章节目录", if (isLightNovel) "评论" else "吐槽")
         }
+        val slotWidthDp = 78.dp
+        val segPillWidthDp = slotWidthDp * labels.size + MINI_DOCK_PAD * 2
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width(slotWidthDp * 2 + padDp * 2)
-                .height(44.dp)
-                .ios27GlassSurface(
-                    shape = CircleShape,
-                    palette = palette,
-                    style = readingStyle,
-                    variant = Ios27GlassVariant.Chrome,
-                    backdrop = effectiveDetailBackdrop,
-                    isInteractive = false,
-                    showContrastBorder = false,
-                    suspendVitroBlur = suspendDetailGlass,
-                    showFingerHighlight = false,
-                    tintOverride = topOrbTint,
-                )
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomDockPad)
+                .graphicsLayer {
+                    alpha = floatingChromeVis
+                    val sc = lerp(0.86f, 1f, floatingChromeVis)
+                    scaleX = sc
+                    scaleY = sc
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+                .width(segPillWidthDp)
+                .height(MINI_DOCK_HEIGHT)
                 .drawBehind {
-                    val p = (bridge?.progressProvider?.invoke() ?: 0f).coerceIn(0f, 1f)
-                    val padPx = padDp.toPx()
-                    val innerW = (size.width - padPx * 2f).coerceAtLeast(1f)
-                    val slotW = innerW * 0.5f
-                    val pillH = (size.height - padPx * 2f).coerceAtLeast(1f)
-                    val pillLeft = padPx + slotW * p
-                    drawRoundRect(
-                        color = activePillColor,
-                        topLeft = Offset(pillLeft, padPx),
-                        size = Size(slotW, pillH),
-                        cornerRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f),
-                    )
-                }
-                .padding(padDp),
+                    syncVitroBackdropCoordinates(from = effectiveDetailBackdrop, to = isolatedBottomBackdrop)
+                },
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().fillMaxHeight(),
-            ) {
-                labels.forEachIndexed { idx, tabLabel ->
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(slotWidthDp)
-                            .fillMaxHeight()
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Tab
-                                selected = ((bridge?.progressProvider?.invoke() ?: 0f) >= 0.5f) == (idx == 1)
-                                contentDescription = tabLabel
-                            }
-                            .glassPressable(
-                                onClick = {
-                                    bridge?.onSelectTab?.invoke(idx)
-                                },
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = isDarkGlass,
-                            ),
-                    ) {
-                        BasicText(
-                            text = tabLabel,
-                            style = labelStyle,
-                            color = ColorProducer {
-                                val p = (bridge?.progressProvider?.invoke() ?: 0f).coerceIn(0f, 1f)
-                                val weight = if (idx == 0) 1f - p else p
-                                lerpColor(inactiveInk, activeInk, weight)
-                            },
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+            LiquidGlassSegmentedDock(
+                labels = labels,
+                selectedIndex = bridge.activeTabState.intValue.coerceIn(0, labels.lastIndex),
+                onSelectIndex = { idx ->
+                    bridge.onSelectTab?.invoke(idx)
+                },
+                palette = palette,
+                backdrop = isolatedBottomBackdrop,
+                slotWidth = slotWidthDp,
+                style = readingStyle,
+                isHidden = floatingChromeVis <= 0.004f,
+                suspendVitroBlur = suspendDetailGlass,
+                touchEnabled = showBottomTabPill,
+                externalProgressProvider = { bridge.progressProvider() },
+                modifier = Modifier.wrapContentSize(unbounded = true),
+            )
         }
     }
 

@@ -14,7 +14,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -79,21 +78,20 @@ import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.horizontalScrollEdgeBlurFade
-import com.squartor.reader.ui.glass.unifiedScrollEdgeBlurFade
+import com.squartor.reader.ui.glass.scrollEdgeVeil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Light Novel Category Panel rendered inside the shared Liquid Glass `VitroGlassMorphingPanel`
- * (`⊞ 分类 ⌄`), strictly unified 1:1 with [OnlineComicCategoryMorphPanelContent] & UI_DESIGN_SPEC
- * §5.5 / §6.5 / §7 / §10.1:
- * - Zero nested grey box grids: adaptive `FlowRow` pure-typography borderless `CircleShape` pills
- *   (only the selected chip carries tinted pill fill + `0.9.dp` hairline accent border).
- * - Zero `CompositingStrategy.Offscreen + BlendMode.DstIn` inside Vitro Glass: group tab bar uses
- *   AGSL `horizontalScrollEdgeBlurFade` (`CompositingStrategy.Auto`) and content uses §7
- *   `unifiedScrollEdgeBlurFade` with `rememberScrollState()` scoped inside `AnimatedContent`.
+ * Light Novel Category Panel rendered inside the shared floating Liquid Glass popover (`⊞ 分类`),
+ * aligned with [OnlineComicCategoryMorphPanelContent] and iOS 26 Safari's floating bottom panel:
+ * - Translucent outer `.regular` Liquid Glass shell (`appleCategorySheetShellTint`) with solid,
+ *   zero-border Inset Grouped inner cards and compact filter pills.
+ * - Zero `CompositingStrategy.Offscreen + BlendMode.DstIn` inside live glass: group tab bar uses
+ *   AGSL `horizontalScrollEdgeBlurFade` and scrollable tabs use `scrollEdgeVeil(ScrollEdgeTokens.TocSheet)`
+ *   beneath the floating header (1:1 unified with `ReaderTocPanel` / UI_DESIGN_SPEC §4.4).
  */
 internal data class NovelWebFilterState(
     val type: Int = 0,       // 0=全部, 1=连载中, 2=已完结, 3=短篇
@@ -221,7 +219,12 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP, bottom = 16.dp),
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = APPLE_SHEET_CONTENT_TOP_PADDING_DP,
+                        bottom = 18.dp,
+                    ),
             ) {
                 repeat(4) {
                     Row(
@@ -250,7 +253,12 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP, bottom = 16.dp),
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = APPLE_SHEET_CONTENT_TOP_PADDING_DP,
+                        bottom = 18.dp,
+                    ),
             ) {
                 Text(
                     text = emptyMessage,
@@ -267,7 +275,6 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                                     .height(34.dp)
                                     .clip(CircleShape)
                                     .background(colors.cardBg, CircleShape)
-                                    .border(0.6.dp, colors.cardBorder, CircleShape)
                                     .clickable { onRetry() }
                                     .padding(horizontal = 14.dp),
                             ) {
@@ -285,14 +292,13 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                                 modifier = Modifier
                                     .height(34.dp)
                                     .clip(CircleShape)
-                                    .background(colors.activePillBg, CircleShape)
-                                    .border(0.8.dp, colors.activePillBorder, CircleShape)
+                                    .background(colors.accentTint, CircleShape)
                                     .clickable { onOpenLogin() }
                                     .padding(horizontal = 14.dp),
                             ) {
                                 Text(
                                     text = "登录 / 同步 Cookie",
-                                    color = if (colors.isDark) colors.textActive else colors.accentTint,
+                                    color = Color.White,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -312,54 +318,79 @@ internal fun OnlineNovelCategoryMorphPanelContent(
             val isInStandalone = exploreMatrix.standaloneKinds.any { it.first == selectedKindIdx }
             val activePartList = exploreMatrix.partitions.getOrNull(activePartIdx)?.second.orEmpty()
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+            val matrixScrollState = rememberScrollState()
+            val matrixOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP, bottom = 16.dp),
+                    .heightIn(max = 456.dp)
+                    .clipToBounds()
+                    .scrollEdgeVeil(
+                        spec = ScrollEdgeTokens.TocSheet,
+                        enableTop = matrixScrollState.canScrollBackward,
+                        enableBottom = matrixScrollState.canScrollForward,
+                        topFadeEndOverride = APPLE_SHEET_VEIL_TOP_END_DP,
+                        enabled = true,
+                    ),
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    AppleSheetSectionLabel(text = "分区", colors = colors)
-                    AppleCompactFilterPillRow(
-                        options = exploreMatrix.partitions.withIndex().toList(),
-                        isSelected = { !isInStandalone && it.index == activePartIdx },
-                        labelOf = { it.value.first.displayAppZh(t2sEnabled) },
-                        colors = colors,
-                        onSelect = { indexedPart ->
-                            val targetKindIdx = indexedPart.value.second.getOrNull(activeSortIdx)?.first
-                                ?: indexedPart.value.second.first().first
-                            onSelectKind(targetKindIdx)
-                        },
-                    )
-                }
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    AppleSheetSectionLabel(text = "排序", colors = colors)
-                    AppleInsetGroupedTwoColList(
-                        items = exploreMatrix.sortLabels.withIndex().toList(),
-                        isSelected = { !isInStandalone && it.index == activeSortIdx },
-                        labelOf = { it.value },
-                        colors = colors,
-                        onClick = { indexedSort ->
-                            val targetKindIdx = activePartList.getOrNull(indexedSort.index)?.first ?: return@AppleInsetGroupedTwoColList
-                            onSelectKind(targetKindIdx)
-                        },
-                    )
-                }
-
-                if (exploreMatrix.standaloneKinds.isNotEmpty()) {
-                    val quickActions = remember(exploreMatrix.standaloneKinds, selectedKindIdx, t2sEnabled) {
-                        exploreMatrix.standaloneKinds.take(2).map { (idx, kind) ->
-                            val label = kind.title.displayAppZh(t2sEnabled)
-                            AppleQuickActionItem(
-                                label = label,
-                                selected = idx == selectedKindIdx,
-                                icon = resolveAppleQuickActionIcon(label),
-                                onClick = { onSelectKind(idx) },
+                CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (matrixScrollState.maxValue > 0) matrixOverscrollMod else Modifier)
+                            .verticalScroll(matrixScrollState)
+                            .padding(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = APPLE_SHEET_CONTENT_TOP_PADDING_DP,
+                                bottom = 20.dp,
+                            ),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AppleSheetSectionLabel(text = "分区", colors = colors)
+                            AppleCompactFilterPillRow(
+                                options = exploreMatrix.partitions.withIndex().toList(),
+                                isSelected = { !isInStandalone && it.index == activePartIdx },
+                                labelOf = { it.value.first.displayAppZh(t2sEnabled) },
+                                colors = colors,
+                                onSelect = { indexedPart ->
+                                    val targetKindIdx = indexedPart.value.second.getOrNull(activeSortIdx)?.first
+                                        ?: indexedPart.value.second.first().first
+                                    onSelectKind(targetKindIdx)
+                                },
                             )
                         }
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AppleSheetSectionLabel(text = "排序", colors = colors)
+                            AppleInsetGroupedTwoColList(
+                                items = exploreMatrix.sortLabels.withIndex().toList(),
+                                isSelected = { !isInStandalone && it.index == activeSortIdx },
+                                labelOf = { it.value },
+                                colors = colors,
+                                onClick = { indexedSort ->
+                                    val targetKindIdx = activePartList.getOrNull(indexedSort.index)?.first ?: return@AppleInsetGroupedTwoColList
+                                    onSelectKind(targetKindIdx)
+                                },
+                            )
+                        }
+
+                        if (exploreMatrix.standaloneKinds.isNotEmpty()) {
+                            val quickActions = remember(exploreMatrix.standaloneKinds, selectedKindIdx, t2sEnabled) {
+                                exploreMatrix.standaloneKinds.take(2).map { (idx, kind) ->
+                                    val label = kind.title.displayAppZh(t2sEnabled)
+                                    AppleQuickActionItem(
+                                        label = label,
+                                        selected = idx == selectedKindIdx,
+                                        icon = resolveAppleQuickActionIcon(label),
+                                        onClick = { onSelectKind(idx) },
+                                    )
+                                }
+                            }
+                            AppleQuickActionCard(items = quickActions, colors = colors)
+                        }
                     }
-                    AppleQuickActionCard(items = quickActions, colors = colors)
                 }
             }
         } else {
@@ -384,22 +415,29 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 452.dp)
-                        .clipToBounds(),
+                        .heightIn(max = 456.dp)
+                        .clipToBounds()
+                        .scrollEdgeVeil(
+                            spec = ScrollEdgeTokens.TocSheet,
+                            enableTop = tabScrollState.canScrollBackward,
+                            enableBottom = tabScrollState.canScrollForward,
+                            topFadeEndOverride = APPLE_SHEET_VEIL_TOP_END_DP,
+                            enabled = true,
+                        ),
                 ) {
                     CompositionLocalProvider(LocalOverscrollFactory provides null) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 148.dp)
+                                .defaultMinSize(minHeight = 188.dp)
                                 .then(if (tabScrollState.maxValue > 0) tabOverscrollMod else Modifier)
                                 .verticalScroll(tabScrollState)
                                 .padding(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = APPLE_SHEET_FLOATING_HEADER_HEIGHT_DP,
-                                    bottom = 16.dp,
+                                    start = 14.dp,
+                                    end = 14.dp,
+                                    top = APPLE_SHEET_CONTENT_TOP_PADDING_DP,
+                                    bottom = 20.dp,
                                 ),
                         ) {
                             targetGroups.forEach { (groupTitle, entries) ->
@@ -496,10 +534,8 @@ internal fun OnlineNovelCategoryMorphPanelContent(
             }
         }
 
-        // Floating Apple iOS 26 Header Overlay: scrolled rows glide right underneath & dissolve softly
+        // Floating transparent header sitting above the scrollEdgeVeil viewport (1:1 ReaderTocPanel)
         AppleSheetFloatingHeaderOverlay(
-            isLight = palette.isLight,
-            colors = colors,
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             Row(

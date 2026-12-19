@@ -19,9 +19,9 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.cleanBookTitle
-import com.squartor.reader.ui.reader.ReaderGalleryThumbCache
 import com.squartor.reader.ui.reader.ReaderImageCache
 import com.squartor.reader.ui.reader.ReaderPreloadCache
+import com.squartor.reader.ui.reader.decodeReaderImageBitmap
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -58,7 +58,6 @@ internal val STATS_ANNOTATION_VISIBLE_TABS: List<StatsAnnotationFilterKind> = li
 internal enum class StatsAnnotationSortOrder(val label: String) {
     NewestFirst("最新优先"),
     OldestFirst("最早优先"),
-    ByBook("按书籍分组"),
 }
 
 /**
@@ -78,25 +77,24 @@ internal data class StatsHighlightColorSwatch(
 )
 
 /**
- * Canonical 5-color fluorescent highlighter palette matching `SquartorHighlightPalette` in Reader.
+ * Canonical 4-color pure fluorescent highlighter palette matching `SquartorHighlightPalette` in Reader.
  */
 internal val STATS_HIGHLIGHT_SWATCHES: List<StatsHighlightColorSwatch> = listOf(
-    StatsHighlightColorSwatch(0, 0xFFE8B04B.toInt(), "金句"),
-    StatsHighlightColorSwatch(1, 0xFF8DB580.toInt(), "共鸣"),
-    StatsHighlightColorSwatch(2, 0xFF6FA8DC.toInt(), "伏笔"),
-    StatsHighlightColorSwatch(3, 0xFFE39AAE.toInt(), "喜爱"),
-    StatsHighlightColorSwatch(4, 0xFFA59BD8.toInt(), "存疑"),
+    StatsHighlightColorSwatch(0, 0xFFE8B04B.toInt(), "暖黄"),
+    StatsHighlightColorSwatch(1, 0xFF8DB580.toInt(), "浅绿"),
+    StatsHighlightColorSwatch(2, 0xFF6FA8DC.toInt(), "天蓝"),
+    StatsHighlightColorSwatch(3, 0xFFE39AAE.toInt(), "柔粉"),
 )
 
 private val LEGACY_HIGHLIGHT_COLOR_INDEX_MAP: Map<Int, Int> = mapOf(
     0xFFE8B04B.toInt() to 0,
     0xFF8DB580.toInt() to 1,
-    0xFF7CB88E.toInt() to 1, // legacy DEFAULT_COLOR_SEMANTICS green
+    0xFF7CB88E.toInt() to 1, // legacy green
     0xFF6FA8DC.toInt() to 2,
     0xFFE39AAE.toInt() to 3,
-    0xFFE07A7A.toInt() to 3, // legacy DEFAULT_COLOR_SEMANTICS coral/red
-    0xFFA59BD8.toInt() to 4,
-    0xFFA98CD8.toInt() to 4, // legacy DEFAULT_COLOR_SEMANTICS purple
+    0xFFE07A7A.toInt() to 3, // legacy coral/red
+    0xFFA59BD8.toInt() to 2, // legacy purple mapped safely to nearest cool swatch
+    0xFFA98CD8.toInt() to 2,
 )
 
 /**
@@ -503,14 +501,6 @@ internal fun aggregateLibraryAnnotations(
         StatsAnnotationSortOrder.OldestFirst -> filteredUnsorted.sortedWith(
             compareBy<StatsAnnotationWallItem> { it.createdAtMillis }.thenBy { it.key },
         )
-        StatsAnnotationSortOrder.ByBook -> filteredUnsorted.sortedWith(
-            compareBy<StatsAnnotationWallItem> { it.bookTitle.lowercase(Locale.ROOT) }
-                .thenBy { it.book.id }
-                .thenBy { it.chapterIndex }
-                .thenBy { it.charOffset }
-                .thenByDescending { it.createdAtMillis }
-                .thenBy { it.key },
-        )
     }
 
     return StatsAnnotationsAggregation(
@@ -572,9 +562,13 @@ internal fun buildAnnotationsMarkdownExport(
                 StatsAnnotationItemKind.Bookmark -> if (item.isMangaBook) "漫画书签" else "书签"
                 StatsAnnotationItemKind.Highlight,
                 StatsAnnotationItemKind.Note -> {
-                    val semantic = item.highlightColorArgb?.let { resolveStatsHighlightLabel(it, colorSemantics) }
+                    val customSemantic = item.highlightColorArgb?.let { colorSemantics[it]?.trim()?.takeIf { lbl -> lbl.isNotEmpty() } }
                     val styleLbl = item.annotationStyle?.label ?: "荧光"
-                    if (!semantic.isNullOrBlank()) "$semantic · $styleLbl" else styleLbl
+                    when {
+                        !customSemantic.isNullOrBlank() -> "$customSemantic · $styleLbl"
+                        item.kind == StatsAnnotationItemKind.Note -> "想法 · $styleLbl"
+                        else -> styleLbl
+                    }
                 }
             }
             val location = when {
@@ -680,6 +674,35 @@ internal suspend fun loadStatsColorSemanticsFromDisk(
     }.getOrElse { emptyMap() }
 }
 
+private const val STATS_MANGA_THUMB_MEM_CACHE_MAX = 48
+private val statsMangaThumbMemCacheLock = Any()
+private val statsMangaThumbMemCache = object : LinkedHashMap<String, ImageBitmap>(32, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
+        size > STATS_MANGA_THUMB_MEM_CACHE_MAX
+}
+
+private fun statsMangaThumbCacheKey(bookId: String, chapterIndex: Int, pageIndex: Int): String =
+    "$bookId:$chapterIndex:$pageIndex"
+
+internal fun peekCachedStatsMangaBookmarkThumb(
+    bookId: String,
+    chapterIndex: Int,
+    pageIndex: Int,
+): ImageBitmap? = synchronized(statsMangaThumbMemCacheLock) {
+    statsMangaThumbMemCache[statsMangaThumbCacheKey(bookId, chapterIndex, pageIndex)]
+}
+
+private fun putCachedStatsMangaBookmarkThumb(
+    bookId: String,
+    chapterIndex: Int,
+    pageIndex: Int,
+    bitmap: ImageBitmap,
+) {
+    synchronized(statsMangaThumbMemCacheLock) {
+        statsMangaThumbMemCache[statsMangaThumbCacheKey(bookId, chapterIndex, pageIndex)] = bitmap
+    }
+}
+
 /**
  * Resolves the actual bookmarked manga page thumbnail across all supported formats
  * (`epub`, `cbz`, `webComic`, `pdf`, `mobi`), honoring [pageIndex] for multi-page chapters.
@@ -689,79 +712,93 @@ internal suspend fun resolveStatsMangaBookmarkThumb(
     book: BookEntry,
     chapterIndex: Int,
     pageIndex: Int,
-): ImageBitmap? = withContext(Dispatchers.IO) {
-    if (book.chapters.isEmpty() && book.format != BookFormat.pdf) return@withContext null
-    runCatching {
-        val safeChapter = if (book.chapters.isNotEmpty()) {
-            chapterIndex.coerceIn(0, book.chapters.lastIndex)
-        } else {
-            chapterIndex.coerceAtLeast(0)
-        }
-        if (book.format == BookFormat.pdf) {
-            val chPath = book.chapters.getOrNull(safeChapter)?.filePath?.trim().orEmpty()
-            val pdfUri = when {
-                chPath.startsWith("sq-pdf://", ignoreCase = true) ||
-                    chPath.startsWith("sq-pdf-thumb://", ignoreCase = true) -> chPath
-                else -> {
-                    val src = book.sourceUri?.takeIf { it.isNotBlank() } ?: book.sourcePath
-                    if (src.isBlank()) return@runCatching null
-                    "sq-pdf://$src#$safeChapter"
-                }
+): ImageBitmap? {
+    peekCachedStatsMangaBookmarkThumb(book.id, chapterIndex, pageIndex)?.let { return it }
+    return withContext(Dispatchers.IO) {
+        if (book.chapters.isEmpty() && book.format != BookFormat.pdf) return@withContext null
+        runCatching {
+            val safeChapter = if (book.chapters.isNotEmpty()) {
+                chapterIndex.coerceIn(0, book.chapters.lastIndex)
+            } else {
+                chapterIndex.coerceAtLeast(0)
             }
-            return@runCatching ReaderGalleryThumbCache.get(pdfUri)
-                ?: ReaderImageCache.getBitmap(pdfUri)
-                ?: ReaderGalleryThumbCache.load(pdfUri)
-        }
-
-        val ch = book.chapters[safeChapter]
-        val preloadedSrcs = ReaderPreloadCache.getBlocks(book.id, safeChapter)
-            ?.mapNotNull { b ->
-                b.imageSrc?.takeIf { it.isNotBlank() }
-                    ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
-            }
-            .orEmpty()
-
-        val imageSrcs: List<String> = if (preloadedSrcs.isNotEmpty()) {
-            preloadedSrcs
-        } else {
-            val rawBlocks = when (book.format) {
-                BookFormat.epub -> {
-                    val managedEpub = book.bookDir.takeIf { it.isNotBlank() }?.let { File(it, "book.epub") }
-                    val fallbackEpub = when {
-                        book.sourcePath.isNotBlank() -> book.sourcePath
-                        !book.sourceUri.isNullOrBlank() -> book.sourceUri
-                        managedEpub?.exists() == true -> managedEpub.absolutePath
-                        else -> ""
+            if (book.format == BookFormat.pdf) {
+                val chPath = book.chapters.getOrNull(safeChapter)?.filePath?.trim().orEmpty()
+                val pdfUri = when {
+                    chPath.startsWith("sq-pdf://", ignoreCase = true) ||
+                        chPath.startsWith("sq-pdf-thumb://", ignoreCase = true) -> chPath
+                    else -> {
+                        val src = book.sourceUri?.takeIf { it.isNotBlank() } ?: book.sourcePath
+                        if (src.isBlank()) return@runCatching null
+                        "sq-pdf://$src#$safeChapter"
                     }
-                    EpubStreamEngine.readChapterBlocks(
-                        chapter = ch,
-                        fallbackEpubPath = fallbackEpub,
-                    )
                 }
-                BookFormat.cbz -> CbzStreamEngine.readChapterBlocks(
-                    chapter = ch,
-                    fallbackCbzPath = book.sourcePath,
-                    fallbackBookDir = book.bookDir,
-                    fallbackSourceUri = book.sourceUri,
-                )
-                BookFormat.webComic -> WebComicStreamEngine.readChapterBlocks(book, ch)
-                BookFormat.mobi -> MobiStreamEngine.readChapterBlocks(
-                    chapter = ch,
-                    fallbackMobiPath = book.sourcePath,
-                    fallbackBookDir = book.bookDir,
-                    fallbackSourceUri = book.sourceUri,
-                )
-                else -> emptyList()
+                return@runCatching (
+                    ReaderImageCache.getBitmap(pdfUri)
+                        ?: com.squartor.reader.data.PdfStreamEngine.renderThumbForUri(pdfUri, targetWidthPx = 1080)
+                            ?.also { ReaderImageCache.putBitmap(pdfUri, it) }
+                    )?.also { putCachedStatsMangaBookmarkThumb(book.id, chapterIndex, pageIndex, it) }
             }
-            rawBlocks.mapNotNull { b ->
-                b.imageSrc?.takeIf { it.isNotBlank() }
-                    ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
-            }
-        }
 
-        val imgSrc = pickBookmarkImageSrc(imageSrcs, pageIndex) ?: return@runCatching null
-        ReaderGalleryThumbCache.get(imgSrc)
-            ?: ReaderImageCache.getBitmap(imgSrc)
-            ?: ReaderGalleryThumbCache.load(imgSrc)
-    }.getOrNull()
+            val ch = book.chapters[safeChapter]
+            val preloadedSrcs = ReaderPreloadCache.getBlocks(book.id, safeChapter)
+                ?.mapNotNull { b ->
+                    b.imageSrc?.takeIf { it.isNotBlank() }
+                        ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
+                }
+                .orEmpty()
+
+            val imageSrcs: List<String> = if (preloadedSrcs.isNotEmpty()) {
+                preloadedSrcs
+            } else {
+                val rawBlocks = when (book.format) {
+                    BookFormat.epub -> {
+                        val managedEpub = book.bookDir.takeIf { it.isNotBlank() }?.let { File(it, "book.epub") }
+                        val fallbackEpub = when {
+                            book.sourcePath.isNotBlank() -> book.sourcePath
+                            !book.sourceUri.isNullOrBlank() -> book.sourceUri
+                            managedEpub?.exists() == true -> managedEpub.absolutePath
+                            else -> ""
+                        }
+                        EpubStreamEngine.readChapterBlocks(
+                            chapter = ch,
+                            fallbackEpubPath = fallbackEpub,
+                        )
+                    }
+                    BookFormat.cbz -> CbzStreamEngine.readChapterBlocks(
+                        chapter = ch,
+                        fallbackCbzPath = book.sourcePath,
+                        fallbackBookDir = book.bookDir,
+                        fallbackSourceUri = book.sourceUri,
+                    )
+                    BookFormat.webComic -> WebComicStreamEngine.readChapterBlocks(book, ch)
+                    BookFormat.mobi -> MobiStreamEngine.readChapterBlocks(
+                        chapter = ch,
+                        fallbackMobiPath = book.sourcePath,
+                        fallbackBookDir = book.bookDir,
+                        fallbackSourceUri = book.sourceUri,
+                    )
+                    else -> emptyList()
+                }
+                rawBlocks.mapNotNull { b ->
+                    b.imageSrc?.takeIf { it.isNotBlank() }
+                        ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
+                }
+            }
+
+            val imgSrc = pickBookmarkImageSrc(imageSrcs, pageIndex) ?: return@runCatching null
+            (
+                ReaderImageCache.getBitmap(imgSrc)
+                    ?: decodeReaderImageBitmap(imgSrc) { src ->
+                        when {
+                            src.startsWith("sq-epub://", ignoreCase = true) -> EpubStreamEngine.readEpubImageBytes(src)
+                            src.startsWith("sq-cbz://", ignoreCase = true) -> CbzStreamEngine.readCbzImageBytes(src)
+                            src.startsWith("sq-webcomic://", ignoreCase = true) -> WebComicStreamEngine.readWebComicImageBytes(src)
+                            src.startsWith("sq-mobi://", ignoreCase = true) -> MobiStreamEngine.readMobiImageBytes(src)
+                            else -> null
+                        }
+                    }
+                )?.also { putCachedStatsMangaBookmarkThumb(book.id, chapterIndex, pageIndex, it) }
+        }.getOrNull()
+    }
 }

@@ -1093,10 +1093,12 @@ fun ShelfScreen(
         var shelfRootTopInRootPx by remember { mutableFloatStateOf(0f) }
         val shelfRootWidthDp = with(shelfDensity) { shelfRootWidthPx.toDp() }
         val shelfRootHeightDp = with(shelfDensity) { shelfRootHeightPx.toDp() }
-        // Keep the straddling filter capsule locked at its original midpoint (37.5% height, 300–340dp)
-        // while extending the waterfall header +44dp deeper so the capsule straddles half-waterfall / half-pure-canvas.
+        // Preserve the exact original waterfall header height (`straddleCenterDp + 44.dp`) and Row 1
+        // top alignment so the cover waterfall never elongates past the straddling Mini-Dock capsule,
+        // while the aurora silk wave undulates purely inside the `[+22dp .. +44dp]` gap between capsule & covers.
         val straddleCenterDp = (shelfRootHeightDp * 0.375f).coerceIn(300.dp, 340.dp)
         val headerHeightDp = straddleCenterDp + 44.dp
+        val auroraWaveStartDp = straddleCenterDp + 22.dp
         val topBarBottomDp = topInset + 10.dp + 44.dp
         val stickyFilterTopDp = topBarBottomDp + SHELF_FILTER_STICKY_GAP_DP
         val expandedFilterPillTopDp = (straddleCenterDp - SHELF_FILTER_EXPANDED_HEIGHT_DP * 0.5f)
@@ -1129,7 +1131,10 @@ fun ShelfScreen(
         val committedStraddleFlightEpochRef = remember { intArrayOf(0) }
         var straddleFlightFromBottomActive by remember { mutableStateOf(false) }
         val startingStraddleFlightFromBottom =
-            !prevWaterfallForStraddleFlightRef[0] && hasWaterfallHeader && straddleToBottomDeltaYPx < -2f
+            resolvedIsActiveState.value &&
+                !prevWaterfallForStraddleFlightRef[0] &&
+                hasWaterfallHeader &&
+                straddleToBottomDeltaYPx < -2f
         val straddleFlightFromBottomEpoch =
             committedStraddleFlightEpochRef[0] + if (startingStraddleFlightFromBottom) 1 else 0
         val effectiveStraddleFlightFromBottomActive =
@@ -1145,11 +1150,12 @@ fun ShelfScreen(
                 prevWaterfallForStraddleFlightRef[0] = hasWaterfallHeader
             }
         }
-        val effectiveBottomClearanceDp = if (hasWaterfallHeader) {
-            bottomClearanceDp
+        val effectiveDockPillTopFromBottom = if (hasWaterfallHeader) {
+            dockPillTopFromBottom
         } else {
-            dockPillTopFromBottom + 12.dp + MINI_DOCK_HEIGHT + 16.dp
+            dockPillTopFromBottom + 12.dp + MINI_DOCK_HEIGHT
         }
+        val effectiveBottomClearanceDp = effectiveDockPillTopFromBottom + 16.dp
         val hasSharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current != null
         val animatedFilterExpandedTopState = animateDpAsState(
             targetValue = if (hasWaterfallHeader || hasSharedTopChromeHost) expandedFilterPillTopDp else stickyFilterTopDp,
@@ -1437,7 +1443,9 @@ fun ShelfScreen(
             // 1. 书架舞台级 Vitro Backdrop（CompositingStrategy.Auto 零额外 VRAM FBO）+ 顶区专属硬件预模糊：
             //    始终绑定书架自身画布与滚动封面，供页内内联分段筛选栏与搜索栏走单趟 AGSL/毛玻璃渲染
             //    （彻底消除 Vitro AppearanceFollower 切主题 450ms 浅色滞留闪变，且零瀑布流串色）。
-            val needLocalShelfKyant = rootKyantBackdropForChrome == null
+            // ShelfStraddlingStickyFilterPill is a sibling of IsolatedAmbientGlassContainer, so local
+            // recording avoids ancestor rootBackdrop RenderNode cycles while giving its 52dp droplet real refraction.
+            val needLocalShelfKyant = rootKyantBackdropForChrome == null || hasWaterfallHeader
             val shelfStageVitroBackdrop = activeScreenBackdrop
             val shelfHomeMorphState = LocalHomeShelfMorphState.current
             val shelfReadingStyle = LocalReadingStyle.current
@@ -1560,12 +1568,39 @@ fun ShelfScreen(
                     },
                 renderAmbientBackground = true,
                 ambientBackground = {
-                    // Clean unified paper canvas behind the parallax adaptive waterfall header & book list
+                    // Clean unified paper canvas + canonical Dark Mode top cool midnight black (#0C0C11)
+                    // matching MainChromeAndDockHost & OnlineBrowseFeedStageLayer 1:1 (explicit endY prevents
+                    // Brush.verticalGradient from stretching to full screen height and hard-chopping at coolH!).
+                    val darkTopCoolBlackHeightPx = with(shelfDensity) { (topInset + 148.dp).toPx() }
+                    val darkTopCoolBlackBrush = remember(palette.isLight, darkTopCoolBlackHeightPx) {
+                        if (palette.isLight || darkTopCoolBlackHeightPx <= 1f) {
+                            null
+                        } else {
+                            val coolBlack = Color(0xFF0C0C11)
+                            Brush.verticalGradient(
+                                0.00f to coolBlack,
+                                0.42f to coolBlack.copy(alpha = 0.94f),
+                                0.72f to coolBlack.copy(alpha = 0.42f),
+                                1.00f to Color.Transparent,
+                                startY = 0f,
+                                endY = darkTopCoolBlackHeightPx,
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawBehind {
                                 drawRect(color = shelfCanvasBackground)
+                                if (darkTopCoolBlackBrush != null) {
+                                    val coolH = darkTopCoolBlackHeightPx.coerceAtMost(size.height)
+                                    if (coolH > 1f) {
+                                        drawRect(
+                                            brush = darkTopCoolBlackBrush,
+                                            size = androidx.compose.ui.geometry.Size(size.width, coolH),
+                                        )
+                                    }
+                                }
                             },
                     )
                 },
@@ -1674,6 +1709,7 @@ fun ShelfScreen(
                         headerScrollState = headerScrollState,
                         canvasBackgroundColor = shelfCanvasBackground,
                         flowActiveState = headerFlowActiveState,
+                        auroraWaveStartDp = auroraWaveStartDp,
                         onFlowBucketChanged = { bucket -> shelfWaterfallFlowBakeBucketState.intValue = bucket },
                     )
                 }
@@ -1710,7 +1746,7 @@ fun ShelfScreen(
                     shelfRootTopInRootPx = shelfRootTopInRootPx,
                     topInset = topInset,
                     bottomInset = bottomInset,
-                    dockPillTopFromBottom = dockPillTopFromBottom,
+                    dockPillTopFromBottom = effectiveDockPillTopFromBottom,
                     isSelectionMode = isSelectionMode,
                     selectedBookIds = selectedBookIds,
                     activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
@@ -1758,17 +1794,9 @@ fun ShelfScreen(
                 )
             }
 
-            // 1.8 骑跨式 → 瘦身吸顶液态玻璃筛选胶囊（独立 16dp 边距，实时折射上方瀑布羽化带与下方滚动书封）
+            // 1.8 骑跨式 → 瘦身吸顶液态玻璃筛选胶囊（独立 16dp 边距，实时折射上方瀑布羽化带与下方滚动书封；
+            //     多选模式下持续保留小 Dock 栏与宠物，不隐藏！）
             val hideStraddleForBottomDock = sharedTopChromeHost != null && !hasWaterfallHeader
-            val lastStraddleHiddenBySelectionRef = remember { booleanArrayOf(false) }
-            val effectiveHiddenBySelection = when {
-                isSelectionMode -> true
-                hideStraddleForBottomDock -> false
-                else -> lastStraddleHiddenBySelectionRef[0]
-            }
-            SideEffect {
-                lastStraddleHiddenBySelectionRef[0] = effectiveHiddenBySelection
-            }
             CompositionLocalProvider(
                 LocalKyantBackdrop provides effectiveShelfKyantBackdrop,
                 LocalScreenPointerGazeState provides activeScreenGazeState,
@@ -1780,8 +1808,10 @@ fun ShelfScreen(
                     selectedTab = selectedTab,
                     onSelectTab = { tab ->
                         selectedTab = tab
-                        forceSelectionMode = false
-                        selectedBookIds = emptySet()
+                        if (!isSelectionMode) {
+                            forceSelectionMode = false
+                            selectedBookIds = emptySet()
+                        }
                     },
                     displayedBookCount = tabFilteredBooks.size,
                     maxShelfBookCount = shelfScopedBooks.size,
@@ -1796,8 +1826,8 @@ fun ShelfScreen(
                     topBarBottomDp = topBarBottomDp,
                     searchSlotHeightDp = searchSlotHeightDp,
                     searchExpandAnim = searchExpandAnim,
-                    isHidden = isSelectionMode || hideStraddleForBottomDock,
-                    snapVisibility = !effectiveHiddenBySelection,
+                    isHidden = hideStraddleForBottomDock,
+                    snapVisibility = true,
                     isPetHanging = !hasWaterfallHeader && sharedTopChromeHost == null,
                     petReactionKey = Triple(selectedShelf, selectedTab, sortMode),
                     petRelocationEpoch = straddleFlightFromBottomEpoch,

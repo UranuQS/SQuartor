@@ -17,20 +17,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -116,7 +118,6 @@ import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.glassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.io.File
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
@@ -423,16 +424,7 @@ internal fun StatsTodayNovelHeroArtworkAndGradient(
                         ),
                     ),
             ) {
-                if (mangaPlaceholderPageNumber != null) {
-                    Text(
-                        text = "P.${String.format(Locale.US, "%02d", mangaPlaceholderPageNumber)}",
-                        color = heroTheme.titleColor.copy(alpha = 0.34f),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        modifier = Modifier.padding(bottom = 36.dp),
-                    )
-                } else {
+                if (mangaPlaceholderPageNumber == null) {
                     Icon(
                         imageVector = Icons.Rounded.AutoStories,
                         contentDescription = null,
@@ -835,6 +827,7 @@ private fun StatsEditorialOneShotHeroHeader(
  *   uniformly around the finger grab-point (`ZoomDismissPhysics.ios26`) with 144Hz tracking-spring
  *   horizontal rubber-band and velocity-carrying arc landing.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StatsAnnotationBookZoomModal(
     visible: Boolean,
@@ -1263,8 +1256,12 @@ internal fun StatsAnnotationBookZoomModal(
         val chaseTickRead = dragChaseTick
         val rootW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val rootH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
-        val navBarPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+        // Use visibility-invariant system bar insets so exiting immersive Reader never shifts the modal!
+        val statusBarPx = maxOf(
+            WindowInsets.statusBarsIgnoringVisibility.getTop(density),
+            WindowInsets.displayCutout.getTop(density),
+        ).toFloat()
+        val navBarPx = WindowInsets.navigationBarsIgnoringVisibility.getBottom(density).toFloat()
 
         val targetRect = computeFloatingTodayModalRect(
             rootWidthPx = rootW,

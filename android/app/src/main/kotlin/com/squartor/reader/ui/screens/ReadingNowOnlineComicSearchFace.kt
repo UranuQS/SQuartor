@@ -2219,7 +2219,11 @@ internal fun ReadingNowOnlineComicSearchFace(
             singleSearchFilterLabel = run {
                 val fh = flipHost
                 val hasActive = fh != null && (fh.singleSearchServerFilterActiveState.value || fh.singleSearchServerSortActiveState.value)
-                if (hasActive) "已筛选" else "筛选"
+                if (hasActive) {
+                    fh.singleSearchServerFilterLabelState.value?.takeIf { it.isNotBlank() } ?: "已筛选"
+                } else {
+                    "筛选"
+                }
             },
             singleSearchFilterActive = flipHost?.singleSearchServerFilterActiveState?.value == true ||
                 flipHost?.singleSearchServerSortActiveState?.value == true,

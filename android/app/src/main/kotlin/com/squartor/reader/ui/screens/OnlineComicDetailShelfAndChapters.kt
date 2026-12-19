@@ -5,7 +5,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,8 +52,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,9 +69,16 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -554,6 +570,7 @@ internal fun OnlineComicMultiShelfSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize(animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f))
                     .heightIn(max = 220.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
@@ -567,41 +584,46 @@ internal fun OnlineComicMultiShelfSheet(
                     unselectedBg = unselectedChipBg,
                     unselectedBorder = unselectedChipBorder,
                     palette = palette,
+                    modifier = Modifier.animateFlowChipPlacement("default_shelf_chip"),
                     onToggle = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         includeDefaultShelf = !includeDefaultShelf
                     },
                 )
                 customShelfList.forEach { shelfName ->
-                    val isChecked = shelfName in selectedCustomShelves
-                    val count = remember(libraryBooks, shelfName) {
-                        libraryBooks.count { it.belongsToCustomShelf(shelfName) }
+                    key(shelfName) {
+                        val isChecked = shelfName in selectedCustomShelves
+                        val count = remember(libraryBooks, shelfName) {
+                            libraryBooks.count { it.belongsToCustomShelf(shelfName) }
+                        }
+                        ShelfCapsuleChip(
+                            title = shelfName,
+                            count = count,
+                            checked = isChecked,
+                            accent = accent,
+                            selectedBg = selectedChipBg,
+                            selectedBorder = selectedChipBorder,
+                            unselectedBg = unselectedChipBg,
+                            unselectedBorder = unselectedChipBorder,
+                            palette = palette,
+                            modifier = Modifier.animateFlowChipPlacement(shelfName),
+                            onToggle = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedCustomShelves = if (isChecked) {
+                                    selectedCustomShelves - shelfName
+                                } else {
+                                    selectedCustomShelves + shelfName
+                                }
+                            },
+                        )
                     }
-                    ShelfCapsuleChip(
-                        title = shelfName,
-                        count = count,
-                        checked = isChecked,
-                        accent = accent,
-                        selectedBg = selectedChipBg,
-                        selectedBorder = selectedChipBorder,
-                        unselectedBg = unselectedChipBg,
-                        unselectedBorder = unselectedChipBorder,
-                        palette = palette,
-                        onToggle = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            selectedCustomShelves = if (isChecked) {
-                                selectedCustomShelves - shelfName
-                            } else {
-                                selectedCustomShelves + shelfName
-                            }
-                        },
-                    )
                 }
                 if (!showNewShelfInput) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
+                            .animateFlowChipPlacement("new_shelf_chip")
                             .height(40.dp)
                             .glassPressable(
                                 onClick = {
@@ -756,6 +778,52 @@ internal fun OnlineComicMultiShelfSheet(
 }
 
 @Composable
+internal fun Modifier.animateFlowChipPlacement(key: Any): Modifier {
+    val anim = remember(key) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val liveOffsetX = remember(key) { mutableFloatStateOf(0f) }
+    val liveOffsetY = remember(key) { mutableFloatStateOf(0f) }
+    val lastPosRef = remember(key) { arrayOf(Offset.Unspecified) }
+    val animJobRef = remember(key) { arrayOfNulls<Job>(1) }
+    val scope = rememberCoroutineScope()
+    return this
+        .onPlaced { coords ->
+            val pos = coords.positionInParent()
+            val prev = lastPosRef[0]
+            lastPosRef[0] = pos
+            if (prev != Offset.Unspecified) {
+                val delta = prev - pos
+                if (abs(delta.x) > 0.5f || abs(delta.y) > 0.5f) {
+                    liveOffsetX.floatValue += delta.x
+                    liveOffsetY.floatValue += delta.y
+                    animJobRef[0]?.cancel()
+                    animJobRef[0] = scope.launch {
+                        val carryVel = anim.velocity
+                        anim.snapTo(Offset(liveOffsetX.floatValue, liveOffsetY.floatValue))
+                        anim.animateTo(
+                            targetValue = Offset.Zero,
+                            animationSpec = spring(
+                                dampingRatio = 0.78f,
+                                stiffness = 460f,
+                                visibilityThreshold = Offset(0.5f, 0.5f),
+                            ),
+                            initialVelocity = carryVel,
+                        ) {
+                            liveOffsetX.floatValue = value.x
+                            liveOffsetY.floatValue = value.y
+                        }
+                        liveOffsetX.floatValue = 0f
+                        liveOffsetY.floatValue = 0f
+                    }
+                }
+            }
+        }
+        .graphicsLayer {
+            translationX = liveOffsetX.floatValue
+            translationY = liveOffsetY.floatValue
+        }
+}
+
+@Composable
 internal fun ShelfCapsuleChip(
     title: String,
     count: Int,
@@ -766,12 +834,32 @@ internal fun ShelfCapsuleChip(
     unselectedBg: Color,
     unselectedBorder: Color,
     palette: AppPalette,
+    modifier: Modifier = Modifier,
     onToggle: () -> Unit,
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (checked) selectedBg else unselectedBg,
+        animationSpec = tween(durationMillis = 150),
+        label = "shelfChipBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) selectedBorder else unselectedBorder,
+        animationSpec = tween(durationMillis = 150),
+        label = "shelfChipBorder",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (checked) accent else palette.text,
+        animationSpec = tween(durationMillis = 150),
+        label = "shelfChipTitle",
+    )
+    val countColor by animateColorAsState(
+        targetValue = if (checked) accent.copy(alpha = 0.78f) else palette.muted,
+        animationSpec = tween(durationMillis = 150),
+        label = "shelfChipCount",
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
+        modifier = modifier
             .height(40.dp)
             .glassPressable(
                 onClick = onToggle,
@@ -780,34 +868,48 @@ internal fun ShelfCapsuleChip(
                 isDarkSurface = !palette.isLight,
             )
             .clip(CircleShape)
-            .background(if (checked) selectedBg else unselectedBg, CircleShape)
+            .background(bgColor, CircleShape)
             .border(
                 width = if (checked) 1.1.dp else 0.85.dp,
-                color = if (checked) selectedBorder else unselectedBorder,
+                color = borderColor,
                 shape = CircleShape,
             )
             .padding(horizontal = 14.dp),
     ) {
-        if (checked) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(15.dp),
-            )
+        AnimatedVisibility(
+            visible = checked,
+            enter = fadeIn(tween(durationMillis = 140)) + expandHorizontally(
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+                expandFrom = Alignment.Start,
+            ),
+            exit = fadeOut(tween(durationMillis = 100)) + shrinkHorizontally(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 560f),
+                shrinkTowards = Alignment.Start,
+            ),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
         }
         Text(
             text = title,
-            color = if (checked) accent else palette.text,
+            color = titleColor,
             style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(
                 13.5.sp,
                 if (checked) FontWeight.Bold else FontWeight.Medium,
             ),
             maxLines = 1,
         )
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = "$count",
-            color = if (checked) accent.copy(alpha = 0.78f) else palette.muted,
+            color = countColor,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,

@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
@@ -66,6 +65,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -79,6 +79,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.LightWaterfallFilter
+import com.squartor.reader.model.LightWaterfallTransitionStyle
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
@@ -477,6 +478,7 @@ uniform float uHeight;
 uniform float uFadeStartY;
 uniform float uFadeEndY;
 uniform float uMaxBlurPx;
+uniform float uApplyAlphaFade;
 uniform float3 uCanvasRgb;
 
 half4 sampleClamped(float2 pt) {
@@ -488,8 +490,9 @@ half4 sampleProgressiveBlur(float2 fragCoord, float r) {
     if (r <= 0.35) {
         return sampleClamped(fragCoord);
     }
-    half4 acc = sampleClamped(fragCoord) * half(0.20);
-    float r1 = 0.50 * r;
+    half4 acc = sampleClamped(fragCoord) * half(0.16);
+    float r1 = 0.333333 * r;
+    float r2 = 0.666667 * r;
     acc += (
         sampleClamped(fragCoord + float2(1.0, 0.0) * r1) +
         sampleClamped(fragCoord + float2(0.5, 0.8660254) * r1) +
@@ -497,15 +500,23 @@ half4 sampleProgressiveBlur(float2 fragCoord, float r) {
         sampleClamped(fragCoord + float2(-1.0, 0.0) * r1) +
         sampleClamped(fragCoord + float2(-0.5, -0.8660254) * r1) +
         sampleClamped(fragCoord + float2(0.5, -0.8660254) * r1)
-    ) * half(0.08);
+    ) * half(0.065);
     acc += (
-        sampleClamped(fragCoord + float2(0.8660254, 0.5) * r) +
-        sampleClamped(fragCoord + float2(0.0, 1.0) * r) +
-        sampleClamped(fragCoord + float2(-0.8660254, 0.5) * r) +
-        sampleClamped(fragCoord + float2(-0.8660254, -0.5) * r) +
-        sampleClamped(fragCoord + float2(0.0, -1.0) * r) +
-        sampleClamped(fragCoord + float2(0.8660254, -0.5) * r)
-    ) * half(0.053333);
+        sampleClamped(fragCoord + float2(0.8660254, 0.5) * r2) +
+        sampleClamped(fragCoord + float2(0.0, 1.0) * r2) +
+        sampleClamped(fragCoord + float2(-0.8660254, 0.5) * r2) +
+        sampleClamped(fragCoord + float2(-0.8660254, -0.5) * r2) +
+        sampleClamped(fragCoord + float2(0.0, -1.0) * r2) +
+        sampleClamped(fragCoord + float2(0.8660254, -0.5) * r2)
+    ) * half(0.045);
+    acc += (
+        sampleClamped(fragCoord + float2(1.0, 0.0) * r) +
+        sampleClamped(fragCoord + float2(0.5, 0.8660254) * r) +
+        sampleClamped(fragCoord + float2(-0.5, 0.8660254) * r) +
+        sampleClamped(fragCoord + float2(-1.0, 0.0) * r) +
+        sampleClamped(fragCoord + float2(-0.5, -0.8660254) * r) +
+        sampleClamped(fragCoord + float2(0.5, -0.8660254) * r)
+    ) * half(0.030);
     return acc;
 }
 
@@ -514,12 +525,15 @@ half4 main(float2 fragCoord) {
     if (y <= uFadeStartY) {
         return uContent.eval(fragCoord);
     }
-    if (y >= uFadeEndY) {
+    if (uApplyAlphaFade > 0.5 && y >= uFadeEndY) {
         return half4(0.0);
     }
     float t = clamp((y - uFadeStartY) / max(uFadeEndY - uFadeStartY, 1.0), 0.0, 1.0);
-    float blurRadius = pow(t, 1.32) * uMaxBlurPx;
+    float blurRadius = pow(t, 1.25) * uMaxBlurPx;
     half4 blurred = sampleProgressiveBlur(fragCoord, blurRadius);
+    if (uApplyAlphaFade <= 0.5) {
+        return blurred;
+    }
     float s = t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
     float mistAlpha = 1.0 - s;
     float3 unpremul = blurred.a > 0.001 ? float3(blurred.rgb) / float(blurred.a) : uCanvasRgb;
@@ -536,9 +550,66 @@ private class ShelfHeaderFeatherEffectCache {
     var effect: RenderEffect? = null
     var hPx: Float = -1f
     var fadeStartPx: Float = -1f
+    var fadeEndPx: Float = -1f
     var maxBlurPx: Float = -1f
+    var applyAlphaFade: Boolean = true
     var canvasArgb: Int = 0
 }
+
+/**
+ * 1:1 ReadingNow (`WATERFALL_AURORA_WAVE_DISSOLVE_AGSL`) ocean-silk aurora wave dissolve curtain:
+ * uses the exact same lazy ~1.05-cycle wave, OKLAB perceptual lightness compensation, C2 quintic
+ * curve, and sunlit `dissolveBridge` + `auroraOrb2` pastel veil, anchored below the straddling
+ * Mini-Dock centerline so sharp covers stop cleanly at the Mini-Dock while airy watercolor mist
+ * sweeps into pure `#FFFFFF` / `#000000` above Row 1 book covers.
+ */
+@Language("AGSL")
+private const val AGSL_SHELF_AURORA_WAVE_DISSOLVE = """
+uniform float2 iRes;
+uniform float uTime;
+uniform float uBaseEndY;
+uniform float uWaveAmp;
+uniform float uDissolveSpan;
+uniform half3 cBridge;
+uniform half3 cWarm;
+uniform half3 cFloor;
+uniform float uIsDark;
+
+half4 main(float2 coord) {
+    float u = coord.x / max(iRes.x, 1.0);
+    float y = coord.y;
+    // Exact ReadingNow broad, lazy ocean-silk rolling wave (~1.05 cycles across width)
+    float w1 = sin(u * 6.60 - uTime * 0.34);
+    float w2 = sin(u * 10.40 - uTime * 0.19 + 1.8);
+    float wave = (0.718 * w1 + 0.282 * w2) * uWaveAmp;
+    float yEnd = uBaseEndY + wave;
+    float yStart = yEnd - uDissolveSpan;
+    if (y <= yStart) return half4(0.0);
+    if (y >= yEnd) return half4(cFloor, 1.0);
+    float t = clamp((y - yStart) / max(yEnd - yStart, 1.0), 0.0, 1.0);
+    float uPow = pow(t, 1.12);
+    float q = uPow * uPow * uPow * (10.0 + uPow * (-15.0 + 6.0 * uPow));
+    float a;
+    if (uIsDark < 0.5) {
+        // Light mode: OKLAB perceptual lightness compensation so mist glides cleanly into pure #FFFFFF
+        float lBg = 0.704;
+        float lT = lBg + (1.0 - lBg) * q;
+        float cOut = pow(lT, 1.3636);
+        a = clamp((cOut - 0.62) / 0.38, 0.0, 1.0);
+    } else {
+        // Dark mode: smooth C2 quintic veil carrying deep-jewel aurora sheen into pure OLED #000000
+        a = q;
+    }
+    float sheen = 0.5 + 0.5 * sin(u * 6.28318 - uTime * 0.28 + 0.9);
+    half3 veil = mix(cBridge, cWarm, half(sheen * (uIsDark < 0.5 ? 0.36 : 0.48)));
+    float wm = clamp((t - (uIsDark < 0.5 ? 0.26 : 0.36)) / (uIsDark < 0.5 ? 0.58 : 0.50), 0.0, 1.0);
+    float swm = wm * wm * (3.0 - 2.0 * wm);
+    half3 col = mix(veil, cFloor, half(swm));
+    float dither = (fract(52.9829189 * fract(dot(coord, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    float3 premul = clamp(float3(col) * a + float3(dither * step(0.004, a) * step(a, 0.996)), 0.0, 1.0);
+    return half4(half3(premul), half(a));
+}
+"""
 
 private class ShelfObsidianSkylightEffectCache {
     var shader: RuntimeShader? = null
@@ -576,6 +647,7 @@ internal fun ShelfAdaptiveHeaderBackdrop(
     headerScrollState: ShelfHeaderScrollState,
     canvasBackgroundColor: Color,
     flowActiveState: State<Boolean>,
+    auroraWaveStartDp: Dp = (headerHeightDp - 44.dp).coerceAtLeast(0.dp),
     onFlowBucketChanged: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -584,6 +656,7 @@ internal fun ShelfAdaptiveHeaderBackdrop(
     val hideR18 = readingStyle.hideR18InWaterfall
     val convertT2S = readingStyle.convertAppTraditionalToSimplified
     val filterMode = readingStyle.activeWaterfallFilter(isLight)
+    val transitionStyle = readingStyle.activeWaterfallTransitionStyle(isLight)
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
 
     val visualMode = remember(shelfScopedBooks, hideR18) {
@@ -671,15 +744,87 @@ internal fun ShelfAdaptiveHeaderBackdrop(
         }
     }
 
-    val featherSpanDp = 76.dp
-    val maxFeatherBlurDp = 16.dp
+    val shelfWash = remember(shelfSeedColor, isLight) {
+        com.squartor.reader.ui.glass.computeWaterfallColorWashPalette(shelfSeedColor, isLight)
+    }
+    val auroraWaveDissolveState = remember(isRobolectric, visualMode, transitionStyle) {
+        if (isRobolectric ||
+            visualMode == ShelfHeaderVisualMode.Empty ||
+            transitionStyle != LightWaterfallTransitionStyle.auroraWave
+        ) {
+            null
+        } else {
+            runCatching {
+                val rs = RuntimeShader(AGSL_SHELF_AURORA_WAVE_DISSOLVE)
+                rs to androidx.compose.ui.graphics.ShaderBrush(rs)
+            }.getOrNull()
+        }
+    }
+    val shelfPrismCloudBrushes = remember(isLight, shelfWash, transitionStyle, visualMode) {
+        if (visualMode == ShelfHeaderVisualMode.Empty ||
+            transitionStyle != LightWaterfallTransitionStyle.prismCloud
+        ) {
+            null
+        } else if (isLight) {
+            val c1 = androidx.compose.ui.graphics.lerp(shelfWash.dissolveBridge, shelfWash.backdropMid, 0.34f)
+            val c2 = androidx.compose.ui.graphics.lerp(Color.White, shelfWash.auroraOrb2, 0.42f)
+            val c3 = androidx.compose.ui.graphics.lerp(Color.White, shelfWash.auroraOrb3, 0.40f)
+            listOf(
+                Brush.radialGradient(
+                    colors = listOf(c1.copy(alpha = 0.54f), c1.copy(alpha = 0.20f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = 1f,
+                ),
+                Brush.radialGradient(
+                    colors = listOf(c2.copy(alpha = 0.48f), c2.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = 1f,
+                ),
+                Brush.radialGradient(
+                    colors = listOf(c3.copy(alpha = 0.44f), c3.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = 1f,
+                ),
+            )
+        } else {
+            val c1 = shelfWash.backdropMid
+            val c2 = shelfWash.auroraOrb2
+            val c3 = shelfWash.auroraOrb3
+            listOf(
+                Brush.radialGradient(
+                    colors = listOf(c1.copy(alpha = 0.36f), c1.copy(alpha = 0.12f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = 1f,
+                ),
+                Brush.radialGradient(
+                    colors = listOf(c2.copy(alpha = 0.30f), c2.copy(alpha = 0.10f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = 1f,
+                ),
+                Brush.radialGradient(
+                    colors = listOf(c3.copy(alpha = 0.28f), c3.copy(alpha = 0.09f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = 1f,
+                ),
+            )
+        }
+    }
+    // Anchor waterfall optical defocus right at the Mini-Dock centerline (`straddleCenterDp`):
+    // - In `auroraWave` mode: Layer 1 softly bokeh-defocuses covers across `[-26dp .. +10dp]` (0 sharp
+    //   cover lines poking below the Mini-Dock, 0 straight-line cut), while Layer 2 applies ReadingNow's
+    //   exact `WATERFALL_AURORA_WAVE_DISSOLVE_AGSL` pastel curtain monotonically into `#FFFFFF` / `#000000`.
+    // - In `prismCloud` / `Empty` mode: Layer 1 retains its smooth C2 quintic dissolve across `[-22dp .. +12dp]`.
+    val straddleCenterDp = (auroraWaveStartDp - 22.dp).coerceAtLeast(0.dp)
+    val featherSpanDp = 34.dp
+    val maxFeatherBlurDp = 14.dp
     val featherEffectCache = remember { ShelfHeaderFeatherEffectCache() }
     val useAgslProgressiveFeather = !isRobolectric
+    val applyLayer1AlphaFade = auroraWaveDissolveState == null
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(headerHeightDp)
+            .height(headerHeightDp + 16.dp)
             .graphicsLayer {
                 val scrollPx = headerScrollState.readScrollYPx(safeCollapsePx)
                 val progress = (scrollPx / safeCollapsePx).coerceIn(0f, 1f)
@@ -689,7 +834,7 @@ internal fun ShelfAdaptiveHeaderBackdrop(
             }
             .clipToBounds(),
     ) {
-        // Content container with Progressive Gaussian Blur + C2 Feathering along bottom 78dp
+        // Layer 1: Cover waterfall with cached single-pass progressive optical blur (and C2 fade when not auroraWave)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -702,13 +847,25 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                         return@graphicsLayer
                     }
                     val hPx = size.height
-                    val fadeStartPx = (hPx - featherSpanDp.toPx()).coerceIn(0f, hPx - 1f)
+                    val centerPx = straddleCenterDp.toPx()
+                    val fadeEndPx = if (applyLayer1AlphaFade) {
+                        (centerPx + 12.dp.toPx()).coerceIn(1f, hPx)
+                    } else {
+                        (centerPx + 10.dp.toPx()).coerceIn(1f, hPx)
+                    }
+                    val fadeStartPx = if (applyLayer1AlphaFade) {
+                        (centerPx - 22.dp.toPx()).coerceIn(0f, fadeEndPx - 1f)
+                    } else {
+                        (centerPx - 26.dp.toPx()).coerceIn(0f, fadeEndPx - 1f)
+                    }
                     val maxBlurPx = maxFeatherBlurDp.toPx()
                     val canvasArgb = canvasBackgroundColor.toArgb()
                     val hit = featherEffectCache.effect != null &&
                         abs(featherEffectCache.hPx - hPx) <= 0.5f &&
                         abs(featherEffectCache.fadeStartPx - fadeStartPx) <= 0.5f &&
+                        abs(featherEffectCache.fadeEndPx - fadeEndPx) <= 0.5f &&
                         abs(featherEffectCache.maxBlurPx - maxBlurPx) <= 0.5f &&
+                        featherEffectCache.applyAlphaFade == applyLayer1AlphaFade &&
                         featherEffectCache.canvasArgb == canvasArgb
                     if (!hit) {
                         val rt = featherEffectCache.shader
@@ -717,8 +874,9 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                             }
                         rt.setFloatUniform("uHeight", hPx)
                         rt.setFloatUniform("uFadeStartY", fadeStartPx)
-                        rt.setFloatUniform("uFadeEndY", hPx)
+                        rt.setFloatUniform("uFadeEndY", fadeEndPx)
                         rt.setFloatUniform("uMaxBlurPx", maxBlurPx)
+                        rt.setFloatUniform("uApplyAlphaFade", if (applyLayer1AlphaFade) 1f else 0f)
                         rt.setFloatUniform(
                             "uCanvasRgb",
                             canvasBackgroundColor.red,
@@ -730,7 +888,9 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                             .asComposeRenderEffect()
                         featherEffectCache.hPx = hPx
                         featherEffectCache.fadeStartPx = fadeStartPx
+                        featherEffectCache.fadeEndPx = fadeEndPx
                         featherEffectCache.maxBlurPx = maxBlurPx
+                        featherEffectCache.applyAlphaFade = applyLayer1AlphaFade
                         featherEffectCache.canvasArgb = canvasArgb
                     }
                     renderEffect = featherEffectCache.effect
@@ -815,6 +975,91 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                     featherHeight = featherSpanDp,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
+            }
+        }
+
+        // Layer 2: 1:1 ReadingNow aurora wave dissolve curtain (`auroraWave` or `prismCloud`),
+        // dissolving the softly-defocused waterfall monotonically through airy sunlit `dissolveBridge`
+        // pastel mist into pure `#FFFFFF` / `#000000` canvas well above Row 1 book covers.
+        if (auroraWaveDissolveState != null) {
+            val (waveShader, waveBrush) = auroraWaveDissolveState
+            val cBridge = shelfWash.dissolveBridge
+            val cFloor = canvasBackgroundColor
+            val cWarm = remember(shelfWash.auroraOrb2, isLight, cFloor) {
+                if (isLight) {
+                    androidx.compose.ui.graphics.lerp(Color.White, shelfWash.auroraOrb2, 0.36f)
+                } else {
+                    androidx.compose.ui.graphics.lerp(cFloor, shelfWash.auroraOrb2, 0.72f)
+                }
+            }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val h = size.height
+                val w = size.width
+                if (w > 1f && h > 1f) {
+                    val centerPx = straddleCenterDp.toPx()
+                    val baseEndY = (centerPx + 42.dp.toPx()).coerceIn(centerPx + 24.dp.toPx(), (h - 18.dp.toPx()).coerceAtLeast(centerPx + 24.dp.toPx()))
+                    val waveAmp = 17.dp.toPx().coerceAtMost((h - baseEndY - 1.dp.toPx()).coerceAtLeast(8.dp.toPx()))
+                    val dissolveSpan = 88.dp.toPx()
+                    val waveTop = (baseEndY - waveAmp - dissolveSpan - 2.dp.toPx()).coerceIn(0f, h)
+                    val waveBottom = (baseEndY + waveAmp + 2.dp.toPx()).coerceIn(waveTop, h)
+                    if (waveBottom > waveTop) {
+                        waveShader.setFloatUniform("iRes", w, h)
+                        waveShader.setFloatUniform("uTime", shelfFlowSecondsState.floatValue)
+                        waveShader.setFloatUniform("uBaseEndY", baseEndY)
+                        waveShader.setFloatUniform("uWaveAmp", waveAmp)
+                        waveShader.setFloatUniform("uDissolveSpan", dissolveSpan)
+                        waveShader.setFloatUniform("cBridge", cBridge.red, cBridge.green, cBridge.blue)
+                        waveShader.setFloatUniform("cWarm", cWarm.red, cWarm.green, cWarm.blue)
+                        waveShader.setFloatUniform("cFloor", cFloor.red, cFloor.green, cFloor.blue)
+                        waveShader.setFloatUniform("uIsDark", if (isLight) 0f else 1f)
+                        drawRect(
+                            brush = waveBrush,
+                            topLeft = Offset(0f, waveTop),
+                            size = Size(w, waveBottom - waveTop),
+                        )
+                    }
+                    if (h > waveBottom) {
+                        drawRect(
+                            color = cFloor,
+                            topLeft = Offset(0f, waveBottom),
+                            size = Size(w, h - waveBottom),
+                        )
+                    }
+                }
+            }
+        } else if (shelfPrismCloudBrushes != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val h = size.height
+                val w = size.width
+                if (w > 1f && h > 1f) {
+                    val tSec = shelfFlowSecondsState.floatValue
+                    val span = 1.70f
+                    val x1Frac = (((0.22f + tSec * 0.042f) % span) + span) % span - 0.35f
+                    val x2Frac = (((0.74f - tSec * 0.031f) % span) + span) % span - 0.35f
+                    val x3Frac = (((0.48f + tSec * 0.024f) % span) + span) % span - 0.35f
+                    val seamY = (straddleCenterDp.toPx() + 18.dp.toPx()).coerceIn(24.dp.toPx(), h - 18.dp.toPx())
+                    val ry = (h - seamY).coerceIn(16.dp.toPx(), 26.dp.toPx())
+                    val seamY2 = (seamY + 4.dp.toPx()).coerceAtMost(h - ry * 0.6f)
+                    val seamY3 = (seamY - 3.dp.toPx()).coerceAtLeast(16.dp.toPx())
+                    withTransform({
+                        translate(left = w * x1Frac, top = seamY)
+                        scale(scaleX = w * 0.46f, scaleY = ry, pivot = Offset.Zero)
+                    }) {
+                        drawCircle(brush = shelfPrismCloudBrushes[0], radius = 1f, center = Offset.Zero)
+                    }
+                    withTransform({
+                        translate(left = w * x2Frac, top = seamY2)
+                        scale(scaleX = w * 0.42f, scaleY = ry * 0.92f, pivot = Offset.Zero)
+                    }) {
+                        drawCircle(brush = shelfPrismCloudBrushes[1], radius = 1f, center = Offset.Zero)
+                    }
+                    withTransform({
+                        translate(left = w * x3Frac, top = seamY3)
+                        scale(scaleX = w * 0.38f, scaleY = ry * 0.85f, pivot = Offset.Zero)
+                    }) {
+                        drawCircle(brush = shelfPrismCloudBrushes[2], radius = 1f, center = Offset.Zero)
+                    }
+                }
             }
         }
 

@@ -11,10 +11,9 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material3.Icon
-import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.rememberGlasmioPressGlowDriver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -133,7 +132,9 @@ internal fun BoxScope.SharedTopChromeBar(
             val isTrans = isTabPagerTransitioningState.value
             val toT = transitionToTabState.value
             val onStatsTarget = if (isTrans) toT == 2 else sel == 2
-            onStatsTarget && (statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true)
+            onStatsTarget &&
+                !host.tab2AnnotIsSelectionMode &&
+                (statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true)
         }
     }
     val visibleState = remember(
@@ -194,7 +195,7 @@ internal fun BoxScope.SharedTopChromeBar(
     }
     val barAlphaState = animateFloatAsState(
         targetValue = if (barTargetShown) 1f else 0f,
-        animationSpec = tween(durationMillis = if (barTargetShown) 180 else 110, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (barTargetShown) 180 else 150, easing = FastOutSlowInEasing),
         label = "sharedTopChromeAlpha",
     )
     val barScaleState = animateFloatAsState(
@@ -510,6 +511,7 @@ internal fun BoxScope.SharedTopChromeBar(
                         )
                         if (drillBackOrbReveal > 0.005f) {
                             val clampedReveal = drillBackOrbReveal.coerceIn(0f, 1f)
+                            val drillBackGlowDriver = rememberGlasmioPressGlowDriver()
                             Box(
                                 modifier = Modifier
                                     .width((topPillHeight + 8.dp) * clampedReveal)
@@ -531,12 +533,12 @@ internal fun BoxScope.SharedTopChromeBar(
                                         }
                                         .sharedTopRightCapsuleInteractive(
                                             maxPullDp = 24.dp,
-                                            pressScaleTarget = 1.06f,
                                             palette = palette,
                                             visibleWidthPxProvider = { topPillHeightPx },
                                             isDarkSurfaceProvider = { !isLight },
                                             alignRight = false,
                                             enabled = showSeparateDrillBackOrb,
+                                            glowDriver = drillBackGlowDriver,
                                             onClick = { topBarSearchFlipHost?.onExitDrillDown?.invoke() },
                                         )
                                         .ios27GlassSurface(
@@ -550,6 +552,14 @@ internal fun BoxScope.SharedTopChromeBar(
                                             shadowScale = clampedReveal,
                                             suspendVitroBlur = suspended,
                                             showFingerHighlight = false,
+                                            pressGlowProvider = { wPx, hPx ->
+                                                drillBackGlowDriver.buildPressGlow(
+                                                    density = this.density,
+                                                    wPx = wPx,
+                                                    hPx = hPx,
+                                                    isDark = !isLight,
+                                                )
+                                            },
                                         ),
                                 ) {
                                     Icon(
@@ -669,8 +679,8 @@ internal fun BoxScope.SharedTopChromeBar(
                 } else {
                     listOf(
                         Icons.Rounded.Search to palette.text,
-                        Icons.AutoMirrored.Rounded.Sort to palette.text,
                         Icons.AutoMirrored.Rounded.MenuBook to palette.text,
+                        Icons.Rounded.MoreHoriz to palette.text,
                     )
                 }
             }

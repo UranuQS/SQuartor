@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -18,9 +19,11 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
@@ -59,6 +63,7 @@ import com.squartor.reader.model.ReadingStyle
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -104,7 +109,7 @@ private class LiquidGlassOrbScopeImpl(
         get() = liftProvider()
 
     override val glyphScale: Float
-        get() = 1f + (swellScale - 1f) * liftProvider()
+        get() = 1f + ((if (swellScale.isFinite()) swellScale else 1.05f) - 1f) * liftProvider()
 
     override fun liveBoundsInRoot(): Rect? = boundsProvider()
 }
@@ -125,9 +130,9 @@ private class LiquidGlassCapsuleScopeImpl(
  *
  * Atomically binds:
  * - Single-pass AGSL true refraction (`0%..100%` blur, with isolated Vitro fallback when needed)
- * - Immediate press swell (`1.06f` default)
+ * - Immediate Glasmio size-adaptive outward press swell (`Float.NaN` default -> auto `computeGlasmioControlPressScale`)
  * - 2D hyperbolic rubber-band drag & spring rebound (`dampingRatio = 0.62f, stiffness = 460f`)
- * - Finger spotlight (`vitroFingerSpotlight`) tracking touch coordinates
+ * - Single-Pass AGSL `BigGlow + LittleGlow` press illumination (with `vitroFingerSpotlight` fallback below API 33)
  * - Optional haptic feedback, `receiveTrigger` landing bounce, semantics, and live dragged bounds handoff
  */
 @Composable
@@ -150,7 +155,7 @@ fun LiquidGlassOrb(
     scaleProvider: () -> Float = DefaultAlwaysOneFloatProvider,
     receiveTrigger: Int = 0,
     shadowScale: Float = 1f,
-    pressSwellScale: Float = 1.06f,
+    pressSwellScale: Float = Float.NaN,
     maxPullX: Dp = 14.dp,
     maxPullY: Dp = 14.dp,
     commitRadius: Dp = 44.dp,
@@ -266,13 +271,6 @@ fun LiquidGlassCapsule(
     onTap: ((Rect?) -> Unit)? = null,
     content: @Composable LiquidGlassCapsuleScope.() -> Unit,
 ) {
-    val resolvedPressSwell = if (pressSwellScale.isFinite()) {
-        pressSwellScale
-    } else if (onTap != null) {
-        1.02f
-    } else {
-        1.035f
-    }
     LiquidGlassInteractiveShell(
         shape = shape,
         palette = palette,
@@ -291,7 +289,7 @@ fun LiquidGlassCapsule(
         scaleProvider = scaleProvider,
         receiveTrigger = receiveTrigger,
         shadowScale = shadowScale,
-        pressSwellScale = resolvedPressSwell,
+        pressSwellScale = pressSwellScale,
         maxPullX = maxPullX,
         maxPullY = maxPullY,
         commitRadius = commitRadius,
@@ -370,7 +368,9 @@ private fun LiquidGlassInteractiveShell(
         blurLevel = style.glassBlurLevel,
     )
     val useSinglePassAgsl = sampling.useSinglePassAgsl
-    val isolatedBackdrop = if (useSinglePassAgsl) {
+    val contactGroup = LocalLiquidGlassContactGroup.current
+    val delegateGlassToGroup = contactGroup != null && contactGroup.isSinglePassActive && !suspended
+    val isolatedBackdrop = if (useSinglePassAgsl || delegateGlassToGroup) {
         null
     } else {
         rememberIsolatedVitroBackdrop(backdrop)
@@ -379,13 +379,16 @@ private fun LiquidGlassInteractiveShell(
 
     var restingRect by remember { mutableStateOf<Rect?>(null) }
     var restingCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val measuredSizePxState = remember { mutableStateOf(Size.Zero) }
     val dragOffsetXState = remember { mutableFloatStateOf(0f) }
     val dragOffsetYState = remember { mutableFloatStateOf(0f) }
     var snapBackJob by remember { mutableStateOf<Job?>(null) }
     var localPressed by remember { mutableStateOf(false) }
     var localDragging by remember { mutableStateOf(false) }
+    val pressDownUptimeMsState = remember { mutableLongStateOf(0L) }
     val pointerPosState = remember { mutableStateOf(Offset.Unspecified) }
     val spotlightPressedState = remember { mutableStateOf(false) }
+    val glowDriver = rememberGlasmioPressGlowDriver()
 
     val receiveScale = remember { Animatable(1f) }
     LaunchedEffect(receiveTrigger) {
@@ -403,25 +406,68 @@ private fun LiquidGlassInteractiveShell(
     }
 
     val isSingleAction = onTap != null
-    val isLiftEngaged = allowPressLift && enabled && !hidden && if (isSingleAction) {
-        localPressed || localDragging || externalPressed || externalDragging
-    } else {
-        localDragging || externalDragging
-    }
+    val isLiftEngaged = allowPressLift && enabled && !hidden &&
+        (localPressed || localDragging || externalPressed || externalDragging)
     val liftAnim = remember { Animatable(0f) }
-    LaunchedEffect(isLiftEngaged, isSingleAction) {
-        val target = if (isLiftEngaged) 1f else 0f
-        if (isSingleAction) {
+    var prevLiftEngaged by remember { mutableStateOf(false) }
+    LaunchedEffect(isLiftEngaged) {
+        val sz = measuredSizePxState.value
+        val longDimDp = if (sz.width > 1f || sz.height > 1f) {
+            maxOf(sz.width, sz.height) / density.density
+        } else {
+            44f
+        }
+        if (isLiftEngaged) {
+            if (!prevLiftEngaged && pressDownUptimeMsState.longValue == 0L) {
+                pressDownUptimeMsState.longValue = SystemClock.uptimeMillis()
+            }
+            prevLiftEngaged = true
             liftAnim.animateTo(
-                targetValue = target,
-                animationSpec = spring(dampingRatio = 0.58f, stiffness = 460f),
+                targetValue = 1f,
+                animationSpec = glasmioControlPressSpring(longDimDp),
             )
         } else {
-            liftAnim.animateTo(
-                targetValue = target,
-                animationSpec = spring(dampingRatio = 0.70f, stiffness = 500f),
-            )
+            val wasEngaged = prevLiftEngaged
+            prevLiftEngaged = false
+            if (hidden) {
+                liftAnim.snapTo(0f)
+            } else {
+                if (wasEngaged && enabled) {
+                    val heldMs = (SystemClock.uptimeMillis() - pressDownUptimeMsState.longValue).coerceAtLeast(0L)
+                    if (heldMs < 110L) {
+                        val holdDelayMs = (110L - heldMs).coerceIn(40L, 110L)
+                        val holdJob = launch {
+                            liftAnim.animateTo(
+                                targetValue = 1f,
+                                animationSpec = glasmioControlPressSpring(longDimDp),
+                            )
+                        }
+                        delay(holdDelayMs)
+                        holdJob.cancel()
+                    }
+                }
+                pressDownUptimeMsState.longValue = 0L
+                liftAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = glasmioControlReleaseSpring(longDimDp),
+                )
+            }
         }
+    }
+
+    var prevExternalPressed by remember { mutableStateOf(externalPressed) }
+    LaunchedEffect(externalPressed, enabled, hidden) {
+        if (!enabled || hidden) {
+            prevExternalPressed = false
+            return@LaunchedEffect
+        }
+        if (externalPressed && !prevExternalPressed && !localPressed) {
+            pressDownUptimeMsState.longValue = SystemClock.uptimeMillis()
+            glowDriver.onPressDown(scope, Offset.Unspecified)
+        } else if (!externalPressed && prevExternalPressed && !localPressed) {
+            glowDriver.onPressUp(scope)
+        }
+        prevExternalPressed = externalPressed
     }
 
     LaunchedEffect(enabled, hidden) {
@@ -432,6 +478,7 @@ private fun LiquidGlassInteractiveShell(
                 onDraggingChanged?.invoke(false)
             }
             spotlightPressedState.value = false
+            glowDriver.cancel(scope)
             snapBackJob?.cancel()
             if (hidden) {
                 dragOffsetXState.floatValue = 0f
@@ -466,6 +513,76 @@ private fun LiquidGlassInteractiveShell(
     val currentHaptic by rememberUpdatedState(hapticFeedback)
     val currentVisibilityProvider by rememberUpdatedState(visibilityProvider)
     val currentScaleProvider by rememberUpdatedState(scaleProvider)
+    val currentHidden by rememberUpdatedState(hidden)
+    val currentShadowScale by rememberUpdatedState(shadowScale)
+    val currentShowSpotlight by rememberUpdatedState(showSpotlight)
+    val currentPressSwellScale by rememberUpdatedState(pressSwellScale)
+
+    val contactSlot = remember(contactGroup) {
+        if (contactGroup == null) {
+            null
+        } else {
+            LiquidGlassContactBodySlot(
+                coordsProvider = { restingCoords },
+                dragOffsetXProvider = { dragOffsetXState.floatValue },
+                dragOffsetYProvider = { dragOffsetYState.floatValue },
+                liveScaleXProvider = { widthPx, heightPx, d ->
+                    val lift = liftAnim.value
+                    val pSwell = currentPressSwellScale
+                    val swell = if (pSwell.isFinite()) {
+                        (1f + (pSwell - 1f) * lift).coerceIn(0.92f, 1.38f)
+                    } else {
+                        computeGlasmioControlPressScale(
+                            widthDp = widthPx / d,
+                            heightDp = heightPx / d,
+                            puff = lift,
+                        )
+                    }
+                    val deform = computeGlasmioDragDeformExtra(
+                        widthPx = widthPx,
+                        heightPx = heightPx,
+                        dragOffsetX = dragOffsetXState.floatValue,
+                        dragOffsetY = dragOffsetYState.floatValue,
+                        density = d,
+                    )
+                    currentScaleProvider() * receiveScale.value * swell + deform.x
+                },
+                liveScaleYProvider = { widthPx, heightPx, d ->
+                    val lift = liftAnim.value
+                    val pSwell = currentPressSwellScale
+                    val swell = if (pSwell.isFinite()) {
+                        (1f + (pSwell - 1f) * lift).coerceIn(0.92f, 1.38f)
+                    } else {
+                        computeGlasmioControlPressScale(
+                            widthDp = widthPx / d,
+                            heightDp = heightPx / d,
+                            puff = lift,
+                        )
+                    }
+                    val deform = computeGlasmioDragDeformExtra(
+                        widthPx = widthPx,
+                        heightPx = heightPx,
+                        dragOffsetX = dragOffsetXState.floatValue,
+                        dragOffsetY = dragOffsetYState.floatValue,
+                        density = d,
+                    )
+                    currentScaleProvider() * receiveScale.value * swell + deform.y
+                },
+                alphaProvider = { if (currentHidden) 0f else currentVisibilityProvider().coerceIn(0f, 1f) },
+                shadowScaleProvider = { if (currentHidden) 0f else currentShadowScale },
+                glowDriver = glowDriver,
+                showSpotlightProvider = { currentShowSpotlight },
+            )
+        }
+    }
+    DisposableEffect(contactGroup, delegateGlassToGroup, contactSlot) {
+        if (contactGroup != null && delegateGlassToGroup && contactSlot != null) {
+            contactGroup.register(contactSlot)
+            onDispose { contactGroup.unregister(contactSlot) }
+        } else {
+            onDispose {}
+        }
+    }
 
     val maxPullXPx = with(density) { maxPullX.toPx() }
     val maxPullYPx = with(density) { maxPullY.toPx() }
@@ -476,14 +593,22 @@ private fun LiquidGlassInteractiveShell(
         palette.primarySoft
     }
 
-    val snapshotLiveBounds: () -> Rect? = remember(pressSwellScale) {
+    val snapshotLiveBounds: () -> Rect? = remember(pressSwellScale, density) {
         {
             val base = restingCoords?.takeIf { it.isAttached }?.boundsInRoot() ?: restingRect
             if (base == null) {
                 null
             } else {
-                val lift = liftAnim.value.coerceIn(0f, 1f)
-                val swell = 1f + (pressSwellScale - 1f) * lift
+                val lift = liftAnim.value
+                val swell = if (pressSwellScale.isFinite()) {
+                    (1f + (pressSwellScale - 1f) * lift).coerceIn(0.92f, 1.38f)
+                } else {
+                    computeGlasmioControlPressScale(
+                        widthDp = base.width / density.density,
+                        heightDp = base.height / density.density,
+                        puff = lift,
+                    )
+                }
                 val halfW = base.width * 0.5f * swell
                 val halfH = base.height * 0.5f * swell
                 val cx = base.center.x + dragOffsetXState.floatValue
@@ -556,8 +681,10 @@ private fun LiquidGlassInteractiveShell(
                 if (!resolvedInteraction.tryEmit(press)) {
                     scope.launch { resolvedInteraction.emit(press) }
                 }
+                pressDownUptimeMsState.longValue = SystemClock.uptimeMillis()
                 pointerPosState.value = down.position
                 spotlightPressedState.value = true
+                glowDriver.onPressDown(scope, down.position)
                 localPressed = true
                 localDragging = true
                 currentOnDraggingChanged?.invoke(true)
@@ -582,6 +709,7 @@ private fun LiquidGlassInteractiveShell(
                             break
                         }
                         pointerPosState.value = change.position
+                        glowDriver.onPointerMove(change.position)
                         val curOffsetX = dragOffsetXState.floatValue
                         val curOffsetY = dragOffsetYState.floatValue
                         totalDx += (change.position.x + curOffsetX) - (prevLocalX + prevOffsetX)
@@ -609,6 +737,7 @@ private fun LiquidGlassInteractiveShell(
                     }
                 } finally {
                     spotlightPressedState.value = false
+                    glowDriver.onPressUp(scope)
                     localPressed = false
                     localDragging = false
                     currentOnDraggingChanged?.invoke(false)
@@ -640,8 +769,11 @@ private fun LiquidGlassInteractiveShell(
                         scope.launch { resolvedInteraction.emit(press) }
                     }
                     snapBackJob?.cancel()
+                    pressDownUptimeMsState.longValue = SystemClock.uptimeMillis()
                     pointerPosState.value = down.position
                     spotlightPressedState.value = true
+                    glowDriver.onPressDown(scope, down.position)
+                    localPressed = true
                     var prevLocalX = down.position.x
                     var prevLocalY = down.position.y
                     var prevOffsetX = dragOffsetXState.floatValue
@@ -664,6 +796,7 @@ private fun LiquidGlassInteractiveShell(
                                 break
                             }
                             pointerPosState.value = change.position
+                            glowDriver.onPointerMove(change.position)
                             val curOffsetX = dragOffsetXState.floatValue
                             val curOffsetY = dragOffsetYState.floatValue
                             totalDx += (change.position.x + curOffsetX) - (prevLocalX + prevOffsetX)
@@ -686,6 +819,8 @@ private fun LiquidGlassInteractiveShell(
                         }
                     } finally {
                         spotlightPressedState.value = false
+                        glowDriver.onPressUp(scope)
+                        localPressed = false
                         val endInteraction = if (lifted) {
                             PressInteraction.Release(press)
                         } else {
@@ -710,7 +845,7 @@ private fun LiquidGlassInteractiveShell(
             ) {}
     }
 
-    val spotlightModifier = if (showSpotlight) {
+    val spotlightModifier = if (showSpotlight && !useSinglePassAgsl && !delegateGlassToGroup) {
         Modifier.vitroFingerSpotlight(
             shape = shape,
             accentColor = resolvedSpotlightAccent,
@@ -733,14 +868,26 @@ private fun LiquidGlassInteractiveShell(
                 .onPlaced { coords ->
                     if (coords.isAttached) {
                         restingCoords = coords
+                        val sz = coords.size
+                        if (sz.width > 0 && sz.height > 0) {
+                            measuredSizePxState.value = Size(sz.width.toFloat(), sz.height.toFloat())
+                        }
                         onPlaced?.invoke(coords)
                     }
                 }
                 .onGloballyPositioned { coords ->
                     if (coords.isAttached) {
                         restingCoords = coords
+                        val sz = coords.size
+                        if (sz.width > 0 && sz.height > 0) {
+                            measuredSizePxState.value = Size(sz.width.toFloat(), sz.height.toFloat())
+                        }
                         val rect = coords.boundsInRoot()
+                        val moved = restingRect != rect
                         restingRect = rect
+                        if (delegateGlassToGroup && moved) {
+                            contactGroup.notifySlotPositioned()
+                        }
                         onBoundsChanged?.invoke(rect)
                     }
                 }
@@ -760,29 +907,62 @@ private fun LiquidGlassInteractiveShell(
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                     val vis = if (hidden) 0f else currentVisibilityProvider().coerceIn(0f, 1f)
                     alpha = vis
-                    val lift = liftAnim.value.coerceIn(0f, 1f)
-                    val swell = 1f + (pressSwellScale - 1f) * lift
-                    val s = currentScaleProvider() * receiveScale.value * swell
-                    scaleX = s
-                    scaleY = s
+                    val lift = liftAnim.value
+                    val swell = if (pressSwellScale.isFinite()) {
+                        (1f + (pressSwellScale - 1f) * lift).coerceIn(0.92f, 1.38f)
+                    } else {
+                        computeGlasmioControlPressScale(
+                            widthDp = size.width / this.density,
+                            heightDp = size.height / this.density,
+                            puff = lift,
+                        )
+                    }
+                    val deform = computeGlasmioDragDeformExtra(
+                        widthPx = size.width,
+                        heightPx = size.height,
+                        dragOffsetX = dragOffsetXState.floatValue,
+                        dragOffsetY = dragOffsetYState.floatValue,
+                        density = this.density,
+                    )
+                    val baseS = currentScaleProvider() * receiveScale.value * swell
+                    scaleX = baseS + deform.x
+                    scaleY = baseS + deform.y
                 }
                 .then(semanticsModifier)
-                .ios27GlassSurface(
-                    shape = shape,
-                    palette = palette,
-                    style = style,
-                    variant = variant,
-                    backdrop = effectiveBackdrop,
-                    tintOverride = tintOverride,
-                    isInteractive = false,
-                    state = null,
-                    interactionSource = null,
-                    showContrastBorder = false,
-                    darkPaperOverride = darkPaperOverride,
-                    shadowScale = if (!hidden) shadowScale else 0f,
-                    isHidden = hidden,
-                    suspendVitroBlur = suspended,
-                    showFingerHighlight = false,
+                .then(
+                    if (delegateGlassToGroup) {
+                        Modifier
+                    } else {
+                        Modifier.ios27GlassSurface(
+                            shape = shape,
+                            palette = palette,
+                            style = style,
+                            variant = variant,
+                            backdrop = effectiveBackdrop,
+                            tintOverride = tintOverride,
+                            isInteractive = false,
+                            state = null,
+                            interactionSource = null,
+                            showContrastBorder = false,
+                            darkPaperOverride = darkPaperOverride,
+                            shadowScale = if (!hidden) shadowScale else 0f,
+                            isHidden = hidden,
+                            suspendVitroBlur = suspended,
+                            showFingerHighlight = false,
+                            pressGlowProvider = if (showSpotlight && useSinglePassAgsl) {
+                                { wPx, hPx ->
+                                    glowDriver.buildPressGlow(
+                                        density = this.density,
+                                        wPx = wPx,
+                                        hPx = hPx,
+                                        isDark = isDark,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    },
                 )
                 .then(gestureModifier)
                 .then(spotlightModifier),

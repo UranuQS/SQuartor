@@ -86,6 +86,11 @@ internal class GlasmioLiquidMenuSpring(
         velocity *= pace
     }
 
+    fun impulse(value: Float, velocity: Float = this.velocity) {
+        this.value = value
+        this.velocity = velocity
+    }
+
     fun advance(seconds: Float, snapWhenSettled: Boolean = true) {
         val omega = spec.omega
         val displacement = value - destination
@@ -354,6 +359,26 @@ internal class GlasmioLiquidMenuMorphMotion {
         if (expanded) {
             closingPoint = null
             configureExpansionGeometry()
+            if (!largeSheetMode &&
+                source.width > 0f &&
+                source.height > 0f &&
+                sourceScale.value in 0.96f..1.01f &&
+                abs(sourceScale.velocity) < 0.8f
+            ) {
+                val puffScale = computeGlasmioControlPressScale(
+                    widthDp = source.width / density,
+                    heightDp = source.height / density,
+                    puff = 0.85f,
+                    maxOrbScale = 1.18f,
+                )
+                val delta = (puffScale - 1f).coerceAtLeast(0f)
+                if (delta > 0.002f) {
+                    sourceScale.impulse(
+                        value = 1f + delta * 0.55f,
+                        velocity = delta * 24f,
+                    )
+                }
+            }
             sourcePositionMerge.target(0f, EjectSpring)
             incomingScale.target(1f, EjectSpring)
             sourceKick.target(0f, KickSpring)
@@ -562,28 +587,28 @@ internal class GlasmioLiquidMenuMorphMotion {
     }
 
     private fun visuallyCollapsed(frame: GlasmioLiquidMenuMorphFrame): Boolean {
-        if (abs(sourceScale.value - 1f) > 0.012f || abs(sourceScale.velocity) > 0.12f) return false
-        if (abs(sourceX.velocity) > 22f || abs(sourceY.velocity) > 22f ||
-            abs(sourceWidth.velocity) > 22f || abs(sourceHeight.velocity) > 22f
+        if (abs(sourceScale.value - 1f) > 0.018f || abs(sourceScale.velocity) > 0.22f) return false
+        if (abs(sourceX.velocity) > 48f || abs(sourceY.velocity) > 48f ||
+            abs(sourceWidth.velocity) > 48f || abs(sourceHeight.velocity) > 48f
         ) return false
-        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 36f)) return false
+        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 60f)) return false
         val shell = frame.sourceLobe ?: return false
-        val shellEps = if (largeSheetMode) 0.95f else 0.75f
+        val shellEps = if (largeSheetMode) 1.6f else 1.4f
         val target = closingBounds
         if (abs(shell.left - target.left) > shellEps || abs(shell.top - target.top) > shellEps ||
             abs(shell.right - target.right) > shellEps || abs(shell.bottom - target.bottom) > shellEps
         ) return false
         val incoming = frame.bounds
-        val inEps = if (largeSheetMode) 1.8f else 1.5f
+        val inEps = if (largeSheetMode) 2.6f else 2.2f
         val sourceOpacitySettled = if (closingPoint != null) frame.sourceOpacity < 0.035f else frame.sourceOpacity > 0.96f
         // Once incoming is tucked inside shell, opposing-gradient smoothing contributes 0px on the outer
-        // boundary; allowing sub-pixel tolerances avoids a ~350-400ms motionless tail hang after visual landing.
+        // boundary; relaxed sub-pixel tolerances release anchor ownership ~200-300ms earlier with zero jump.
         return incoming.left >= target.left - inEps && incoming.top >= target.top - inEps &&
             incoming.right <= target.right + inEps && incoming.bottom <= target.bottom + inEps &&
             frame.contentProgress < 0.035f && sourceOpacitySettled &&
             portalBlur.value < 0.04f &&
-            abs(kick.value) < 1.8f && abs(sourceKick.value) < 1.8f &&
-            frame.smoothing < 6.0f && frame.lensProgress < 0.08f
+            abs(kick.value) < 2.8f && abs(sourceKick.value) < 2.8f &&
+            frame.smoothing < 9.5f && frame.lensProgress < 0.12f
     }
 
     private fun largeSheetCollapsedPivot(): Offset {

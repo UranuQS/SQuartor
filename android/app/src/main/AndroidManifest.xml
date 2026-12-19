@@ -16,6 +16,7 @@
         android:usesCleartextTraffic="true"
         android:hardwareAccelerated="true"
         android:largeHeap="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/NormalTheme">
         <profileable android:shell="true" tools:targetApi="q" />
         <activity

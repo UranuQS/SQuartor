@@ -102,6 +102,7 @@ import com.squartor.reader.model.CloudSyncSettings
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.glassSceneBackdrop
 import com.squartor.reader.ui.glass.liquidGlassCrystalPlate
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
@@ -564,7 +565,7 @@ internal fun MainSettingsCatalog(
                                     text = brandTitle,
                                     fontSize = 34.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.9).sp,
+                                    letterSpacing = appleOpticalTracking(34.sp, isCjk = false),
                                     maxLines = 1,
                                     modifier = Modifier
                                         .align(Alignment.CenterStart)

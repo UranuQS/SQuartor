@@ -144,7 +144,48 @@ private const val DESIGN_H = 96.55f
 private const val SEAT_Y = 66f
 internal const val INK_PET_SEAT_FRAC = SEAT_Y / DESIGN_H
 private const val INK_PET_SLEEP_IDLE_SEC = 16.0f
-private const val INK_PET_TOUCH_LINGER_SEC = 1.6f
+private const val INK_PET_TOUCH_LINGER_SEC = 0.75f
+private const val INK_PET_TAB_GLANCE_SEC = 0.85f
+
+/**
+ * Computes a clamped pupil vertical center (`py` in design space) that keeps at least ~75% of the
+ * pupil clearly visible inside the open sclera aperture even during extreme upward gaze combined
+ * with lowered mood eyelids (`Smug`, `Angry`, `Sleepy`). Transient fast blinks (`blinkClose`) are
+ * intentionally excluded so pupils do not jitter downward during a 60ms blink.
+ */
+internal fun computeInkPetClampedPupilCenterY(
+    cy: Float,
+    ry: Float,
+    gazeY: Float,
+    pupilRadius: Float,
+    trembleY: Float = 0f,
+    smug: Float = 0f,
+    angry: Float = 0f,
+    sleepy: Float = 0f,
+): Float {
+    val moodUpperCover = maxOf(
+        smug.coerceIn(0f, 1f) * 0.45f,
+        angry.coerceIn(0f, 1f) * 0.40f,
+        sleepy.coerceIn(0f, 1f) * 0.64f,
+    )
+    val moodLowerCover = maxOf(
+        sleepy.coerceIn(0f, 1f) * 0.22f,
+        angry.coerceIn(0f, 1f) * 0.24f,
+    )
+    val visibleTopY = (cy - ry) + (2f * ry) * moodUpperCover
+    val visibleBotY = (cy + ry) - (2f * ry) * moodLowerCover
+    val baseClearance = (ry - pupilRadius).coerceAtLeast(0.8f)
+    val upTravel = (baseClearance * 0.62f).coerceAtLeast(0.8f)
+    val downTravel = (baseClearance * 0.82f).coerceAtLeast(1.0f)
+    val rawPy = cy + (if (gazeY < 0f) gazeY * upTravel else gazeY * downTravel) + trembleY
+    val minSafePy = visibleTopY + pupilRadius * 0.58f
+    val maxSafePy = visibleBotY - pupilRadius * 0.58f
+    return if (minSafePy <= maxSafePy) {
+        rawPy.coerceIn(minSafePy, maxSafePy)
+    } else {
+        (visibleTopY + visibleBotY) * 0.5f
+    }
+}
 
 /**
  * Maps a screen pointer location relative to the pet's eyes into smooth bounded 2D gaze coordinates
@@ -301,8 +342,10 @@ internal class InkPetRigState {
     var doubleBlinkPending: Boolean = false
     var blinkClose: Float = 0f
 
-    // Idle curious micro-saccade state
-    var saccadeCountdownSec: Float = 2.8f
+    // Idle curious look-around cycle (naturally explores all directions + straight ahead)
+    var tabGlanceTimerSec: Float = 0f
+    var idleLookSlot: Int = 0
+    var saccadeCountdownSec: Float = 1.6f
     var saccadeOffsetX: Float = 0f
     var saccadeOffsetY: Float = 0f
     private var pseudoRandState: Int = 0x51A9F32B
@@ -494,6 +537,7 @@ internal class InkPetRigState {
 
     fun triggerTabReaction(tabFraction: Float) {
         idleQuietSec = 0f
+        tabGlanceTimerSec = INK_PET_TAB_GLANCE_SEC
         if (mood == InkPetMood.Sleepy) {
             mood = InkPetMood.Idle
             moodTimerSec = 0f
@@ -762,16 +806,38 @@ internal class InkPetRigState {
         curiousPopSpring.step(if (mood == InkPetMood.Curious) 1f else 0f, stiffness = 240f, damping = 11.5f, dt = dt)
         angryPopSpring.step(if (mood == InkPetMood.Angry) 1f else 0f, stiffness = 260f, damping = 11f, dt = dt)
 
-        // 4. Target Gaze Computation (screen finger tracking -> active tab glance + subtle saccades)
-        saccadeCountdownSec -= dt
-        if (saccadeCountdownSec <= 0f) {
-            saccadeCountdownSec = 2.6f + nextRand01() * 3.4f
-            if (nextRand01() < 0.65f) {
-                saccadeOffsetX = (nextRand01() - 0.5f) * 0.48f
-                saccadeOffsetY = (nextRand01() - 0.42f) * 0.34f
-            } else {
-                saccadeOffsetX = 0f
-                saccadeOffsetY = 0f
+        // 4. Target Gaze Computation (screen finger tracking -> brief tab glance -> organic curious look-around)
+        if (tabGlanceTimerSec > 0f) {
+            tabGlanceTimerSec = (tabGlanceTimerSec - dt).coerceAtLeast(0f)
+        }
+        if (touchActiveNow) {
+            // Shortly after releasing a touch, pause briefly facing the user before resuming look-around
+            idleLookSlot = 0
+            saccadeOffsetX = 0f
+            saccadeOffsetY = 0f
+            saccadeCountdownSec = 1.15f
+        } else {
+            saccadeCountdownSec -= dt
+            if (saccadeCountdownSec <= 0f) {
+                // Organic curious look-around across all directions + direct eye contact with the user:
+                // 0, 8 = straight ahead (~25% weight), 1..7 = left / right / up-left / up-right / up / down-left / down-right
+                val slotsX = floatArrayOf(0.00f, -0.62f, 0.62f, -0.48f, 0.48f, 0.02f, -0.44f, 0.44f, 0.00f)
+                val slotsY = floatArrayOf(0.00f, -0.05f, -0.05f, -0.50f, -0.50f, -0.54f, 0.30f, 0.30f, 0.03f)
+                var nextSlot = (nextRand01() * slotsX.size).toInt().coerceIn(0, slotsX.lastIndex)
+                if (nextSlot == idleLookSlot || ((nextSlot == 0 || nextSlot == 8) && (idleLookSlot == 0 || idleLookSlot == 8))) {
+                    nextSlot = (nextSlot + 1 + (nextRand01() * (slotsX.size - 2)).toInt()) % slotsX.size
+                }
+                idleLookSlot = nextSlot
+                val isCenter = nextSlot == 0 || nextSlot == 8
+                val jitterX = if (isCenter) (nextRand01() - 0.5f) * 0.08f else (nextRand01() - 0.5f) * 0.16f
+                val jitterY = if (isCenter) (nextRand01() - 0.5f) * 0.06f else (nextRand01() - 0.5f) * 0.14f
+                saccadeOffsetX = (slotsX[nextSlot] + jitterX).coerceIn(-0.74f, 0.74f)
+                saccadeOffsetY = (slotsY[nextSlot] + jitterY).coerceIn(-0.62f, 0.42f)
+                saccadeCountdownSec = if (isCenter) {
+                    1.35f + nextRand01() * 1.45f
+                } else {
+                    1.55f + nextRand01() * 1.85f
+                }
             }
         }
 
@@ -779,7 +845,7 @@ internal class InkPetRigState {
         val targetGazeY: Float
         if (mood == InkPetMood.Sleepy) {
             targetGazeX = 0f
-            targetGazeY = 0.25f
+            targetGazeY = 0.22f
         } else if (touchActiveNow && gazeState != null && eyeCenterRootX > 0.5f) {
             val (gx, gy) = computeInkPetGazeTarget(
                 touchRootX = gazeState.rootX,
@@ -790,13 +856,17 @@ internal class InkPetRigState {
             )
             targetGazeX = gx
             targetGazeY = gy
+        } else if (tabGlanceTimerSec > 0.001f) {
+            val glanceW = (tabGlanceTimerSec / INK_PET_TAB_GLANCE_SEC).coerceIn(0f, 1f)
+            val smoothGlance = glanceW * glanceW * (3f - 2f * glanceW)
+            val tabLookX = (-0.56f + activeTabFraction.coerceIn(0f, 1f) * 0.44f)
+            val tabLookY = 0.24f * (1f - 2f * invertBlend.coerceIn(0f, 1f))
+            targetGazeX = (tabLookX * smoothGlance + saccadeOffsetX * (1f - smoothGlance)).coerceIn(-0.78f, 0.78f)
+            targetGazeY = (tabLookY * smoothGlance + saccadeOffsetY * (1f - smoothGlance)).coerceIn(-0.62f, 0.68f)
         } else {
-            // Gently glance toward the active Mini-Dock tab droplet (`在读`/`未读`/`全部`):
-            // down-left when seated on top, up-left when hanging upside-down under the dock
-            val tabLookX = (-0.72f + activeTabFraction.coerceIn(0f, 1f) * 0.52f)
-            val tabLookY = 0.34f * (1f - 2f * invertBlend.coerceIn(0f, 1f))
-            targetGazeX = (tabLookX + saccadeOffsetX).coerceIn(-0.92f, 0.92f)
-            targetGazeY = (tabLookY + saccadeOffsetY).coerceIn(-0.75f, 0.85f)
+            // Untouched curious idle: smoothly look all around (left, right, up at covers, down, and straight ahead)
+            targetGazeX = saccadeOffsetX
+            targetGazeY = saccadeOffsetY
         }
 
         // Eye-jelly spring: snappy toward finger, soft organic overshoot!
@@ -1964,11 +2034,20 @@ private fun DrawScope.drawClippedEye(
     drawPath(scleraPath, color = scleraColor, style = Fill)
 
     clipPath(scleraPath) {
-        // Pupil sliding freely inside the clipped white sclera toward screen finger location
-        val maxTravelX = (rx - pupilRadius + 1.0f).coerceAtLeast(1.4f)
-        val maxTravelY = (ry - pupilRadius + 0.85f).coerceAtLeast(1.2f)
+        // Pupil sliding freely inside the visible open sclera aperture (clamped against lowered
+        // mood eyelids and upper rim so upward gaze never swallows the pupils into the black crown)
+        val maxTravelX = (rx - pupilRadius + 0.25f).coerceAtLeast(1.2f)
         val px = cx + gazeX * maxTravelX + trembleX
-        val py = cy + gazeY * maxTravelY + trembleY
+        val py = computeInkPetClampedPupilCenterY(
+            cy = cy,
+            ry = ry,
+            gazeY = gazeY,
+            pupilRadius = pupilRadius,
+            trembleY = trembleY,
+            smug = smug,
+            angry = angry,
+            sleepy = sleepy,
+        )
         drawCircle(
             color = inkColor,
             radius = pupilRadius * s,

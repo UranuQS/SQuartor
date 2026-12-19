@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect as AndroidRect
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.view.PixelCopy
 import android.view.View
 import androidx.compose.animation.core.Animatable
@@ -51,10 +51,21 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val READER_PAPER_WIPE_DURATION_MS = 420
 internal val ReaderPaperWipeEasing = CubicBezierEasing(0.28f, 0.84f, 0.32f, 1.0f)
 
+private object SharedReaderPaperPixelCopyHandler {
+    private val thread by lazy {
+        HandlerThread("ReaderPaperPixelCopy").apply {
+            isDaemon = true
+            start()
+        }
+    }
+    val handler: Handler by lazy { Handler(thread.looper) }
+}
+
 /**
- * Pure geometry specification for one frame of the left-to-right paper-turn color wipe:
- * - Left region `[0, seamX]` reveals the live NEW paper palette & text.
- * - Right region `[seamX, widthPx]` retains the pixel-frozen OLD page snapshot.
+ * Pure geometry specification for one frame of the paper-turn color wipe:
+ * - Default (`fromRight = false`): left `[0, seamX]` reveals live NEW paper, right `[seamX, widthPx]` holds OLD.
+ * - Right-to-left (`fromRight = true`, e.g. right-edge `日夜纸张自动联动` toggle): right `[seamX, widthPx]`
+ *   reveals live NEW paper first (`seamX = widthPx * (1 - p)`), left `[0, seamX]` holds frozen OLD.
  * - No synthetic shadow bar or rim stripe is drawn; the natural color contrast between
  *   the new and old pages serves cleanly as the moving page-turn boundary.
  */
@@ -73,16 +84,27 @@ internal fun shouldTriggerReaderPaperWipe(
 internal fun computeReaderPaperWipeVisualFrame(
     progress: Float,
     widthPx: Float,
+    fromRight: Boolean = false,
 ): ReaderPaperWipeVisualFrame {
     val safeW = widthPx.coerceAtLeast(0f)
     val p = progress.coerceIn(0f, 1f)
-    val seamX = safeW * p
-    return ReaderPaperWipeVisualFrame(
-        progress = p,
-        seamX = seamX,
-        oldRegionLeftPx = seamX,
-        oldRegionWidthPx = (safeW - seamX).coerceAtLeast(0f),
-    )
+    return if (fromRight) {
+        val seamX = safeW * (1f - p)
+        ReaderPaperWipeVisualFrame(
+            progress = p,
+            seamX = seamX,
+            oldRegionLeftPx = 0f,
+            oldRegionWidthPx = seamX.coerceAtLeast(0f),
+        )
+    } else {
+        val seamX = safeW * p
+        ReaderPaperWipeVisualFrame(
+            progress = p,
+            seamX = seamX,
+            oldRegionLeftPx = seamX,
+            oldRegionWidthPx = (safeW - seamX).coerceAtLeast(0f),
+        )
+    }
 }
 
 internal fun lerpReaderGlassColors(
@@ -175,12 +197,14 @@ internal class ReaderPaperWipeState(
     internal var isOverlayActive: Boolean by mutableStateOf(false)
         private set
 
+    internal var wipeFromRight: Boolean by mutableStateOf(false)
+        private set
+
     private val progressAnim = Animatable(1f)
     private var transitionToken: Int = 0
     private var transitionJob: Job? = null
     private var latestRequestedPaper: ReaderPalette = initialPaper
     private var reusablePixelCopyBitmap: Bitmap? = null
-    private val pixelCopyHandler = Handler(Looper.getMainLooper())
     private val isRobolectric: Boolean = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
 
     val wipeProgress: Float
@@ -207,6 +231,7 @@ internal class ReaderPaperWipeState(
         pendingCaptureSignal?.complete(Unit)
         pendingCaptureSignal = null
         isOverlayActive = false
+        wipeFromRight = false
         frozenOldBitmap = null
         previousPaper = target
         displayedPaper = target
@@ -246,7 +271,7 @@ internal class ReaderPaperWipeState(
                                 cont.resume(null)
                             }
                         },
-                        pixelCopyHandler,
+                        SharedReaderPaperPixelCopyHandler.handler,
                     )
                 } catch (_: Throwable) {
                     if (cont.isActive) cont.resume(null)
@@ -255,7 +280,11 @@ internal class ReaderPaperWipeState(
         }
     }
 
-    fun requestTransitionTo(target: ReaderPalette, isClosing: Boolean) {
+    fun requestTransitionTo(
+        target: ReaderPalette,
+        isClosing: Boolean,
+        fromRight: Boolean = false,
+    ) {
         if (isClosing) {
             if (displayedPaper != target || isTransitionActive) {
                 snapImmediately(target)
@@ -317,15 +346,14 @@ internal class ReaderPaperWipeState(
             val prevChromePaper = chromePaper
             progressAnim.snapTo(0f)
             previousPaper = prevChromePaper
+            wipeFromRight = fromRight
             frozenOldBitmap = capturedBitmap
             isOverlayActive = true
             displayedPaper = target
 
             try {
-                // Allow 2 frames (~14ms at 144Hz) for the live NEW page, readerBackdrop, and Aa Liquid Glass
-                // sheet to compose & render cleanly underneath before revealing x > 0 at locked 120/144fps.
-                withFrameNanos { }
-                if (transitionToken != myToken) return@launch
+                // Allow 1 frame (~7ms at 144Hz) for the live NEW page, readerBackdrop, and Aa Liquid Glass
+                // sheet to commit cleanly underneath before revealing the wipe seam at locked 120/144fps.
                 withFrameNanos { }
                 if (transitionToken != myToken) return@launch
 
@@ -340,6 +368,7 @@ internal class ReaderPaperWipeState(
                 if (transitionToken == myToken) {
                     previousPaper = target
                     isOverlayActive = false
+                    wipeFromRight = false
                     frozenOldBitmap = null
                     releaseIdleLayer()
                 }
@@ -362,6 +391,7 @@ internal fun rememberReaderPaperWipeState(
     bookKey: String,
     targetPaper: ReaderPalette,
     isClosing: Boolean,
+    autoNightPaper: Boolean = false,
 ): ReaderPaperWipeState {
     val scope = rememberCoroutineScope()
     val hostView = LocalView.current
@@ -374,8 +404,15 @@ internal fun rememberReaderPaperWipeState(
             scope = scope,
         )
     }
-    LaunchedEffect(state, targetPaper, isClosing) {
-        state.requestTransitionTo(target = targetPaper, isClosing = isClosing)
+    val lastAutoNightPaperRef = remember(state) { booleanArrayOf(autoNightPaper) }
+    LaunchedEffect(state, targetPaper, isClosing, autoNightPaper) {
+        val toggledAutoNight = lastAutoNightPaperRef[0] != autoNightPaper
+        lastAutoNightPaperRef[0] = autoNightPaper
+        state.requestTransitionTo(
+            target = targetPaper,
+            isClosing = isClosing,
+            fromRight = toggledAutoNight,
+        )
     }
     DisposableEffect(state) {
         onDispose {
@@ -388,6 +425,7 @@ internal fun rememberReaderPaperWipeState(
 internal fun DrawScope.drawReaderPaperWipeOverlay(
     frozenOldBitmap: ImageBitmap,
     progress: Float,
+    fromRight: Boolean = false,
 ) {
     val w = size.width
     val h = size.height
@@ -395,15 +433,16 @@ internal fun DrawScope.drawReaderPaperWipeOverlay(
     val frame = computeReaderPaperWipeVisualFrame(
         progress = progress,
         widthPx = w,
+        fromRight = fromRight,
     )
     if (frame.oldRegionWidthPx <= 0.5f) return
 
     val dstW = w.roundToInt().coerceAtLeast(1)
     val dstH = h.roundToInt().coerceAtLeast(1)
     clipRect(
-        left = frame.seamX,
+        left = frame.oldRegionLeftPx,
         top = 0f,
-        right = w,
+        right = frame.oldRegionLeftPx + frame.oldRegionWidthPx,
         bottom = h,
     ) {
         drawImage(
@@ -444,6 +483,7 @@ internal fun Modifier.readerPaperWipeStage(
                             drawReaderPaperWipeOverlay(
                                 frozenOldBitmap = activeBmp,
                                 progress = activeProgress,
+                                fromRight = state.wipeFromRight,
                             )
                         }
                     }
@@ -471,6 +511,7 @@ internal fun Modifier.readerPaperWipeStage(
                 drawReaderPaperWipeOverlay(
                     frozenOldBitmap = oldBmp,
                     progress = progress,
+                    fromRight = state.wipeFromRight,
                 )
             }
         }

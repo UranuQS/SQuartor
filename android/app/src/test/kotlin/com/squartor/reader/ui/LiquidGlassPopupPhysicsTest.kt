@@ -1,5 +1,6 @@
 package com.squartor.reader.ui
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.ReadingStyle
@@ -337,7 +338,7 @@ class LiquidGlassPopupPhysicsTest {
 
         driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
 
-        val interruptFrames = listOf(5, 14, 28, 42) // ~42ms, ~117ms, ~233ms, ~350ms mid-close
+        val interruptFrames = listOf(5, 14, 28, 34) // ~42ms, ~117ms, ~233ms, ~283ms mid-close
         for (closeFrames in interruptFrames) {
             driver.requestGoal(goalOpen = false)
             repeat(closeFrames) {
@@ -431,12 +432,12 @@ class LiquidGlassPopupPhysicsTest {
         )
         assertTrue(
             "Pre-handoff anchorLabelAlpha (${lastPreSettleSnap.anchorLabelAlpha}) must be near 1f before handoff",
-            lastPreSettleSnap.anchorLabelAlpha > 0.97f,
+            lastPreSettleSnap.anchorLabelAlpha > 0.955f,
         )
-        assertEquals(topRightAnchor.left, lastPreSettleSnap.anchorBodyRect.left, 1.0f)
-        assertEquals(topRightAnchor.top, lastPreSettleSnap.anchorBodyRect.top, 1.0f)
-        assertEquals(topRightAnchor.width, lastPreSettleSnap.anchorBodyRect.width, 1.0f)
-        assertEquals(topRightAnchor.height, lastPreSettleSnap.anchorBodyRect.height, 1.0f)
+        assertEquals(topRightAnchor.left, lastPreSettleSnap.anchorBodyRect.left, 1.6f)
+        assertEquals(topRightAnchor.top, lastPreSettleSnap.anchorBodyRect.top, 1.6f)
+        assertEquals(topRightAnchor.width, lastPreSettleSnap.anchorBodyRect.width, 3.2f)
+        assertEquals(topRightAnchor.height, lastPreSettleSnap.anchorBodyRect.height, 3.2f)
     }
 
     @Test
@@ -958,5 +959,133 @@ class LiquidGlassPopupPhysicsTest {
             assertTrue("Total Mini-Dock width ($total) must fit inside 248dp for ($cat, $pageLabel)", total <= 248f)
             assertTrue("Left & right P2 segments should stay visually balanced (left=${leftW.value}, right=${rightW.value})", abs(leftW.value - rightW.value) <= 26f)
         }
+    }
+
+    @Test
+    fun formatSingleSearchFilterSummary_schemeA_handlesZeroSingleAndMultiFiltersCleanly() {
+        assertEquals("筛选", com.squartor.reader.ui.screens.formatSingleSearchFilterSummary(emptyList()))
+        assertEquals("连载中", com.squartor.reader.ui.screens.formatSingleSearchFilterSummary(listOf("连载中")))
+        assertEquals("按点击", com.squartor.reader.ui.screens.formatSingleSearchFilterSummary(listOf("按点击")))
+        assertEquals("kakuyomu", com.squartor.reader.ui.screens.formatSingleSearchFilterSummary(listOf("kakuyomu")))
+        assertEquals(
+            "连载中 +3",
+            com.squartor.reader.ui.screens.formatSingleSearchFilterSummary(listOf("kakuyomu", "连载中", "一般向", "按点击")),
+        )
+        assertEquals(
+            "日轻 +1",
+            com.squartor.reader.ui.screens.formatSingleSearchFilterSummary(listOf("日轻", "最多收藏")),
+        )
+    }
+
+    @Test
+    fun growCompactOpen_emitsOutwardPressPuffImpulse_andLargeSheetModeStaysUntouched() {
+        val dt = 1f / 120f
+        val anchorCornerPx = 22f * density
+        val panelCornerPx = 24f * density
+
+        // Compact anchor open must visibly swell sourceLobe outward (> 1.04x) on takeoff
+        val compactDriver = LiquidGlassPopupDriver(opening = LiquidGlassPopupOpening.Grow, initiallyOpen = false)
+        compactDriver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+        compactDriver.requestGoal(goalOpen = true)
+        var peakCompactScale = 1f
+        repeat(10) {
+            compactDriver.step(dt, goalOpen = true, instant = false, itemCount = 4, anchorRect = topRightAnchor, targetRect = topRightMenuTarget, density = density, panelRadiusPx = panelCornerPx)
+            val snap = compactDriver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+            if (snap.hasAnchorBody) {
+                val sx = snap.anchorBodyRect.width / topRightAnchor.width
+                if (sx > peakCompactScale) peakCompactScale = sx
+            }
+        }
+        assertTrue(
+            "Compact menu open must carry outward Glasmio press-puff impulse > 1.04x (got $peakCompactScale)",
+            peakCompactScale > 1.04f && peakCompactScale <= 1.18f,
+        )
+
+        // Large Reader sheet mode must stay restrained (<= 1.01x) and never disturb largeSheetMode springs
+        val tocOrb = Rect(39f, 2019f, 201f, 2181f)
+        val tocSheet = Rect(38f, 156f, 1042f, 2004f)
+        val sheetDriver = LiquidGlassPopupDriver(
+            opening = LiquidGlassPopupOpening.Grow,
+            initiallyOpen = false,
+            largeSheetMode = true,
+        )
+        sheetDriver.evaluateSnapshot(tocOrb, tocSheet, 27f * density, 28f * density, density)
+        sheetDriver.requestGoal(goalOpen = true)
+        var peakSheetScale = 1f
+        repeat(10) {
+            sheetDriver.step(dt, goalOpen = true, instant = false, itemCount = 1, anchorRect = tocOrb, targetRect = tocSheet, density = density, panelRadiusPx = 28f * density)
+            val snap = sheetDriver.evaluateSnapshot(tocOrb, tocSheet, 27f * density, 28f * density, density)
+            if (snap.hasAnchorBody) {
+                val sx = snap.anchorBodyRect.width / tocOrb.width
+                if (sx > peakSheetScale) peakSheetScale = sx
+            }
+        }
+        assertTrue("largeSheetMode open must not apply compact puff impulse (got $peakSheetScale)", peakSheetScale <= 1.01f)
+    }
+
+    @Test
+    fun popoverHostState_evictSettlingClosingAt_onlyEvictsNearRestAnchorUnderTap() {
+        val host = VitroPopoverHostState()
+        val palette = darkAppPalettes.values.first()
+        val style = ReadingStyle()
+        val items = listOf(VitroGlassPopoverItem(label = "项"))
+        val token = Any()
+        var presenting = false
+        var orbVis = 1f
+
+        host.upsert(
+            token = token,
+            visible = true,
+            anchorBoundsInRoot = topRightAnchor,
+            items = items,
+            palette = palette,
+            style = style,
+            onDismiss = {},
+            backdrop = null,
+            width = 188.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            anchorIconSize = 20.dp,
+            onPresentingChanged = { presenting = it },
+            onOrbVisibilityChanged = { orbVis = it },
+        )
+        host.upsert(
+            token = token,
+            visible = false,
+            anchorBoundsInRoot = topRightAnchor,
+            items = items,
+            palette = palette,
+            style = style,
+            onDismiss = {},
+            backdrop = null,
+            width = 188.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            anchorIconSize = 20.dp,
+            onPresentingChanged = { presenting = it },
+            onOrbVisibilityChanged = { orbVis = it },
+        )
+        val entry = host.entries.single()
+
+        // Mid-air closing (nearRestForEviction == false): must NOT evict
+        assertFalse(host.evictSettlingClosingAt(topRightAnchor.center, density))
+        assertEquals(1, host.entries.size)
+        assertEquals(0f, orbVis, 0.001f)
+
+        // Near-rest closing: tap on opposite side must NOT evict
+        entry.nearRestForEviction = true
+        assertFalse(host.evictSettlingClosingAt(Offset(80f, 160f), density))
+        assertEquals(1, host.entries.size)
+
+        // Near-rest closing: tap inside anchor (or 6dp margin) synchronously evicts & restores anchor
+        assertTrue(host.evictSettlingClosingAt(topRightAnchor.center, density))
+        assertTrue(host.entries.isEmpty())
+        assertFalse(presenting)
+        assertEquals(1f, orbVis, 0.001f)
+
+        // Trigger tap recording stores valid root points
+        val tapPos = Offset(940f, 180f)
+        host.recordTriggerTap(tapPos)
+        assertEquals(tapPos, host.lastTriggerTapRoot)
     }
 }

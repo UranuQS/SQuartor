@@ -46,7 +46,6 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SortByAlpha
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -310,11 +309,13 @@ internal fun ShelfHeaderMenus(
                             ),
                         )
                     }
-                    if (selectedShelf != DEFAULT_SHELF_NAME && selectedShelf in customShelves) {
+                    val isCustomShelfSelected = selectedShelf != DEFAULT_SHELF_NAME && selectedShelf in customShelves
+                    if (isCustomShelfSelected) {
                         add(
                             VitroGlassPopoverItem(
                                 label = "重命名书架",
                                 icon = Icons.Rounded.Edit,
+                                sectionBreakBefore = true,
                                 onClick = {
                                     deleteShelfArmedInMenu = false
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -350,6 +351,7 @@ internal fun ShelfHeaderMenus(
                             label = "新建书架",
                             icon = Icons.Rounded.Add,
                             tint = if (useWashInk) popoverMenuPalette.primary else accentOnGlass,
+                            sectionBreakBefore = !isCustomShelfSelected,
                             onClick = {
                                 deleteShelfArmedInMenu = false
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -758,70 +760,49 @@ internal fun ShelfHeaderMenus(
                 onOrbVisibilityChanged = { onSortOrbVisibilityChanged(it) },
             )
 
-            var deleteShelfArmed by remember { mutableStateOf(false) }
-            LaunchedEffect(selectedShelf, showMoreMenu) {
-                deleteShelfArmed = false
-            }
+            // Apple HIG `.displayInline` inline-grouped menu: flatten the two 2-option radio groups
+            // (视图样式 + 浏览方式) directly into L1 separated by a section band for 1-tap switching.
             val moreMenuItems = remember(
                 viewMode,
                 browseMode,
-                selectedShelf,
-                customShelves,
-                deleteShelfArmed,
-                showMoreMenu,
                 haptics,
             ) {
                 buildList {
-                    add(
-                        VitroGlassPopoverItem(
-                            label = "视图样式",
-                            icon = if (viewMode == ShelfViewMode.Grid3) {
-                                Icons.Rounded.GridView
-                            } else {
-                                Icons.AutoMirrored.Rounded.ViewList
-                            },
-                            subItems = ShelfViewMode.entries.map { mode ->
-                                val modeIcon = when (mode) {
-                                    ShelfViewMode.Grid3 -> Icons.Rounded.GridView
-                                    ShelfViewMode.ListView -> Icons.AutoMirrored.Rounded.ViewList
-                                }
-                                VitroGlassPopoverItem(
-                                    label = mode.label,
-                                    selected = viewMode == mode,
-                                    icon = modeIcon,
-                                    closeParentOnClick = true,
-                                    onClick = {
-                                        deleteShelfArmed = false
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectViewMode(mode)
-                                    },
-                                )
-                            },
-                        ),
-                    )
-                    add(
-                        VitroGlassPopoverItem(
-                            label = "浏览方式",
-                            icon = Icons.Rounded.SwapVert,
-                            subItems = ShelfBrowseMode.entries.map { mode ->
-                                val modeIcon = when (mode) {
-                                    ShelfBrowseMode.PagedFlip -> Icons.Rounded.AutoStories
-                                    ShelfBrowseMode.ContinuousScroll -> Icons.Rounded.ViewStream
-                                }
-                                VitroGlassPopoverItem(
-                                    label = mode.label,
-                                    icon = modeIcon,
-                                    selected = browseMode == mode,
-                                    closeParentOnClick = true,
-                                    onClick = {
-                                        deleteShelfArmed = false
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectBrowseMode(mode)
-                                    },
-                                )
-                            },
-                        ),
-                    )
+                    ShelfViewMode.entries.forEach { mode ->
+                        val modeIcon = when (mode) {
+                            ShelfViewMode.Grid3 -> Icons.Rounded.GridView
+                            ShelfViewMode.ListView -> Icons.AutoMirrored.Rounded.ViewList
+                        }
+                        add(
+                            VitroGlassPopoverItem(
+                                label = mode.label,
+                                selected = viewMode == mode,
+                                icon = modeIcon,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectViewMode(mode)
+                                },
+                            ),
+                        )
+                    }
+                    ShelfBrowseMode.entries.forEachIndexed { idx, mode ->
+                        val modeIcon = when (mode) {
+                            ShelfBrowseMode.PagedFlip -> Icons.Rounded.AutoStories
+                            ShelfBrowseMode.ContinuousScroll -> Icons.Rounded.ViewStream
+                        }
+                        add(
+                            VitroGlassPopoverItem(
+                                label = mode.label,
+                                icon = modeIcon,
+                                selected = browseMode == mode,
+                                sectionBreakBefore = idx == 0,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectBrowseMode(mode)
+                                },
+                            ),
+                        )
+                    }
                 }
             }
             VitroGlassPopoverMenu(

@@ -8,6 +8,8 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -115,6 +117,8 @@ fun StatsScreen(
     onOpenAnnotation: ((BookEntry, Int, Int, Rect?) -> Unit)? = null,
     onDeleteBookmark: ((bookId: String, bookmarkId: String) -> Unit)? = null,
     onDeleteAnnotation: ((bookId: String, annotationId: String) -> Unit)? = null,
+    onRenameBookmark: ((bookId: String, bookmarkId: String, customTitle: String?) -> Unit)? = null,
+    onUpdateAnnotation: ((ReaderAnnotation) -> Unit)? = null,
     onUpdateGroupBySeries: ((Boolean) -> Unit)? = null,
     annotationsByBook: Map<String, List<ReaderAnnotation>>? = null,
     onTransitionRunningChanged: (Boolean) -> Unit = {},
@@ -434,6 +438,8 @@ fun StatsScreen(
     var loadedColorSemantics by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var localDeletedBookmarkKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var localDeletedAnnotationKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var localRenamedBookmarks by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
+    var localUpdatedAnnotations by remember { mutableStateOf<Map<String, ReaderAnnotation>>(emptyMap()) }
     var annotationsNowMillis by remember { mutableStateOf((System.currentTimeMillis() / 60_000L) * 60_000L) }
     val diskLoadTracker = remember {
         object {
@@ -472,26 +478,47 @@ fun StatsScreen(
         }
     }
 
-    val effectiveBooksForAnnotations = remember(books, localDeletedBookmarkKeys) {
-        if (localDeletedBookmarkKeys.isEmpty()) {
+    val effectiveBooksForAnnotations = remember(books, localDeletedBookmarkKeys, localRenamedBookmarks) {
+        if (localDeletedBookmarkKeys.isEmpty() && localRenamedBookmarks.isEmpty()) {
             books
         } else {
             books.map { b ->
-                if (b.bookmarks.none { "${b.id}:${it.id}" in localDeletedBookmarkKeys }) {
+                val hasDel = localDeletedBookmarkKeys.isNotEmpty() &&
+                    b.bookmarks.any { "${b.id}:${it.id}" in localDeletedBookmarkKeys }
+                val hasRen = localRenamedBookmarks.isNotEmpty() &&
+                    b.bookmarks.any { "${b.id}:${it.id}" in localRenamedBookmarks }
+                if (!hasDel && !hasRen) {
                     b
                 } else {
-                    b.copy(bookmarks = b.bookmarks.filterNot { "${b.id}:${it.id}" in localDeletedBookmarkKeys })
+                    b.copy(
+                        bookmarks = b.bookmarks
+                            .filterNot { "${b.id}:${it.id}" in localDeletedBookmarkKeys }
+                            .map { bm ->
+                                val key = "${b.id}:${bm.id}"
+                                if (key in localRenamedBookmarks) {
+                                    bm.copy(customTitle = localRenamedBookmarks[key])
+                                } else {
+                                    bm
+                                }
+                            },
+                    )
                 }
             }
         }
     }
-    val effectiveAnnotationsByBook = remember(annotationsByBook, loadedAnnotationsByBook, localDeletedAnnotationKeys) {
+    val effectiveAnnotationsByBook = remember(
+        annotationsByBook,
+        loadedAnnotationsByBook,
+        localDeletedAnnotationKeys,
+        localUpdatedAnnotations,
+    ) {
         val base = annotationsByBook ?: loadedAnnotationsByBook
-        if (localDeletedAnnotationKeys.isEmpty()) {
+        if (localDeletedAnnotationKeys.isEmpty() && localUpdatedAnnotations.isEmpty()) {
             base
         } else {
             base.mapValues { (bookId, list) ->
                 list.filterNot { "$bookId:${it.id}" in localDeletedAnnotationKeys }
+                    .map { ann -> localUpdatedAnnotations["$bookId:${ann.id}"] ?: ann }
             }
         }
     }
@@ -544,7 +571,7 @@ fun StatsScreen(
                 colorSemantics = loadedColorSemantics,
             )
             clipboardManager?.setPrimaryClip(ClipData.newPlainText("plain text", md))
-            posterFeedbackToast = "已复制 ${itemsToExport.size} 条 Markdown 标注到剪贴板"
+            Unit
         }
     }
     val latestExportAnnotationsAction by rememberUpdatedState(exportAnnotationsMarkdownAction)
@@ -562,12 +589,19 @@ fun StatsScreen(
         }
     }
 
-    // Pure full-bleed showcase mode in `All` granularity (PosterWall ONLY — NEVER on AnnotationsWall so
-    // Top Chrome + Dock `+ ↔ ⇄` Switch Orb stay visible and accessible across every period including `全部`!)
-    val isPureAllShowcase = !isAnnotationsWall &&
-        granularity == StatsGranularity.All &&
-        activeUnits.isNotEmpty() &&
-        activeSeriesDrillDownId == null
+    // Pure full-bleed showcase mode in `All` granularity (unified 1:1 across BOTH PosterWall and AnnotationsWall:
+    // hides Top Chrome & Main Bottom Dock, leaving only the floating `[ 周 | 月 | 年 | 全部 ]` Mini-Dock!)
+    val annotHasAnyItems = remember(effectiveAnnotationsByBook, effectiveBooksForAnnotations) {
+        effectiveAnnotationsByBook.values.any { it.isNotEmpty() } ||
+            effectiveBooksForAnnotations.any { it.bookmarks.isNotEmpty() }
+    }
+    val annotSelectionActive = sharedTopChromeHost?.tab2AnnotIsSelectionMode == true
+    val isPureAllShowcase = granularity == StatsGranularity.All &&
+        if (isAnnotationsWall) {
+            annotHasAnyItems && !annotSelectionActive
+        } else {
+            activeUnits.isNotEmpty() && activeSeriesDrillDownId == null
+        }
 
     LaunchedEffect(adaptiveChromeHost, isPureAllShowcase) {
         snapshotFlow { resolvedIsVisibleState.value }.distinctUntilChanged().collect { vis ->
@@ -1160,6 +1194,8 @@ fun StatsScreen(
     val latestOnOpenAnnotationCb by rememberUpdatedState(onOpenAnnotation)
     val latestOnDeleteBookmarkCb by rememberUpdatedState(onDeleteBookmark)
     val latestOnDeleteAnnotationCb by rememberUpdatedState(onDeleteAnnotation)
+    val latestOnRenameBookmarkCb by rememberUpdatedState(onRenameBookmark)
+    val latestOnUpdateAnnotationCb by rememberUpdatedState(onUpdateAnnotation)
     val latestLaunchTrackerCb by rememberUpdatedState(launchTracker)
     val latestRequestSeriesFlipCb by rememberUpdatedState(requestSeriesFlip)
     val latestSelectGranularityCb by rememberUpdatedState(selectGranularity)
@@ -1273,7 +1309,7 @@ fun StatsScreen(
         }
     }
     val stableResolveMangaThumb = remember { ::resolveStatsMangaBookmarkThumb }
-    val stableOnCopySnippet = remember { { _: StatsAnnotationWallItem -> posterFeedbackToast = "已复制摘录到剪贴板" } }
+    val stableOnCopySnippet = remember { { _: StatsAnnotationWallItem -> Unit } }
     val stableOnExportItemMarkdown = remember(clipboardManager) {
         { item: StatsAnnotationWallItem ->
             val singleMd = buildAnnotationsMarkdownExport(
@@ -1282,7 +1318,7 @@ fun StatsScreen(
                 colorSemantics = latestColorSemantics,
             )
             clipboardManager?.setPrimaryClip(ClipData.newPlainText("plain text", singleMd))
-            posterFeedbackToast = "已复制 Markdown 卡片到剪贴板"
+            Unit
         }
     }
     val hasDeleteBookmark = onDeleteBookmark != null
@@ -1293,7 +1329,7 @@ fun StatsScreen(
             { bookId: String, bookmarkId: String ->
                 localDeletedBookmarkKeys = localDeletedBookmarkKeys + "$bookId:$bookmarkId"
                 latestOnDeleteBookmarkCb?.invoke(bookId, bookmarkId)
-                posterFeedbackToast = "已删除书签"
+                Unit
             }
         }
     }
@@ -1305,14 +1341,39 @@ fun StatsScreen(
             { bookId: String, annotationId: String ->
                 localDeletedAnnotationKeys = localDeletedAnnotationKeys + "$bookId:$annotationId"
                 latestOnDeleteAnnotationCb?.invoke(bookId, annotationId)
-                posterFeedbackToast = "已删除标注"
+                Unit
+            }
+        }
+    }
+    val hasRenameBookmark = onRenameBookmark != null
+    val stableOnRenameBookmark = remember(hasRenameBookmark) {
+        if (!hasRenameBookmark) {
+            null
+        } else {
+            { bookId: String, bookmarkId: String, customTitle: String? ->
+                val clean = customTitle?.trim()?.takeIf { it.isNotEmpty() }
+                localRenamedBookmarks = localRenamedBookmarks + ("$bookId:$bookmarkId" to clean)
+                latestOnRenameBookmarkCb?.invoke(bookId, bookmarkId, clean)
+                Unit
+            }
+        }
+    }
+    val hasUpdateAnnotation = onUpdateAnnotation != null
+    val stableOnUpdateAnnotation = remember(hasUpdateAnnotation) {
+        if (!hasUpdateAnnotation) {
+            null
+        } else {
+            { annotation: ReaderAnnotation ->
+                localUpdatedAnnotations = localUpdatedAnnotations + ("${annotation.bookId}:${annotation.id}" to annotation)
+                latestOnUpdateAnnotationCb?.invoke(annotation)
+                Unit
             }
         }
     }
     val stableOnExportAllMarkdown = remember(clipboardManager) {
         { md: String, _: String ->
             clipboardManager?.setPrimaryClip(ClipData.newPlainText("plain text", md))
-            posterFeedbackToast = "已复制 Markdown 标注到剪贴板"
+            Unit
         }
     }
     val stableOnFilteredItemsChanged = remember {
@@ -1587,6 +1648,20 @@ fun StatsScreen(
                                 } else {
                                     null
                                 }
+                                val annotTopBarPadDp by animateDpAsState(
+                                    targetValue = if (isAnnotationsWall && isPureAllShowcase) topInset + 10.dp else topInset + 58.dp,
+                                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f),
+                                    label = "statsAnnotPureAllTopPad",
+                                )
+                                val annotBottomDockPadDp by animateDpAsState(
+                                    targetValue = if (isAnnotationsWall && isPureAllShowcase) {
+                                        activeMiniDockTopClearanceDp
+                                    } else {
+                                        miniDockVisibleTopFromBottom + dockGapDp
+                                    },
+                                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f),
+                                    label = "statsAnnotPureAllBottomPad",
+                                )
                                 StatsAnnotationsWallContent(
                                     books = effectiveBooksForAnnotations,
                                     annotationsByBook = effectiveAnnotationsByBook,
@@ -1597,8 +1672,10 @@ fun StatsScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     periodOffset = backFaceCache.periodOffset,
                                     nowMillis = backFaceCache.nowMillis,
-                                    topBarPadding = topInset + 58.dp,
-                                    bottomDockPadding = miniDockVisibleTopFromBottom + dockGapDp,
+                                    topBarPadding = annotTopBarPadDp,
+                                    statusBarTopInset = topInset,
+                                    bottomDockPadding = annotBottomDockPadDp,
+                                    isPureAllShowcase = isAnnotationsWall && isPureAllShowcase,
                                     backdrop = annotationsPopoverBackdrop,
                                     colorSemantics = loadedColorSemantics,
                                     resolveMangaBookmarkThumb = stableResolveMangaThumb,
@@ -1606,6 +1683,8 @@ fun StatsScreen(
                                     onExportItemMarkdown = stableOnExportItemMarkdown,
                                     onDeleteBookmark = stableOnDeleteBookmark,
                                     onDeleteAnnotation = stableOnDeleteAnnotation,
+                                    onRenameBookmark = stableOnRenameBookmark,
+                                    onUpdateAnnotation = stableOnUpdateAnnotation,
                                     onExportAllMarkdown = stableOnExportAllMarkdown,
                                     onExportCurrentMarkdown = stableExportAnnotationsAction,
                                     onFilteredItemsChanged = stableOnFilteredItemsChanged,

@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -86,7 +85,6 @@ internal fun HeroFrozenReaderContentLayer(
             var bookId: String? = null
             var isClosing = false
             var size: IntSize = IntSize.Zero
-            var recSize: IntSize = IntSize.Zero
         }
     }
     val heroFullyExpandedState = remember(readerBookId) {
@@ -150,8 +148,11 @@ internal fun HeroFrozenReaderContentLayer(
                 val closeContentAlpha = when {
                     isSeamless -> heroFlightSmoothstep01(revealT)
                     isAnnotationCardLaunch && hasAnnotationHeroSpec ->
-                        // 方案A：退场先在 0.90->0.54 干脆溶出正文到纯净纸底，与 0.46->0.14 浮现的标注卡完全错峰，零重影！
-                        heroFlightSmoothstep01(((tAvg - 0.54f) / 0.36f).coerceIn(0f, 1f)) * closeEntryReveal
+                        computeAnnotationHeroCloseAlphas(
+                            tAvg = tAvg,
+                            closeEntryReveal = closeEntryReveal,
+                            centerContentVertically = false,
+                        ).first
                     isAnnotationCardLaunch -> closeEntryReveal
                     else -> computeNonSeamlessReaderContentAlpha(
                         closing = true,
@@ -194,8 +195,11 @@ internal fun HeroFrozenReaderContentLayer(
                 val closeContentAlpha = when {
                     isSeamless -> heroFlightSmoothstep01(revealT)
                     isAnnotationCardLaunch && hasAnnotationHeroSpec ->
-                        // 方案A：退场先在 0.90->0.54 干脆溶出正文到纯净纸底，与 0.46->0.14 浮现的标注卡完全错峰，零重影！
-                        heroFlightSmoothstep01(((tAvg - 0.54f) / 0.36f).coerceIn(0f, 1f)) * closeEntryReveal
+                        computeAnnotationHeroCloseAlphas(
+                            tAvg = tAvg,
+                            closeEntryReveal = closeEntryReveal,
+                            centerContentVertically = false,
+                        ).first
                     isAnnotationCardLaunch -> closeEntryReveal
                     else -> computeNonSeamlessReaderContentAlpha(
                         closing = true,
@@ -233,48 +237,24 @@ internal fun HeroFrozenReaderContentLayer(
                             readerTransitionFreezeState.isClosing == isClosing &&
                             readerTransitionFreezeState.size == sizeInt
                         if (!canReuse) {
-                            // 关书溶出期（tAvg 1.0->0.48）采用 1/2 分辨率（像素量降至 1/4），开书飞入淡入期
-                            // （tAvg < 0.995，画面持续缩放且落地即无缝切回 100% 锐利活正文）采用 3/4 分辨率（像素量降 44%），
-                            // 显著压低全屏离屏光栅化与缩放 GPU 填充带宽！
-                            val recW = if (isClosing) (wPx / 2).coerceAtLeast(1) else ((wPx * 3) / 4).coerceAtLeast(1)
-                            val recH = if (isClosing) (hPx / 2).coerceAtLeast(1) else ((hPx * 3) / 4).coerceAtLeast(1)
-                            val recSizeInt = IntSize(recW, recH)
-                            val sx = recW.toFloat() / wPx.toFloat()
-                            val sy = recH.toFloat() / hPx.toFloat()
+                            // Record static transition snapshot once at native 1:1 resolution so open landing
+                            // (t -> 1.0) and close start (t = 1.0) hand off with ZERO downsampled text sharpness pop.
                             readerTransitionFreezeLayer.alpha = 1f
                             readerTransitionFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                            readerTransitionFreezeLayer.record(size = recSizeInt) {
-                                if (recW != wPx || recH != hPx) {
-                                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                } else {
-                                    this@drawWithContent.drawContent()
-                                }
+                            readerTransitionFreezeLayer.record(size = sizeInt) {
+                                this@drawWithContent.drawContent()
                             }
                             readerTransitionFreezeState.recorded = true
                             readerTransitionFreezeState.bookId = readerBookId
                             readerTransitionFreezeState.isClosing = isClosing
                             readerTransitionFreezeState.size = sizeInt
-                            readerTransitionFreezeState.recSize = recSizeInt
                         }
                         readerTransitionFreezeLayer.alpha = if (!isClosing) {
                             heroFlightSmoothstep01(revealT)
                         } else {
                             closeContentAlpha
                         }
-                        val rec = readerTransitionFreezeState.recSize
-                        if (rec.width > 0 && rec.height > 0 && (rec.width != wPx || rec.height != hPx)) {
-                            scale(
-                                scaleX = wPx.toFloat() / rec.width.toFloat(),
-                                scaleY = hPx.toFloat() / rec.height.toFloat(),
-                                pivot = Offset.Zero,
-                            ) {
-                                drawLayer(readerTransitionFreezeLayer)
-                            }
-                        } else {
-                            drawLayer(readerTransitionFreezeLayer)
-                        }
+                        drawLayer(readerTransitionFreezeLayer)
                         return@drawWithContent
                     }
                 }
@@ -291,11 +271,44 @@ internal fun HeroFrozenReaderContentLayer(
 }
 
 /**
+ * Computes loading-aware opening card alpha for AnnotationCard Hero shared-container transitions:
+ * holds the modal/annotation card crisp while Reader is still warming (`revealT == 0f`), then
+ * cross-fades directly into Reader prose/manga (`revealT: 0 -> 0.72`) with zero blank white flash.
+ */
+internal fun computeAnnotationHeroOpenCardAlpha(
+    revealT: Float,
+): Float {
+    val r = revealT.coerceIn(0f, 1f)
+    return 1f - heroFlightSmoothstep01(((r - 0.12f) / 0.80f).coerceIn(0f, 1f))
+}
+
+/**
+ * Computes overlapping closing alphas (`readerAlpha to cardAlpha`) for AnnotationCard Hero
+ * transitions so Reader dissolution (`tAvg: 0.86 -> 0.30`) overlaps cleanly with modal card
+ * re-emergence (`tAvg: 0.66 -> 0.22`), eliminating any mid-flight white flash gap while landing
+ * 100% opaque onto the resting modal slot over the final `0.22 -> 0.00` docking stretch.
+ */
+internal fun computeAnnotationHeroCloseAlphas(
+    tAvg: Float,
+    closeEntryReveal: Float,
+    centerContentVertically: Boolean,
+): Pair<Float, Float> {
+    val t = tAvg.coerceIn(0f, 1f)
+    val readerAlpha = heroFlightSmoothstep01(((t - 0.30f) / 0.56f).coerceIn(0f, 1f)) *
+        closeEntryReveal.coerceIn(0f, 1f)
+    val cardAlpha = if (centerContentVertically) {
+        1f - heroFlightSmoothstep01(((t - 0.08f) / 0.28f).coerceIn(0f, 1f))
+    } else {
+        1f - heroFlightSmoothstep01(((t - 0.22f) / 0.44f).coerceIn(0f, 1f))
+    }
+    return readerAlpha to cardAlpha
+}
+
+/**
  * 方案 A：标注卡片共享容器无缝变形层（iOS Apple Notes 风格）。
- * - 底层原标注卡片在飞行全程隐身（`alpha = 0f`），仅此单卡作为唯一视觉实体起飞与归槽；
- * - 打开时（`0.04 -> 0.30`）标注卡内容平滑溶出到阅读纸底；
- * - 退场时等阅读正文在 `0.90 -> 0.54` 完全溶出后，再于 `0.46 -> 0.14` 清晰浮现标注卡内容，
- *   最后 100% 实心落回空槽完成 0.00px 原子交接（零双层文字重影、零半空淡出）。
+ * - 底层原标注卡片/展开浮层在飞行全程隐身（`alpha = 0f`），仅此单卡作为唯一视觉实体起飞与归槽；
+ * - 打开时跟随 `readerContentReveal` 直接溶入真实阅读正文/漫画页（零空白白屏闪断）；
+ * - 退场时阅读正文 (`0.86->0.30`) 与标注卡 (`0.66->0.22`) 平滑交叠，最后 100% 实心落回原位完成 0.00px 原子交接。
  */
 @Composable
 internal fun HeroAnnotationCardMorphLayer(
@@ -305,6 +318,7 @@ internal fun HeroAnnotationCardMorphLayer(
     activeReaderBookIdState: State<String?>,
     heroExpandX: Animatable<Float, AnimationVector1D>,
     heroExpandY: Animatable<Float, AnimationVector1D>,
+    readerContentReveal: Animatable<Float, AnimationVector1D>,
     resolveCoverBoxState: (FloatArray) -> Boolean,
 ) {
     val startW = startRect.width.coerceAtLeast(16f)
@@ -328,13 +342,17 @@ internal fun HeroAnnotationCardMorphLayer(
                     val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
                     val isClosing = activeReaderBookIdState.value == null
                     val cardAlpha = if (!isClosing) {
-                        1f - heroFlightSmoothstep01(((tAvg - 0.04f) / 0.26f).coerceIn(0f, 1f))
-                    } else if (spec.centerContentVertically) {
-                        // Compact chapter pill: reveal cleanly in the final docking stretch so the
-                        // small pill text never floats stretched across a large mid-air slab.
-                        1f - heroFlightSmoothstep01(((tAvg - 0.08f) / 0.24f).coerceIn(0f, 1f))
+                        if (spec.centerContentVertically) {
+                            1f - heroFlightSmoothstep01(((tAvg - 0.04f) / 0.26f).coerceIn(0f, 1f))
+                        } else {
+                            computeAnnotationHeroOpenCardAlpha(readerContentReveal.value)
+                        }
                     } else {
-                        1f - heroFlightSmoothstep01(((tAvg - 0.14f) / 0.32f).coerceIn(0f, 1f))
+                        computeAnnotationHeroCloseAlphas(
+                            tAvg = tAvg,
+                            closeEntryReveal = 1f,
+                            centerContentVertically = spec.centerContentVertically,
+                        ).second
                     }
                     if (cardAlpha <= 0.004f) {
                         alpha = 0f
@@ -347,7 +365,7 @@ internal fun HeroAnnotationCardMorphLayer(
                         val scale = if (spec.centerContentVertically) {
                             minOf(cardW / startW, cardH / startH).coerceIn(0.05f, 1.35f)
                         } else {
-                            (cardW / startW).coerceAtLeast(0.05f)
+                            (cardW / startW).coerceIn(0.05f, 1.35f)
                         }
                         transformOrigin = TransformOrigin(0f, 0f)
                         translationX = if (spec.centerContentVertically) {
@@ -355,7 +373,7 @@ internal fun HeroAnnotationCardMorphLayer(
                         } else {
                             cardLeft
                         }
-                        translationY = if (spec.centerContentVertically) {
+                        translationY = if (spec.centerContentVertically || spec.centerVerticallyAtFullWidth) {
                             cardTop + (cardH - startH * scale) * 0.5f
                         } else {
                             cardTop
@@ -366,9 +384,17 @@ internal fun HeroAnnotationCardMorphLayer(
                     }
                 }
                 .drawWithContent {
+                    val tx = heroExpandX.value.coerceIn(0f, 1f)
+                    val ty = heroExpandY.value.coerceIn(0f, 1f)
+                    val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
+                    val isNearRest = tAvg < 0.045f
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
-                    if (wPx > 0 && hPx > 0) {
+                    if (isNearRest) {
+                        // Draw crisp live native pixels near rest so there is zero bilinear-texture
+                        // softening -> sharp text snap when the Hero overlay unmounts.
+                        this@drawWithContent.drawContent()
+                    } else if (wPx > 0 && hPx > 0) {
                         if (!freezeRecorded[0]) {
                             cardFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                             cardFreezeLayer.record(size = IntSize(wPx, hPx)) {

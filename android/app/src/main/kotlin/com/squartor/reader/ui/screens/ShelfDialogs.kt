@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -387,6 +388,7 @@ internal fun ShelfManagementDialogsAndSheets(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f))
                         .heightIn(max = 220.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
@@ -400,6 +402,7 @@ internal fun ShelfManagementDialogsAndSheets(
                         unselectedBg = unselectedChipBg,
                         unselectedBorder = unselectedChipBorder,
                         palette = palette,
+                        modifier = Modifier.animateFlowChipPlacement("default_shelf_chip"),
                         onToggle = {
                             if (moveSelectedCustomShelves.isNotEmpty()) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -408,35 +411,39 @@ internal fun ShelfManagementDialogsAndSheets(
                         },
                     )
                     customShelves.forEach { shelf ->
-                        val count = remember(books, shelf) {
-                            books.count { it.belongsToCustomShelf(shelf) }
+                        key(shelf) {
+                            val count = remember(books, shelf) {
+                                books.count { it.belongsToCustomShelf(shelf) }
+                            }
+                            val isSelected = shelf in moveSelectedCustomShelves
+                            ShelfCapsuleChip(
+                                title = shelf,
+                                count = count,
+                                checked = isSelected,
+                                accent = accent,
+                                selectedBg = selectedChipBg,
+                                selectedBorder = selectedChipBorder,
+                                unselectedBg = unselectedChipBg,
+                                unselectedBorder = unselectedChipBorder,
+                                palette = palette,
+                                modifier = Modifier.animateFlowChipPlacement(shelf),
+                                onToggle = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    moveSelectedCustomShelves = if (isSelected) {
+                                        moveSelectedCustomShelves - shelf
+                                    } else {
+                                        moveSelectedCustomShelves + shelf
+                                    }
+                                },
+                            )
                         }
-                        val isSelected = shelf in moveSelectedCustomShelves
-                        ShelfCapsuleChip(
-                            title = shelf,
-                            count = count,
-                            checked = isSelected,
-                            accent = accent,
-                            selectedBg = selectedChipBg,
-                            selectedBorder = selectedChipBorder,
-                            unselectedBg = unselectedChipBg,
-                            unselectedBorder = unselectedChipBorder,
-                            palette = palette,
-                            onToggle = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                moveSelectedCustomShelves = if (isSelected) {
-                                    moveSelectedCustomShelves - shelf
-                                } else {
-                                    moveSelectedCustomShelves + shelf
-                                }
-                            },
-                        )
                     }
                     if (!moveShowNewShelfInput) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
+                                .animateFlowChipPlacement("new_shelf_chip")
                                 .height(40.dp)
                                 .glassPressable(
                                     onClick = {

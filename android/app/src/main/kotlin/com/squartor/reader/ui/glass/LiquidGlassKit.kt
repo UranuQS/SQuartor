@@ -32,7 +32,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
@@ -118,6 +120,7 @@ enum class HeroLandingSlotKind {
     ShelfGrid3,
     RecentReadingGrid,
     RecentReadingList,
+    UpdatesList,
     SeriesGrid,
     SeriesList,
     StatsPosterTile,
@@ -134,6 +137,7 @@ data class AnnotationHeroCardSpec(
     val borderWidthDp: Dp = 0.5.dp,
     val cornerDp: Dp = 18.dp,
     val centerContentVertically: Boolean = false,
+    val centerVerticallyAtFullWidth: Boolean = false,
     val renderContent: @Composable () -> Unit,
 )
 
@@ -924,6 +928,7 @@ fun Modifier.ios27GlassSurface(
     alignVisibleWidthRight: Boolean = false,
     backdropSampleRectProvider: ((LayoutCoordinates) -> Rect)? = null,
     extraBlurDpOverride: Float = Float.NaN,
+    pressGlowProvider: (androidx.compose.ui.unit.Density.(widthPx: Float, heightPx: Float) -> DockAgslPressGlow)? = null,
 ): Modifier {
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
     val labHeroCardMode = RenderPerfLabState.heroCardMode
@@ -1166,6 +1171,7 @@ fun Modifier.ios27GlassSurface(
                 hidden = isHidden,
                 extraBlurDp = sheetExtraBlurDp,
                 backdropSampleRectProvider = backdropSampleRectProvider,
+                pressGlowProvider = pressGlowProvider,
             )
             .then(spotlightModifier)
     }
@@ -1278,4 +1284,33 @@ fun Modifier.ios27GlassSurface(
             layout(p.width, p.height) { p.place(0, 0) }
         }
         .then(spotlightModifier)
+}
+
+/**
+ * Apple HIG optical size-adaptive letter-spacing (tracking) ladder:
+ * - `<= 16sp`: `0%` (body & caption legibility preserved)
+ * - `24sp`: `-1.0%`
+ * - `40sp`: `-2.5%`
+ * - `60sp`: `-3.8%`
+ * - `>= 72sp`: `-4.0%`
+ *
+ * When [isCjk] is true, negative tracking is gently damped (`0.60x`, capped at `-2.2%`)
+ * so dense CJK glyphs tighten into cohesive editorial blocks without stroke collision.
+ */
+fun appleOpticalTracking(
+    fontSize: TextUnit,
+    isCjk: Boolean = false,
+): TextUnit {
+    if (!fontSize.isSp) return 0.sp
+    val sizeSp = fontSize.value
+    if (!sizeSp.isFinite() || sizeSp <= 16f) return 0.sp
+    val rawPct = when {
+        sizeSp <= 24f -> -0.010f * ((sizeSp - 16f) / 8f)
+        sizeSp <= 40f -> -0.010f - 0.015f * ((sizeSp - 24f) / 16f)
+        sizeSp <= 60f -> -0.025f - 0.013f * ((sizeSp - 40f) / 20f)
+        sizeSp <= 72f -> -0.038f - 0.002f * ((sizeSp - 60f) / 12f)
+        else -> -0.040f
+    }
+    val pct = if (isCjk) (rawPct * 0.60f).coerceAtLeast(-0.022f) else rawPct
+    return (sizeSp * pct).sp
 }
