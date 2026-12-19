@@ -388,8 +388,8 @@ internal fun ShelfSeriesModalOverlay(
             val seriesDragPullY = remember(drawerBlock.key) { Animatable(0f) }
             LaunchedEffect(isSeriesOpen) {
                 if (!isSeriesOpen && (abs(seriesDragPullX.value) > 0.25f || abs(seriesDragPullY.value) > 0.25f)) {
-                    launch { seriesDragPullX.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 460f)) }
-                    launch { seriesDragPullY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 460f)) }
+                    launch { seriesDragPullX.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 460f, visibilityThreshold = 0.001f)) }
+                    launch { seriesDragPullY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 460f, visibilityThreshold = 0.001f)) }
                 }
             }
             val seriesHeaderDragModifier = if (isSeriesOpen) {
@@ -412,10 +412,10 @@ internal fun ShelfSeriesModalOverlay(
                                     activeSeriesBlockKeyState.value = null
                                 } else if (dragging) {
                                     dragScope.launch {
-                                        seriesDragPullX.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 420f))
+                                        seriesDragPullX.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 420f, visibilityThreshold = 0.001f))
                                     }
                                     dragScope.launch {
-                                        seriesDragPullY.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 420f))
+                                        seriesDragPullY.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 420f, visibilityThreshold = 0.001f))
                                     }
                                 }
                                 break
@@ -568,9 +568,9 @@ internal fun ShelfSeriesModalOverlay(
                 val seriesSheetTint = remember(palette.isLight, readingStyle.glassBlurLevel) {
                     val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
                     if (!palette.isLight) {
-                        Color(0xFF1A1D26).copy(alpha = (0.34f + blur * 0.20f).coerceIn(0.32f, 0.58f))
+                        Color(0xFF1A1B24).copy(alpha = (0.34f + blur * 0.20f).coerceIn(0.32f, 0.58f))
                     } else {
-                        Color(0xFFF6F8FC).copy(alpha = (0.40f + blur * 0.20f).coerceIn(0.38f, 0.64f))
+                        Color(0xFFF6F7FB).copy(alpha = (0.40f + blur * 0.20f).coerceIn(0.38f, 0.64f))
                     }
                 }
 

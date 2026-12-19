@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
@@ -29,9 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -456,7 +454,7 @@ internal fun ReaderSheetSliderRow(
                     .graphicsLayer { alpha = stepperAlpha },
             ) {
                 ReaderStepperGlassBead(
-                    icon = Icons.Rounded.Remove,
+                    icon = SquartorIcons.Remove,
                     contentDescription = "减少$label",
                     beadFill = beadFill,
                     iconTint = glass.text.copy(alpha = 0.78f),
@@ -545,7 +543,7 @@ internal fun ReaderSheetSliderRow(
                     .graphicsLayer { alpha = stepperAlpha },
             ) {
                 ReaderStepperGlassBead(
-                    icon = Icons.Rounded.Add,
+                    icon = SquartorIcons.Add,
                     contentDescription = "增加$label",
                     beadFill = beadFill,
                     iconTint = glass.text.copy(alpha = 0.78f),

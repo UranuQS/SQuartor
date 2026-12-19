@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -29,8 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -134,6 +134,10 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
     onSingleSearchFilterClick: () -> Unit = {},
     onSingleSearchGoToPage: (Int) -> Unit = {},
     onSingleSearchPageJumpClick: () -> Unit = {},
+    searchPresenceProvider: () -> Float = { 1f },
+    searchPushBackModeProvider: () -> Boolean = { false },
+    singleSearchRetainedActive: Boolean = false,
+    singleSearchPresenceProvider: () -> Float = { 1f },
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
@@ -178,13 +182,14 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             .zIndex(2f),
     ) {
         // 2a. Scheme 1A Clean Search Bar (1:1 ShelfSearchFilterSlot dimensions, NO duplicate inner `×`!)
-        val showSearchSlot = searchExpanded || searchExpandAnim.value > 0.001f
+        val showSearchSlot = searchExpanded || searchExpandAnim.value > 0.001f || searchPresenceProvider() > 0.001f
         if (showSearchSlot) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .drawWithContent {
-                        val frac = searchExpandAnim.value.coerceIn(0f, 1f)
+                        val isPushBack = searchPushBackModeProvider()
+                        val frac = if (isPushBack) 1f else searchExpandAnim.value.coerceIn(0f, 1f)
                         if (frac < 0.999f) {
                             val bottomBleedPx = 20.dp.toPx() * frac
                             clipRect(
@@ -201,7 +206,8 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                     }
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
-                        val frac = searchExpandAnim.value.coerceIn(0f, 1f)
+                        val isPushBack = searchPushBackModeProvider()
+                        val frac = if (isPushBack) 1f else searchExpandAnim.value.coerceIn(0f, 1f)
                         val visibleHeight = (placeable.height * frac).roundToInt().coerceAtLeast(0)
                         layout(placeable.width, visibleHeight) {
                             placeable.placeRelative(0, visibleHeight - placeable.height)
@@ -214,7 +220,19 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                         .fillMaxWidth()
                         .padding(top = 12.dp, bottom = 0.dp, start = 16.dp, end = 16.dp)
                         .graphicsLayer {
-                            alpha = (searchExpandAnim.value / 0.85f).coerceIn(0f, 1f)
+                            val isPushBack = searchPushBackModeProvider()
+                            if (isPushBack) {
+                                val presence = searchPresenceProvider().coerceIn(0f, 1f)
+                                translationX = com.squartor.reader.ui.components.computeForegroundPushTranslationX(
+                                    widthPx = size.width + 32.dp.toPx(),
+                                    foregroundPresence = presence,
+                                )
+                                alpha = (presence / 0.25f).coerceIn(0f, 1f)
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            } else {
+                                translationX = 0f
+                                alpha = (searchExpandAnim.value / 0.85f).coerceIn(0f, 1f)
+                            }
                         },
                 ) {
                     Row(
@@ -242,7 +260,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                             .padding(horizontal = 15.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Search,
+                            imageVector = SquartorIcons.Search,
                             contentDescription = null,
                             tint = palette.text.copy(alpha = if (isDark) 0.65f else 0.56f),
                             modifier = Modifier.size(18.dp),
@@ -522,8 +540,19 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             val latestOnSingleSearchPageJumpClick = rememberUpdatedState(onSingleSearchPageJumpClick)
             val comicSecondaryVisible = renderPaginationSlot && hasSecondaryBarTarget && !searchExpanded
             val miniDockVisibleNow = comicSecondaryVisible || isSingleSearchDrill
+            val latestSingleSearchRetained = rememberUpdatedState(singleSearchRetainedActive || isSingleSearchDrill)
+            val latestSingleSearchPresenceProvider = rememberUpdatedState(singleSearchPresenceProvider)
             val stableMiniLeftVis = remember(sharedTopChromeHost) { { latestCategoryVisProvider.value() } }
             val stableMiniCenterVis = remember(sharedTopChromeHost) { { latestPageJumpVisProvider.value() } }
+            val stableMiniSwipeDismissProvider = remember(sharedTopChromeHost) {
+                {
+                    if (latestSingleSearchRetained.value) {
+                        (1f - latestSingleSearchPresenceProvider.value().coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                }
+            }
             val stableMiniOnLeftPlaced = remember(sharedTopChromeHost) { { rect: Rect -> latestOnCategoryAnchorRectPlaced.value(rect) } }
             val stableMiniOnCenterPlaced = remember(sharedTopChromeHost) { { rect: Rect -> latestOnPageJumpAnchorRectPlaced.value(rect) } }
             val stableMiniOnCategoryClick = remember(sharedTopChromeHost) {
@@ -607,6 +636,9 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                 if (sharedTopChromeHost.tab0MiniDockCenterVisProvider !== stableMiniCenterVis) {
                     sharedTopChromeHost.tab0MiniDockCenterVisProvider = stableMiniCenterVis
                 }
+                if (sharedTopChromeHost.tab0MiniDockSwipeDismissProgressProvider !== stableMiniSwipeDismissProvider) {
+                    sharedTopChromeHost.tab0MiniDockSwipeDismissProgressProvider = stableMiniSwipeDismissProvider
+                }
                 if (sharedTopChromeHost.tab0MiniDockOnLeftPlaced !== stableMiniOnLeftPlaced) {
                     sharedTopChromeHost.tab0MiniDockOnLeftPlaced = stableMiniOnLeftPlaced
                 }
@@ -636,6 +668,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                     sharedTopChromeHost.tab0MiniDockShowNextOrb = false
                     sharedTopChromeHost.tab0MiniDockLeftVisProvider = null
                     sharedTopChromeHost.tab0MiniDockCenterVisProvider = null
+                    sharedTopChromeHost.tab0MiniDockSwipeDismissProgressProvider = null
                     sharedTopChromeHost.tab0MiniDockOnLeftPlaced = null
                     sharedTopChromeHost.tab0MiniDockOnCenterPlaced = null
                     sharedTopChromeHost.tab0MiniDockOnCategoryClick = null

@@ -30,10 +30,10 @@
 
 ## 3. 双引擎预测性返回协议（`PredictiveBackSubpageHost.kt`）
 
-所有全屏二级推进页（最近阅读、追更、在线详情、导入页、以及**全部设置二级与深层子页 — 方案 B**）统一接入 `PredictiveBackSubpageHost`：
+所有全屏二级推进页（最近阅读、追更、在线详情、**搜索页与搜索详情页**、导入页、以及**全部设置二级与深层子页 — 方案 B**）统一接入 `PredictiveBackSubpageHost` 或同源 `PredictiveBackHandler`：
 
 1. **引擎一（原生 Android 14+/16 系统侧滑）**：对接 `PredictiveBackHandler` + `MainActivity.syncPredictiveBackWindowFrame`，在屏幕左、右双侧触发 iOS 横向 Push + 底层 `-33%` 视差（`IOS_PUSH_PARALLAX_RATIO = 0.33f`）。
-2. **引擎二（页内 144Hz 跟手右滑）**：在左右各保留 **`SYSTEM_EDGE_RESERVE_DP = 36.dp`** 严禁截胡系统侧滑箭头的前提下，支持页内任意区域跟手右滑返回；提交与取消均应保留松手速度，统一弹簧（进 `0.88/380`、退 `1.0/420`、取消回弹 `0.86/460`，阈值 `<= 0.001f`）。
+2. **引擎二（页内 144Hz 跟手右滑）**：在左右各保留 **`SYSTEM_EDGE_RESERVE_DP = 36.dp`** 严禁截胡系统侧滑箭头的前提下，支持页内任意区域跟手右滑返回；提交与取消均应保留松手速度，统一弹簧（进 `0.88/380`、退 `1.0/420`、取消回弹 `0.86/460`，阈值 `<= 0.001f`）。**撤回侧滑取消时（含 `CancellationException`），必须立即平滑回弹归零并清理手势态，严禁页面卡死在松手半空。**
 3. **跨进程 Binder 抖动平滑**：强制经精确解析临界阻尼弹簧（`PredictiveBackSpringTracker`, `ω = 38 rad/s`）平滑 60/80Hz SystemUI `BackEventCompat.progress` 量化抖动，保证 144Hz 0 抽搐、0 过冲。
 4. **进场期强制锁定红线**：页面入场动画未落位前（`progress < 0.985f` 或 `!openSettled`）**必须禁用系统与页内两侧返回感应**，杜绝进场途中侧滑引发画面突跳放大；往复拉动侧滑时严禁触发底层重烘或顶栏/遮罩闪烁。
 5. **层级冲突隔离**：当子页之上打开了详情页或阅读器时，子页自身 `backEnabled` 必须为 `false`，仅最顶层宿主消费返回事件。
@@ -42,7 +42,9 @@
 
 ## 4. App Store Today 一镜到底 Zoom 物理规范（`StatsAnnotationsZoomEngine.kt`）
 
-- **推进/收起**：严格临界阻尼 `ω = 19 rad/s`（`kZoomPushSpring`, `1.0 / 440f`，**`BookZoomModal` 与 `ItemZoomModal` 统一关闭阈值 `0.0005f`**），同步宽高比例与圆角（Scrapbook `18.dp → 26.dp` / Bento `10.dp → 22.dp`），头图、正文与分隔线同轴锚定**真正一镜到底**，严禁靠粗糙淡入淡出缩放冒充，严禁文字上下飘移。
+- **推进 / iOS 26 顺向惯性过冲收起**：
+  - 打开严格临界阻尼 `ω = 19 rad/s`（`kZoomPushSpring`, `1.0 / 440f`），同步宽高比例与圆角（Scrapbook `18.dp → 26.dp` / Bento `10.dp → 22.dp`），头图、正文与分隔线同轴锚定**真正一镜到底**，严禁靠粗糙淡入淡出缩放冒充，严禁文字上下飘移；
+  - **标注关闭与快速二连返回统一 iOS 26 缓冲回弹（仅限标注，书架书封保持无回弹）**：`popCloseSpringSpec()` 采用真实 iOS 26 `landingSpring` 手感（**`stiffness = 235f, dampingRatio = 0.72f, visibilityThreshold = 0.0005f`**）；过冲段（`t < 0` 或双连 `retarget > 1`）底层布局尺寸锁死在 `sourceRect`（**0 文字重排**），通过纯 GPU `graphicsLayer` 的 **`translationX/Y + scaleX/Y` 精确 $C^1$ 连续外推未截断 `Rect.lerp`**，让卡片顺着飞行矢量轻轻冲过槽位约 `3.8%` 再柔和弹回对齐（严禁把位置截断在 `sourceRect` 仅原地缩缩放造成「撞墙发抖」）；双连返回共享同源单实体 `morphT` 代理卡，杜绝底栏双字重影。
 - **零前冲回弹 & 快速重入不瞬移**：
   - 触发 Zoom 的卡片在非多选模式下**必须关闭点击按缩**（`scaleOnPress = isSelectionMode`），避免起飞前 `1.0 → 0.94 → 1.0` 抽搐；
   - `BookZoomModal` 与 `ItemZoomModal` 均须以 `(visible, activeKey)` 驱动动画，在交互关闭途中重点击时从当前 `activeDeparture` 同步回填 `flightProgress`，严禁 1 帧瞬移满屏；
@@ -65,4 +67,6 @@
    - 退出沉浸阅读器时，恢复状态栏的条件**仅判断阅读器是否已退出且过渡落位**，严禁绑定 `!hideDockState`（否则从最近阅读/追更/系列/设置子页退出阅读器后状态栏将永久卡死隐藏）。
 10. **状态提交零误伤 & 连续显隐律**：
     - 仅预览在线详情或 `< 3s` 且 0 翻页/0 切章的阅读误触，不得清除追更未读红点或改写最近阅读重排顺序；
-    - 列表重排/删除统一使用 `SquartorMotion.ListReorder`（`spring(0.86f, 420f)` + `fadeIn(200ms) / fadeOut(160ms)`）；折叠区域统一复用 `ExpandableCurtainMotion`（`0.86/420` 展开、`0.90/460` 收起、箭头单图标 `animateFloatAsState(180f)` 旋转）；主列表统一 `shelfTanhVerticalOverscroll(36.dp)` + `LocalOverscrollFactory provides null`。
+    - 列表重排/删除统一使用 `SquartorMotion.ListReorder`（`spring(0.86f, 420f)` + `fadeIn(200ms) / fadeOut(160ms)`）；折叠区域统一复用 `ExpandableCurtainMotion`（`0.86/420` 展开、`0.90/460` 收起、箭头单图标 `animateFloatAsState(180f)` 旋转）；主列表统一 `shelfTanhVerticalOverscroll(36.dp)` + `LocalOverscrollFactory provides null`；
+    - **详情页零跳变专项**：简介展开/收起必须在 `BoxWithConstraints` 内用 `rememberTextMeasurer()` 首帧同步算清 2 行与全文高度并走弹簧过渡（`0.90/340` + 省略号交叉淡出 + 深滚收起稳锚），禁首帧 `fullHeight == 0` 爆开；章节目录 ↔ 吐槽双页签切换只要 `firstVisibleItemIndex >= 1 || firstVisibleItemScrollOffset > 2` 即临时启用底部占位锚定，根治高列表切短列表时的 `LazyColumn` 触底夹断瞬移，且评论行严禁叠落位后二次 `animateItem` 淡入；
+    - **图标着色与阅读高亮同步律**：顶栏 `× ↔ 🔍` 图标色严格绑定 `homeSearchExpanded` + `180ms` 平滑着色防搜索退出末帧变色突变；阅读器划词选中高亮退出透明度必须与弹出操作菜单收起进度同步淡出，严禁窗口柔退而正文高亮 1 帧硬消。

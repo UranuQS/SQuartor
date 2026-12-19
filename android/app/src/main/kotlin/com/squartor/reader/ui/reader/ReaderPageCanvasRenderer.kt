@@ -534,6 +534,7 @@ internal fun StaticLayoutPageCanvas(
     activeSelectionChapterIndex: Int = -1,
     selectionBloomProgress: Float = 1f,
     selectionBloomOrigin: Offset? = null,
+    isSelectionDismissing: Boolean = false,
     ttsHighlightRange: IntRange? = null,
     ttsHighlightChapterIndex: Int = -1,
     onTapAnnotation: ((ReaderAnnotation, Rect) -> Unit)? = null,
@@ -699,6 +700,26 @@ internal fun StaticLayoutPageCanvas(
             )
         } else {
             emptyList()
+        }
+    }
+    val selectionOverlayAlpha = remember(page.chapterIndex, page.pageIndex) {
+        Animatable(if (activeSelectionRects.isNotEmpty() && !isSelectionDismissing) 1f else 0f)
+    }
+    LaunchedEffect(activeSelectionRects.isNotEmpty(), isSelectionDismissing, selectionBloomOrigin) {
+        if (activeSelectionRects.isEmpty()) {
+            selectionOverlayAlpha.snapTo(0f)
+        } else if (isSelectionDismissing) {
+            selectionOverlayAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
+            )
+        } else if (selectionBloomOrigin != null) {
+            selectionOverlayAlpha.snapTo(1f)
+        } else if (selectionOverlayAlpha.value < 0.999f) {
+            selectionOverlayAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
+            )
         }
     }
 
@@ -1017,10 +1038,11 @@ internal fun StaticLayoutPageCanvas(
                     }
                 }
 
-                // Active selection ink-bloom wash (expanding radially from touch origin)
-                if (activeSelectionRects.isNotEmpty()) {
+                // Active selection ink-bloom wash (expanding radially from touch origin, fading smoothly on dismiss)
+                val selOverlayAlpha = selectionOverlayAlpha.value.coerceIn(0f, 1f)
+                if (activeSelectionRects.isNotEmpty() && selOverlayAlpha > 0.004f) {
                     val bloomP = selectionBloomProgress.coerceIn(0f, 1f)
-                    val selFill = highlightAccentColor.copy(alpha = if (isPaperDark) 0.30f else 0.22f)
+                    val selFill = highlightAccentColor.copy(alpha = (if (isPaperDark) 0.30f else 0.22f) * selOverlayAlpha)
                     val drawSelRects = {
                         for (r in activeSelectionRects) {
                             drawRoundRect(
@@ -1352,15 +1374,17 @@ internal fun StaticLayoutPageCanvas(
                     }
                 }
 
-                // 4. Liquid-drop selection start & end handles
-                if (activeSelectionRects.isNotEmpty()) {
+                // 4. Liquid-drop selection start & end handles (fade & scale softly in lockstep with toolbar dismiss)
+                val handleOverlayAlpha = selectionOverlayAlpha.value.coerceIn(0f, 1f)
+                if (activeSelectionRects.isNotEmpty() && handleOverlayAlpha > 0.004f) {
+                    val handleScale = 0.72f + 0.28f * handleOverlayAlpha
                     val stemW = 1.8.dp.toPx()
-                    val knobR = 5.5.dp.toPx()
-                    val specR = 1.6.dp.toPx()
+                    val knobR = 5.5.dp.toPx() * handleScale
+                    val specR = 1.6.dp.toPx() * handleScale
                     val firstRect = activeSelectionRects.first()
                     val lastRect = activeSelectionRects.last()
-                    val handleColor = highlightAccentColor
-                    val specularColor = Color.White.copy(alpha = if (isPaperDark) 0.42f else 0.55f)
+                    val handleColor = highlightAccentColor.copy(alpha = highlightAccentColor.alpha * handleOverlayAlpha)
+                    val specularColor = Color.White.copy(alpha = (if (isPaperDark) 0.42f else 0.55f) * handleOverlayAlpha)
 
                     // Start handle: stem on left edge + teardrop perched above top-left
                     drawLine(

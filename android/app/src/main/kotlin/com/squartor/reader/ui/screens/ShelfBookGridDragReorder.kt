@@ -807,7 +807,7 @@ internal fun ShelfBookGridListPageContent(
                                     .align(Alignment.TopCenter)
                                     .fillMaxWidth()
                                     .padding(start = dividerStartIndentDp)
-                                    .height(0.65.dp)
+                                    .height(0.5.dp)
                                     .background(rowDividerColor),
                             )
                         }
@@ -832,7 +832,7 @@ internal fun ShelfBookGridListPageContent(
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .padding(start = dividerStartIndentDp)
-                                    .height(0.65.dp)
+                                    .height(0.5.dp)
                                     .background(rowDividerColor),
                             )
                         }

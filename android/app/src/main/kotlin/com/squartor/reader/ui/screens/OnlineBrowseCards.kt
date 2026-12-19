@@ -228,6 +228,17 @@ internal fun OnlineComicGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(coverHeightDp)
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        val b = coords.unclippedVisibleBoundsInRoot()
+                        coverBoundsRef[0] = b
+                        if (b != Rect.Zero) {
+                            liveCoverRects?.put(comicKey, rectToken to b)
+                        } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
+                            liveCoverRects.remove(comicKey)
+                        }
+                    }
+                }
                 .graphicsLayer {
                     val s = pressScaleAnim.value
                     scaleX = s
@@ -252,17 +263,6 @@ internal fun OnlineComicGridCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
-                            val b = coords.unclippedVisibleBoundsInRoot()
-                            coverBoundsRef[0] = b
-                            if (b != Rect.Zero) {
-                                liveCoverRects?.put(comicKey, rectToken to b)
-                            } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
-                                liveCoverRects.remove(comicKey)
-                            }
-                        }
-                    }
                     .drawWithContent {
                         if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
                         drawContent()
@@ -305,7 +305,7 @@ internal fun OnlineComicGridCard(
             Text(
                 text = titleDisplay,
                 color = palette.text,
-                fontSize = 11.8.sp,
+                fontSize = 12.sp,
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.15).sp,
@@ -519,6 +519,17 @@ internal fun OnlineComicListRow(
             Box(
                 modifier = Modifier
                     .size(width = coverWidth, height = coverHeight)
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            val b = coords.unclippedVisibleBoundsInRoot()
+                            coverBoundsRef[0] = b
+                            if (b != Rect.Zero) {
+                                liveCoverRects?.put(comicKey, rectToken to b)
+                            } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
+                                liveCoverRects.remove(comicKey)
+                            }
+                        }
+                    }
                     .graphicsLayer {
                         val s = coverPressScaleAnim.value
                         scaleX = s
@@ -543,17 +554,6 @@ internal fun OnlineComicListRow(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .onGloballyPositioned { coords ->
-                            if (coords.isAttached) {
-                                val b = coords.unclippedVisibleBoundsInRoot()
-                                coverBoundsRef[0] = b
-                                if (b != Rect.Zero) {
-                                    liveCoverRects?.put(comicKey, rectToken to b)
-                                } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
-                                    liveCoverRects.remove(comicKey)
-                                }
-                            }
-                        }
                         .drawWithContent {
                             if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
                             drawContent()
@@ -707,7 +707,10 @@ internal fun OnlineComicListRow(
                                 fontSize = 12.sp,
                                 lineHeight = 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
                             )
                         }
 
@@ -757,7 +760,10 @@ internal fun OnlineComicListRow(
                                 color = mutedText,
                                 fontSize = 11.5.sp,
                                 lineHeight = 14.sp,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
@@ -797,7 +803,7 @@ internal fun OnlineComicListRow(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(start = dividerStartIndentDp)
-                    .height(0.65.dp)
+                    .height(0.5.dp)
                     .background(dividerColor),
             )
         }

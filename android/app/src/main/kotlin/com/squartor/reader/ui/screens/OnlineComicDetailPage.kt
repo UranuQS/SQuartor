@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -89,6 +88,7 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -138,7 +138,11 @@ internal fun OnlineComicDetailFullScreenContent(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val detailBackdrop = rememberGlassSceneBackdrop()
+    val detailPreBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
+        readingStyle = readingStyle,
+        isLight = palette.isLight,
+    )
+    val detailBackdrop = detailPreBlurBundle.effectiveBackdrop
     val isDark = !palette.isLight
     val summary = launch.summary
     val novelSummary = launch.novelSummary
@@ -497,7 +501,7 @@ internal fun OnlineComicDetailFullScreenContent(
                                 animationSpec = spring(
                                     dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                                     stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
-                                    visibilityThreshold = if (isCoverlessRowContainerMorph) 0.0002f else 0.0008f,
+                                    visibilityThreshold = if (isCoverlessRowContainerMorph) 0.0002f else HeroMotionSpec.CLOSE_COVER_AXIS_VISIBILITY_THRESHOLD,
                                 ),
                             )
                         }
@@ -617,7 +621,7 @@ internal fun OnlineComicDetailFullScreenContent(
     // book cover ONLY once the opening animation has settled (>= 0.985f). If the user commits back
     // mid-open, cancel `openAnimJob` and reverse smoothly from the exact live `heroProgress` with
     // zero jump to 100%!
-    PredictiveBackHandler(enabled = !isReaderOpen && !showShelfSheet && !isClosing) { progress: Flow<BackEventCompat> ->
+    PredictiveBackHandler(enabled = !isReaderOpen && !showShelfSheet) { progress: Flow<BackEventCompat> ->
         var receivedMove = false
         var allowInteractiveDrag: Boolean? = null
         var tracker: com.squartor.reader.ui.components.PredictiveBackSpringTracker? = null
@@ -1028,7 +1032,7 @@ internal fun OnlineComicDetailFullScreenContent(
     // No separate flying thumbnail Hero: the source cover fills the expanding rounded card and
     // cross-fades cleanly into the Detail page (1:1 local-book/manga loading feel).
     // When Apple iOS Container Morph is active (`originRect` present), Layer 1 & Layer 2 already
-    // scale and cross-fade smoothly as a unified page via `subAlpha` (1:1 SettingsFastPropertyMorphOverlay),
+    // scale and cross-fade smoothly as a unified page via `subAlpha`,
     // so inner sections stay at 1f to avoid double-fading.
     val detailContentRevealAlphaState = remember(summaryKey, launch.originRect) {
         derivedStateOf {
@@ -1252,10 +1256,10 @@ internal fun OnlineComicDetailFullScreenContent(
         }
     }
 
-    // Every Hero launch has a deterministic cover or row container rect. Use Apple iOS Container Morph
-    // (1:1 SettingsFastPropertyMorphOverlay): hardware rounded-rect clip from originContainer ->
-    // full screen with physical R-corner, while the Detail page & top bar scale and translate
-    // proportionally inside the morphing card and cross-fade cleanly on open & close.
+    // Every Hero launch has a deterministic cover or row container rect. Use Apple iOS Container Morph:
+    // hardware rounded-rect clip from originContainer -> full screen with physical R-corner, while the
+    // Detail page & top bar scale and translate proportionally inside the morphing card and cross-fade
+    // cleanly on open & close.
     val originContainer = explicitOriginContainer
         ?: launch.originRect.takeIf { it.width >= 16f && it.height >= 16f }
     val cardMorphCornerPx = with(density) {
@@ -1643,7 +1647,7 @@ internal fun OnlineComicDetailFullScreenContent(
         modifier = Modifier
             .fillMaxSize()
             .interactiveSwipeBack(
-                enabled = !isReaderOpen && !showShelfSheet && !isClosing && heroOpenSettled,
+                enabled = !isReaderOpen && !showShelfSheet && heroOpenSettled,
                 onDragStart = {
                     if (!isClosing) {
                         isPredictiveBackActive = true
@@ -2088,10 +2092,22 @@ internal fun OnlineComicDetailFullScreenContent(
             resolveCoverBoxState = resolveCoverBoxState,
         ) {
         // ── Layer 1: Full-Screen Detail Canvas with Blurred Cover Header (strict sibling of Layer 2 for Vitro backdrop!) ──
+        // OnlineComicDetailPage is the Hero destination (not the origin list), so `useHeroPatchFreeze`
+        // MUST stay false; otherwise the origin card's cover patch would stamp into Detail's top-left
+        // backdrop under the Back orb! Also refresh the pre-blur once Hero open settles / cover loads.
+        LaunchedEffect(heroOpenSettled, coverBmp != null) {
+            if (heroOpenSettled) {
+                androidx.compose.runtime.withFrameNanos { }
+                detailPreBlurBundle.requestRefresh()
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .glassSceneBackdrop(detailBackdrop)
+                .subpageGlassSceneBackdrop(
+                    bundle = detailPreBlurBundle,
+                    useHeroPatchFreeze = false,
+                )
                 .background(canvasBg),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -2229,6 +2245,7 @@ internal fun OnlineComicDetailFullScreenContent(
 
         // Floating chrome stays a strict sibling of Layer 1's detailBackdrop inside the shared
         // transition freeze wrapper (zero duplicated transform, zero extra FBO!).
+        com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(detailPreBlurBundle) {
         Box(modifier = Modifier.fillMaxSize()) {
         if (mountDetailContent) {
         OnlineDetailFloatingChromeOverlay(
@@ -2249,6 +2266,7 @@ internal fun OnlineComicDetailFullScreenContent(
             lowerTabBridge = lowerTabBridge,
             canvasBg = canvasBg,
         )
+        }
         }
         }
 

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -675,7 +676,9 @@ fun StatsScreen(
         }
     }
 
-    val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topInset = maxOf(statusTop, cutoutTop)
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
 
     // Exact 1:1 rhythmic vertical geometry matching Main Navigation Dock <-> Mini-Dock <-> Expanded Stats Sheet!
@@ -1540,6 +1543,7 @@ fun StatsScreen(
                                     drawDualFaceFlipSubtleBevelLighting(
                                         progress = wallFlipProgressState.value,
                                         isFrontFace = true,
+                                        isDark = !palette.isLight,
                                     )
                                 },
                         )
@@ -1701,6 +1705,7 @@ fun StatsScreen(
                                         drawDualFaceFlipSubtleBevelLighting(
                                             progress = wallFlipProgressState.value,
                                             isFrontFace = false,
+                                            isDark = !palette.isLight,
                                         )
                                     },
                             )

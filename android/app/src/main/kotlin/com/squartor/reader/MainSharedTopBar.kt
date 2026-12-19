@@ -110,6 +110,7 @@ internal class SharedTopChromeHost {
     var tab0MiniDockRightActive by mutableStateOf(false)
     var tab0MiniDockLeftVisProvider by mutableStateOf<(() -> Float)?>(null)
     var tab0MiniDockCenterVisProvider by mutableStateOf<(() -> Float)?>(null)
+    var tab0MiniDockSwipeDismissProgressProvider by mutableStateOf<(() -> Float)?>(null)
     var tab0MiniDockOnLeftPlaced by mutableStateOf<((Rect) -> Unit)?>(null)
     var tab0MiniDockOnCenterPlaced by mutableStateOf<((Rect) -> Unit)?>(null)
     var tab0MiniDockFullRect by mutableStateOf<Rect?>(null)
@@ -210,6 +211,11 @@ internal class SharedTopChromeHost {
     var tab2AnnotOnSelectIndex by mutableStateOf<((Int) -> Unit)?>(null)
     var tab2AnnotationsZoomModalContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab2AnnotationsZoomModalActive by mutableStateOf(false)
+    val tab2AnnotationsZoomOpenState = mutableStateOf(false)
+    var tab2AnnotationsZoomOpen: Boolean
+        get() = tab2AnnotationsZoomOpenState.value
+        set(v) { tab2AnnotationsZoomOpenState.value = v }
+    val tab2AnnotationsZoomWallSourceRectState = mutableStateOf<Rect?>(null)
     val tab2AnnotationsZoomDepthState = mutableFloatStateOf(0f)
     val tab2AnnotationsZoomSessionIdState = mutableIntStateOf(0)
 

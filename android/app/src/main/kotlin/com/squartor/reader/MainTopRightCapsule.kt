@@ -1,5 +1,6 @@
 package com.squartor.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -36,18 +37,6 @@ import androidx.compose.ui.util.lerp
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberGlasmioPressGlowDriver
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Update
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -1120,7 +1109,7 @@ internal fun SharedTopRightActionCapsule(
                         },
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Update,
+                            imageVector = SquartorIcons.Update,
                             contentDescription = null,
                             tint = tab0UpdatesIconTint,
                             modifier = Modifier.size(19.5.dp),
@@ -1170,19 +1159,19 @@ internal fun SharedTopRightActionCapsule(
                                 modifier = Modifier.size(17.dp),
                             )
                             2 -> Icon(
-                                imageVector = Icons.Rounded.Warning,
+                                imageVector = SquartorIcons.Warning,
                                 contentDescription = null,
                                 tint = tab0WebDavFailInk,
                                 modifier = Modifier.size(19.5.dp),
                             )
                             3 -> Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = SquartorIcons.Check,
                                 contentDescription = null,
                                 tint = tab0WebDavSuccessInk,
                                 modifier = Modifier.size(20.dp),
                             )
                             else -> Icon(
-                                imageVector = Icons.Rounded.CloudSync,
+                                imageVector = SquartorIcons.CloudSync,
                                 contentDescription = null,
                                 tint = tab0WebDavIconTint,
                                 modifier = Modifier.size(19.5.dp),
@@ -1228,7 +1217,6 @@ internal fun SharedTopRightActionCapsule(
             // 1b. 「漫画 / 轻小说」(Tab 0 背面) 1:1 复刻书架三合一纯图标液态玻璃胶囊 [ 🔍  📖  ··· ]
             //     单源搜索下钻时自动无缝切换为 [ ×  ⇅  筛选 ]（排序 + 分类筛选，与网页端操作对齐）
             val homeSearchExpanded = homeSearchFlipHost?.searchExpandedState?.value == true
-            val homeSearchHasQuery = homeSearchFlipHost?.searchQueryState?.value?.isNotBlank() == true
             val homeSingleSearchDrill = homeSearchFlipHost?.isSingleSearchDrillDownState?.value == true
             val homeModeMenuOpen = homeSearchFlipHost?.showModeMenuState?.value == true
             val homeMoreMenuOpen = homeSearchFlipHost?.showMoreMenuState?.value == true
@@ -1255,7 +1243,6 @@ internal fun SharedTopRightActionCapsule(
             val isNovelBrowseMode = homeBrowseMode == com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel
             val homeActionItems = remember(
                 homeSearchExpanded,
-                homeSearchHasQuery,
                 homeSingleSearchDrill,
                 bothOnlineExtensionsEnabled,
                 isNovelBrowseMode,
@@ -1272,9 +1259,9 @@ internal fun SharedTopRightActionCapsule(
                     add(
                         ShelfActionPillItem(
                             key = "home_search",
-                            icon = if (homeSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                            icon = if (homeSearchExpanded) SquartorIcons.Close else SquartorIcons.Search,
                             contentDescription = if (homeSearchExpanded) "收起搜索" else if (isNovelBrowseMode) "搜索轻小说" else "搜索漫画",
-                            tint = if (homeSearchExpanded || homeSearchHasQuery) homeAccentOnGlass else palette.text,
+                            tint = if (homeSearchExpanded) homeAccentOnGlass else palette.text,
                             animateIconChange = true,
                             onClick = {
                                 if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
@@ -1288,7 +1275,7 @@ internal fun SharedTopRightActionCapsule(
                         add(
                             ShelfActionPillItem(
                                 key = "home_mode",
-                                icon = if (isNovelBrowseMode) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension,
+                                icon = if (isNovelBrowseMode) SquartorIcons.MenuBook else SquartorIcons.Extension,
                                 contentDescription = if (isNovelBrowseMode) "切换到漫画" else "切换到轻小说",
                                 tint = palette.text,
                                 animateIconChange = true,
@@ -1304,7 +1291,7 @@ internal fun SharedTopRightActionCapsule(
                     add(
                         ShelfActionPillItem(
                             key = "home_more",
-                            icon = Icons.Rounded.MoreHoriz,
+                            icon = SquartorIcons.MoreHoriz,
                             contentDescription = "显示方式与更多",
                             tint = if (homeMoreMenuOpen) homeAccentOnGlass else palette.text,
                             animateIconChange = true,

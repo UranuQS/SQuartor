@@ -1,12 +1,9 @@
 package com.squartor.reader.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
@@ -21,9 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.ui.glass.BottomMiniDockScrollEdgeFade
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassSegmentedDock
@@ -165,14 +160,20 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
         )
     }
 
-    val topOrbTint = if (palette.isLight) {
-        Color.White.copy(alpha = 0.56f)
-    } else {
-        Color(0xFF161922).copy(alpha = 0.52f)
-    }
+    // Canonical adaptive Chrome tint (`Color.Unspecified` -> `ios27ChromeTint`) so Detail top/bottom
+    // orbs match Updates, RecentReading, and MainChrome 1:1 across 0% Clear -> 100% Frosted!
+    val topOrbTint = Color.Unspecified
     val topOrbIconTint = if (palette.isLight) Color(0xFF161922) else Color.White
     val bottomDockPad = computeMainDockBottomDp(navBottom)
     val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveDetailBackdrop)
+
+    BottomMiniDockScrollEdgeFade(
+        bottomInset = navBottom,
+        isLight = palette.isLight,
+        lightColor = canvasBg,
+        visible = showFloatingScrollChrome,
+        modifier = Modifier.align(Alignment.BottomCenter),
+    )
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -180,7 +181,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
         modifier = Modifier
             .align(Alignment.TopCenter)
             .fillMaxWidth()
-            .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp),
+            .padding(top = topInset + 10.dp, start = 16.dp, end = 16.dp),
     ) {
         // Left Back Orb (exact SettingsAboutSubPage Liquid Glass interactive orb!)
         Box(
@@ -201,13 +202,14 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                     tintOverride = topOrbTint,
                     showFloatingCapsuleChrome = true,
                     verticalOnly = false,
-                    maxPullDp = 14.dp,
+                    maxPullDp = 16.dp,
                     pressScaleTarget = null,
+                    showFingerHighlight = true,
                     onClick = onBackClick,
                 ),
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                imageVector = SquartorIcons.ChevronLeft,
                 contentDescription = null,
                 tint = topOrbIconTint,
                 modifier = Modifier.size(20.dp),
@@ -294,7 +296,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 20.dp, bottom = bottomDockPad)
+                .padding(start = 16.dp, bottom = bottomDockPad)
                 .graphicsLayer {
                     alpha = floatingChromeVis
                     val sc = lerp(0.86f, 1f, floatingChromeVis)
@@ -317,8 +319,9 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                     tintOverride = topOrbTint,
                     showFloatingCapsuleChrome = true,
                     verticalOnly = false,
-                    maxPullDp = 14.dp,
+                    maxPullDp = 16.dp,
                     pressScaleTarget = null,
+                    showFingerHighlight = true,
                     onClick = {
                         if (showFloatingScrollChrome) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -328,7 +331,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                 ),
         ) {
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowUp,
+                imageVector = SquartorIcons.ChevronUp,
                 contentDescription = null,
                 tint = topOrbIconTint,
                 modifier = Modifier.size(22.dp),
@@ -386,17 +389,25 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     }
 
     // Subtle floating Liquid Glass toast pill when user long-presses a tag to copy
-    AnimatedVisibility(
-        visible = copiedTagToast != null,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
-        exit = fadeOut(tween(160)),
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = navBottom + if (showBottomTabPill) 78.dp else 28.dp),
-    ) {
+    // Uses ModulateAlpha (never raw AnimatedVisibility) so Light Mode drop shadow never clips to a grey box.
+    var lastToastText by remember(summaryKey) { mutableStateOf("") }
+    if (copiedTagToast != null) lastToastText = copiedTagToast
+    val toastVis by animateFloatAsState(
+        targetValue = if (copiedTagToast != null) 1f else 0f,
+        animationSpec = tween(durationMillis = if (copiedTagToast != null) 180 else 160, easing = FastOutSlowInEasing),
+        label = "detailCopiedTagToastVis",
+    )
+    if (toastVis > 0.004f && lastToastText.isNotEmpty()) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomDockPad + if (showBottomTabPill) 56.dp else 8.dp)
+                .graphicsLayer {
+                    alpha = toastVis
+                    translationY = (1f - toastVis) * 14.dp.toPx()
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
                 .height(36.dp)
                 .ios27GlassSurface(
                     shape = CircleShape,
@@ -412,9 +423,9 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                 .padding(horizontal = 16.dp),
         ) {
             Text(
-                text = copiedTagToast.orEmpty(),
+                text = lastToastText,
                 color = palette.text,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )

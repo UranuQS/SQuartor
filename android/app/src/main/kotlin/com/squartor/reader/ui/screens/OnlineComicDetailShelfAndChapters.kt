@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -40,11 +41,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -431,7 +427,7 @@ internal fun OnlineComicMultiShelfSheet(
                         .background(closeBtnBg),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = "关闭",
                         tint = palette.text,
                         modifier = Modifier.size(18.dp),
@@ -508,7 +504,7 @@ internal fun OnlineComicMultiShelfSheet(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                            imageVector = SquartorIcons.MenuBook,
                             contentDescription = null,
                             tint = palette.muted.copy(alpha = 0.45f),
                             modifier = Modifier
@@ -553,7 +549,7 @@ internal fun OnlineComicMultiShelfSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider(color = dividerColor)
+            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
@@ -639,7 +635,7 @@ internal fun OnlineComicMultiShelfSheet(
                             .padding(horizontal = 14.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = SquartorIcons.Add,
                             contentDescription = null,
                             tint = accent,
                             modifier = Modifier.size(16.dp),
@@ -730,7 +726,7 @@ internal fun OnlineComicMultiShelfSheet(
                                     ) { newShelfDraft = "" },
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = SquartorIcons.Close,
                                     contentDescription = "清空",
                                     tint = palette.text.copy(alpha = 0.56f),
                                     modifier = Modifier.size(13.dp),
@@ -889,7 +885,7 @@ internal fun ShelfCapsuleChip(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    imageVector = SquartorIcons.Check,
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier.size(15.dp),

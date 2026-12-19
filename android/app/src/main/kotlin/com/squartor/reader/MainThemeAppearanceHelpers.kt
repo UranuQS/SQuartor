@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
@@ -74,9 +75,13 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
     showImportPageState: State<Boolean>,
     settingsSubPageOpenState: State<Boolean>,
     sharedTopChromeHost: SharedTopChromeHost? = null,
+    homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost? = null,
     modifier: Modifier = Modifier,
 ) {
-    val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val topInset = maxOf(
+        WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
+        WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
+    )
     val shelfBg = palette.unifiedCanvasBackground
     val settingsBg = iosSettingsCanvasBackground(palette)
     val tab1WaterfallFracState = animateFloatAsState(
@@ -86,11 +91,17 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
     )
 
     fun specForTab(tab: Int): TabStatusScrimSpec = when (tab) {
-        0 -> TabStatusScrimSpec(
-            color = if (isLight) Color.White else palette.background,
-            peakAlpha = 0f,
-            extraFadeDp = 14f,
-        )
+        0 -> {
+            // Tab 0 Front (ReadingNow waterfall) keeps 0f scrim; Tab 0 Back (Discover feed) smoothly
+            // activates the canonical StatusBarEdgeVeil (36dp) as the Sheet Deck rises.
+            val flipP = (homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f).coerceIn(0f, 1f)
+            val basePeak = if (isLight) 0.42f else 0.38f
+            TabStatusScrimSpec(
+                color = if (isLight) shelfBg else DarkCoolEdgeBlack,
+                peakAlpha = basePeak * flipP,
+                extraFadeDp = lerp(14f, 36f, flipP),
+            )
+        }
         1 -> {
             val wf = if (isLight) {
                 (sharedTopChromeHost?.tab1WaterfallTopFracProvider?.invoke() ?: tab1WaterfallFracState.value).coerceIn(0f, 1f)
@@ -363,6 +374,11 @@ internal fun resolveEffectiveStatusBarPolarity(
     return topLight to botLight
 }
 
+internal fun shouldRestoreStatusBarsAfterReader(
+    activeReaderBookId: String?,
+    retainedReaderBookId: String?,
+): Boolean = activeReaderBookId == null && retainedReaderBookId == null
+
 /**
  * Coordinates Android system status-bar / navigation-bar light/dark icon polarity (switching
  * cleanly once at the 0.48f horizontal-slide midpoint and 0.50f 3D wall-flip midpoint) and
@@ -382,9 +398,9 @@ internal fun MainSystemBarsSyncEffects(
     showStatsDetailState: State<Boolean>,
     showImportPageState: State<Boolean>,
     settingsSubPageOpenState: State<Boolean>,
-    shelfSeriesSheetOpenState: State<Boolean>,
-    shelfSeriesSheetRenderedState: State<Boolean>,
-    hideDockState: State<Boolean>,
+    @Suppress("UNUSED_PARAMETER") shelfSeriesSheetOpenState: State<Boolean>,
+    @Suppress("UNUSED_PARAMETER") shelfSeriesSheetRenderedState: State<Boolean>,
+    @Suppress("UNUSED_PARAMETER") hideDockState: State<Boolean>,
     readerExpandSettledState: State<Boolean>,
     readerContentReveal: androidx.compose.animation.core.Animatable<Float, *>,
 ) {
@@ -465,10 +481,13 @@ internal fun MainSystemBarsSyncEffects(
     }
     val isUiSettledForStatusBarRestoreState = remember {
         derivedStateOf {
-            activeReaderBookIdState.value == null &&
-                retainedReaderBookIdState.value == null &&
-                !(selectedTabState.intValue == 1 && (shelfSeriesSheetOpenState.value || shelfSeriesSheetRenderedState.value)) &&
-                !hideDockState.value
+            // Restore system status bars as soon as the immersive Reader has completely closed,
+            // including when returning to full-screen subpages (RecentReading, Updates, StatsDetail,
+            // Expanded Search, Series Sheet, Settings Subpages) where `hideDockState` remains true.
+            shouldRestoreStatusBarsAfterReader(
+                activeReaderBookId = activeReaderBookIdState.value,
+                retainedReaderBookId = retainedReaderBookIdState.value,
+            )
         }
     }
     var didHideStatusBars by remember(view) { mutableStateOf(false) }

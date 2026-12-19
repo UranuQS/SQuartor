@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -47,12 +48,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkAdd
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -565,7 +560,7 @@ internal fun ReaderTocFloatingPanel(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = Icons.Outlined.BookmarkAdd,
+                            imageVector = SquartorIcons.BookmarkAdd,
                             contentDescription = null,
                             tint = glass.muted,
                             modifier = Modifier.size(32.dp),
@@ -651,7 +646,7 @@ internal fun ReaderTocFloatingPanel(
                                     ) {
                                         if (active) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Check,
+                                                imageVector = SquartorIcons.Check,
                                                 contentDescription = null,
                                                 tint = Color.White,
                                                 modifier = Modifier.size(11.dp),
@@ -827,7 +822,7 @@ internal fun ReaderTocFloatingPanel(
                                 .padding(horizontal = 9.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Share,
+                                imageVector = SquartorIcons.Share,
                                 contentDescription = null,
                                 tint = glass.text,
                                 modifier = Modifier.size(12.dp),
@@ -1051,7 +1046,7 @@ internal fun ReaderTocFloatingPanel(
                                 modifier = Modifier.size(width = 28.dp, height = 42.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    imageVector = SquartorIcons.ChevronDown,
                                     contentDescription = null,
                                     tint = if (isExpanded) selectedAccent else glass.muted,
                                     modifier = Modifier
@@ -1112,7 +1107,7 @@ internal fun ReaderTocFloatingPanel(
                         if (selected) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = SquartorIcons.Check,
                                 contentDescription = "当前章节",
                                 tint = selectedAccent,
                                 modifier = Modifier.size(16.dp),
@@ -1423,7 +1418,7 @@ internal fun ReaderTocFloatingPanel(
                         .background(closeFill),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = null,
                         tint = glass.text,
                         modifier = Modifier.size(16.dp),

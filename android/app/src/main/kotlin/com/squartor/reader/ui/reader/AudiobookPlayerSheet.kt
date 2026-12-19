@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -24,13 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1150,7 +1144,7 @@ private fun AudiobookFlyingCoverLayer(
                         ),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Headphones,
+                        imageVector = SquartorIcons.Headphones,
                         contentDescription = null,
                         tint = Color.White.copy(alpha = 0.88f),
                         modifier = Modifier
@@ -1171,7 +1165,7 @@ private fun AudiobookFlyingCoverLayer(
                             },
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoStories,
+                            imageVector = SquartorIcons.AutoStories,
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.78f),
                             modifier = Modifier.size(26.dp),
@@ -1266,14 +1260,14 @@ private fun AudiobookOriginCapsuleDissolveLayer(
                     Spacer(modifier = Modifier.width(6.dp))
                     OriginGlyphBox(
                         boxSize = 36.dp,
-                        icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        icon = if (state.isPlaying) SquartorIcons.Pause else SquartorIcons.PlayArrow,
                         iconSize = 22.dp,
                         tint = textInk.copy(alpha = if (originIsLight) 0.90f else 0.94f),
                     )
                     if (showCloseGlyph) {
                         OriginGlyphBox(
                             boxSize = 30.dp,
-                            icon = Icons.Rounded.Close,
+                            icon = SquartorIcons.Close,
                             iconSize = 16.dp,
                             tint = mutedInk,
                         )
@@ -1302,7 +1296,7 @@ private fun AudiobookOriginCapsuleDissolveLayer(
                     )
                     OriginGlyphBox(
                         boxSize = 34.dp,
-                        icon = Icons.Rounded.Headphones,
+                        icon = SquartorIcons.Headphones,
                         iconSize = 18.dp,
                         tint = textInk.copy(alpha = if (originIsLight) 0.72f else 0.82f),
                     )
@@ -1319,7 +1313,7 @@ private fun AudiobookOriginCapsuleDissolveLayer(
                 ) {
                     OriginGlyphBox(
                         boxSize = 36.dp,
-                        icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        icon = if (state.isPlaying) SquartorIcons.Pause else SquartorIcons.PlayArrow,
                         iconSize = 20.dp,
                         tint = activeTint,
                     )
@@ -1364,13 +1358,13 @@ private fun AudiobookOriginCapsuleDissolveLayer(
                     }
                     OriginGlyphBox(
                         boxSize = 28.dp,
-                        icon = Icons.Rounded.Schedule,
+                        icon = SquartorIcons.Schedule,
                         iconSize = 16.dp,
                         tint = if (timerActive) activeTint else textInk.copy(alpha = 0.76f),
                     )
                     OriginGlyphBox(
                         boxSize = 28.dp,
-                        icon = Icons.Rounded.Close,
+                        icon = SquartorIcons.Close,
                         iconSize = 16.dp,
                         tint = textInk.copy(alpha = 0.68f),
                     )

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -30,10 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -621,7 +618,7 @@ internal fun ShelfListRowItem(
                                                 .background(badgeFill),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Check,
+                                                imageVector = SquartorIcons.Check,
                                                 contentDescription = "已选中",
                                                 tint = Color.White,
                                                 modifier = Modifier.size(14.dp),
@@ -640,7 +637,7 @@ internal fun ShelfListRowItem(
                                     contentAlignment = Alignment.CenterEnd,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.MoreHoriz,
+                                        imageVector = SquartorIcons.MoreHoriz,
                                         contentDescription = null,
                                         tint = palette.text.copy(alpha = if (isLight) 0.48f else 0.54f),
                                         modifier = Modifier.size(18.dp),
@@ -649,7 +646,7 @@ internal fun ShelfListRowItem(
                             }
                             else -> {
                                 Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
+                                    imageVector = SquartorIcons.ChevronRight,
                                     contentDescription = "查看系列",
                                     tint = palette.text.copy(alpha = if (isLight) 0.40f else 0.48f),
                                     modifier = Modifier.size(17.dp),

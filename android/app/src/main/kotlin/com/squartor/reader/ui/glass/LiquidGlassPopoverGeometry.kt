@@ -65,9 +65,15 @@ class PopoverAnchorPortal internal constructor(
 
 internal class PopoverBlurEffectCache {
     var lastQuant: Int = 0
+    var lastClampMode: Boolean = false
     var effect: androidx.compose.ui.graphics.RenderEffect? = null
 
-    fun resolveBlurEffect(blurDp: Float, densityVal: Float, enabled: Boolean): androidx.compose.ui.graphics.RenderEffect? {
+    fun resolveBlurEffect(
+        blurDp: Float,
+        densityVal: Float,
+        enabled: Boolean,
+        clampEdges: Boolean = false,
+    ): androidx.compose.ui.graphics.RenderEffect? {
         val rawPx = blurDp * densityVal
         if (!enabled || !rawPx.isFinite() || rawPx <= 0.12f) {
             if (lastQuant != 0) {
@@ -84,18 +90,20 @@ internal class PopoverBlurEffectCache {
             clampedPx < 12f -> 12 + ((clampedPx - 3f) * 2f).roundToInt().coerceAtLeast(0)
             else -> 30 + (clampedPx - 12f).roundToInt().coerceAtLeast(0)
         }
-        if (q != lastQuant || effect == null) {
+        if (q != lastQuant || clampEdges != lastClampMode || effect == null) {
             val rPx = when {
                 q <= 12 -> q * 0.25f
                 q <= 30 -> 3f + (q - 12) * 0.5f
                 else -> 12f + (q - 30).toFloat()
             }
+            val tileMode = if (clampEdges) AndroidShader.TileMode.CLAMP else AndroidShader.TileMode.DECAL
             effect = runCatching {
                 AndroidRenderEffect
-                    .createBlurEffect(rPx.coerceAtLeast(0.12f), rPx.coerceAtLeast(0.12f), AndroidShader.TileMode.DECAL)
+                    .createBlurEffect(rPx.coerceAtLeast(0.12f), rPx.coerceAtLeast(0.12f), tileMode)
                     .asComposeRenderEffect()
             }.getOrNull()
             lastQuant = q
+            lastClampMode = clampEdges
         }
         return effect
     }

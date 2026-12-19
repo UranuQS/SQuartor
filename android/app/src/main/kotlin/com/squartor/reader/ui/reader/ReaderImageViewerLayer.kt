@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
@@ -29,9 +30,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -953,7 +951,7 @@ internal fun FullscreenReaderImageViewer(
                                 .padding(horizontal = 18.dp, vertical = 12.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.SaveAlt,
+                                imageVector = SquartorIcons.SaveAlt,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp),
@@ -995,7 +993,7 @@ internal fun FullscreenReaderImageViewer(
                                     .padding(horizontal = 18.dp, vertical = 12.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoStories,
+                                    imageVector = SquartorIcons.AutoStories,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp),

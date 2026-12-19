@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.webkit.WebView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -25,11 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cookie
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -231,7 +227,7 @@ internal fun LegadoLoginInputSlot(
                     ) { passwordVisible = !passwordVisible },
             ) {
                 Icon(
-                    imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    imageVector = if (passwordVisible) SquartorIcons.VisibilityOff else SquartorIcons.Visibility,
                     contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
                     tint = palette.text.copy(alpha = 0.56f),
                     modifier = Modifier.size(16.dp),
@@ -252,7 +248,7 @@ internal fun LegadoLoginInputSlot(
                     ) { onValueChange("") },
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = "清空${field.name}",
                     tint = palette.text.copy(alpha = 0.58f),
                     modifier = Modifier.size(14.dp),

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -23,12 +24,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -1044,7 +1039,7 @@ internal fun OnlineBrowseFeedGridView(
                     val singleSearchErr = singleSearchSec?.error?.takeIf { it.isNotBlank() }
                     item(key = "search_empty_msg", span = { GridItemSpan(maxLineSpan) }) {
                         AppleEmptyStateView(
-                            icon = if (filteredEmpty) Icons.Rounded.Tune else Icons.Rounded.Search,
+                            icon = if (filteredEmpty) SquartorIcons.Tune else SquartorIcons.Search,
                             headline = when {
                                 filteredEmpty -> "当前筛选条件下暂无匹配结果"
                                 singleSearchErr != null -> "搜索暂时遇到问题"
@@ -1163,9 +1158,9 @@ internal fun OnlineBrowseFeedGridView(
                             else -> "当前书源暂无发现流内容"
                         }
                         val emptyIcon = when {
-                            isLoginRequired || isNovelLoginOrVerify -> Icons.AutoMirrored.Rounded.Login
-                            isNovelSearchTarget -> Icons.Rounded.Search
-                            else -> Icons.Rounded.AutoStories
+                            isLoginRequired || isNovelLoginOrVerify -> SquartorIcons.Login
+                            isNovelSearchTarget -> SquartorIcons.Search
+                            else -> SquartorIcons.AutoStories
                         }
                         val emptyHeadline = when {
                             isLoginRequired -> "需要先登录账号"
@@ -1186,7 +1181,7 @@ internal fun OnlineBrowseFeedGridView(
                         val retryAction = if (!isNovelSearchTarget) {
                             AppleEmptyStateAction(
                                 label = "重试",
-                                icon = Icons.Rounded.Refresh,
+                                icon = SquartorIcons.Refresh,
                                 onClick = {
                                     if (isNovelTarget) {
                                         val needsKindsReload = novelController.activeKinds.isEmpty() ||

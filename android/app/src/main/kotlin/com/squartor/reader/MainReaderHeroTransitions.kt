@@ -381,8 +381,11 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                         } else {
                             ""
                         }
+                        val isAnnotZoomLaunchActive = currentBookId != null &&
+                            heroState.launchedFromAnnotationZoomState.value
                         val activeHeroFreezeKey = when {
-                            hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive ->
+                            isAnnotZoomLaunchActive ||
+                                (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ->
                                 "annotZoom:${chromeState.sharedTopChromeHost.tab2AnnotationsZoomSessionIdState.intValue}"
                             hasOpenDetail && primaryDetailDepth >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD -> {
                                 val detailId = chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value?.launchId
@@ -515,7 +518,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             // For floating Annotations Today Zoom Modal, fill behind the scaled blur layer
                             // with the exact canvas color (0px bezel seam!) so the underlying Bento grid
                             // smoothly breathes in depth (`1.0 <-> 0.945`, matching iOS 26 UIZoomTransition).
-                            val isAnnotZoomOnly = (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ||
+                            val isAnnotZoomOnly = isAnnotZoomLaunchActive ||
+                                (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ||
                                 (hasActiveAnnotZoomDepth &&
                                     currentBookId == null &&
                                     !hasActiveRetiringDepth &&
@@ -658,7 +662,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 drawRect(color = Color.Black.copy(alpha = depthScrimAlpha))
                             }
                         } else {
-                            val isAnnotZoomOnly = (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ||
+                            val isAnnotZoomOnly = isAnnotZoomLaunchActive ||
+                                (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ||
                                 (hasActiveAnnotZoomDepth &&
                                     currentBookId == null &&
                                     !hasActiveRetiringDepth &&
@@ -936,6 +941,9 @@ internal fun MainReaderHeroOverlayHost(
         launchRestingSlotAlphaState = heroState.launchRestingSlotAlphaState,
         tabCoord = tabCoord,
         launchedFromSeriesSheetState = heroState.launchedFromSeriesSheetState,
+        launchedFromAnnotationZoomState = heroState.launchedFromAnnotationZoomState,
+        launchAnnotationWallSourceRectState = heroState.launchAnnotationWallSourceRectState,
+        annotZoomOpenState = chromeState.sharedTopChromeHost.tab2AnnotationsZoomOpenState,
         selectedTabState = chromeState.selectedTabState,
         showStatsDetailState = chromeState.showStatsDetailState,
         showImportPageState = chromeState.showImportPageState,

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
@@ -26,17 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -293,7 +283,7 @@ internal fun SettingsNovelInstalledSourcesContent(
                                     .background(palette.text.copy(alpha = if (canMoveUp) (if (isDark) 0.10f else 0.07f) else 0.03f)),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                    imageVector = SquartorIcons.ChevronUp,
                                     contentDescription = "上移",
                                     tint = if (canMoveUp) palette.text else palette.muted.copy(alpha = 0.35f),
                                     modifier = Modifier.size(18.dp),
@@ -317,7 +307,7 @@ internal fun SettingsNovelInstalledSourcesContent(
                                     .background(palette.text.copy(alpha = if (canMoveDown) (if (isDark) 0.10f else 0.07f) else 0.03f)),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    imageVector = SquartorIcons.ChevronDown,
                                     contentDescription = "下移",
                                     tint = if (canMoveDown) palette.text else palette.muted.copy(alpha = 0.35f),
                                     modifier = Modifier.size(18.dp),
@@ -356,7 +346,7 @@ internal fun SettingsNovelInstalledSourcesContent(
                                     .background(palette.text.copy(alpha = if (isDark) 0.07f else 0.055f)),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.MoreHoriz,
+                                    imageVector = SquartorIcons.MoreHoriz,
                                     contentDescription = "书源操作",
                                     tint = palette.muted,
                                     modifier = Modifier.size(17.dp),
@@ -393,7 +383,7 @@ internal fun SettingsNovelInstalledSourcesContent(
                 add(
                     VitroGlassPopoverItem(
                         label = "上移",
-                        icon = Icons.Rounded.KeyboardArrowUp,
+                        icon = SquartorIcons.ChevronUp,
                         onClick = { repo.moveSource(s.bookSourceUrl, -1) },
                     ),
                 )
@@ -402,7 +392,7 @@ internal fun SettingsNovelInstalledSourcesContent(
                 add(
                     VitroGlassPopoverItem(
                         label = "下移",
-                        icon = Icons.Rounded.KeyboardArrowDown,
+                        icon = SquartorIcons.ChevronDown,
                         onClick = { repo.moveSource(s.bookSourceUrl, 1) },
                     ),
                 )
@@ -410,21 +400,21 @@ internal fun SettingsNovelInstalledSourcesContent(
             add(
                 VitroGlassPopoverItem(
                     label = if (popoverSrcLoggedIn) "账号管理" else "登录账号",
-                    icon = if (popoverSrcLoggedIn) Icons.Rounded.Person else Icons.AutoMirrored.Rounded.Login,
+                    icon = if (popoverSrcLoggedIn) SquartorIcons.Person else SquartorIcons.Login,
                     onClick = { onOpenLogin(s) },
                 ),
             )
             add(
                 VitroGlassPopoverItem(
                     label = "修改源地址",
-                    icon = Icons.Rounded.Edit,
+                    icon = SquartorIcons.Edit,
                     onClick = { onEditUrl(s) },
                 ),
             )
             add(
                 VitroGlassPopoverItem(
                     label = "移除书源",
-                    icon = Icons.Rounded.DeleteOutline,
+                    icon = SquartorIcons.DeleteOutline,
                     tint = Color(0xFFE5484D),
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -448,7 +438,7 @@ internal fun SettingsNovelInstalledSourcesContent(
         backdrop = backdrop,
         width = 176.dp,
         anchorCornerDp = 15.dp,
-        anchorIcon = Icons.Rounded.MoreHoriz,
+        anchorIcon = SquartorIcons.MoreHoriz,
         anchorIconSize = 17.dp,
         onOrbVisibilityChanged = { menuOrbVisibility = it },
     )
@@ -619,13 +609,13 @@ internal fun SettingsNovelReposAndImportContent(
                         )
                     }
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
+                        imageVector = SquartorIcons.Refresh,
                         contentDescription = "重新同步",
                         tint = palette.muted,
                         modifier = Modifier.size(16.dp),
                     )
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = "移除订阅",
                         tint = palette.muted.copy(alpha = 0.78f),
                         modifier = Modifier
@@ -667,7 +657,7 @@ internal fun SettingsNovelReposAndImportContent(
                 fontSize = 12.5.sp,
             )
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = SquartorIcons.ChevronRight,
                 contentDescription = null,
                 tint = palette.muted.copy(alpha = 0.62f),
                 modifier = Modifier.size(18.dp),
@@ -742,7 +732,7 @@ private fun LegadoSourceUrlEditSheet(
         (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) && it.length > 10
     }
     val sheetFrostTint = remember(isLight) {
-        if (isLight) Color(0xFFF6F7FB).copy(alpha = 0.86f) else Color(0xFF151822).copy(alpha = 0.82f)
+        if (isLight) Color(0xFFF6F7FB).copy(alpha = 0.86f) else Color(0xFF1A1B24).copy(alpha = 0.82f)
     }
 
     InWindowVitroBottomSheet(
@@ -755,7 +745,7 @@ private fun LegadoSourceUrlEditSheet(
         showGrabber = true,
         horizontalPadding = 16.dp,
         verticalPadding = 14.dp,
-        preferOpaqueIosSheet = backdrop == null,
+        preferOpaqueIosSheet = false,
         tintOverride = if (backdrop != null) sheetFrostTint else Color.Unspecified,
     ) {
         val active = target ?: return@InWindowVitroBottomSheet
@@ -794,7 +784,7 @@ private fun LegadoSourceUrlEditSheet(
                     .background(neutralOrbBg),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = "关闭",
                     tint = palette.text.copy(alpha = 0.78f),
                     modifier = Modifier.size(16.dp),
@@ -913,7 +903,7 @@ private fun LegadoSourceUrlEditSheet(
                         ) { urlDraft = "" },
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = "清空",
                         tint = palette.text.copy(alpha = 0.58f),
                         modifier = Modifier.size(14.dp),

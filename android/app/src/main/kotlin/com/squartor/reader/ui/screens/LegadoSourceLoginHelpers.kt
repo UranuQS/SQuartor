@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.util.Log
@@ -54,15 +55,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cookie
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -153,7 +145,7 @@ internal fun LegadoSourceLoginDialog(
         if (isLight) {
             Color(0xFFF6F7FB).copy(alpha = 0.86f)
         } else {
-            Color(0xFF151822).copy(alpha = 0.82f)
+            Color(0xFF1A1B24).copy(alpha = 0.82f)
         }
     }
 
@@ -167,7 +159,7 @@ internal fun LegadoSourceLoginDialog(
         showGrabber = true,
         horizontalPadding = 16.dp,
         verticalPadding = 14.dp,
-        preferOpaqueIosSheet = backdrop == null,
+        preferOpaqueIosSheet = false,
         tintOverride = if (backdrop != null) sheetFrostTint else Color.Unspecified,
         enableDragToDismiss = activeTab != LegadoLoginTab.WebView,
         fillHeightSymmetric = activeTab == LegadoLoginTab.WebView,
@@ -467,7 +459,7 @@ internal fun LegadoSourceLoginDialog(
                     .background(neutralOrbBg),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = "关闭",
                     tint = palette.text.copy(alpha = 0.78f),
                     modifier = Modifier.size(16.dp),
@@ -548,7 +540,7 @@ internal fun LegadoSourceLoginDialog(
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
+                        imageVector = SquartorIcons.CheckCircle,
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(15.dp),
@@ -596,7 +588,7 @@ internal fun LegadoSourceLoginDialog(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = SquartorIcons.DeleteOutline,
                             contentDescription = null,
                             tint = Color(0xFFE5484D),
                             modifier = Modifier.size(13.dp),
@@ -713,7 +705,7 @@ internal fun LegadoSourceLoginDialog(
                                                 },
                                         ) {
                                             Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                imageVector = SquartorIcons.ChevronLeft,
                                                 contentDescription = "返回上一页",
                                                 tint = palette.text.copy(alpha = if (webCanGoBack) 0.80f else 0.25f),
                                                 modifier = Modifier.size(15.dp),
@@ -751,7 +743,7 @@ internal fun LegadoSourceLoginDialog(
                                                 },
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Refresh,
+                                                imageVector = SquartorIcons.Refresh,
                                                 contentDescription = "刷新网页",
                                                 tint = palette.text.copy(alpha = 0.75f),
                                                 modifier = Modifier.size(15.dp),
@@ -1154,7 +1146,7 @@ internal fun LegadoSourceLoginDialog(
                                         fontWeight = FontWeight.Medium,
                                     )
                                     Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        imageVector = SquartorIcons.ChevronDown,
                                         contentDescription = null,
                                         tint = palette.muted,
                                         modifier = Modifier

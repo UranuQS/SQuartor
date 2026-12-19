@@ -53,8 +53,6 @@ import com.squartor.reader.ui.screens.StatsGranularity
 import com.squartor.reader.ui.screens.StatsScreen
 import com.squartor.reader.ui.screens.StatsWallFace
 import com.squartor.reader.ui.screens.computeStatsMiniDockRevealAlpha
-import com.squartor.reader.ui.screens.computeStatsSlabEdgeGeometry
-import com.squartor.reader.ui.screens.computeStatsWallFlipTransform
 import com.squartor.reader.ui.screens.isLikelyMangaBookEntry
 import com.squartor.reader.ui.screens.resolveStatsAnnotationTabSlideDirection
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
@@ -198,32 +196,7 @@ class SettingsAndStatsComposePart2Test {
 
     @Test
     fun statsDualWallFlip_transformsWithoutMirroring_andDisablesPureAllOnAnnotationsWall() {
-        // 1. Pure 3D glossy card-flip math: clean swap at 90°, back face pre-rotated -180°, specular peak at midpoint
-        val atFront = computeStatsWallFlipTransform(0f)
-        assertFalse(atFront.showBackFace)
-        assertEquals(0f, atFront.rotationYDeg, 0.001f)
-        assertEquals(1f, atFront.scale, 0.001f)
-        assertEquals(0f, atFront.specularAlpha, 0.001f)
-
-        val midFront = computeStatsWallFlipTransform(0.25f)
-        assertFalse(midFront.showBackFace)
-        assertEquals(45f, midFront.rotationYDeg, 0.01f)
-        assertTrue("Expected physical monolith lift scale in 0.87..0.96, got ${midFront.scale}", midFront.scale in 0.87f..0.96f)
-        assertTrue(midFront.specularAlpha > 0.4f)
-
-        val atEdge = computeStatsWallFlipTransform(0.5f)
-        assertTrue(atEdge.showBackFace)
-        assertEquals(-90f, atEdge.rotationYDeg, 0.01f)
-        assertEquals(0.86f, atEdge.scale, 0.002f)
-        assertEquals(1f, atEdge.specularAlpha, 0.001f)
-
-        val atBack = computeStatsWallFlipTransform(1f)
-        assertTrue(atBack.showBackFace)
-        assertEquals(0f, atBack.rotationYDeg, 0.001f)
-        assertEquals(1f, atBack.scale, 0.001f)
-        assertEquals(0f, atBack.specularAlpha, 0.001f)
-
-        // 2. Host toggleWallFace() + StatsScreen dual-wall wiring (Light Mode, All granularity)
+        // Host toggleWallFace() + StatsScreen dual-wall wiring (Light Mode, All granularity)
         val nowMs = System.currentTimeMillis()
         val todayKey = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
         val book = BookEntry(
@@ -368,75 +341,6 @@ class SettingsAndStatsComposePart2Test {
         assertTrue(
             "Returning to PosterWall while on All must restore pureAllShowcaseModeState",
             host.pureAllShowcaseModeState.value,
-        )
-    }
-
-    @Test
-    fun statsSlabEdgeGeometry_enforcesZeroIdleCostPeakThicknessAt90AndMonotonicLift() {
-        val w = 1080f
-        val h = 2400f
-        val density = 3f
-
-        // 1. At rest (0° and 180°): strictly zero flipping cost, zero thickness, zero corner clip, zero shadow
-        val restFront = computeStatsSlabEdgeGeometry(w, h, density, flipProgress = 0f, isDark = true)
-        assertFalse(restFront.isFlipping)
-        assertFalse(restFront.showBackFace)
-        assertEquals(0f, restFront.liftFraction, 0.0001f)
-        assertEquals(1f, restFront.scale, 0.0001f)
-        assertEquals(0f, restFront.cornerRadiusDp, 0.0001f)
-        assertEquals(0f, restFront.slabThicknessDp, 0.0001f)
-        assertEquals(0f, restFront.visibleEdgeWidthPx, 0.0001f)
-        assertEquals(0f, restFront.shadowAlpha, 0.0001f)
-        assertEquals(0f, restFront.shadowShiftXPx, 0.0001f)
-
-        val restBack = computeStatsSlabEdgeGeometry(w, h, density, flipProgress = 1f, isDark = false)
-        assertFalse(restBack.isFlipping)
-        assertTrue(restBack.showBackFace)
-        assertEquals(1f, restBack.scale, 0.0001f)
-        assertEquals(0f, restBack.cornerRadiusDp, 0.0001f)
-        assertEquals(0f, restBack.visibleEdgeWidthPx, 0.0001f)
-        assertEquals(0f, restBack.shadowAlpha, 0.0001f)
-
-        // 2. Continuous monotonic lift, thickness, corner rounding, and studio cast shadow from 0° -> 90°
-        val samples = listOf(0.08f, 0.20f, 0.35f, 0.50f).map { p ->
-            computeStatsSlabEdgeGeometry(w, h, density, flipProgress = p, isDark = true)
-        }
-        for (i in 0 until samples.lastIndex) {
-            val a = samples[i]
-            val b = samples[i + 1]
-            assertTrue("Expected isFlipping=true for all mid-flip samples", a.isFlipping && b.isFlipping)
-            assertTrue("Expected monotonic liftFraction: ${a.liftFraction} < ${b.liftFraction}", a.liftFraction < b.liftFraction)
-            assertTrue("Expected monotonic scale dip: ${a.scale} > ${b.scale}", a.scale > b.scale)
-            assertTrue("Expected monotonic cornerRadiusDp: ${a.cornerRadiusDp} < ${b.cornerRadiusDp}", a.cornerRadiusDp < b.cornerRadiusDp)
-            assertTrue("Expected monotonic visibleEdgeWidthPx: ${a.visibleEdgeWidthPx} < ${b.visibleEdgeWidthPx}", a.visibleEdgeWidthPx < b.visibleEdgeWidthPx)
-            assertTrue("Expected monotonic shadowShiftXPx: ${a.shadowShiftXPx} < ${b.shadowShiftXPx}", a.shadowShiftXPx < b.shadowShiftXPx)
-            assertTrue("Expected monotonic shadowShiftYPx: ${a.shadowShiftYPx} < ${b.shadowShiftYPx}", a.shadowShiftYPx < b.shadowShiftYPx)
-            assertTrue("Expected monotonic shadowAlpha: ${a.shadowAlpha} < ${b.shadowAlpha}", a.shadowAlpha < b.shadowAlpha)
-        }
-
-        // 3. Peak 90° edge-on monolith: bold >= 13.5dp physical thickness, 28dp rounded monolith corners, zero 1px collapse
-        val peak = samples.last()
-        assertTrue(peak.showBackFace)
-        assertEquals(-90f, peak.rotationYDeg, 0.01f)
-        assertEquals(0.86f, peak.scale, 0.002f)
-        assertEquals(28f, peak.cornerRadiusDp, 0.01f)
-        assertEquals(13.5f, peak.slabThicknessDp, 0.01f)
-        assertTrue(
-            "Expected peak 3D bezel width >= 13.5dp (${13.5f * density}px), got ${peak.visibleEdgeWidthPx}px",
-            peak.visibleEdgeWidthPx >= 13.5f * density,
-        )
-
-        // 4. C0 continuity across the 90° swap boundary (89° vs 91°): edge stays dead-center with matching thickness
-        val justBefore = computeStatsSlabEdgeGeometry(w, h, density, flipProgress = 0.495f, isDark = true)
-        val justAfter = computeStatsSlabEdgeGeometry(w, h, density, flipProgress = 0.505f, isDark = true)
-        assertFalse(justBefore.showBackFace)
-        assertTrue(justAfter.showBackFace)
-        assertEquals(justBefore.visibleEdgeWidthPx, justAfter.visibleEdgeWidthPx, 2.5f)
-        val beforeMidX = (justBefore.edgeOuterX + justBefore.edgeInnerX) * 0.5f
-        val afterMidX = (justAfter.edgeOuterX + justAfter.edgeInnerX) * 0.5f
-        assertTrue(
-            "Expected seamless edge center across 90° swap (before=$beforeMidX, after=$afterMidX)",
-            kotlin.math.abs(beforeMidX - afterMidX) < 40f,
         )
     }
 
@@ -818,8 +722,8 @@ class SettingsAndStatsComposePart2Test {
 
         // Default Week is empty while All-time has data: badge must be empty and '查看全部时间 ›' must be shown
         assertEquals("", host.annotationsSummaryBadgeState.value)
-        composeRule.onNodeWithText("“").assertIsDisplayed()
         composeRule.onNodeWithText("本周暂无标注").assertIsDisplayed()
+        composeRule.onNodeWithText("阅读时划词或添加书签，会汇聚到这里").assertIsDisplayed()
         composeRule.onNodeWithText("查看全部时间 ›").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -1180,48 +1084,27 @@ class SettingsAndStatsComposePart2Test {
     }
 
     @Test
-    fun settingsFastPropertyMorphOverlay_mountsAndAnimatesWithoutCrash() {
-        var showOverlay by mutableStateOf(false)
-        var hideForPrep by mutableStateOf(true)
-        val anim = androidx.compose.animation.core.Animatable(0f)
+    fun settingsOptionB_predictiveBackSubpageHost_mountsAndDismissesWithoutCrash() {
+        var visible by mutableStateOf(false)
+        var lastPresence = -1f
         composeRule.setContent {
-            val l1 = androidx.compose.ui.graphics.rememberGraphicsLayer()
-            val l2 = androidx.compose.ui.graphics.rememberGraphicsLayer()
-            val l3 = androidx.compose.ui.graphics.rememberGraphicsLayer()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.fillMaxSize())
-                        if (showOverlay) {
-                            com.squartor.reader.ui.screens.SettingsFastPropertyMorphOverlay(
-                                morphOrigin = Rect(20f, 300f, 400f, 520f),
-                                pushPopAnim = anim,
-                                isClosingProvider = { false },
-                                hideForPrep = hideForPrep,
-                                forcePreRaster = false,
-                                cardOriginCornerPx = 60f,
-                                screenCornerRadiusPx = 110f,
-                                isLightPalette = true,
-                                originCardShellLayer = l1,
-                                isShellRecordedProvider = { false },
-                                shellRecordedSizeProvider = { androidx.compose.ui.unit.IntSize(380, 220) },
-                                subPageFrozenLayer = l2,
-                                isSubPageRecordedProvider = { false },
-                                originCardContentLayer = l3,
-                                isContentRecordedProvider = { false },
-                                contentRecordedSizeProvider = { androidx.compose.ui.unit.IntSize(380, 220) },
-                            )
-                        }
-                    }
+                com.squartor.reader.ui.components.PredictiveBackSubpageHost(
+                    visible = visible,
+                    isLight = true,
+                    onDismiss = { visible = false },
+                    onPresenceChanged = { lastPresence = it },
+                ) {
+                    Box(modifier = Modifier.fillMaxSize())
                 }
             }
         }
         composeRule.waitForIdle()
-        showOverlay = true
+        visible = true
         composeRule.waitForIdle()
-        hideForPrep = false
+        assertTrue("Expected PredictiveBackSubpageHost to settle open", lastPresence >= 0.99f)
+        visible = false
         composeRule.waitForIdle()
-        showOverlay = false
-        composeRule.waitForIdle()
+        assertTrue("Expected PredictiveBackSubpageHost to settle closed", lastPresence <= 0.01f)
     }
 }

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -37,12 +38,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -170,7 +165,7 @@ internal fun ComicPaginationBarInnerContent(
                 .padding(horizontal = 6.dp),
         ) {
             Icon(
-                imageVector = if (categoryIsRanking) Icons.Rounded.LocalFireDepartment else Icons.Rounded.GridView,
+                imageVector = if (categoryIsRanking) SquartorIcons.LocalFireDepartment else SquartorIcons.GridView,
                 contentDescription = "分类",
                 tint = leftTint,
                 modifier = Modifier.size(15.dp),
@@ -188,7 +183,7 @@ internal fun ComicPaginationBarInnerContent(
             )
             Spacer(modifier = Modifier.width(1.dp))
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                imageVector = SquartorIcons.ChevronDown,
                 contentDescription = null,
                 tint = leftTint.copy(alpha = 0.72f),
                 modifier = Modifier.size(15.dp),
@@ -256,7 +251,7 @@ internal fun ComicPaginationBarInnerContent(
             if (canJumpPage) {
                 Spacer(modifier = Modifier.width(2.dp))
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = SquartorIcons.ChevronDown,
                     contentDescription = "快速跳页",
                     tint = accentTint.copy(alpha = 0.78f),
                     modifier = Modifier.size(15.dp),
@@ -295,7 +290,7 @@ internal fun ComicPaginationBarInnerContent(
             )
             Spacer(modifier = Modifier.width(2.dp))
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = SquartorIcons.ChevronRight,
                 contentDescription = "下一页",
                 tint = if (canGoNext) activeText else disabledText,
                 modifier = Modifier.size(17.dp),
@@ -459,7 +454,18 @@ internal fun OnlineComicCategoryMorphPanelContent(
     }
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        if (isLoadingSchema) {
+        AnimatedContent(
+            targetState = isLoadingSchema,
+            transitionSpec = {
+                (fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(160, easing = FastOutSlowInEasing)))
+                    .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ ->
+                        tween(220, easing = FastOutSlowInEasing)
+                    })
+            },
+            label = "comicCatSchemaCrossfade",
+        ) { loadingSchema ->
+        if (loadingSchema) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -610,7 +616,7 @@ internal fun OnlineComicCategoryMorphPanelContent(
                                             ),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                            imageVector = SquartorIcons.LocalFireDepartment,
                                             contentDescription = null,
                                             tint = colors.accentTint,
                                             modifier = Modifier.size(16.dp),
@@ -690,6 +696,7 @@ internal fun OnlineComicCategoryMorphPanelContent(
                     }
                 }
             }
+        }
         }
 
         // Floating transparent header sitting above the scrollEdgeVeil viewport (1:1 ReaderTocPanel)

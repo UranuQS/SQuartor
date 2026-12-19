@@ -255,7 +255,7 @@ internal fun SeriesMorphEffects(
                             animationSpec = spring(
                                 dampingRatio = closeDamping,
                                 stiffness = if (fastClose) 660f else 430f,
-                                visibilityThreshold = 0.006f,
+                                visibilityThreshold = 0.001f,
                             ),
                             initialVelocity = if (nearSettledAtClose) closeLaunchVel else morphState.centerT.velocity,
                         )
@@ -266,7 +266,7 @@ internal fun SeriesMorphEffects(
                             animationSpec = spring(
                                 dampingRatio = closeDamping,
                                 stiffness = if (fastClose) 650f else 440f,
-                                visibilityThreshold = 0.006f,
+                                visibilityThreshold = 0.001f,
                             ),
                             initialVelocity = if (nearSettledAtClose) closeLaunchVel else morphState.widthT.velocity,
                         )
@@ -277,7 +277,7 @@ internal fun SeriesMorphEffects(
                             animationSpec = spring(
                                 dampingRatio = closeDamping,
                                 stiffness = if (fastClose) 630f else 410f,
-                                visibilityThreshold = 0.006f,
+                                visibilityThreshold = 0.001f,
                             ),
                             initialVelocity = if (nearSettledAtClose) closeLaunchVel else morphState.heightT.velocity,
                         )
@@ -296,7 +296,7 @@ internal fun SeriesMorphEffects(
                                             isLead -> 440f
                                             else -> 490f
                                         },
-                                        visibilityThreshold = 0.006f,
+                                        visibilityThreshold = 0.001f,
                                     ),
                                     initialVelocity = if (nearSettledAtClose) -0.20f else morphState.bookPopTs[slotIdx].velocity,
                                 )

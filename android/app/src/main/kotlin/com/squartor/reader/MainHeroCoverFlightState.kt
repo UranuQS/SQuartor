@@ -320,6 +320,8 @@ internal fun HeroAnnotationCardMorphLayer(
     heroExpandY: Animatable<Float, AnimationVector1D>,
     readerContentReveal: Animatable<Float, AnimationVector1D>,
     resolveCoverBoxState: (FloatArray) -> Boolean,
+    doubleBackWallRect: Rect? = null,
+    doubleBackRetargetAnim: Animatable<Float, AnimationVector1D>? = null,
 ) {
     val startW = startRect.width.coerceAtLeast(16f)
     val startH = startRect.height.coerceAtLeast(16f)
@@ -327,86 +329,138 @@ internal fun HeroAnnotationCardMorphLayer(
     val startHeightDp = with(rootDensity) { startH.toDp() }
     val borderStrokePx = with(rootDensity) { spec.borderWidthDp.toPx().coerceAtLeast(1f) }
     val scratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
+    val morphScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
     val borderScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
     val cardFreezeLayer = rememberGraphicsLayer()
     val freezeRecorded = remember(spec.key) { booleanArrayOf(false) }
+    val morphContent = spec.renderDoubleBackMorphContent
+    val validWallRect = doubleBackWallRect?.takeIf { it.width >= 16f && it.height >= 16f }
+    val isLiveDoubleBackMorph = activeReaderBookIdState.value == null &&
+        validWallRect != null &&
+        morphContent != null &&
+        (doubleBackRetargetAnim?.value ?: 0f) > 0.001f
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. 冻结标注卡片内容层：按精确起落位尺寸录制一次 GPU 纹理，飞行全程零文字重排
-        Box(
-            modifier = Modifier
-                .size(width = startWidthDp, height = startHeightDp)
-                .graphicsLayer {
-                    val tx = heroExpandX.value.coerceIn(0f, 1f)
-                    val ty = heroExpandY.value.coerceIn(0f, 1f)
-                    val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
-                    val isClosing = activeReaderBookIdState.value == null
-                    val cardAlpha = if (!isClosing) {
-                        if (spec.centerContentVertically) {
-                            1f - heroFlightSmoothstep01(((tAvg - 0.04f) / 0.26f).coerceIn(0f, 1f))
+        // 1. 冻结标注卡片内容层：常规开/关书按精确起落位尺寸录制一次 GPU 纹理，飞行全程零文字重排
+        if (!isLiveDoubleBackMorph) {
+            Box(
+                modifier = Modifier
+                    .size(width = startWidthDp, height = startHeightDp)
+                    .graphicsLayer {
+                        val tx = heroExpandX.value.coerceIn(0f, 1f)
+                        val ty = heroExpandY.value.coerceIn(0f, 1f)
+                        val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
+                        val isClosing = activeReaderBookIdState.value == null
+                        val cardAlpha = if (!isClosing) {
+                            if (spec.centerContentVertically) {
+                                1f - heroFlightSmoothstep01(((tAvg - 0.04f) / 0.26f).coerceIn(0f, 1f))
+                            } else {
+                                computeAnnotationHeroOpenCardAlpha(readerContentReveal.value)
+                            }
                         } else {
-                            computeAnnotationHeroOpenCardAlpha(readerContentReveal.value)
+                            computeAnnotationHeroCloseAlphas(
+                                tAvg = tAvg,
+                                closeEntryReveal = 1f,
+                                centerContentVertically = spec.centerContentVertically,
+                            ).second
                         }
-                    } else {
-                        computeAnnotationHeroCloseAlphas(
-                            tAvg = tAvg,
-                            closeEntryReveal = 1f,
-                            centerContentVertically = spec.centerContentVertically,
-                        ).second
+                        if (cardAlpha <= 0.004f) {
+                            alpha = 0f
+                        } else {
+                            resolveCoverBoxState(scratch)
+                            val cardLeft = scratch[HeroGeo.CARD_LEFT]
+                            val cardTop = scratch[HeroGeo.CARD_TOP]
+                            val cardW = scratch[HeroGeo.CARD_W]
+                            val cardH = scratch[HeroGeo.CARD_H]
+                            val scale = if (spec.centerContentVertically) {
+                                minOf(cardW / startW, cardH / startH).coerceIn(0.05f, 1.35f)
+                            } else {
+                                (cardW / startW).coerceIn(0.05f, 1.35f)
+                            }
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            translationX = if (spec.centerContentVertically) {
+                                cardLeft + (cardW - startW * scale) * 0.5f
+                            } else {
+                                cardLeft
+                            }
+                            translationY = if (spec.centerContentVertically || spec.centerVerticallyAtFullWidth) {
+                                cardTop + (cardH - startH * scale) * 0.5f
+                            } else {
+                                cardTop
+                            }
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = cardAlpha
+                        }
                     }
-                    if (cardAlpha <= 0.004f) {
-                        alpha = 0f
-                    } else {
-                        resolveCoverBoxState(scratch)
-                        val cardLeft = scratch[HeroGeo.CARD_LEFT]
-                        val cardTop = scratch[HeroGeo.CARD_TOP]
-                        val cardW = scratch[HeroGeo.CARD_W]
-                        val cardH = scratch[HeroGeo.CARD_H]
-                        val scale = if (spec.centerContentVertically) {
-                            minOf(cardW / startW, cardH / startH).coerceIn(0.05f, 1.35f)
-                        } else {
-                            (cardW / startW).coerceIn(0.05f, 1.35f)
+                    .drawWithContent {
+                        val tx = heroExpandX.value.coerceIn(0f, 1f)
+                        val ty = heroExpandY.value.coerceIn(0f, 1f)
+                        val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
+                        val isNearRest = tAvg < 0.045f
+                        val wPx = size.width.roundToInt()
+                        val hPx = size.height.roundToInt()
+                        if (isNearRest) {
+                            // Draw crisp live native pixels near rest so there is zero bilinear-texture
+                            // softening -> sharp text snap when the Hero overlay unmounts.
+                            this@drawWithContent.drawContent()
+                        } else if (wPx > 0 && hPx > 0) {
+                            if (!freezeRecorded[0]) {
+                                cardFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                cardFreezeLayer.record(size = IntSize(wPx, hPx)) {
+                                    this@drawWithContent.drawContent()
+                                }
+                                freezeRecorded[0] = true
+                            }
+                            drawLayer(cardFreezeLayer)
                         }
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        translationX = if (spec.centerContentVertically) {
-                            cardLeft + (cardW - startW * scale) * 0.5f
-                        } else {
-                            cardLeft
-                        }
-                        translationY = if (spec.centerContentVertically || spec.centerVerticallyAtFullWidth) {
-                            cardTop + (cardH - startH * scale) * 0.5f
-                        } else {
-                            cardTop
-                        }
-                        scaleX = scale
-                        scaleY = scale
+                    },
+            ) {
+                spec.renderContent()
+            }
+        }
+
+        // 1B. 双连返回（Reader -> 标注展开卡 -> 标注墙）同源单实体一镜到底变形层：
+        //     与 StatsAnnotationItemZoomModal 正常缩回共享 1:1 单图/单文 morphT 布局与 popCloseSpringSpec 曲线，
+        //     零底栏双字重影、零多出黑边、0.00px 落回原 Bento 槽位。
+        if (isLiveDoubleBackMorph) {
+            val retargetT = (doubleBackRetargetAnim?.value ?: 0f).coerceIn(0f, 1f)
+            val morphT = (1f - retargetT).coerceIn(0f, 1f)
+            val wallRectNonNull = validWallRect
+            val wallWidthDp = with(rootDensity) { wallRectNonNull.width.coerceAtLeast(16f).toDp() }
+            val wallHeightDp = with(rootDensity) { wallRectNonNull.height.coerceAtLeast(16f).toDp() }
+            resolveCoverBoxState(morphScratch)
+            val curLeft = morphScratch[HeroGeo.CARD_LEFT]
+            val curTop = morphScratch[HeroGeo.CARD_TOP]
+            val curW = morphScratch[HeroGeo.CARD_W].coerceAtLeast(32f)
+            val curH = morphScratch[HeroGeo.CARD_H].coerceAtLeast(32f)
+            val curWDp = with(rootDensity) { curW.toDp() }
+            val curHDp = with(rootDensity) { curH.toDp() }
+            val tx = heroExpandX.value.coerceIn(0f, 1f)
+            val ty = heroExpandY.value.coerceIn(0f, 1f)
+            val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
+            val cardAlpha = computeAnnotationHeroCloseAlphas(
+                tAvg = tAvg,
+                closeEntryReveal = 1f,
+                centerContentVertically = spec.centerContentVertically,
+            ).second
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = curLeft
+                        translationY = curTop
                         alpha = cardAlpha
                     }
-                }
-                .drawWithContent {
-                    val tx = heroExpandX.value.coerceIn(0f, 1f)
-                    val ty = heroExpandY.value.coerceIn(0f, 1f)
-                    val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
-                    val isNearRest = tAvg < 0.045f
-                    val wPx = size.width.roundToInt()
-                    val hPx = size.height.roundToInt()
-                    if (isNearRest) {
-                        // Draw crisp live native pixels near rest so there is zero bilinear-texture
-                        // softening -> sharp text snap when the Hero overlay unmounts.
-                        this@drawWithContent.drawContent()
-                    } else if (wPx > 0 && hPx > 0) {
-                        if (!freezeRecorded[0]) {
-                            cardFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                            cardFreezeLayer.record(size = IntSize(wPx, hPx)) {
-                                this@drawWithContent.drawContent()
-                            }
-                            freezeRecorded[0] = true
-                        }
-                        drawLayer(cardFreezeLayer)
-                    }
-                },
-        ) {
-            spec.renderContent()
+                    .size(width = curWDp, height = curHDp),
+            ) {
+                morphContent.invoke(
+                    morphT,
+                    wallWidthDp,
+                    wallHeightDp,
+                    startWidthDp,
+                    startHeightDp,
+                )
+            }
         }
 
         // 2. 与原标注卡片一致的 0.5dp 细边框，在起落点精确贴合、展开全屏途中平滑淡出
@@ -593,7 +647,9 @@ internal fun HeroCoverFlightDisplayLayer(
                                     book = readerBook,
                                     palette = landingPalette,
                                     isCompact = cardWDp < 72.dp || cardHDp < 96.dp,
-                                    isLarge = cardWDp >= 132.dp,
+                                    // Match `RetiringHeroFlightOverlayLayer` & resting `BookCoverView`:
+                                    // only `ComicDetailCover` (`16.dp`) renders large 14sp/4-line typography.
+                                    isLarge = startCornerDp >= 15.dp,
                                 )
                             }
                         }

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,17 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -437,7 +427,7 @@ internal fun OnlineBrowsePopoversLayer(
                 orderedSources.map { src ->
                     VitroGlassPopoverItem(
                         label = src.name,
-                        icon = Icons.Rounded.Extension,
+                        icon = SquartorIcons.Extension,
                         selected = activeSourceKey == src.key,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -449,7 +439,7 @@ internal fun OnlineBrowsePopoversLayer(
                 orderedNovelSources.map { src ->
                     VitroGlassPopoverItem(
                         label = src.bookSourceName,
-                        icon = Icons.Rounded.Extension,
+                        icon = SquartorIcons.Extension,
                         selected = activeNovelSourceUrl == src.bookSourceUrl,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -466,7 +456,7 @@ internal fun OnlineBrowsePopoversLayer(
                 listOf(
                     VitroGlassPopoverItem(
                         label = "前往扩展与书源导入",
-                        icon = Icons.Rounded.Tune,
+                        icon = SquartorIcons.Tune,
                         selected = false,
                         onClick = { flipHost.onOpenComicSourcesSettings?.invoke() },
                     ),
@@ -519,7 +509,7 @@ internal fun OnlineBrowsePopoversLayer(
                     add(
                         VitroGlassPopoverItem(
                             label = "漫画",
-                            icon = Icons.Rounded.Extension,
+                            icon = SquartorIcons.Extension,
                             selected = browseMode == OnlineBrowseMode.Comic,
                             onClick = { flipHost.setBrowseMode(OnlineBrowseMode.Comic) },
                         ),
@@ -529,7 +519,7 @@ internal fun OnlineBrowsePopoversLayer(
                     add(
                         VitroGlassPopoverItem(
                             label = "轻小说",
-                            icon = Icons.AutoMirrored.Rounded.MenuBook,
+                            icon = SquartorIcons.MenuBook,
                             selected = browseMode == OnlineBrowseMode.LightNovel,
                             onClick = { flipHost.setBrowseMode(OnlineBrowseMode.LightNovel) },
                         ),
@@ -545,25 +535,24 @@ internal fun OnlineBrowsePopoversLayer(
         val sortActiveForAnchor = flipHost.singleSearchSortModeState.value != SingleSearchSortMode.Default ||
             flipHost.singleSearchServerSortActiveState.value
         val filterActiveForAnchor = flipHost.hasActiveSingleSearchFilter
-        val searchHasQueryForAnchor = flipHost.searchQueryState.value.isNotBlank()
         val topRightCapsuleAnchorContent: @Composable () -> Unit = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
                 modifier = Modifier.padding(horizontal = 4.dp),
             ) {
-                val slot1Icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search
-                val slot1Tint = if (searchExpanded || searchHasQueryForAnchor) accentOnGlass else palette.text
+                val slot1Icon = if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search
+                val slot1Tint = if (searchExpanded) accentOnGlass else palette.text
                 val slot2Icon = when {
-                    browseMode == OnlineBrowseMode.LightNovel -> Icons.AutoMirrored.Rounded.MenuBook
-                    else -> Icons.Rounded.Extension
+                    browseMode == OnlineBrowseMode.LightNovel -> SquartorIcons.MenuBook
+                    else -> SquartorIcons.Extension
                 }
                 val slots = buildList {
                     add(slot1Icon to slot1Tint)
                     if (!isSingleDrillAnchor && bothExtensionsAnchor) {
                         add(slot2Icon to palette.text)
                     }
-                    add(Icons.Rounded.MoreHoriz to palette.text)
+                    add(SquartorIcons.MoreHoriz to palette.text)
                 }
                 slots.forEach { (ic, tint) ->
                     Box(
@@ -618,7 +607,7 @@ internal fun OnlineBrowsePopoversLayer(
                     add(
                         VitroGlassPopoverItem(
                             label = "三列网格",
-                            icon = Icons.Rounded.GridView,
+                            icon = SquartorIcons.GridView,
                             selected = viewMode == OnlineComicViewMode.Grid3,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -629,7 +618,7 @@ internal fun OnlineBrowsePopoversLayer(
                     add(
                         VitroGlassPopoverItem(
                             label = "列表视图",
-                            icon = Icons.AutoMirrored.Rounded.ViewList,
+                            icon = SquartorIcons.ViewList,
                             selected = viewMode == OnlineComicViewMode.List,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -641,7 +630,7 @@ internal fun OnlineBrowsePopoversLayer(
                     add(
                         VitroGlassPopoverItem(
                             label = "列表视图",
-                            icon = Icons.AutoMirrored.Rounded.ViewList,
+                            icon = SquartorIcons.ViewList,
                             selected = true,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -652,8 +641,8 @@ internal fun OnlineBrowsePopoversLayer(
                 }
                 OnlineFeedBrowseFlow.entries.forEachIndexed { idx, flow ->
                     val flowIcon = when (flow) {
-                        OnlineFeedBrowseFlow.Paged -> Icons.Rounded.AutoStories
-                        OnlineFeedBrowseFlow.ContinuousScroll -> Icons.Rounded.ViewStream
+                        OnlineFeedBrowseFlow.Paged -> SquartorIcons.AutoStories
+                        OnlineFeedBrowseFlow.ContinuousScroll -> SquartorIcons.ViewStream
                     }
                     add(
                         VitroGlassPopoverItem(

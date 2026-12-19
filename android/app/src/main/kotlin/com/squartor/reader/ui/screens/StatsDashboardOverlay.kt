@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -35,10 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -214,7 +211,7 @@ internal fun DailyActivityTrendOverlay(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ChevronLeft,
+                            imageVector = SquartorIcons.ChevronLeft,
                             contentDescription = null,
                             tint = titleInk.copy(alpha = 0.78f),
                             modifier = Modifier.size(19.dp),
@@ -278,7 +275,7 @@ internal fun DailyActivityTrendOverlay(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
+                            imageVector = SquartorIcons.ChevronRight,
                             contentDescription = null,
                             tint = titleInk.copy(alpha = if (periodOffset < 0) 0.78f else 0.24f),
                             modifier = Modifier.size(19.dp),
@@ -302,7 +299,7 @@ internal fun DailyActivityTrendOverlay(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = null,
                     tint = titleInk.copy(alpha = 0.72f),
                     modifier = Modifier.size(16.dp),

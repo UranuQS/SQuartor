@@ -558,6 +558,7 @@ internal fun BoxScope.ReaderViewportStageLayer(
                     val safeEndInclusive = (ann.endCharOffset - 1).coerceAtLeast(ann.startCharOffset)
                     interaction.activeSelectionRange = ann.startCharOffset..safeEndInclusive
                     interaction.activeSelectionChapterIndex = ann.chapterIndex
+                    interaction.selectionBloomOrigin = null
                     interaction.isSelectionDismissing = false
                     interaction.isSelectionDraggingHandle = false
                     scope.launch { interaction.selectionBloomAnim.snapTo(1f) }
@@ -715,6 +716,7 @@ internal fun BoxScope.ReaderViewportStageLayer(
             activeSelectionChapterIndex = interaction.activeSelectionChapterIndex,
             selectionBloomProgress = interaction.selectionBloomAnim.value,
             selectionBloomOrigin = interaction.selectionBloomOrigin,
+            isSelectionDismissing = interaction.isSelectionDismissing,
             ttsHighlightRange = resolvedTtsHighlightRange,
             ttsHighlightChapterIndex = if (ttsState.active) ttsState.chapterIndex else -1,
             onTapAnnotation = stableOnTapAnnotation,

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -22,9 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -148,7 +146,7 @@ internal fun VeneraImportSheet(
                     .background(neutralOrbBg),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = if (importing) "取消导入" else "关闭",
                     tint = palette.text.copy(alpha = 0.78f),
                     modifier = Modifier.size(16.dp),
@@ -306,7 +304,7 @@ internal fun VeneraImportSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     SourceMiniActionPill(
-                                        icon = Icons.Rounded.Close,
+                                        icon = SquartorIcons.Close,
                                         label = "取消",
                                         tint = palette.text.copy(alpha = 0.72f),
                                         bg = neutralOrbBg,
@@ -314,7 +312,7 @@ internal fun VeneraImportSheet(
                                         onClick = { onLoginConsentPendingChange(false) },
                                     )
                                     SourceMiniActionPill(
-                                        icon = Icons.Rounded.CheckCircle,
+                                        icon = SquartorIcons.CheckCircle,
                                         label = "确认导入",
                                         tint = danger,
                                         bg = danger.copy(alpha = if (palette.isLight) 0.10f else 0.16f),
@@ -416,7 +414,7 @@ private fun VeneraImportPreviewStats(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(0.6.dp)
+                .height(0.5.dp)
                 .background(palette.text.copy(alpha = if (palette.isLight) 0.06f else 0.08f)),
         )
         Row(
@@ -595,7 +593,7 @@ private fun VeneraImportResultSummary(
         modifier = Modifier.padding(horizontal = 4.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.CheckCircle,
+            imageVector = SquartorIcons.CheckCircle,
             contentDescription = null,
             tint = accent,
             modifier = Modifier.size(22.dp),

@@ -213,8 +213,24 @@ internal fun OnlineNovelCategoryMorphPanelContent(
     }
     val safeGroupIdx = selectedGroupTabIdx.coerceIn(0, (orderedGroups.size - 1).coerceAtLeast(0))
 
+    val sheetBodyMode = when {
+        isLoading && kinds.isEmpty() -> 0
+        kinds.isEmpty() -> 1
+        else -> 2
+    }
     Box(modifier = Modifier.fillMaxWidth()) {
-        if (isLoading && kinds.isEmpty()) {
+        AnimatedContent(
+            targetState = sheetBodyMode,
+            transitionSpec = {
+                (fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(160, easing = FastOutSlowInEasing)))
+                    .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ ->
+                        tween(220, easing = FastOutSlowInEasing)
+                    })
+            },
+            label = "lnCatKindsCrossfade",
+        ) { mode ->
+        if (mode == 0) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -243,7 +259,7 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                     }
                 }
             }
-        } else if (kinds.isEmpty()) {
+        } else if (mode == 1) {
             val emptyMessage = when {
                 !kindsError.isNullOrBlank() -> kindsError
                 kindsRequiresLogin -> "该书源需要登录账号或验证后才可获取分类"
@@ -281,7 +297,7 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                                 Text(
                                     text = "重新获取",
                                     color = colors.textPrimary,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -299,7 +315,7 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                                 Text(
                                     text = "登录 / 同步 Cookie",
                                     color = Color.White,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -532,6 +548,7 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                     }
                 }
             }
+        }
         }
 
         // Floating transparent header sitting above the scrollEdgeVeil viewport (1:1 ReaderTocPanel)

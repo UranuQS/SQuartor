@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -7,7 +8,6 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -15,7 +15,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.ui.layout.layout
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -48,16 +47,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,9 +79,12 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,6 +96,7 @@ import com.squartor.reader.novel.OnlineNovelSummary
 import com.squartor.reader.drawHeroSlotPrebakedShadow
 import com.squartor.reader.resolveHeroSlotShadowConfig
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalReadingStyle
@@ -225,7 +224,7 @@ internal fun OnlineDetailHeroCoverSection(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = topInset + 10.dp + 44.dp + 12.dp, start = 20.dp, end = 20.dp, bottom = 14.dp),
+                .padding(top = topInset + 10.dp + 44.dp + 12.dp, start = 16.dp, end = 16.dp, bottom = 14.dp),
         ) {
             // Centered Hero Cover Slot (participates in BOTH Explore->Detail Hero AND Detail->Reader Hero!)
             val detailCoverShadowConfig = remember(isDark, auraPrimary) {
@@ -244,7 +243,7 @@ internal fun OnlineDetailHeroCoverSection(
                         // during Hero flight, otherwise the flying cover chases a moving
                         // target and snaps on the final frame.
                         if (coords.isAttached && isHeroSettledForMeasure()) {
-                            onMeasuredTargetRect(coords.boundsInRoot())
+                            onMeasuredTargetRect(coords.unclippedBoundsInRoot())
                         }
                     }
                     .drawBehind {
@@ -509,12 +508,12 @@ internal fun OnlineDetailTagStripRow(
                 }
             },
     ) {
-        val minContentWidth = (maxWidth - 40.dp).coerceAtLeast(0.dp)
+        val minContentWidth = (maxWidth - 32.dp).coerceAtLeast(0.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(scrollState)
-                .padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
         ) {
             Column(
                 horizontalAlignment = if (hasHorizontalOverflow) Alignment.Start else Alignment.CenterHorizontally,
@@ -603,7 +602,7 @@ internal fun OnlineDetailActionAndSynopsisSection(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 0.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 0.dp)
             .graphicsLayer {
                 if (suppressCloseHeroFlight) {
                     alpha = 1f
@@ -629,28 +628,11 @@ internal fun OnlineDetailActionAndSynopsisSection(
                     tier = GlassPressTier.Orb,
                     isDarkSurface = isDark,
                 )
-                .then(
-                    if (!isDark) {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFFF0F1F4))
-                    } else {
-                        Modifier.ios27GlassSurface(
-                            shape = CircleShape,
-                            palette = palette,
-                            style = readingStyle,
-                            variant = Ios27GlassVariant.Chrome,
-                            backdrop = null,
-                            isInteractive = false,
-                            showContrastBorder = false,
-                            shadowScale = 0.55f,
-                            showFingerHighlight = false,
-                        )
-                    },
-                ),
+                .clip(CircleShape)
+                .background(if (!isDark) Color(0xFFF0F1F4) else com.squartor.reader.ui.theme.SquartorSurfaces.InsetOrbDark),
         ) {
             Icon(
-                imageVector = if (inShelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                imageVector = if (inShelf) SquartorIcons.Bookmark else SquartorIcons.BookmarkBorder,
                 contentDescription = "加入书架",
                 tint = if (inShelf) accentOnGlass else palette.text,
                 modifier = Modifier.size(21.dp),
@@ -697,7 +679,7 @@ internal fun OnlineDetailActionAndSynopsisSection(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
+                        imageVector = SquartorIcons.PlayArrow,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(20.dp),
@@ -739,18 +721,25 @@ internal fun OnlineDetailActionAndSynopsisSection(
     // ── Optional Compact Collapsible Synopsis on Open Canvas (ZERO box!) ──
     val descText = loadedDetails?.description?.trim().orEmpty()
     val shownDesc = descText.displayAppZh()
-    val synopsisEasing = remember { CubicBezierEasing(0.32f, 0.0f, 0.22f, 1.0f) }
     val expandFrac by animateFloatAsState(
         targetValue = if (synopsisExpanded) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (synopsisExpanded) 320 else 260,
-            easing = synopsisEasing,
+        animationSpec = spring(
+            dampingRatio = 0.90f,
+            stiffness = 340f,
+            visibilityThreshold = 0.001f,
         ),
         label = "detailSynopsisExpandFrac",
     )
-    var fullLineCount by remember(shownDesc) { mutableIntStateOf(0) }
-    var collapsedHeightPx by remember(shownDesc) { mutableIntStateOf(0) }
-    var fullHeightPx by remember(shownDesc) { mutableIntStateOf(0) }
+    val synopsisMeasurer = rememberTextMeasurer()
+    val baseSynopsisStyle = LocalTextStyle.current
+    val synopsisStyle = remember(baseSynopsisStyle) {
+        baseSynopsisStyle.merge(
+            TextStyle(
+                fontSize = 13.sp,
+                lineHeight = 19.5.sp,
+            ),
+        )
+    }
     AnimatedVisibility(
         visible = descText.isNotBlank(),
         enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
@@ -760,75 +749,115 @@ internal fun OnlineDetailActionAndSynopsisSection(
             ),
         exit = ExitTransition.None,
     ) {
-        val settledCollapsed = !synopsisExpanded && expandFrac <= 0.005f
-        val showBottomFeather = !settledCollapsed && fullLineCount > 2 && expandFrac < 0.995f
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 14.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp)
                 .graphicsLayer {
                     alpha = detailContentRevealAlphaProvider()
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onToggleSynopsis,
-                )
-                .clipToBounds()
-                .layout { measurable, constraints ->
-                    val placeable = measurable.measure(constraints)
-                    val targetH = if (settledCollapsed || fullLineCount <= 2 || collapsedHeightPx <= 0 || fullHeightPx <= collapsedHeightPx) {
-                        placeable.height
-                    } else {
-                        val hMin = collapsedHeightPx.coerceAtMost(placeable.height)
-                        val hMax = fullHeightPx.coerceAtLeast(hMin).coerceAtMost(placeable.height)
-                        (hMin + (hMax - hMin) * expandFrac).roundToInt().coerceIn(hMin, placeable.height)
-                    }
-                    layout(placeable.width, targetH) {
-                        placeable.placeRelative(0, 0)
-                    }
-                }
-                .drawWithContent {
-                    drawContent()
-                    if (showBottomFeather && size.height > 8f) {
-                        val fadeH = (24.dp.toPx()).coerceAtMost(size.height * 0.45f)
-                        val featherStrength = (1f - expandFrac).coerceIn(0f, 1f)
-                        val featherBg = palette.unifiedCanvasBackground
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                1f to featherBg.copy(alpha = 0.90f * featherStrength),
-                                startY = size.height - fadeH,
-                                endY = size.height,
-                            ),
-                            topLeft = Offset(0f, size.height - fadeH),
-                            size = Size(size.width, fadeH),
-                        )
-                    }
                 },
         ) {
-            Text(
-                text = shownDesc,
-                color = palette.muted,
-                fontSize = 13.sp,
-                lineHeight = 19.5.sp,
-                maxLines = if (settledCollapsed) 2 else Int.MAX_VALUE,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { res ->
-                    if (!settledCollapsed) {
-                        fullLineCount = res.lineCount
-                        fullHeightPx = res.size.height
-                        collapsedHeightPx = if (res.lineCount > 2) {
-                            ceil(res.getLineBottom(1)).toInt().coerceAtLeast(1)
+            val maxWidthPx = constraints.maxWidth.coerceAtLeast(1)
+            val collapsedMeasure = remember(shownDesc, maxWidthPx, synopsisStyle) {
+                synopsisMeasurer.measure(
+                    text = shownDesc,
+                    style = synopsisStyle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    constraints = Constraints(maxWidth = maxWidthPx),
+                )
+            }
+            val fullMeasure = remember(shownDesc, maxWidthPx, synopsisStyle) {
+                synopsisMeasurer.measure(
+                    text = shownDesc,
+                    style = synopsisStyle,
+                    maxLines = Int.MAX_VALUE,
+                    constraints = Constraints(maxWidth = maxWidthPx),
+                )
+            }
+            val hMin = collapsedMeasure.size.height.coerceAtLeast(1)
+            val hMax = fullMeasure.size.height.coerceAtLeast(hMin)
+            val hasOverflow = fullMeasure.lineCount > 2 && hMax > hMin
+            val frac = expandFrac.coerceIn(0f, 1f)
+            val showBottomFeather = hasOverflow && frac > 0.004f && frac < 0.995f
+            val collapsedOverlayAlpha = if (hasOverflow) (1f - frac / 0.14f).coerceIn(0f, 1f) else 0f
+            val fullTextAlpha = if (hasOverflow) (frac / 0.14f).coerceIn(0f, 1f) else 1f
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (hasOverflow) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onToggleSynopsis,
+                            )
                         } else {
-                            res.size.height
+                            Modifier
+                        },
+                    )
+                    .clipToBounds()
+                    .layout { measurable, innerConstraints ->
+                        val placeable = measurable.measure(
+                            innerConstraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                        )
+                        val targetH = if (!hasOverflow) {
+                            placeable.height
+                        } else {
+                            val clampedMin = hMin.coerceAtMost(placeable.height.coerceAtLeast(hMin))
+                            val clampedMax = hMax.coerceAtLeast(clampedMin)
+                            (clampedMin + (clampedMax - clampedMin) * frac).roundToInt()
+                                .coerceIn(clampedMin, clampedMax)
                         }
-                    } else if (fullLineCount == 0 && res.hasVisualOverflow) {
-                        fullLineCount = 3
-                        collapsedHeightPx = res.size.height
+                        layout(placeable.width, targetH) {
+                            placeable.placeRelative(0, 0)
+                        }
                     }
-                },
-            )
+                    .drawWithContent {
+                        drawContent()
+                        if (showBottomFeather && size.height > 8f) {
+                            val fadeH = (26.dp.toPx()).coerceAtMost(size.height * 0.45f)
+                            val featherStrength = (1f - frac).coerceIn(0f, 1f)
+                            val featherBg = palette.unifiedCanvasBackground
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    1f to featherBg.copy(alpha = 0.92f * featherStrength),
+                                    startY = size.height - fadeH,
+                                    endY = size.height,
+                                ),
+                                topLeft = Offset(0f, size.height - fadeH),
+                                size = Size(size.width, fadeH),
+                            )
+                        }
+                    },
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (fullTextAlpha > 0.002f) {
+                        Text(
+                            text = shownDesc,
+                            color = palette.muted,
+                            style = synopsisStyle,
+                            maxLines = Int.MAX_VALUE,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = fullTextAlpha
+                            },
+                        )
+                    }
+                    if (hasOverflow && collapsedOverlayAlpha > 0.002f) {
+                        Text(
+                            text = shownDesc,
+                            color = palette.muted,
+                            style = synopsisStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = collapsedOverlayAlpha
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }

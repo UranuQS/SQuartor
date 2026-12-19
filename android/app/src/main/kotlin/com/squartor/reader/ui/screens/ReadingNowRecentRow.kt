@@ -239,7 +239,7 @@ internal fun RecentVerticalBookCard(
                     com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
                 ),
                 color = palette.text,
-                fontSize = 11.8.sp,
+                fontSize = 12.sp,
                 lineHeight = 15.sp,
                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 fontWeight = FontWeight.Medium,

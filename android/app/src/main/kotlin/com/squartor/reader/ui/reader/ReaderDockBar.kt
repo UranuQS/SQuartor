@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -15,8 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -330,7 +329,7 @@ internal fun ReaderBottomDockBar(
                         onTap = onTapToc,
                     ) { glyphScaleProvider ->
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            imageVector = SquartorIcons.FormatListBulleted,
                             contentDescription = "目录与书签",
                             tint = tocIconColor,
                             modifier = Modifier

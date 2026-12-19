@@ -398,7 +398,7 @@ internal fun OnlineNovelTextOnlyListRow(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(0.65.dp)
+                    .height(0.5.dp)
                     .drawWithContent {
                         if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
                         drawContent()
@@ -496,6 +496,17 @@ internal fun OnlineComicHorizontalSearchCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(coverHeight)
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        val b = coords.unclippedVisibleBoundsInRoot()
+                        coverBoundsRef[0] = b
+                        if (b != Rect.Zero) {
+                            liveCoverRects?.put(comicKey, rectToken to b)
+                        } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
+                            liveCoverRects.remove(comicKey)
+                        }
+                    }
+                }
                 .graphicsLayer {
                     scaleX = cardPressScale
                     scaleY = cardPressScale
@@ -519,17 +530,6 @@ internal fun OnlineComicHorizontalSearchCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
-                            val b = coords.unclippedVisibleBoundsInRoot()
-                            coverBoundsRef[0] = b
-                            if (b != Rect.Zero) {
-                                liveCoverRects?.put(comicKey, rectToken to b)
-                            } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
-                                liveCoverRects.remove(comicKey)
-                            }
-                        }
-                    }
                     .drawWithContent {
                         if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
                         drawContent()

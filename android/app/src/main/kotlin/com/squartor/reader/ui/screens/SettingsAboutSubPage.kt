@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -43,26 +44,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.SystemUpdateAlt
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,23 +60,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -99,16 +84,20 @@ import androidx.compose.ui.unit.sp
 import com.squartor.reader.R
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.ui.components.PredictiveBackSubpageHost
+import com.squartor.reader.ui.components.computeUnderlyingParallaxScrimAlpha
+import com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LiquidGlassOrb
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
-import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.time.Instant
 import java.time.ZoneId
@@ -122,26 +111,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private enum class AboutOriginCard {
-    Changelog,
-    ToolsGroup,
-    Licenses,
-}
-
-private fun AboutChildPage.originCard(): AboutOriginCard = when (this) {
-    AboutChildPage.Changelog -> AboutOriginCard.Changelog
-    AboutChildPage.LogsAndConfig,
-    AboutChildPage.RenderPerfLab -> AboutOriginCard.ToolsGroup
-    AboutChildPage.Licenses -> AboutOriginCard.Licenses
-}
-
 /**
  * 「关于 SQuartor」严格对齐 V2 方案 2 SVG：
  * - 上半 ~42% 呈现轻景深虚化（10.dp DoF）樱花插画光幕，C2 平滑渐隐融入设置页统一净底；
  * - 居中大图标（72.dp）+ SQuartor + 版本串 + 检查新版本胶囊；
- * - 下方 3 组 YumeBox 风格极简无图标分组玻璃卡（复用 HyperOsUnifiedGlassSheet，克制中性微光边，无紫红霓虹描边）；
- * - 全部内容严格收束在一屏内不可上下滑动，无底部版权行；
- * - 弹窗全部走无界 InWindowVitroBottomSheet + iOS 26 三段式顶栏。
+ * - 下方 3 组 YumeBox 风格极简分组玻璃卡（复用 HyperOsUnifiedGlassSheet，克制中性微光边）；
+ * - 三级子页全部采用 Option B 标准 iOS 横向 Push (`PredictiveBackSubpageHost`)。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -150,6 +125,7 @@ internal fun AboutSubPage(
     bookCount: Int = 0,
     onApplyImportedStyle: ((ReadingStyle) -> Unit)? = null,
     onBack: () -> Unit,
+    onNestedChildActiveChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -211,30 +187,31 @@ internal fun AboutSubPage(
         }
     }
 
-    // Child sub-pages driven by shared Apple Card Container-Transform Hero controller
-    val suppressHeroCanopy = LocalSuppressAboutHeroCanopy.current
+    // Child sub-pages driven by unified Option B PredictiveBackSubpageHost (iOS horizontal Push)
     val aboutCatalogGlassEnv = remember { SettingsCatalogGlassEnv() }
-    val morphBackdropFill = remember(palette.isLight, palette.background) {
-        if (palette.isLight) lerpColor(palette.background, Color(0xFF141820), 0.12f) else Color.Black
+    var activeChild by remember { mutableStateOf<AboutChildPage?>(null) }
+    var retainedChild by remember { mutableStateOf<AboutChildPage?>(null) }
+    val childPresenceState = remember { mutableFloatStateOf(0f) }
+
+    fun openChildPage(child: AboutChildPage) {
+        retainedChild = child
+        activeChild = child
     }
-    val childMorph = rememberSettingsNestedChildMorphController<AboutChildPage, AboutOriginCard>(
-        slotForChild = { it.originCard() },
-        cardOriginCornerDp = 22.dp,
-        fallbackScreenCornerDp = 32.dp,
-    )
-    val aboutSinkClipPath = remember { Path() }
 
     var updateSheetResult by remember { mutableStateOf<AboutUpdateCheckResult?>(null) }
     var changelogEntries by remember { mutableStateOf(BuiltInReleaseNotes) }
     var isFetchingChangelog by remember { mutableStateOf(false) }
 
-    val hasNestedOverlay = childMorph.activeChild != null || childMorph.retainedChild != null || updateSheetResult != null
-    BackHandler(enabled = hasNestedOverlay) {
-        if (updateSheetResult != null) {
-            updateSheetResult = null
-        } else {
-            childMorph.close()
-        }
+    val hasNestedChild = activeChild != null || retainedChild != null || updateSheetResult != null
+    LaunchedEffect(hasNestedChild) {
+        onNestedChildActiveChanged(hasNestedChild)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onNestedChildActiveChanged(false) }
+    }
+
+    BackHandler(enabled = updateSheetResult != null) {
+        updateSheetResult = null
     }
 
     // SAF Launchers for Diagnostic Log Export & Settings JSON Export/Import
@@ -319,90 +296,89 @@ internal fun AboutSubPage(
     val resolvedSheetBackdrop = if (useUpdateSheetBackdrop) sheetPageBackdrop else null
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind {
-                if (childMorph.retainedChild != null && childMorph.progressAnim.value > 0.002f) {
-                    drawRect(morphBackdropFill)
-                }
-            },
+        modifier = Modifier.fillMaxSize(),
     ) {
         SettingsUnifiedGlassBackdropHost(
             palette = palette,
             heroPrimaryColor = heroPrimary,
             useSharedSubPagePreBlur = true,
-            drawAtmosphereBackground = !suppressHeroCanopy,
+            drawAtmosphereBackground = true,
             catalogGlassEnv = aboutCatalogGlassEnv,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    val s = childMorph.sinkScale()
-                    scaleX = s
-                    scaleY = s
-                }
+                .then(if (activeChild != null) Modifier.clearAndSetSemantics {} else Modifier)
                 .drawWithContent {
-                    val sinkCorner = childMorph.sinkCornerRadiusPx()
-                        .coerceIn(0f, minOf(size.width, size.height) * 0.25f)
-                    if (sinkCorner > 0.5f) {
-                        aboutSinkClipPath.rewind()
-                        aboutSinkClipPath.addRoundRect(
-                            RoundRect(
-                                left = 0f,
-                                top = 0f,
-                                right = size.width,
-                                bottom = size.height,
-                                cornerRadius = CornerRadius(sinkCorner, sinkCorner),
-                            ),
-                        )
-                        clipPath(aboutSinkClipPath) {
-                            this@drawWithContent.drawContent()
-                        }
-                    } else {
+                    val cp = childPresenceState.floatValue.coerceIn(0f, 1f)
+                    if (cp < 0.999f) {
                         drawContent()
+                        if (cp > 0.001f) {
+                            val scrimA = computeUnderlyingParallaxScrimAlpha(
+                                foregroundPresence = cp,
+                                isLight = palette.isLight,
+                            )
+                            if (scrimA > 0.001f) {
+                                drawRect(Color.Black.copy(alpha = scrimA))
+                            }
+                        }
+                    }
+                }
+                .graphicsLayer {
+                    val cp = childPresenceState.floatValue.coerceIn(0f, 1f)
+                    translationX = if (cp > 0.001f) {
+                        computeUnderlyingParallaxTranslationX(
+                            widthPx = size.width,
+                            foregroundPresence = cp,
+                        )
+                    } else {
+                        0f
                     }
                 }
                 .then(if (useUpdateSheetBackdrop) Modifier.glassSceneBackdrop(sheetPageBackdrop) else Modifier)
-                .then(if (suppressHeroCanopy) Modifier else Modifier.background(canvasBg)),
+                .background(canvasBg),
         ) {
-            val sharedBackdrop = LocalVitroBackdrop.current
-            val aboutOrbBackdrop = rememberGlassSceneBackdrop()
-            val useAboutOrbBackdrop = !suppressHeroCanopy
+            val aboutOrbPreBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
+                readingStyle = style,
+                isLight = isLight,
+                enabled = true,
+            )
+            val aboutOrbBackdrop = aboutOrbPreBlurBundle.effectiveBackdrop
 
             BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(childMorph.originHostModifier()),
+                modifier = Modifier.fillMaxSize(),
             ) {
             // Dynamic Liquid Mesh Orbs ambient canopy (Scheme B) dissolving seamlessly into canvasBg
             val canopyHeight = (maxHeight * 0.42f).coerceIn(280.dp, 380.dp)
             val brandTopPadding = (maxHeight * 0.19f).coerceIn(topInset + 86.dp, 204.dp)
             val aboutScrollState = rememberScrollState()
-            val badgeContainerColor = accentColor.copy(alpha = if (isLight) 0.12f else 0.18f)
-            val badgeIconTint = if (isLight) accentColor else Color(0xFFFFB7C5)
+            val badgeContainerColor = if (isLight) Color(0xFF10131C).copy(alpha = 0.05f) else Color.White.copy(alpha = 0.08f)
+            val badgeIconTint = settingsMonochromeIconTint(palette)
 
             // ===== LAYER 0 + 1: SCROLLABLE EDITORIAL ABOUT LAYOUT WITH LIVE LIQUID MESH ORBS =====
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (useAboutOrbBackdrop) Modifier.glassSceneBackdrop(aboutOrbBackdrop) else Modifier)
-                    .then(if (useAboutOrbBackdrop) Modifier.background(canvasBg) else Modifier)
+                    .subpageGlassSceneBackdrop(
+                        bundle = aboutOrbPreBlurBundle,
+                        topOnly = true,
+                        topOnlyFraction = 0.26f,
+                        useHeroPatchFreeze = false,
+                    )
+                    .background(canvasBg)
                     .verticalScroll(aboutScrollState),
             ) {
-                if (!suppressHeroCanopy) {
-                    AboutLiquidMeshOrbsCanopy(
-                        isLight = isLight,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(canopyHeight),
-                    )
-                }
+                AboutLiquidMeshOrbsCanopy(
+                    isLight = isLight,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(canopyHeight),
+                )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(
-                            start = 18.dp,
-                            end = 18.dp,
+                            start = 16.dp,
+                            end = 16.dp,
                             top = brandTopPadding,
                             bottom = bottomInset + 24.dp,
                         ),
@@ -518,7 +494,7 @@ internal fun AboutSubPage(
                                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.SystemUpdateAlt,
+                                                    imageVector = SquartorIcons.SystemUpdateAlt,
                                                     contentDescription = null,
                                                     tint = badgeIconTint,
                                                     modifier = Modifier.size(17.dp),
@@ -555,7 +531,7 @@ internal fun AboutSubPage(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Check,
+                                                    imageVector = SquartorIcons.Check,
                                                     contentDescription = null,
                                                     tint = badgeIconTint,
                                                     modifier = Modifier.size(16.dp),
@@ -573,29 +549,25 @@ internal fun AboutSubPage(
                             }
                         }
 
-                        // Right Action: Changelog (container-transform origin for AboutChildPage.Changelog)
+                        // Right Action: Changelog (Option B horizontal Push)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
-                                .then(childMorph.originCardBoundsModifier(AboutOriginCard.Changelog)),
+                                .height(46.dp),
                         ) {
                             HyperOsUnifiedGlassSheet(
                                 palette = palette,
                                 heroAccentColor = heroPrimary,
                                 cornerRadius = 22.dp,
                                 interactiveDrag = false,
-                                contentDrawModifier = childMorph.originCardContentCaptureModifier(AboutOriginCard.Changelog),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(childMorph.originCardHiddenAlphaModifier(AboutOriginCard.Changelog)),
+                                modifier = Modifier.fillMaxSize(),
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clickable {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            childMorph.open(AboutChildPage.Changelog)
+                                            openChildPage(AboutChildPage.Changelog)
                                             if (!isFetchingChangelog) {
                                                 isFetchingChangelog = true
                                                 scope.launch {
@@ -616,7 +588,7 @@ internal fun AboutSubPage(
                                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.History,
+                                            imageVector = SquartorIcons.History,
                                             contentDescription = null,
                                             tint = palette.text,
                                             modifier = Modifier.size(17.dp),
@@ -643,7 +615,7 @@ internal fun AboutSubPage(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AboutIconDetailRow(
-                                icon = Icons.Rounded.Code,
+                                icon = SquartorIcons.Code,
                                 title = "项目源码",
                                 subtitle = "github.com/UranuQS/SQuartor",
                                 badgeContainerColor = badgeContainerColor,
@@ -658,7 +630,7 @@ internal fun AboutSubPage(
                             )
                             SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 18.dp)
                             AboutIconDetailRow(
-                                icon = Icons.Rounded.BugReport,
+                                icon = SquartorIcons.BugReport,
                                 title = "问题反馈",
                                 subtitle = "GitHub Issues · 缺陷汇报与功能建议",
                                 badgeContainerColor = badgeContainerColor,
@@ -674,130 +646,96 @@ internal fun AboutSubPage(
                         }
                     }
 
-                    // Group 2: 进入应用自动检测更新 / 渲染与性能实验室 / 日志与配置（收进二级子页）
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(childMorph.originCardBoundsModifier(AboutOriginCard.ToolsGroup)),
+                    // Group 2: 进入应用自动检测更新 / 渲染与性能实验室 / 日志与配置
+                    HyperOsUnifiedGlassSheet(
+                        palette = palette,
+                        heroAccentColor = heroPrimary,
+                        cornerRadius = 22.dp,
+                        interactiveDrag = false,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        HyperOsUnifiedGlassSheet(
-                            palette = palette,
-                            heroAccentColor = heroPrimary,
-                            cornerRadius = 22.dp,
-                            interactiveDrag = false,
-                            contentDrawModifier = childMorph.originCardContentCaptureModifier(AboutOriginCard.ToolsGroup),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(childMorph.originCardHiddenAlphaModifier(AboutOriginCard.ToolsGroup)),
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                SettingsToggleRow(
-                                    title = "进入应用自动检测更新",
-                                    checked = style.autoCheckUpdatesOnStartup,
-                                    palette = palette.copy(primary = accentColor),
-                                    onCheckedChange = { enabled ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onApplyImportedStyle?.invoke(style.copy(autoCheckUpdatesOnStartup = enabled))
-                                    },
-                                )
-                                SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 18.dp)
-                                AboutIconDetailRow(
-                                    icon = Icons.Rounded.Tune,
-                                    title = "渲染与性能实验室",
-                                    subtitle = "当前材质：$materialPipelineLabel",
-                                    badgeContainerColor = badgeContainerColor,
-                                    badgeIconTint = badgeIconTint,
-                                    palette = palette,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        childMorph.open(AboutChildPage.RenderPerfLab)
-                                    },
-                                )
-                                SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 18.dp)
-                                AboutIconDetailRow(
-                                    icon = Icons.Rounded.Description,
-                                    title = "日志与配置",
-                                    subtitle = "导出诊断日志 · 导入 / 导出设置 JSON",
-                                    badgeContainerColor = badgeContainerColor,
-                                    badgeIconTint = badgeIconTint,
-                                    palette = palette,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        childMorph.open(AboutChildPage.LogsAndConfig)
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    // Group 3: 引用库与开源许可
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(childMorph.originCardBoundsModifier(AboutOriginCard.Licenses)),
-                    ) {
-                        HyperOsUnifiedGlassSheet(
-                            palette = palette,
-                            heroAccentColor = heroPrimary,
-                            cornerRadius = 22.dp,
-                            interactiveDrag = false,
-                            contentDrawModifier = childMorph.originCardContentCaptureModifier(AboutOriginCard.Licenses),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(childMorph.originCardHiddenAlphaModifier(AboutOriginCard.Licenses)),
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsToggleRow(
+                                title = "进入应用自动检测更新",
+                                checked = style.autoCheckUpdatesOnStartup,
+                                palette = palette.copy(primary = accentColor),
+                                onCheckedChange = { enabled ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onApplyImportedStyle?.invoke(style.copy(autoCheckUpdatesOnStartup = enabled))
+                                },
+                            )
+                            SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 16.dp)
                             AboutIconDetailRow(
-                                icon = Icons.AutoMirrored.Rounded.MenuBook,
-                                title = "引用库与开源许可",
-                                subtitle = "Jetpack Compose · Vitro · Backdrop · …",
+                                icon = SquartorIcons.Tune,
+                                title = "渲染与性能实验室",
+                                subtitle = "当前材质：$materialPipelineLabel",
                                 badgeContainerColor = badgeContainerColor,
                                 badgeIconTint = badgeIconTint,
                                 palette = palette,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    childMorph.open(AboutChildPage.Licenses)
+                                    openChildPage(AboutChildPage.RenderPerfLab)
+                                },
+                            )
+                            SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 16.dp)
+                            AboutIconDetailRow(
+                                icon = SquartorIcons.Description,
+                                title = "日志与配置",
+                                subtitle = "导出诊断日志 · 导入 / 导出设置 JSON",
+                                badgeContainerColor = badgeContainerColor,
+                                badgeIconTint = badgeIconTint,
+                                palette = palette,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    openChildPage(AboutChildPage.LogsAndConfig)
                                 },
                             )
                         }
                     }
+
+                    // Group 3: 引用库与开源许可
+                    HyperOsUnifiedGlassSheet(
+                        palette = palette,
+                        heroAccentColor = heroPrimary,
+                        cornerRadius = 22.dp,
+                        interactiveDrag = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        AboutIconDetailRow(
+                            icon = SquartorIcons.MenuBook,
+                            title = "引用库与开源许可",
+                            subtitle = "Jetpack Compose · Vitro · Backdrop · …",
+                            badgeContainerColor = badgeContainerColor,
+                            badgeIconTint = badgeIconTint,
+                            palette = palette,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                openChildPage(AboutChildPage.Licenses)
+                            },
+                        )
+                    }
                 }
             }
 
-            // ===== LAYER 2: TOP-LEFT FLOATING INTERACTIVE LIQUID GLASS BACK ORB & TOAST =====
-            CompositionLocalProvider(
-                LocalPreBlurredVitroBackdrops provides emptyList(),
-                LocalPreBlurredVitroLayers provides emptyList(),
-            ) {
-                Box(
+            // ===== LAYER 2: TOP-LEFT FLOATING INTERACTIVE LIQUID GLASS BACK ORB =====
+            com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(aboutOrbPreBlurBundle) {
+                LiquidGlassOrb(
+                    onTap = { onBack() },
+                    palette = palette,
+                    size = 44.dp,
+                    style = style,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = aboutOrbBackdrop,
+                    tintOverride = Color.Unspecified,
+                    maxPullX = 16.dp,
+                    maxPullY = 16.dp,
+                    contentDescription = "返回",
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 20.dp, top = topInset + 10.dp)
-                        .size(44.dp)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = "返回"
-                        }
-                        .vitroInteractiveCard(
-                            shape = CircleShape,
-                            variant = Ios27GlassVariant.Chrome,
-                            palette = palette,
-                            style = style,
-                            backdrop = if (useAboutOrbBackdrop) aboutOrbBackdrop else sharedBackdrop,
-                            disableVitroBackdrop = !useAboutOrbBackdrop && sharedBackdrop == null,
-                            tintOverride = if (isLight) {
-                                Color.White.copy(alpha = 0.22f)
-                            } else {
-                                Color(0xFF1A1420).copy(alpha = 0.34f)
-                            },
-                            showFloatingCapsuleChrome = true,
-                            verticalOnly = false,
-                            maxPullDp = 14.dp,
-                            pressScaleTarget = null,
-                            onClick = onBack,
-                        ),
-                    contentAlignment = Alignment.Center,
+                        .padding(start = 16.dp, top = topInset + 10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = SquartorIcons.ChevronLeft,
                         contentDescription = null,
                         tint = if (isLight) Color(0xFF1D1721) else Color.White,
                         modifier = Modifier.size(20.dp),
@@ -807,14 +745,8 @@ internal fun AboutSubPage(
         }
         }
 
-        // Soft dim scrim over Z=0 while Z=1 is expanding/collapsing (identical to SettingsScreen!)
-        SettingsNestedChildDimScrim(
-            controller = childMorph,
-            isLight = palette.isLight,
-        )
-
         // =========================================================================
-        // FULL-SCREEN SETTINGS-STYLE CHILD SUB-PAGES WITH 100% SETTINGS CARD CONTAINER-TRANSFORM PARITY
+        // FULL-SCREEN SETTINGS-STYLE CHILD SUB-PAGES (Option B: PredictiveBackSubpageHost)
         // =========================================================================
         val accentPalette = rememberSettingsAccentPalette(palette)
         val badgeBg = accentColor.copy(alpha = if (isLight) 0.12f else 0.19f)
@@ -826,7 +758,7 @@ internal fun AboutSubPage(
                             SubPageScaffold(
                                 title = "版本更新日志",
                                 palette = palette,
-                                onBack = { childMorph.close() },
+                                onBack = { activeChild = null },
                             ) {
                                 changelogEntries.forEachIndexed { idx, entry ->
                                     IosSettingsSection(
@@ -891,7 +823,7 @@ internal fun AboutSubPage(
 
                                 Ios27GlassCapsuleButton(
                                     text = "在 GitHub 查看全部版本",
-                                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    icon = SquartorIcons.OpenInNew,
                                     palette = accentPalette,
                                     prominent = false,
                                     modifier = Modifier.fillMaxWidth(),
@@ -907,7 +839,7 @@ internal fun AboutSubPage(
                             SubPageScaffold(
                                 title = "日志与配置",
                                 palette = palette,
-                                onBack = { childMorph.close() },
+                                onBack = { activeChild = null },
                             ) {
                                 IosSettingsSection(
                                     header = "诊断日志",
@@ -915,7 +847,7 @@ internal fun AboutSubPage(
                                     palette = palette,
                                 ) {
                                     AboutSubPageActionRow(
-                                        icon = Icons.Rounded.Description,
+                                        icon = SquartorIcons.Description,
                                         title = "导出诊断日志 (.txt)",
                                         subtitle = "保存设备参数、渲染状态与近期运行日志",
                                         palette = palette,
@@ -945,7 +877,7 @@ internal fun AboutSubPage(
                                         Text(
                                             text = "v$aboutVersionName · $materialShortLabel · $bookCount 本",
                                             color = palette.text.copy(alpha = 0.85f),
-                                            fontSize = 12.5.sp,
+                                            fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             style = TabularNumStyle,
                                             maxLines = 1,
@@ -961,7 +893,7 @@ internal fun AboutSubPage(
                                     palette = palette,
                                 ) {
                                     AboutSubPageActionRow(
-                                        icon = Icons.Rounded.Upload,
+                                        icon = SquartorIcons.Upload,
                                         title = "导出当前设置 (.json)",
                                         subtitle = "备份字号、行距、主题配色与液态玻璃偏好",
                                         palette = palette,
@@ -977,7 +909,7 @@ internal fun AboutSubPage(
                                     )
                                     SettingsRowDivider(palette, startIndent = 64.dp, endIndent = 18.dp)
                                     AboutSubPageActionRow(
-                                        icon = Icons.Rounded.Download,
+                                        icon = SquartorIcons.Download,
                                         title = "导入设置配置 (.json)",
                                         subtitle = "选择之前导出的 SQuartor 配置并立即生效",
                                         palette = palette,
@@ -996,7 +928,7 @@ internal fun AboutSubPage(
                             RenderPerfLabSubPage(
                                 style = style,
                                 palette = palette,
-                                onBack = { childMorph.close() },
+                                onBack = { activeChild = null },
                             )
                         }
 
@@ -1004,7 +936,7 @@ internal fun AboutSubPage(
                             SubPageScaffold(
                                 title = "引用库",
                                 palette = palette,
-                                onBack = { childMorph.close() },
+                                onBack = { activeChild = null },
                             ) {
                                 IosSettingsSection(
                                     header = "第三方开源项目与字体",
@@ -1056,13 +988,13 @@ internal fun AboutSubPage(
                                         Text(
                                             text = "${lib.version} · ${lib.description}",
                                             color = palette.muted,
-                                            fontSize = 12.5.sp,
+                                            fontSize = 12.sp,
                                             lineHeight = 18.sp,
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        imageVector = SquartorIcons.OpenInNew,
                                         contentDescription = null,
                                         tint = palette.muted.copy(alpha = 0.65f),
                                         modifier = Modifier.size(16.dp),
@@ -1078,14 +1010,29 @@ internal fun AboutSubPage(
             }
         }
 
-        SettingsNestedChildMorphOverlayHost(
-            controller = childMorph,
-            palette = palette,
-            style = style,
-            heroAccentColor = heroPrimary,
-            catalogGlassEnv = aboutCatalogGlassEnv,
-            childContent = childPageContent,
-        )
+        val overlayChild = activeChild ?: retainedChild
+        PredictiveBackSubpageHost(
+            visible = activeChild != null,
+            backEnabled = activeChild != null && updateSheetResult == null,
+            isLight = palette.isLight,
+            onDismiss = { activeChild = null },
+            onPresenceChanged = { p ->
+                childPresenceState.floatValue = p
+                if (p <= 0.001f && activeChild == null && retainedChild != null) {
+                    retainedChild = null
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val child = overlayChild ?: return@PredictiveBackSubpageHost
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(canvasBg),
+            ) {
+                childPageContent(child)
+            }
+        }
 
         // Floating toast overlay above both AboutSubPage and child sub-pages
         AnimatedVisibility(
@@ -1113,7 +1060,7 @@ internal fun AboutSubPage(
                     Text(
                         text = msg,
                         color = palette.text,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )

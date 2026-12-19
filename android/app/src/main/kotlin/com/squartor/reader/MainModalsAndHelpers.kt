@@ -1,6 +1,8 @@
 package com.squartor.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
@@ -35,14 +37,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.LibraryAdd
-import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -75,6 +69,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -577,6 +572,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             enterDampingRatio = 0.88f,
             enterStiffness = 400f,
             exitStiffness = 440f,
+            modifier = Modifier.zIndex(28f),
         ) {
             ImportBooksScreen(
                 palette = palette,
@@ -638,7 +634,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     }
     val dockContextualAction = remember {
         DockContextualAction(
-            icon = Icons.Rounded.Add,
+            icon = SquartorIcons.Add,
             contentDescription = "添加书籍",
             onClick = {
                 // On Tab 0 (在读), LiquidDockActionOrb morphs into Search magnifying glass and flips to Online Comic Search;
@@ -692,17 +688,17 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         listOf(
             VitroGlassPopoverItem(
                 label = "导入书籍",
-                icon = Icons.Rounded.LibraryAdd,
+                icon = SquartorIcons.LibraryAdd,
                 subItems = listOf(
                     VitroGlassPopoverItem(
                         label = "导入文件",
-                        icon = Icons.Rounded.UploadFile,
+                        icon = SquartorIcons.UploadFile,
                         closeParentOnClick = true,
                         onClick = { latestDockPickBookFiles() },
                     ),
                     VitroGlassPopoverItem(
                         label = "扫描文件夹",
-                        icon = Icons.Rounded.CreateNewFolder,
+                        icon = SquartorIcons.CreateNewFolder,
                         closeParentOnClick = true,
                         onClick = { latestDockPickBookFolder() },
                     ),
@@ -710,7 +706,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             ),
             VitroGlassPopoverItem(
                 label = "批量选择",
-                icon = Icons.Rounded.SelectAll,
+                icon = SquartorIcons.SelectAll,
                 onClick = {
                     showStatsDetailState.value = false
                     showImportPageState.value = false
@@ -953,15 +949,89 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             }
         }
     }
+    val addOrbBatchMorphAnim = remember {
+        Animatable(if (isAnyBatchDockActive) 1f else 0f)
+    }
+    LaunchedEffect(isAnyBatchDockActive) {
+        val target = if (isAnyBatchDockActive) 1f else 0f
+        if (kotlin.math.abs(addOrbBatchMorphAnim.value - target) > 0.001f) {
+            addOrbBatchMorphAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 320f),
+            )
+        }
+    }
+    val addMenuDensity = LocalDensity.current
+    val effectiveAddMenuAnchorBounds = remember(addDockOrbBoundsState.value, isAnyBatchDockActive, addMenuDensity) {
+        val base = addDockOrbBoundsState.value
+        if (base != null && isAnyBatchDockActive) {
+            val shrinkThresholdPx = with(addMenuDensity) { 48.dp.toPx() }
+            if (base.width > shrinkThresholdPx) {
+                val targetDiaPx = with(addMenuDensity) { 44.dp.toPx() }
+                val shiftYPx = with(addMenuDensity) { ((62f - 44f) * 0.5f).dp.toPx() }
+                val cx = base.right - targetDiaPx * 0.5f
+                val cy = base.center.y + shiftYPx
+                Rect(
+                    left = cx - targetDiaPx * 0.5f,
+                    top = cy - targetDiaPx * 0.5f,
+                    right = cx + targetDiaPx * 0.5f,
+                    bottom = cy + targetDiaPx * 0.5f,
+                )
+            } else {
+                base
+            }
+        } else {
+            base
+        }
+    }
     VitroGlassPopoverMenu(
         visible = addMenuTargetVisible,
         onDismiss = { showAddBookMenuState.value = false },
-        anchorBoundsInRoot = addDockOrbBoundsState.value,
+        anchorBoundsInRoot = effectiveAddMenuAnchorBounds,
         palette = palette,
-        anchorIcon = Icons.Rounded.Add,
-        anchorIconSize = 23.dp,
-        anchorIconTint = if (palette.isLight) palette.text else Color(0xFF9EA2B0),
-        anchorCornerDp = 29.dp,
+        anchorContent = {
+            val anchorTint = if (palette.isLight) palette.text else Color(0xFF9EA2B0)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = SquartorIcons.Add,
+                    contentDescription = null,
+                    tint = anchorTint,
+                    modifier = Modifier
+                        .size(23.dp)
+                        .graphicsLayer {
+                            val bt = addOrbBatchMorphAnim.value.coerceIn(0f, 1f)
+                            val u = ((bt - 0.35f) / 0.30f).coerceIn(0f, 1f)
+                            val smooth = u * u * (3f - 2f * u)
+                            alpha = (1f - smooth).coerceIn(0f, 1f)
+                            rotationZ = bt * 45f
+                            val dip = (1f - 0.14f * kotlin.math.sin(bt * kotlin.math.PI).toFloat()) * (1f - 0.06f * bt)
+                            scaleX = dip
+                            scaleY = dip
+                        },
+                )
+                Icon(
+                    imageVector = SquartorIcons.Close,
+                    contentDescription = null,
+                    tint = anchorTint,
+                    modifier = Modifier
+                        .size(23.dp)
+                        .graphicsLayer {
+                            val bt = addOrbBatchMorphAnim.value.coerceIn(0f, 1f)
+                            val u = ((bt - 0.35f) / 0.30f).coerceIn(0f, 1f)
+                            val smooth = u * u * (3f - 2f * u)
+                            alpha = smooth.coerceIn(0f, 1f)
+                            rotationZ = (bt - 1f) * 45f
+                            val dip = (1f - 0.14f * kotlin.math.sin(bt * kotlin.math.PI).toFloat()) * (1f - 0.06f * bt)
+                            scaleX = dip
+                            scaleY = dip
+                        },
+                )
+            }
+        },
+        anchorCornerDp = if (isAnyBatchDockActive) 22.dp else 29.dp,
         width = 218.dp,
         backdrop = activeDockBackdrop,
         onPresentingChanged = { presenting ->
@@ -1074,7 +1144,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                         palette = palette,
                         style = style,
                         variant = Ios27GlassVariant.ReaderSheet,
-                        backdrop = if (needRootBackdrop) rootBackdrop else null,
+                        backdrop = activeDockBackdrop ?: if (needRootBackdrop) rootBackdrop else null,
                         isInteractive = false,
                         showContrastBorder = false,
                     )
@@ -1240,7 +1310,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                         palette = palette,
                         style = style,
                         variant = Ios27GlassVariant.ReaderSheet,
-                        backdrop = if (needRootBackdrop) rootBackdrop else null,
+                        backdrop = activeDockBackdrop ?: if (needRootBackdrop) rootBackdrop else null,
                         isInteractive = false,
                         showContrastBorder = false,
                     )
@@ -1326,7 +1396,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     palette = palette,
                     style = style,
                     variant = Ios27GlassVariant.Chrome,
-                    backdrop = if (needRootBackdrop) rootBackdrop else null,
+                    backdrop = activeDockBackdrop ?: if (needRootBackdrop) rootBackdrop else null,
                     tintOverride = Color(0xFFFF3B30).copy(alpha = 0.14f),
                     showContrastBorder = false,
                 )
@@ -1334,7 +1404,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.ErrorOutline,
+                imageVector = SquartorIcons.ErrorOutline,
                 contentDescription = null,
                 tint = palette.accentText,
                 modifier = Modifier.size(20.dp),
@@ -1351,7 +1421,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 modifier = Modifier.size(28.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = "关闭",
                     tint = palette.muted,
                     modifier = Modifier.size(16.dp),

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.BitmapFactory
 import com.squartor.reader.comic.WebComicStreamEngine
 import com.squartor.reader.ui.glass.decodeHardwareImageBytes
@@ -33,8 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -902,7 +901,7 @@ internal fun MangaImagePageSlicesLayer(
                                         .padding(horizontal = 14.dp, vertical = 7.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Refresh,
+                                        imageVector = SquartorIcons.Refresh,
                                         contentDescription = "重试加载",
                                         tint = highlightAccentColor,
                                         modifier = Modifier.size(14.dp),

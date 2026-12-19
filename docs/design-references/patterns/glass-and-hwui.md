@@ -56,9 +56,13 @@
 4. **静止胶囊严禁叠第二层 `Stroke` / `.border()` 亮白线框**：外缘高光统一由 `SinglePassAgslLiquidGlass` 与 `SinglePassAgslPopoverGlassLayer` 同源菲涅尔着色器呈现。
 
 ### 原子交接、非玻璃触发源与收起阻尼
-- **首帧零闪烁交接**：展开首帧用 `withFrameNanos { }` 延迟 1 帧隐原生胶囊并经 `PopoverAnchorPortal` 移交前景；保留原版 `Glasmio` 光学散焦（`contentBlur + portalBlur <= 8.0.dp`）与过渡期前景弯月透镜折射（静止态返回 `null` 零开销）。
+- **首帧零闪烁交接 & 暗色锚点 1:1 光学对齐**：展开首帧用 `withFrameNanos { }` 延迟 1 帧隐原生胶囊并经 `PopoverAnchorPortal` 移交前景；`SinglePassAgslPopoverGlassLayer` 暗色 `anchorTint / brightness / saturation` 与静止 Dock/顶栏圆球严格 1:1 同源，`GlasmioLiquidMenuMorph.visuallyCollapsed` 要求 `sourceOpacity > 0.985f`，根除 `+ → ×` 与菜单收起末帧亮度跳变。
+- **弹出列表拖拽高亮规范（iOS 26 原生 / Glasmio `IosMenus` 方案 B）**：展开后的 L1/L2 弹出菜单在条目间上下滑选时，**仅保留跟手滑移的行选中胶囊 + 逐行触感 + 面板拖拽弹性形变**；`BigGlow + LittleGlow` 触点照明严格限定在「点击源按钮展开瞬间脉冲」、主/小 Dock 与独立玻璃控件上，**严禁**在已展开的菜单列表玻璃表面叠手指大光斑或整面泛白（Glasmio 大面板 `minDim >= 160dp` 时 `bigOpacity = 0f` 且 `IosMenus` 列表滑选默认关闭表面光斑）。
 - **非玻璃触发源统一模板（`SettingsPickerRow`）**：实体按钮、无底框 `···`、设置行尾文字展开 Popover 时，**必须**传入与静止态一致的 `anchorContent`（或提供 `anchorContent` 兜底防止独立渲染时 `anchorPortal == null` 锚点变白）、完整 `anchorBoundsInRoot`、`anchorCornerDp = 16.dp`、`tintOverride = Color.Unspecified`，并用 `onOrbVisibilityChanged` 控制整块触发区 `alpha`。
-- **严禁落位“原地震一下”二次回弹**；**阅读器大卡片 `largeSheetMode` 低惯性收起阻尼必须长期保留**（已由单测守门）。
+- **阅读器大卡片 `largeSheetMode` 单实体圆球融胶囊规范（已由单测守门）**：
+  - 保留 `largeSheetMode` 高阻尼无发跳隔离（`damping 0.92–0.96, kick = 0, sourceKick <= 3.5dp`），**严禁落位二次抖动回弹**；
+  - 开关节奏对齐发现页舒展手感（`SheetOpenSpring = 0.364s`、`SheetCloseMainSpring = 0.448s`）；收起采用 Glasmio 最新单实体同频公式（去 `recoilY/merge^3` 漂移、隐藏态 `sourceX/Y` 从圆球中心出发、快速 `0.28s` 收方成 1:1 饱满圆球，再由基部向两侧铺展并经 `20dp smin` 水滴颈部融入横向胶囊），**严禁**对宽胶囊锚点硬压成扁椭圆或用过快锚点弹簧扯成两个分离球；
+  - 开启 `useNativeGlasmioOptics = true`（`44dp/9dp` 玻璃壳液态透镜 + `8.0dp` 散焦），高不透明阅读器底漆（`alpha > 0.72`）在圆球段按 `baseTMat²` 平滑退回通透液态玻璃同时靠 `thickGlassT` 保持厚玻璃散射；内容层采用 **等比 cover 居中缩放 + `TileMode.CLAMP` 纯散焦模糊**（仅裁在 `panelRect` 圆球内），**严禁**在 2.1:1 高面板内容层叠加 `FOREGROUND_MORPH_LENS_AGSL` 以防小缩放直线切边。
 
 ---
 

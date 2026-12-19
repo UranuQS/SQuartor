@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.animate
@@ -13,12 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.AutoAwesomeMotion
-import androidx.compose.material.icons.rounded.Collections
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -231,7 +226,7 @@ internal fun rememberMorphSheetHandle(
         densityVal = density.density,
         panelRadiusPx = panelCornerPxRef[0],
         largeSheetMode = !usePageWheelSpring,
-        useNativeGlasmioOptics = false,
+        useNativeGlasmioOptics = true,
     )
     val morph = remember(driver) {
         ReaderSheetMorphValues(
@@ -976,16 +971,27 @@ internal fun ReaderMorphingSheetHost(
                                 val fullW = size.width.coerceAtLeast(1f)
                                 val fullH = size.height.coerceAtLeast(1f)
                                 transformOrigin = TransformOrigin(0f, 0f)
+                                // Aspect-preserving cover-fit scale keeps tall 2.1:1 Reader sheets
+                                // proportional inside the shrinking 1:1 round glass orb (zero pancake
+                                // squash, zero empty edge bands) with Glasmio CLAMP optical defocus blur.
                                 val zoom = if (isPageWheel) (1f + (snap.contentZoom - 1f) * 0.45f) else snap.contentZoom
-                                scaleX = (curW / fullW) * zoom
-                                scaleY = (curH / fullH) * zoom
-                                translationX = localL + curW * 0.5f * (1f - zoom)
-                                translationY = localT + curH * 0.5f * (1f - zoom) + dragShiftY
+                                val fitScale = if (isPageWheel) {
+                                    0f
+                                } else {
+                                    maxOf(curW / fullW, curH / fullH)
+                                }
+                                val liveScaleX = (if (isPageWheel) curW / fullW else fitScale) * zoom
+                                val liveScaleY = (if (isPageWheel) curH / fullH else fitScale) * zoom
+                                scaleX = liveScaleX
+                                scaleY = liveScaleY
+                                translationX = localL + (curW - fullW * liveScaleX) * 0.5f
+                                translationY = localT + (curH - fullH * liveScaleY) * 0.5f + dragShiftY
                                 alpha = snap.contentAlpha.coerceIn(0f, 1f)
                                 renderEffect = contentBlurCache.resolveBlurEffect(
                                     blurDp = snap.contentBlurDp,
                                     densityVal = this.density,
                                     enabled = true,
+                                    clampEdges = true,
                                 )
                             } else {
                                 transformOrigin = TransformOrigin.Center
@@ -1178,7 +1184,7 @@ internal fun ReaderMorphingSheetHost(
                     }
                     ReaderMorphOrigin.Toc -> {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            imageVector = SquartorIcons.FormatListBulleted,
                             contentDescription = null,
                             tint = originIconColor,
                             modifier = Modifier.size(21.dp),
@@ -1223,9 +1229,9 @@ internal fun ReaderMorphingSheetHost(
                                     originInactiveIconColor
                                 }
                                 listOf(
-                                    Icons.Rounded.Search to searchTint,
-                                    (if (isWebComic) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.Collections) to galleryTint,
-                                    Icons.Rounded.AutoAwesomeMotion to pageWheelTint,
+                                    SquartorIcons.Search to searchTint,
+                                    (if (isWebComic) SquartorIcons.ViewList else SquartorIcons.Collections) to galleryTint,
+                                    SquartorIcons.AutoAwesomeMotion to pageWheelTint,
                                 ).forEach { (icon, tint) ->
                                     Box(
                                         contentAlignment = Alignment.Center,

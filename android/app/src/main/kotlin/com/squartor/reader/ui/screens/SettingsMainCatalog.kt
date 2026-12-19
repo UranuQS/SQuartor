@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
@@ -39,13 +40,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.FormatPaint
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,8 +71,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -131,12 +123,7 @@ internal fun MainSettingsCatalog(
     catalogGlassEnv: SettingsCatalogGlassEnv? = null,
     isVisible: Boolean,
     isVisibleState: State<Boolean>? = null,
-    hiddenCardSlot: SettingsCardSlot? = null,
-    captureCardSlot: SettingsCardSlot? = null,
-    onCaptureCardContent: ((SettingsCardSlot, androidx.compose.ui.graphics.drawscope.ContentDrawScope) -> Unit)? = null,
     onOpenSubPage: (SettingsSubPage) -> Unit,
-    onCatalogCoordsChanged: (LayoutCoordinates) -> Unit = {},
-    onCardBoundsChanged: (SettingsCardSlot, LayoutCoordinates) -> Unit = { _, _ -> },
 ) {
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
@@ -403,9 +390,6 @@ internal fun MainSettingsCatalog(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onGloballyPositioned { coords ->
-                onCatalogCoordsChanged(coords)
-            }
             .background(canvasBg),
     ) {
         SettingsUnifiedGlassBackdropHost(
@@ -432,9 +416,9 @@ internal fun MainSettingsCatalog(
                                 },
                             )
                             .padding(
-                                start = 20.dp,
+                                start = 16.dp,
                                 top = topContentPad,
-                                end = 20.dp,
+                                end = 16.dp,
                                 bottom = bottomContentPad,
                             ),
                     ) {
@@ -444,9 +428,6 @@ internal fun MainSettingsCatalog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(if (useCompactScroll) 152.dp else 184.dp)
-                                .onGloballyPositioned { coords ->
-                                    onCardBoundsChanged(SettingsCardSlot.TopHeroBanner, coords)
-                                }
                                 .onSizeChanged { sz ->
                                     if (sz != heroCardSizePx) {
                                         heroCardSizePx = sz
@@ -459,21 +440,9 @@ internal fun MainSettingsCatalog(
                                     scaleY = s
                                     translationX = heroDragOffsetX.floatValue
                                     translationY = heroDragOffsetY.floatValue
-                                    alpha = if (hiddenCardSlot == SettingsCardSlot.TopHeroBanner) 0f else 1f
                                 }
                                 .clip(heroCardShape)
-                                .then(heroDragModifier)
-                                .then(
-                                    if (captureCardSlot == SettingsCardSlot.TopHeroBanner && onCaptureCardContent != null) {
-                                        Modifier.drawWithContent {
-                                            onCaptureCardContent(SettingsCardSlot.TopHeroBanner, this)
-                                            drawContent()
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                ,
+                                .then(heroDragModifier),
                         ) {
                             val bakedHero = heroBakedBitmap
                             if (bakedHero != null && !palette.isLight) {
@@ -603,17 +572,12 @@ internal fun MainSettingsCatalog(
                                 header = "阅读与体验",
                             ) {
                                 SettingsHomeTonalRow(
-                                    slot = SettingsCardSlot.BentoAppearance,
-                                    icon = Icons.Rounded.FormatPaint,
+                                    icon = SquartorIcons.FormatPaint,
                                     title = "外观与材质",
                                     summary = appearanceSummary,
                                     palette = palette,
                                     monoIconTint = monoIconTint,
                                     chevronTint = subtleChevronTint,
-                                    hiddenCardSlot = hiddenCardSlot,
-                                    captureCardSlot = captureCardSlot,
-                                    onCaptureCardContent = onCaptureCardContent,
-                                    onCardBoundsChanged = onCardBoundsChanged,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onOpenSubPage(SettingsSubPage.Appearance)
@@ -621,17 +585,12 @@ internal fun MainSettingsCatalog(
                                 )
                                 SettingsRowDivider(palette = palette, startIndent = 58.dp, endIndent = 16.dp)
                                 SettingsHomeTonalRow(
-                                    slot = SettingsCardSlot.BentoSources,
-                                    icon = Icons.Rounded.Extension,
+                                    icon = SquartorIcons.Extension,
                                     title = "扩展与书源",
                                     summary = comicSourcesSummary,
                                     palette = palette,
                                     monoIconTint = monoIconTint,
                                     chevronTint = subtleChevronTint,
-                                    hiddenCardSlot = hiddenCardSlot,
-                                    captureCardSlot = captureCardSlot,
-                                    onCaptureCardContent = onCaptureCardContent,
-                                    onCardBoundsChanged = onCardBoundsChanged,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onOpenSubPage(SettingsSubPage.ComicSources)
@@ -639,17 +598,12 @@ internal fun MainSettingsCatalog(
                                 )
                                 SettingsRowDivider(palette = palette, startIndent = 58.dp, endIndent = 16.dp)
                                 SettingsHomeTonalRow(
-                                    slot = SettingsCardSlot.RowAudiobook,
-                                    icon = Icons.Rounded.Headphones,
+                                    icon = SquartorIcons.Headphones,
                                     title = "听书与语音",
                                     summary = audiobookSummary,
                                     palette = palette,
                                     monoIconTint = monoIconTint,
                                     chevronTint = subtleChevronTint,
-                                    hiddenCardSlot = hiddenCardSlot,
-                                    captureCardSlot = captureCardSlot,
-                                    onCaptureCardContent = onCaptureCardContent,
-                                    onCardBoundsChanged = onCardBoundsChanged,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onOpenSubPage(SettingsSubPage.Audiobook)
@@ -657,25 +611,20 @@ internal fun MainSettingsCatalog(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
 
                             SettingsTonalSection(
                                 palette = palette,
                                 header = "数据",
                             ) {
                                 SettingsHomeTonalRow(
-                                    slot = SettingsCardSlot.BentoCloudSync,
-                                    icon = Icons.Rounded.CloudSync,
+                                    icon = SquartorIcons.CloudSync,
                                     title = "WebDAV 同步",
                                     summary = webDavValue,
                                     statusDotColor = webDavDotColor,
                                     palette = palette,
                                     monoIconTint = monoIconTint,
                                     chevronTint = subtleChevronTint,
-                                    hiddenCardSlot = hiddenCardSlot,
-                                    captureCardSlot = captureCardSlot,
-                                    onCaptureCardContent = onCaptureCardContent,
-                                    onCardBoundsChanged = onCardBoundsChanged,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onOpenSubPage(SettingsSubPage.CloudSync)
@@ -683,17 +632,12 @@ internal fun MainSettingsCatalog(
                                 )
                                 SettingsRowDivider(palette = palette, startIndent = 58.dp, endIndent = 16.dp)
                                 SettingsHomeTonalRow(
-                                    slot = SettingsCardSlot.BentoStorage,
-                                    icon = Icons.Rounded.Storage,
+                                    icon = SquartorIcons.Storage,
                                     title = "存储空间",
                                     summary = storageSummary,
                                     palette = palette,
                                     monoIconTint = monoIconTint,
                                     chevronTint = subtleChevronTint,
-                                    hiddenCardSlot = hiddenCardSlot,
-                                    captureCardSlot = captureCardSlot,
-                                    onCaptureCardContent = onCaptureCardContent,
-                                    onCardBoundsChanged = onCardBoundsChanged,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onOpenSubPage(SettingsSubPage.Storage)
@@ -706,10 +650,6 @@ internal fun MainSettingsCatalog(
                             SettingsHomeAboutFooter(
                                 palette = palette,
                                 chevronTint = subtleChevronTint,
-                                hiddenCardSlot = hiddenCardSlot,
-                                captureCardSlot = captureCardSlot,
-                                onCaptureCardContent = onCaptureCardContent,
-                                onCardBoundsChanged = onCardBoundsChanged,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onOpenSubPage(SettingsSubPage.About)
@@ -804,17 +744,12 @@ private fun rememberSettingsHomePressTint(
  */
 @Composable
 private fun SettingsHomeTonalRow(
-    slot: SettingsCardSlot,
     icon: ImageVector,
     title: String,
     summary: String,
     palette: AppPalette,
     monoIconTint: Color,
     chevronTint: Color,
-    hiddenCardSlot: SettingsCardSlot?,
-    captureCardSlot: SettingsCardSlot?,
-    onCaptureCardContent: ((SettingsCardSlot, androidx.compose.ui.graphics.drawscope.ContentDrawScope) -> Unit)?,
-    onCardBoundsChanged: (SettingsCardSlot, LayoutCoordinates) -> Unit,
     onClick: () -> Unit,
     statusDotColor: Color? = null,
 ) {
@@ -824,6 +759,12 @@ private fun SettingsHomeTonalRow(
         Color.White.copy(alpha = 0.08f)
     }
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.968f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 540f),
+        label = "settingsHomeRowPressScale",
+    )
     val pressTint = rememberSettingsHomePressTint(palette, interactionSource)
 
     Row(
@@ -832,28 +773,16 @@ private fun SettingsHomeTonalRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
-            .onGloballyPositioned { coords ->
-                onCardBoundsChanged(slot, coords)
-            }
-            .graphicsLayer {
-                alpha = if (hiddenCardSlot == slot) 0f else 1f
-            }
-            .then(
-                if (captureCardSlot == slot && onCaptureCardContent != null) {
-                    Modifier.drawWithContent {
-                        onCaptureCardContent(slot, this)
-                        drawContent()
-                    }
-                } else {
-                    Modifier
-                },
-            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
             .drawBehind { drawRect(pressTint.value) }
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Box(
@@ -873,7 +802,7 @@ private fun SettingsHomeTonalRow(
         Text(
             text = title,
             color = palette.text,
-            fontSize = 15.5.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -894,13 +823,13 @@ private fun SettingsHomeTonalRow(
             Text(
                 text = summary,
                 color = palette.muted,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 style = TabularNumStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                imageVector = SquartorIcons.ChevronRight,
                 contentDescription = null,
                 tint = chevronTint,
                 modifier = Modifier.size(16.dp),
@@ -909,22 +838,19 @@ private fun SettingsHomeTonalRow(
     }
 }
 
-/**
- * 设置主页页脚：居中轻文字 `关于 SQuartor · 检查更新 ›`（最小点击高度 `44.dp`），作为页面收尾；
- * 继续上报 [SettingsCardSlot.UnifiedLowerSheet] 坐标，保证进入关于页的形变起点准确。
- */
 @Composable
 private fun SettingsHomeAboutFooter(
     palette: AppPalette,
     chevronTint: Color,
-    hiddenCardSlot: SettingsCardSlot?,
-    captureCardSlot: SettingsCardSlot?,
-    onCaptureCardContent: ((SettingsCardSlot, androidx.compose.ui.graphics.drawscope.ContentDrawScope) -> Unit)?,
-    onCardBoundsChanged: (SettingsCardSlot, LayoutCoordinates) -> Unit,
     onClick: () -> Unit,
 ) {
-    val slot = SettingsCardSlot.UnifiedLowerSheet
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.968f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 540f),
+        label = "settingsHomeFooterPressScale",
+    )
     val pressTint = rememberSettingsHomePressTint(palette, interactionSource)
 
     Box(
@@ -936,22 +862,6 @@ private fun SettingsHomeAboutFooter(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier
                 .defaultMinSize(minHeight = 44.dp)
-                .onGloballyPositioned { coords ->
-                    onCardBoundsChanged(slot, coords)
-                }
-                .graphicsLayer {
-                    alpha = if (hiddenCardSlot == slot) 0f else 1f
-                }
-                .then(
-                    if (captureCardSlot == slot && onCaptureCardContent != null) {
-                        Modifier.drawWithContent {
-                            onCaptureCardContent(slot, this)
-                            drawContent()
-                        }
-                    } else {
-                        Modifier
-                    },
-                )
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = interactionSource,
@@ -959,6 +869,10 @@ private fun SettingsHomeAboutFooter(
                     onClick = onClick,
                 )
                 .drawBehind { drawRect(pressTint.value) }
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
                 .padding(start = 16.dp, end = 12.dp),
         ) {
             Text(
@@ -969,7 +883,7 @@ private fun SettingsHomeAboutFooter(
                 maxLines = 1,
             )
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                imageVector = SquartorIcons.ChevronRight,
                 contentDescription = null,
                 tint = chevronTint,
                 modifier = Modifier.size(15.dp),

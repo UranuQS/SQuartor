@@ -1,7 +1,9 @@
 package com.squartor.reader.ui.screens
 
 import android.os.Build
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -18,8 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -466,40 +466,261 @@ internal fun ReadingNowOnlineComicSearchFace(
 
     val isShowingSearch = searchExpanded && submittedQuery.isNotBlank()
 
-    // Smooth Shelf-parity search bar expansion Animatable
+    // Smooth Shelf-parity search bar expansion + true 3-layer iOS Push/Predictive-Back presence
     val searchExpandAnim = remember { Animatable(if (searchExpanded) 1f else 0f) }
+    val searchPresence = remember { Animatable(if (searchExpanded) 1f else 0f) }
+    var searchPushBackMode by remember { mutableStateOf(false) }
+    var searchExitCommitting by remember { mutableStateOf(false) }
+    var retainedSingleSearchKey by remember { mutableStateOf(expandedSearchSourceKey) }
+    val singleSearchPresence = remember { Animatable(if (expandedSearchSourceKey != null) 1f else 0f) }
+    var singleSearchBackCommitting by remember { mutableStateOf(false) }
+    var searchBackReboundJob by remember { mutableStateOf<Job?>(null) }
+    var singleSearchBackReboundJob by remember { mutableStateOf<Job?>(null) }
+
     LaunchedEffect(searchExpanded) {
-        val target = if (searchExpanded) 1f else 0f
-        searchExpandAnim.animateTo(
-            targetValue = target,
-            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-        )
+        searchBackReboundJob?.cancel()
+        searchBackReboundJob = null
         if (searchExpanded) {
+            searchExitCommitting = false
+            searchPushBackMode = false
+            coroutineScope {
+                launch {
+                    searchPresence.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.88f,
+                            stiffness = 380f,
+                            visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                        ),
+                    )
+                }
+                searchExpandAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                )
+            }
             activeTagCategory = null
             tagCategoryJob?.cancel()
             delay(50)
             runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
-        } else {
+        } else if (!searchExitCommitting) {
+            searchPushBackMode = false
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
+            coroutineScope {
+                launch {
+                    searchPresence.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = 1.0f,
+                            stiffness = 420f,
+                            visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                        ),
+                    )
+                }
+                searchExpandAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                )
+            }
+            flipHost?.searchQueryState?.value = ""
+            novelController.clearSearch()
             searchJob?.cancel()
             submittedQuery = ""
             searchSections = emptyList()
             expandedSearchSourceKey = null
+            retainedSingleSearchKey = null
+            singleSearchPresence.snapTo(0f)
         }
     }
 
-    BackHandler(enabled = isFaceVisible && (showCategoryPanel || showPageJumpMenu || searchExpanded || activeTagCategory != null) && activeComicLaunch == null) {
+    LaunchedEffect(expandedSearchSourceKey) {
+        singleSearchBackReboundJob?.cancel()
+        singleSearchBackReboundJob = null
+        val key = expandedSearchSourceKey
+        if (key != null) {
+            singleSearchBackCommitting = false
+            val wasOpen = retainedSingleSearchKey != null && singleSearchPresence.value > 0.5f
+            retainedSingleSearchKey = key
+            if (!wasOpen) {
+                singleSearchPresence.snapTo(0f)
+            }
+            singleSearchPresence.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.88f,
+                    stiffness = 380f,
+                    visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                ),
+            )
+        } else if (!singleSearchBackCommitting && retainedSingleSearchKey != null) {
+            singleSearchPresence.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 1.0f,
+                    stiffness = 420f,
+                    visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                ),
+            )
+            retainedSingleSearchKey = null
+        }
+    }
+
+    BackHandler(
+        enabled = isFaceVisible &&
+            activeComicLaunch == null &&
+            (showCategoryPanel || showPageJumpMenu || (activeTagCategory != null && !searchExpanded)),
+    ) {
         when {
             showCategoryPanel -> showCategoryPanel = false
             showPageJumpMenu -> showPageJumpMenu = false
-            expandedSearchSourceKey != null -> expandedSearchSourceKey = null
-            searchExpanded -> flipHost.collapseSearch()
             activeTagCategory != null -> {
                 tagCategoryJob?.cancel()
                 activeTagCategory = null
             }
+        }
+    }
+
+    PredictiveBackHandler(
+        enabled = isFaceVisible &&
+            activeComicLaunch == null &&
+            !showCategoryPanel &&
+            !showPageJumpMenu &&
+            searchExpanded &&
+            expandedSearchSourceKey == null &&
+            retainedSingleSearchKey == null &&
+            searchPresence.value >= com.squartor.reader.ui.theme.SquartorMotion.PredictiveBackEnterSettleThreshold &&
+            searchExpandAnim.value >= com.squartor.reader.ui.theme.SquartorMotion.PredictiveBackEnterSettleThreshold,
+    ) { progress: kotlinx.coroutines.flow.Flow<BackEventCompat> ->
+        searchBackReboundJob?.cancel()
+        searchBackReboundJob = null
+        searchPushBackMode = true
+        val tracker = com.squartor.reader.ui.components.PredictiveBackSpringTracker(
+            initialPosition = (1f - searchPresence.value).coerceIn(0f, 1f),
+            omega = com.squartor.reader.ui.components.PREDICTIVE_BACK_SMOOTH_OMEGA,
+        )
+        val smootherJob = com.squartor.reader.ui.components.launchPredictiveBackSmoother(
+            scope = scope,
+            tracker = tracker,
+        ) { smoothP ->
+            searchPresence.snapTo((1f - smoothP).coerceIn(0f, 1f))
+        }
+        try {
+            progress.collect { backEvent ->
+                tracker.target = com.squartor.reader.ui.components.computePredictiveBackVisualProgress(backEvent.progress)
+            }
+            smootherJob.cancel()
+            searchExitCommitting = true
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            // Flip top-right `× -> 🔍` and Discover Mini-Dock immediately on commit release
+            // while keeping the Search layer mounted & populated until its exit glide completes.
+            flipHost?.searchExpandedState?.value = false
+            searchPresence.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 1.0f,
+                    stiffness = 420f,
+                    visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                ),
+                initialVelocity = -tracker.velocity.coerceAtLeast(0f),
+            )
+            searchExpandAnim.snapTo(0f)
+            searchPushBackMode = false
+            searchExitCommitting = false
+            flipHost?.searchQueryState?.value = ""
+            novelController.clearSearch()
+            searchJob?.cancel()
+            submittedQuery = ""
+            searchSections = emptyList()
+            expandedSearchSourceKey = null
+            retainedSingleSearchKey = null
+            singleSearchPresence.snapTo(0f)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            smootherJob.cancel()
+            // Launch cancel rebound on the parent composition scope: this PredictiveBackHandler's
+            // own coroutine is already cancelled, so calling animateTo() directly here would abort
+            // immediately and leave the page frozen at the release offset!
+            val releaseVel = (-tracker.velocity).coerceIn(-2.0f, 6.0f)
+            searchBackReboundJob?.cancel()
+            searchBackReboundJob = scope.launch {
+                searchPresence.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.86f,
+                        stiffness = 460f,
+                        visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                    ),
+                    initialVelocity = releaseVel,
+                )
+                searchPushBackMode = false
+            }
+            throw e
+        } finally {
+            smootherJob.cancel()
+        }
+    }
+
+    PredictiveBackHandler(
+        enabled = isFaceVisible &&
+            activeComicLaunch == null &&
+            !showCategoryPanel &&
+            !showPageJumpMenu &&
+            expandedSearchSourceKey != null &&
+            singleSearchPresence.value >= com.squartor.reader.ui.theme.SquartorMotion.PredictiveBackEnterSettleThreshold,
+    ) { progress: kotlinx.coroutines.flow.Flow<BackEventCompat> ->
+        singleSearchBackReboundJob?.cancel()
+        singleSearchBackReboundJob = null
+        val tracker = com.squartor.reader.ui.components.PredictiveBackSpringTracker(
+            initialPosition = (1f - singleSearchPresence.value).coerceIn(0f, 1f),
+            omega = com.squartor.reader.ui.components.PREDICTIVE_BACK_SMOOTH_OMEGA,
+        )
+        val smootherJob = com.squartor.reader.ui.components.launchPredictiveBackSmoother(
+            scope = scope,
+            tracker = tracker,
+        ) { smoothP ->
+            singleSearchPresence.snapTo((1f - smoothP).coerceIn(0f, 1f))
+        }
+        try {
+            progress.collect { backEvent ->
+                tracker.target = com.squartor.reader.ui.components.computePredictiveBackVisualProgress(backEvent.progress)
+            }
+            smootherJob.cancel()
+            singleSearchBackCommitting = true
+            // Clear drill-down state immediately on commit release so Top Bar (`<` + `[× | ···]`)
+            // transitions right away while Search Detail & Bottom Mini-Dock glide cleanly off-screen.
+            flipHost?.resetSingleSearchRefine()
+            expandedSearchSourceKey = null
+            singleSearchPresence.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 1.0f,
+                    stiffness = 420f,
+                    visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                ),
+                initialVelocity = -tracker.velocity.coerceAtLeast(0f),
+            )
+            retainedSingleSearchKey = null
+            singleSearchBackCommitting = false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            smootherJob.cancel()
+            val releaseVel = (-tracker.velocity).coerceIn(-2.0f, 6.0f)
+            singleSearchBackReboundJob?.cancel()
+            singleSearchBackReboundJob = scope.launch {
+                singleSearchPresence.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.86f,
+                        stiffness = 460f,
+                        visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                    ),
+                    initialVelocity = releaseVel,
+                )
+            }
+            throw e
+        } finally {
+            smootherJob.cancel()
         }
     }
 
@@ -2010,7 +2231,11 @@ internal fun ReadingNowOnlineComicSearchFace(
             novelController = novelController,
             isShowingSearch = isShowingSearch,
             expandedSearchSourceKey = expandedSearchSourceKey,
+            retainedSingleSearchKey = retainedSingleSearchKey,
             onExpandedSearchSourceKeyChanged = { expandedSearchSourceKey = it },
+            searchPresenceProvider = { searchPresence.value },
+            searchPushBackModeProvider = { searchPushBackMode },
+            singleSearchPresenceProvider = { singleSearchPresence.value },
             activeTagCategory = activeTagCategory,
             activeExploreSource = activeExploreSource,
             activeNovelSource = activeNovelSource,
@@ -2239,6 +2464,10 @@ internal fun ReadingNowOnlineComicSearchFace(
                 flipHost?.showSearchFilterMenuState?.value = false
                 showPageJumpMenu = !showPageJumpMenu
             },
+            searchPresenceProvider = { searchPresence.value },
+            searchPushBackModeProvider = { searchPushBackMode },
+            singleSearchRetainedActive = retainedSingleSearchKey != null,
+            singleSearchPresenceProvider = { singleSearchPresence.value },
         )
         }
     }

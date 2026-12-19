@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -27,12 +28,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -326,8 +321,9 @@ internal fun LiquidDockActionOrb(
         }
     }
     // Effective orb presence = reveal fade * popover handoff visibility. While the `+` popover is
-    // presenting or closing (even when entering `batchMode` via `批量选择`), keep the underlying orb
-    // detached until the popover lands on `+`, then smoothly rotate `+` 45° into `×` right before the user!
+    // presenting or closing, keep the underlying orb detached while both the popover's anchorContent
+    // and this orb's batchCloseMorphAnim run the identical 45° `+ -> ×` rotation spring in lockstep,
+    // guaranteeing zero frozen `+` hold and zero 1-frame snap on handoff.
     val effectiveOrbPresenceState = remember(batchMode, staticHideOrb) {
         derivedStateOf {
             val clamped = orbRevealState.value.coerceIn(0f, 1f)
@@ -340,15 +336,12 @@ internal fun LiquidDockActionOrb(
     val orbGlassHiddenState = remember(effectiveOrbPresenceState) {
         derivedStateOf { effectiveOrbPresenceState.value <= 0.01f }
     }
-    LaunchedEffect(batchMode, popoverHidingOrbState.value) {
+    LaunchedEffect(batchMode) {
         val target = if (batchMode) 1f else 0f
-        if (batchMode && popoverHidingOrbState.value && batchCloseMorphAnim.value < 0.01f) {
-            return@LaunchedEffect
-        }
         if (abs(batchCloseMorphAnim.value - target) > 0.001f) {
             batchCloseMorphAnim.animateTo(
                 targetValue = target,
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 320f),
             )
         }
     }
@@ -933,7 +926,7 @@ internal fun LiquidDockActionOrb(
                                     label = "dockBatchCloseOrbTint",
                                 )
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = SquartorIcons.Close,
                                     contentDescription = if (batchDeleteArmed) "取消删除" else "退出批量选择",
                                     tint = closeTint,
                                     modifier = Modifier.size(23.dp),
@@ -941,7 +934,7 @@ internal fun LiquidDockActionOrb(
                             }
                             DockOrbIconMode.IMPORT_COMPLETE -> {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = SquartorIcons.Check,
                                     contentDescription = "导入完成",
                                     tint = palette.primary,
                                     modifier = Modifier.size(23.dp),
@@ -997,7 +990,7 @@ internal fun LiquidDockActionOrb(
                                         if (showBatchCloseOrbIcon) {
                                             val closeDesc = if (batchDeleteArmed) "取消删除" else "退出批量选择"
                                             LiquidDockVectorTintIcon(
-                                                imageVector = Icons.Rounded.Close,
+                                                imageVector = SquartorIcons.Close,
                                                 contentDescription = if (batchMode) closeDesc else null,
                                                 tintProvider = {
                                                     if (batchDeleteArmed) {
@@ -1084,7 +1077,7 @@ internal fun LiquidDockActionOrb(
                                             }
                                             // Front face icon: Search (🔍)
                                             LiquidDockVectorTintIcon(
-                                                imageVector = Icons.Rounded.Search,
+                                                imageVector = SquartorIcons.Search,
                                                 contentDescription = if (isHomeSearchModeActive && !isHomeSearchFaceActive) searchDesc else null,
                                                 tintProvider = orbTintProvider,
                                                 modifier = Modifier
@@ -1103,7 +1096,7 @@ internal fun LiquidDockActionOrb(
                                             )
                                             // Back face icon: Book (📖 返回在读)
                                             LiquidDockVectorTintIcon(
-                                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                                imageVector = SquartorIcons.MenuBook,
                                                 contentDescription = if (isHomeSearchModeActive && isHomeSearchFaceActive) searchDesc else null,
                                                 tintProvider = orbTintProvider,
                                                 modifier = Modifier
@@ -1124,7 +1117,7 @@ internal fun LiquidDockActionOrb(
                                         if (showSwapOrbIcon) {
                                             val flipDesc = if (isStatsAnnotationsFace) "切换至海报墙" else "切换至标注墙"
                                             LiquidDockVectorTintIcon(
-                                                imageVector = Icons.Rounded.SwapHoriz,
+                                                imageVector = SquartorIcons.SwapHoriz,
                                                 contentDescription = if (isStatsDualWallActive) flipDesc else null,
                                                 tintProvider = {
                                                     val df = darkSurfaceFracState.value.coerceIn(0f, 1f)
@@ -1175,7 +1168,7 @@ internal fun LiquidDockActionOrb(
                                     }
                                 } else {
                                     Icon(
-                                        imageVector = Icons.Rounded.Close,
+                                        imageVector = SquartorIcons.Close,
                                         contentDescription = "退出批量选择",
                                         tint = palette.text,
                                         modifier = Modifier.size(23.dp),

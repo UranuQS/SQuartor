@@ -2095,4 +2095,74 @@ class BugfixAndPerformanceRegressionPart3Test {
             ),
         )
     }
+
+    @Test
+    fun shouldRestoreStatusBarsAfterReader_restoresWhenReaderExitsToAnySubpage() {
+        assertFalse(com.squartor.reader.shouldRestoreStatusBarsAfterReader(activeReaderBookId = "b1", retainedReaderBookId = "b1"))
+        assertFalse(com.squartor.reader.shouldRestoreStatusBarsAfterReader(activeReaderBookId = null, retainedReaderBookId = "b1"))
+        assertTrue(com.squartor.reader.shouldRestoreStatusBarsAfterReader(activeReaderBookId = null, retainedReaderBookId = null))
+    }
+
+    @Test
+    fun heroAndZoomCloseVisibilityThresholds_areSubPixelAndUnified() {
+        assertEquals(0.0005f, com.squartor.reader.HeroMotionSpec.CLOSE_COVER_AXIS_VISIBILITY_THRESHOLD, 1e-6f)
+        assertEquals(
+            0.0005f,
+            com.squartor.reader.ui.screens.Ios26ZoomSpec.popCloseSpringSpec().visibilityThreshold ?: -1f,
+            1e-6f,
+        )
+    }
+
+    @Test
+    fun onlineBrowseCoverCards_measureUnclippedBoundsBeforePressScaleLayer() {
+        val candidates = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader/ui/screens"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader/ui/screens"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader/ui/screens"),
+        )
+        val screensDir = candidates.first { it.isDirectory }
+        for ((fileName, expectedSites) in listOf("OnlineBrowseCards.kt" to 2, "OnlineBrowseListRows.kt" to 2)) {
+            val content = java.io.File(screensDir, fileName).readText()
+            val callSites = Regex("""coords\.unclippedVisibleBoundsInRoot\(\)""").findAll(content).toList()
+            assertTrue("$fileName must have >= $expectedSites cover bounds call sites", callSites.size >= expectedSites)
+            for (site in callSites) {
+                val idx = site.range.first
+                val windowBefore = content.substring((idx - 350).coerceAtLeast(0), idx)
+                val windowAfter = content.substring(idx, (idx + 1200).coerceAtMost(content.length))
+                assertFalse(
+                    "$fileName@$idx must NOT measure bounds inside a press-scaled graphicsLayer",
+                    windowBefore.contains("scaleX ="),
+                )
+                assertTrue(
+                    "$fileName@$idx must apply press-scale graphicsLayer AFTER onGloballyPositioned",
+                    windowAfter.contains(".graphicsLayer {"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun annotationsZoomModals_enforceSystemEdgeReserveAndInterruptibleBookZoom() {
+        val candidates = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader/ui/screens"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader/ui/screens"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader/ui/screens"),
+        )
+        val screensDir = candidates.first { it.isDirectory }
+        val bookZoom = java.io.File(screensDir, "StatsAnnotationsZoomModal.kt").readText()
+        val itemZoom = java.io.File(screensDir, "StatsAnnotationsItemZoomModal.kt").readText()
+        assertTrue(
+            "BookZoomModal must key LaunchedEffect on (visible, activeGroup.book.id) and reconcile interruptedDeparture",
+            bookZoom.contains("LaunchedEffect(visible, activeGroup.book.id)") &&
+                bookZoom.contains("val interruptedDeparture = activeDeparture"),
+        )
+        assertTrue(
+            "BookZoomModal must enforce SYSTEM_EDGE_RESERVE_DP before locking BackSwipe",
+            bookZoom.contains("SYSTEM_EDGE_RESERVE_DP") && bookZoom.contains("!inSystemEdge"),
+        )
+        assertTrue(
+            "ItemZoomModal must enforce SYSTEM_EDGE_RESERVE_DP before locking BackSwipe",
+            itemZoom.contains("SYSTEM_EDGE_RESERVE_DP") && itemZoom.contains("!inSystemEdge"),
+        )
+    }
 }

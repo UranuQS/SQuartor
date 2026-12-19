@@ -181,6 +181,46 @@ class GlassArchitectureGuardrailTest {
     }
 
     @Test
+    fun businessScreens_mustNotWipePreBlurredBackdropsOrBypassAgslWithLegacyInteractiveGlass() {
+        val screensDir = File(resolveMainKotlinRoot(), "ui/screens")
+        val wipeRegex = Regex("""LocalPreBlurredVitroBackdrops\s+provides\s+emptyList\s*\(\s*\)""")
+        val legacyInteractiveRegex = Regex("""\bisInteractive\s*=\s*true\b""")
+        val violations = mutableListOf<String>()
+        screensDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            file.readLines().forEachIndexed { idx, line ->
+                if (wipeRegex.containsMatchIn(line)) {
+                    violations += "${file.name}:${idx + 1}: wiping LocalPreBlurredVitroBackdrops forces controls off Single-Pass AGSL"
+                }
+                if (legacyInteractiveRegex.containsMatchIn(line)) {
+                    violations += "${file.name}:${idx + 1}: isInteractive = true bypasses Single-Pass AGSL (use LiquidGlassOrb / vitroInteractiveCard)"
+                }
+            }
+        }
+        assertTrue(
+            "Pre-blur wiping or legacy MotionStretch glass bypasses are forbidden in ui/screens:\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+
+        val requiredPreBlurSubpages = listOf(
+            "RecentReadingFullScreenPage.kt",
+            "OnlineComicDetailPage.kt",
+            "SettingsBentoAndScaffold.kt",
+            "SettingsAboutSubPage.kt",
+            "ImportBooksScreen.kt",
+            "StatsAnnotationsZoomModal.kt",
+            "StatsAnnotationsWall.kt",
+        )
+        for (name in requiredPreBlurSubpages) {
+            val content = File(screensDir, name).readText()
+            assertTrue(
+                "$name must wire rememberSubpageGlassPreBlurBundle for Single-Pass AGSL parity",
+                content.contains("rememberSubpageGlassPreBlurBundle"),
+            )
+        }
+    }
+
+    @Test
     fun designSystemFiles_existAndEliminateRetiredWholePage3DFlipFossils() {
         val repoRoot = resolveRepoRoot()
         val requiredFiles = listOf(
@@ -320,6 +360,101 @@ class GlassArchitectureGuardrailTest {
             assertTrue(
                 "SquartorZLayer must stay strictly ascending at index $i (${zStack[i]} >= ${zStack[i + 1]})",
                 zStack[i] < zStack[i + 1],
+            )
+        }
+    }
+
+    @Test
+    fun heroDestinationSubpages_mustNotStampOriginHeroCoverPatchesIntoBackdrop() {
+        val facadeSrc = File(resolveMainKotlinRoot(), "ui/glass/GlassBackdropFacade.kt").readText()
+        assertTrue(
+            "GlassBackdropFacade.subpageGlassSceneBackdrop must default useHeroPatchFreeze = false so Hero destination pages never stamp origin cover patches",
+            facadeSrc.contains("useHeroPatchFreeze: Boolean = false"),
+        )
+        val detailSrc = File(resolveMainKotlinRoot(), "ui/screens/OnlineComicDetailPage.kt").readText()
+        assertTrue(
+            "OnlineComicDetailPage must explicitly disable useHeroPatchFreeze on detailPreBlurBundle",
+            detailSrc.contains("useHeroPatchFreeze = false"),
+        )
+    }
+
+    @Test
+    fun productionSources_mustUseFramework7SquartorIconsAndAllFilledMainDockTabs() {
+        val mainRoot = resolveMainKotlinRoot()
+        val offenders = mutableListOf<String>()
+        mainRoot.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val text = file.readText()
+                if (text.contains("androidx.compose.material.icons") ||
+                    Regex("""\bIcons\.(?:AutoMirrored\.)?(?:Rounded|Outlined|Filled|Default)\.""").containsMatchIn(text)
+                ) {
+                    offenders += file.relativeTo(mainRoot).path
+                }
+            }
+        assertTrue(
+            "Production sources must use Framework7 SquartorIcons instead of Material Icons, found: $offenders",
+            offenders.isEmpty(),
+        )
+        assertEquals(4, defaultDockDestinations.size)
+        for (dest in defaultDockDestinations) {
+            assertEquals(
+                "Main Dock tab '${dest.label}' must use iOS 26 all-filled icon parity (outlined == filled)",
+                dest.filled,
+                dest.outlined,
+            )
+        }
+    }
+
+    @Test
+    fun uiFontAndSearchPredictiveBack_mustBeWiredEndToEnd() {
+        val repoRoot = resolveRepoRoot()
+        val interFont = File(repoRoot, "android/app/src/main/res/font/inter_variable.ttf")
+        assertTrue("Inter Variable font asset must exist at res/font/inter_variable.ttf", interFont.isFile && interFont.length() > 100_000L)
+
+        val mainShellSrc = File(resolveMainKotlinRoot(), "MainAppShell.kt").readText()
+        assertTrue(
+            "MainAppShell must wire Squartor MaterialTheme typography with Inter Variable / custom UI font",
+            mainShellSrc.contains("rememberSquartorUiFontFamily") && mainShellSrc.contains("typography = squartorTypography"),
+        )
+
+        val searchFaceSrc = File(resolveMainKotlinRoot(), "ui/screens/ReadingNowOnlineComicSearchFace.kt").readText()
+        val predictiveCount = Regex("""\bPredictiveBackHandler\s*\(""").findAll(searchFaceSrc).count()
+        assertTrue(
+            "ReadingNowOnlineComicSearchFace must wire PredictiveBackHandler for both Search Page and Search Detail (found $predictiveCount)",
+            predictiveCount >= 2,
+        )
+    }
+
+    @Test
+    fun settingsOptionB_retiresCardMorphsAndUsesPredictiveBackSubpageHost() {
+        val mainRoot = resolveMainKotlinRoot()
+        val legacyMorphMentions = mutableListOf<String>()
+        mainRoot.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val text = file.readText()
+                if (text.contains("SettingsFastPropertyMorphOverlay") ||
+                    text.contains("SettingsNestedChildMorphController")
+                ) {
+                    legacyMorphMentions += file.relativeTo(mainRoot).path
+                }
+            }
+        assertTrue(
+            "Retired Settings card-morph controllers must not appear in src/main/kotlin/, found: $legacyMorphMentions",
+            legacyMorphMentions.isEmpty(),
+        )
+
+        val settingsHostFiles = listOf(
+            "ui/screens/SettingsScreen.kt",
+            "ui/screens/SettingsAboutSubPage.kt",
+            "ui/screens/SettingsComicSourcesSubPage.kt",
+        )
+        for (rel in settingsHostFiles) {
+            val text = File(mainRoot, rel).readText()
+            assertTrue(
+                "$rel must wire PredictiveBackSubpageHost (Settings Option B horizontal iOS Push)",
+                text.contains("PredictiveBackSubpageHost("),
             )
         }
     }

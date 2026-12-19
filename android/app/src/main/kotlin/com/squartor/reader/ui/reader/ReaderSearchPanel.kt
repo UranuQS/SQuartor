@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,11 +26,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -228,7 +224,7 @@ internal fun ReaderSearchOverlaySheet(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Search,
+                                    imageVector = SquartorIcons.Search,
                                     contentDescription = null,
                                     tint = glass.muted.copy(alpha = 0.65f),
                                     modifier = Modifier.size(30.dp),
@@ -389,7 +385,7 @@ internal fun ReaderSearchOverlaySheet(
                                                 if (isActive) {
                                                     Spacer(modifier = Modifier.width(8.dp))
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Check,
+                                                        imageVector = SquartorIcons.Check,
                                                         contentDescription = "当前命中",
                                                         tint = selectedAccent,
                                                         modifier = Modifier.size(16.dp),
@@ -439,7 +435,7 @@ internal fun ReaderSearchOverlaySheet(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ChevronLeft,
+                            imageVector = SquartorIcons.ChevronLeft,
                             contentDescription = null,
                             tint = glass.text,
                             modifier = Modifier.size(22.dp),
@@ -458,7 +454,7 @@ internal fun ReaderSearchOverlaySheet(
                             .padding(horizontal = 12.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Search,
+                            imageVector = SquartorIcons.Search,
                             contentDescription = null,
                             tint = glass.muted,
                             modifier = Modifier.size(17.dp),
@@ -536,7 +532,7 @@ internal fun ReaderSearchOverlaySheet(
                                     ),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = SquartorIcons.Close,
                                     contentDescription = null,
                                     tint = glass.muted,
                                     modifier = Modifier.size(15.dp),

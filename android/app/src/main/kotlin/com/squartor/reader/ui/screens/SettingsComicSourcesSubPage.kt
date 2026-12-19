@@ -1,7 +1,7 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.webkit.WebView
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -35,22 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -75,13 +59,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +84,9 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.novel.LegadoBookSource
 import com.squartor.reader.novel.LegadoSourceRepository
+import com.squartor.reader.ui.components.PredictiveBackSubpageHost
+import com.squartor.reader.ui.components.computeUnderlyingParallaxScrimAlpha
+import com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassToggle
@@ -124,6 +112,7 @@ internal fun ComicSourcesSubPage(
     onUpdateStyle: (ReadingStyle) -> Unit,
     palette: AppPalette,
     onBack: () -> Unit,
+    onNestedChildActiveChanged: (Boolean) -> Unit = {},
 ) {
     val anyExtensionEnabled = style.onlineComicExtensionEnabled || style.onlineNovelExtensionEnabled
     val context = LocalContext.current
@@ -504,25 +493,31 @@ internal fun ComicSourcesSubPage(
         }
     }
 
-    val density = LocalDensity.current
-    val sinkCornerShapesPool = remember { Array(49) { cornerDp -> RoundedCornerShape(cornerDp.dp) } }
     val hubGlassEnv = remember { SettingsCatalogGlassEnv() }
-    val childMorph = rememberSettingsNestedChildMorphController<ComicSourcesChildPage, ComicSourcesOriginCard>(
-        slotForChild = { it.originCard() },
-        cardOriginCornerDp = 22.dp,
-        fallbackScreenCornerDp = 36.dp,
-    )
+    var activeChild by remember { mutableStateOf<ComicSourcesChildPage?>(null) }
+    var retainedChild by remember { mutableStateOf<ComicSourcesChildPage?>(null) }
+    val childPresenceState = remember { mutableFloatStateOf(0f) }
     var batchUpdateSummary by remember { mutableStateOf<String?>(null) }
+    val monoIconTint = settingsMonochromeIconTint(palette)
+    val canvasBg = iosSettingsCanvasBackground(palette)
 
-    BackHandler(
-        enabled = childMorph.activeChild != null &&
-            activeSettingsSource == null &&
-            activeAuthSource == null &&
-            activeWebviewAuthSource == null &&
-            novelLoginTargetSource == null &&
-            novelEditUrlTargetSource == null,
-    ) {
-        childMorph.close()
+    fun openChildPage(child: ComicSourcesChildPage) {
+        retainedChild = child
+        activeChild = child
+    }
+
+    val hasAnyModalSheet = activeSettingsSource != null ||
+        activeAuthSource != null ||
+        activeWebviewAuthSource != null ||
+        novelLoginTargetSource != null ||
+        novelEditUrlTargetSource != null ||
+        showVeneraImportSheet
+    val hasNestedChild = activeChild != null || retainedChild != null || hasAnyModalSheet
+    LaunchedEffect(hasNestedChild) {
+        onNestedChildActiveChanged(hasNestedChild)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onNestedChildActiveChanged(false) }
     }
 
     val comicEnabledCount = remember(sources) { sources.count { it.enabled } }
@@ -592,22 +587,36 @@ internal fun ComicSourcesSubPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    val scale = childMorph.sinkScale()
-                    scaleX = scale
-                    scaleY = scale
-                    val sinkCornerPx = childMorph.sinkCornerRadiusPx()
-                    val cornerDpInt = with(density) {
-                        sinkCornerPx.toDp().value.roundToInt().coerceIn(0, 48)
+                .then(if (activeChild != null) Modifier.clearAndSetSemantics {} else Modifier)
+                .drawWithContent {
+                    val cp = childPresenceState.floatValue.coerceIn(0f, 1f)
+                    if (cp < 0.999f) {
+                        drawContent()
+                        if (cp > 0.001f) {
+                            val scrimA = computeUnderlyingParallaxScrimAlpha(
+                                foregroundPresence = cp,
+                                isLight = palette.isLight,
+                            )
+                            if (scrimA > 0.001f) {
+                                drawRect(Color.Black.copy(alpha = scrimA))
+                            }
+                        }
                     }
-                    shape = sinkCornerShapesPool[cornerDpInt]
-                    clip = cornerDpInt > 0
+                }
+                .graphicsLayer {
+                    val cp = childPresenceState.floatValue.coerceIn(0f, 1f)
+                    translationX = if (cp > 0.001f) {
+                        computeUnderlyingParallaxTranslationX(
+                            widthPx = size.width,
+                            foregroundPresence = cp,
+                        )
+                    } else {
+                        0f
+                    }
                 },
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(childMorph.originHostModifier()),
+                modifier = Modifier.fillMaxSize(),
             ) {
                 // ── Plan A: Single-Screen Zero-Scroll Overview Hub ──
                 SubPageScaffold(
@@ -669,7 +678,7 @@ internal fun ComicSourcesSubPage(
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .width(0.6.dp)
+                                            .width(0.5.dp)
                                             .height(30.dp)
                                             .background(palette.text.copy(alpha = if (isDark) 0.10f else 0.08f)),
                                     )
@@ -682,7 +691,7 @@ internal fun ComicSourcesSubPage(
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .width(0.6.dp)
+                                            .width(0.5.dp)
                                             .height(30.dp)
                                             .background(palette.text.copy(alpha = if (isDark) 0.10f else 0.08f)),
                                     )
@@ -731,37 +740,33 @@ internal fun ComicSourcesSubPage(
                                 }
                             }
 
-                            // 2. Section 1: 书源管理 (unified Comic + Light Novel secondary subpages)
+                            // 2. Section 1: 书源管理 (Option B horizontal Push)
                             IosSettingsSection(
                                 header = "书源管理",
                                 palette = palette,
                                 showFingerHighlight = false,
-                                sheetModifier = childMorph.originCardSheetModifier(ComicSourcesOriginCard.SourceManagement),
-                                sheetContentDrawModifier = childMorph.originCardContentCaptureModifier(
-                                    ComicSourcesOriginCard.SourceManagement,
-                                ),
                             ) {
                                 ComicSourcesHubNavRow(
                                     title = "已安装书源",
                                     trailingText = "$totalInstalledCount 个",
-                                    icon = Icons.Rounded.Extension,
-                                    iconTint = accent,
+                                    icon = SquartorIcons.Extension,
+                                    iconTint = monoIconTint,
                                     palette = palette,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        childMorph.open(ComicSourcesChildPage.Installed)
+                                        openChildPage(ComicSourcesChildPage.Installed)
                                     },
                                 )
                                 SettingsRowDivider(palette)
                                 ComicSourcesHubNavRow(
                                     title = "书源仓库与获取",
                                     trailingText = if (totalRepoCount == 0) "未订阅" else "$totalRepoCount 个仓库",
-                                    icon = Icons.Rounded.Language,
-                                    iconTint = Color(0xFF7DA8F0),
+                                    icon = SquartorIcons.Language,
+                                    iconTint = monoIconTint,
                                     palette = palette,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        childMorph.open(ComicSourcesChildPage.Repositories)
+                                        openChildPage(ComicSourcesChildPage.Repositories)
                                     },
                                 )
                             }
@@ -775,8 +780,8 @@ internal fun ComicSourcesSubPage(
                                 ComicSourcesHubNavRow(
                                     title = "导入兼容漫画备份",
                                     trailingText = ".venera",
-                                    icon = Icons.Rounded.FolderOpen,
-                                    iconTint = accent,
+                                    icon = SquartorIcons.FolderOpen,
+                                    iconTint = monoIconTint,
                                     palette = palette,
                                     enabled = style.onlineComicExtensionEnabled && busyMessage == null && settingsHostBridge != null,
                                     onClick = {
@@ -795,8 +800,8 @@ internal fun ComicSourcesSubPage(
                                 ComicSourcesHubNavRow(
                                     title = "导入本地书源",
                                     trailingText = ".js / .json",
-                                    icon = Icons.Rounded.Add,
-                                    iconTint = Color(0xFFE6B27A),
+                                    icon = SquartorIcons.Add,
+                                    iconTint = monoIconTint,
                                     palette = palette,
                                     enabled = busyMessage == null,
                                     onClick = {
@@ -816,8 +821,8 @@ internal fun ComicSourcesSubPage(
                                 ComicSourcesHubNavRow(
                                     title = "检查全部书源更新",
                                     trailingText = batchUpdateSummary ?: "",
-                                    icon = Icons.Rounded.Refresh,
-                                    iconTint = Color(0xFFB593F0),
+                                    icon = SquartorIcons.Refresh,
+                                    iconTint = monoIconTint,
                                     palette = palette,
                                     showChevron = false,
                                     enabled = busyMessage == null,
@@ -833,11 +838,6 @@ internal fun ComicSourcesSubPage(
                 }
             }
         }
-
-        SettingsNestedChildDimScrim(
-            controller = childMorph,
-            isLight = palette.isLight,
-        )
 
         val childPageContent: @Composable (ComicSourcesChildPage) -> Unit = { childPage ->
             when (childPage) {
@@ -867,7 +867,7 @@ internal fun ComicSourcesSubPage(
                 SubPageScaffold(
                     title = "已安装书源",
                     palette = palette,
-                    onBack = { childMorph.close() },
+                    onBack = { activeChild = null },
                     sectionSpacing = 14.dp,
                 ) {
                     Row(
@@ -887,7 +887,7 @@ internal fun ComicSourcesSubPage(
                         }
                         if (canReorderCurrentTab) {
                             SourceMiniActionPill(
-                                icon = Icons.Rounded.SwapVert,
+                                icon = SquartorIcons.SwapVert,
                                 label = if (reorderMode) "完成" else "排序",
                                 tint = if (reorderMode) Color.White else accent,
                                 bg = if (reorderMode) accent else accent.copy(alpha = if (isDark) 0.18f else 0.11f),
@@ -1121,7 +1121,7 @@ internal fun ComicSourcesSubPage(
                                                                     .background(palette.text.copy(alpha = if (canMoveUp) (if (isDark) 0.10f else 0.07f) else 0.03f)),
                                                             ) {
                                                                 Icon(
-                                                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                                    imageVector = SquartorIcons.ChevronUp,
                                                                     contentDescription = "上移",
                                                                     tint = if (canMoveUp) palette.text else palette.muted.copy(alpha = 0.35f),
                                                                     modifier = Modifier.size(18.dp),
@@ -1145,7 +1145,7 @@ internal fun ComicSourcesSubPage(
                                                                     .background(palette.text.copy(alpha = if (canMoveDown) (if (isDark) 0.10f else 0.07f) else 0.03f)),
                                                             ) {
                                                                 Icon(
-                                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                                    imageVector = SquartorIcons.ChevronDown,
                                                                     contentDescription = "下移",
                                                                     tint = if (canMoveDown) palette.text else palette.muted.copy(alpha = 0.35f),
                                                                     modifier = Modifier.size(18.dp),
@@ -1184,7 +1184,7 @@ internal fun ComicSourcesSubPage(
                                                                     .background(palette.text.copy(alpha = if (isDark) 0.07f else 0.055f)),
                                                             ) {
                                                                 Icon(
-                                                                    imageVector = Icons.Rounded.MoreHoriz,
+                                                                    imageVector = SquartorIcons.MoreHoriz,
                                                                     contentDescription = "书源操作",
                                                                     tint = palette.muted,
                                                                     modifier = Modifier.size(17.dp),
@@ -1254,7 +1254,7 @@ internal fun ComicSourcesSubPage(
                             add(
                                 VitroGlassPopoverItem(
                                     label = "上移",
-                                    icon = Icons.Rounded.KeyboardArrowUp,
+                                    icon = SquartorIcons.ChevronUp,
                                     onClick = { activeComicRepo.moveSource(s.key, -1) },
                                 ),
                             )
@@ -1263,7 +1263,7 @@ internal fun ComicSourcesSubPage(
                             add(
                                 VitroGlassPopoverItem(
                                     label = "下移",
-                                    icon = Icons.Rounded.KeyboardArrowDown,
+                                    icon = SquartorIcons.ChevronDown,
                                     onClick = { activeComicRepo.moveSource(s.key, 1) },
                                 ),
                             )
@@ -1272,7 +1272,7 @@ internal fun ComicSourcesSubPage(
                             add(
                                 VitroGlassPopoverItem(
                                     label = "源设置",
-                                    icon = Icons.Rounded.Tune,
+                                    icon = SquartorIcons.Tune,
                                     onClick = { activeSettingsSource = s },
                                 ),
                             )
@@ -1281,7 +1281,7 @@ internal fun ComicSourcesSubPage(
                             add(
                                 VitroGlassPopoverItem(
                                     label = if (s.isLoggedIn) "账号管理" else "登录账号",
-                                    icon = if (s.isLoggedIn) Icons.Rounded.Person else Icons.AutoMirrored.Rounded.Login,
+                                    icon = if (s.isLoggedIn) SquartorIcons.Person else SquartorIcons.Login,
                                     onClick = { activeAuthSource = s },
                                 ),
                             )
@@ -1290,7 +1290,7 @@ internal fun ComicSourcesSubPage(
                             add(
                                 VitroGlassPopoverItem(
                                     label = "检查更新",
-                                    icon = Icons.Rounded.Refresh,
+                                    icon = SquartorIcons.Refresh,
                                     onClick = {
                                         scope.launch {
                                             busyMessage = "正在更新「${s.name}」…"
@@ -1312,7 +1312,7 @@ internal fun ComicSourcesSubPage(
                         add(
                             VitroGlassPopoverItem(
                                 label = "移除书源",
-                                icon = Icons.Rounded.DeleteOutline,
+                                icon = SquartorIcons.DeleteOutline,
                                 tint = Color(0xFFE5484D),
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1338,7 +1338,7 @@ internal fun ComicSourcesSubPage(
                     backdrop = activeBackdrop,
                     width = 176.dp,
                     anchorCornerDp = 15.dp,
-                    anchorIcon = Icons.Rounded.MoreHoriz,
+                    anchorIcon = SquartorIcons.MoreHoriz,
                     anchorIconSize = 17.dp,
                     onOrbVisibilityChanged = { menuOrbVisibility = it },
                 )
@@ -1348,7 +1348,7 @@ internal fun ComicSourcesSubPage(
                 SubPageScaffold(
                     title = "书源仓库与获取",
                     palette = palette,
-                    onBack = { childMorph.close() },
+                    onBack = { activeChild = null },
                     sectionSpacing = 14.dp,
                 ) {
                     SettingsSourceTypeSegmentedPill(
@@ -1524,13 +1524,13 @@ internal fun ComicSourcesSubPage(
                                                         )
                                                     }
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Refresh,
+                                                        imageVector = SquartorIcons.Refresh,
                                                         contentDescription = "刷新仓库",
                                                         tint = palette.muted,
                                                         modifier = Modifier.size(16.dp),
                                                     )
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Close,
+                                                        imageVector = SquartorIcons.Close,
                                                         contentDescription = "移除仓库",
                                                         tint = palette.muted.copy(alpha = 0.78f),
                                                         modifier = Modifier
@@ -1573,7 +1573,7 @@ internal fun ComicSourcesSubPage(
                                                     modifier = Modifier.weight(1f),
                                                 )
                                                 Icon(
-                                                    imageVector = Icons.Rounded.ChevronRight,
+                                                    imageVector = SquartorIcons.ChevronRight,
                                                     contentDescription = null,
                                                     tint = palette.muted.copy(alpha = 0.62f),
                                                     modifier = Modifier.size(18.dp),
@@ -1742,14 +1742,29 @@ internal fun ComicSourcesSubPage(
         }
     }
 
-        SettingsNestedChildMorphOverlayHost(
-            controller = childMorph,
-            palette = palette,
-            style = readingStyle,
-            heroAccentColor = SettingsHeroTheme.primary,
-            catalogGlassEnv = hubGlassEnv,
-            childContent = childPageContent,
-        )
+        val overlayChild = activeChild ?: retainedChild
+        PredictiveBackSubpageHost(
+            visible = activeChild != null,
+            backEnabled = activeChild != null && !hasAnyModalSheet,
+            isLight = palette.isLight,
+            onDismiss = { activeChild = null },
+            onPresenceChanged = { p ->
+                childPresenceState.floatValue = p
+                if (p <= 0.001f && activeChild == null && retainedChild != null) {
+                    retainedChild = null
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val child = overlayChild ?: return@PredictiveBackSubpageHost
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(canvasBg),
+            ) {
+                childPageContent(child)
+            }
+        }
     }
 
     // Apple iOS 26 Live Liquid Glass InWindowVitroBottomSheet: Per-source Settings / Account / WebView

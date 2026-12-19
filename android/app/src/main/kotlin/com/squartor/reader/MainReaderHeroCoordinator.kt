@@ -99,6 +99,16 @@ internal class RetiringHeroFlight(
     var animJob: Job? = null
 }
 
+private data class PendingRetiringHeroReclaim(
+    val bookId: String,
+    val expandX: Float,
+    val expandY: Float,
+    val backdropDepth: Float,
+    val velX: Float,
+    val velY: Float,
+    val velDepth: Float,
+)
+
 /**
  * Transient jump position for annotation preview sessions: opens the reader directly at the
  * annotation's chapter/page without overwriting the book's saved progress or `已读完` state.
@@ -135,6 +145,8 @@ internal class MainReaderHeroState(
     val shelfClipBoundsResolverState: MutableState<((String) -> Rect?)?>,
     val shelfSeriesLeadBookResolverState: MutableState<((String) -> BookEntry?)?>,
     val launchedFromSeriesSheetState: MutableState<Boolean>,
+    val launchedFromAnnotationZoomState: MutableState<Boolean>,
+    val launchAnnotationWallSourceRectState: MutableState<Rect?>,
     val heroExpandX: Animatable<Float, AnimationVector1D>,
     val heroExpandY: Animatable<Float, AnimationVector1D>,
     val heroBackdropDepth: Animatable<Float, AnimationVector1D>,
@@ -196,6 +208,8 @@ internal fun rememberMainReaderHeroCoordinator(
     val shelfClipBoundsResolverState = remember { mutableStateOf<((String) -> Rect?)?>(null) }
     val shelfSeriesLeadBookResolverState = remember { mutableStateOf<((String) -> BookEntry?)?>(null) }
     val launchedFromSeriesSheetState = remember { mutableStateOf(false) }
+    val launchedFromAnnotationZoomState = remember { mutableStateOf(false) }
+    val launchAnnotationWallSourceRectState = remember { mutableStateOf<Rect?>(null) }
     val lastTrackedBookIdRef = remember { arrayOf<String?>(null) }
     val lastTrackedTimeMsRef = remember { longArrayOf(0L) }
 
@@ -213,6 +227,7 @@ internal fun rememberMainReaderHeroCoordinator(
     val lastAnimatedReaderBookIdRef = remember {
         arrayOf(androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { activeReaderBookIdState.value })
     }
+    val pendingRetiringReclaimRef = remember { arrayOfNulls<PendingRetiringHeroReclaim>(1) }
 
     val selectedTabState = chromeState.selectedTabState
     val showStatsDetailState = chromeState.showStatsDetailState
@@ -296,7 +311,7 @@ internal fun rememberMainReaderHeroCoordinator(
                             animationSpec = spring(
                                 dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                                 stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
-                                visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                                visibilityThreshold = HeroMotionSpec.CLOSE_COVER_AXIS_VISIBILITY_THRESHOLD,
                             ),
                         )
                     }
@@ -307,7 +322,7 @@ internal fun rememberMainReaderHeroCoordinator(
                             animationSpec = spring(
                                 dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                                 stiffness = HeroMotionSpec.CLOSE_Y_STIFFNESS,
-                                visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                                visibilityThreshold = HeroMotionSpec.CLOSE_COVER_AXIS_VISIBILITY_THRESHOLD,
                             ),
                         )
                     }
@@ -333,7 +348,10 @@ internal fun rememberMainReaderHeroCoordinator(
     LaunchedEffect(activeReaderBookIdState) {
         snapshotFlow { activeReaderBookIdState.value }.collectLatest { currentActiveReaderBookId ->
         if (currentActiveReaderBookId != null) {
-            val isReopeningSameClosingBook = lastAnimatedReaderBookIdRef[0] == currentActiveReaderBookId &&
+            val reclaimed = pendingRetiringReclaimRef[0]?.takeIf { it.bookId == currentActiveReaderBookId }
+            pendingRetiringReclaimRef[0] = null
+            val isReopeningSameClosingBook = reclaimed == null &&
+                lastAnimatedReaderBookIdRef[0] == currentActiveReaderBookId &&
                 (heroExpandX.value > 0.002f || heroExpandY.value > 0.002f)
             lastAnimatedReaderBookIdRef[0] = currentActiveReaderBookId
             retainedReaderBookIdState.value = currentActiveReaderBookId
@@ -341,11 +359,18 @@ internal fun rememberMainReaderHeroCoordinator(
             readerFirstContentReadyState.value = false
             heroMountReaderState.value = false
             doubleBackRetargetAnim.snapTo(0f)
-            if (!isReopeningSameClosingBook) {
+            if (reclaimed != null) {
+                heroExpandX.snapTo(reclaimed.expandX)
+                heroExpandY.snapTo(reclaimed.expandY)
+                heroBackdropDepth.snapTo(reclaimed.backdropDepth)
+            } else if (!isReopeningSameClosingBook) {
                 heroExpandX.snapTo(0f)
                 heroExpandY.snapTo(0f)
                 heroBackdropDepth.snapTo(0f)
             }
+            val openVelX = if (reclaimed != null) maxOf(reclaimed.velX, HeroMotionSpec.OPEN_X_INITIAL_VELOCITY) else HeroMotionSpec.OPEN_X_INITIAL_VELOCITY
+            val openVelY = if (reclaimed != null) maxOf(reclaimed.velY, HeroMotionSpec.OPEN_Y_INITIAL_VELOCITY) else HeroMotionSpec.OPEN_Y_INITIAL_VELOCITY
+            val openVelDepth = if (reclaimed != null) maxOf(reclaimed.velDepth, HeroMotionSpec.OPEN_BACKDROP_INITIAL_VELOCITY) else HeroMotionSpec.OPEN_BACKDROP_INITIAL_VELOCITY
             val validLaunchRect = launchSourceRectState.value?.takeIf { it.width >= 8f && it.height >= 8f }
             val hasHeroCover = validLaunchRect != null
             if (!hasHeroCover) {
@@ -358,7 +383,7 @@ internal fun rememberMainReaderHeroCoordinator(
                 launch {
                     heroExpandX.animateTo(
                         targetValue = 1f,
-                        initialVelocity = HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
+                        initialVelocity = openVelX,
                         animationSpec = spring(
                             dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                             stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
@@ -369,7 +394,7 @@ internal fun rememberMainReaderHeroCoordinator(
                 launch {
                     heroExpandY.animateTo(
                         targetValue = 1f,
-                        initialVelocity = HeroMotionSpec.OPEN_Y_INITIAL_VELOCITY,
+                        initialVelocity = openVelY,
                         animationSpec = spring(
                             dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                             stiffness = HeroMotionSpec.OPEN_Y_STIFFNESS,
@@ -380,7 +405,7 @@ internal fun rememberMainReaderHeroCoordinator(
                 launch {
                     heroBackdropDepth.animateTo(
                         targetValue = 1f,
-                        initialVelocity = HeroMotionSpec.OPEN_BACKDROP_INITIAL_VELOCITY,
+                        initialVelocity = openVelDepth,
                         animationSpec = spring(
                             dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                             stiffness = HeroMotionSpec.OPEN_BACKDROP_STIFFNESS,
@@ -431,6 +456,8 @@ internal fun rememberMainReaderHeroCoordinator(
                 launchedChapterOverrideState.value = null
                 pendingAnnotationSpecRef[0] = null
                 launchedFromSeriesSheetState.value = false
+                launchedFromAnnotationZoomState.value = false
+                launchAnnotationWallSourceRectState.value = null
                 readerFirstContentReadyState.value = false
                 heroMountReaderState.value = false
                 doubleBackRetargetAnim.snapTo(0f)
@@ -499,10 +526,12 @@ internal fun rememberMainReaderHeroCoordinator(
                     selectedTabState.intValue == 1 &&
                     !shelfSeriesSheetOpenState.value
                 val doubleBackFlow = snapshotFlow {
-                    launchedFromSeriesSheetState.value && selectedTabState.intValue == 1 && !shelfSeriesSheetOpenState.value
+                    (launchedFromSeriesSheetState.value && selectedTabState.intValue == 1 && !shelfSeriesSheetOpenState.value) ||
+                        (launchedFromAnnotationZoomState.value && !chromeState.sharedTopChromeHost.tab2AnnotationsZoomOpen)
                 }.distinctUntilChanged()
                 // 非系列书关书途中用户又展开了系列弹窗：不再对飞行中的 Hero 硬 snapTo(0)（封面凭空消失），
                 // 而是复用系列加速收口弹簧（保持速度连续）让 Hero 尽快平滑归槽；仅加速弹簧，不触发 doubleBackRetargetAnim。
+                // 标注二连返回不套用书架高刚度加速，而是复用 Ios26ZoomSpec.popCloseSpringSpec 保持与正常缩回一致的手感曲线。
                 val fastCloseFlow = snapshotFlow {
                     (launchedFromSeriesSheetState.value && selectedTabState.intValue == 1 && !shelfSeriesSheetOpenState.value) ||
                         (!launchedFromSeriesSheetState.value && shelfSeriesSheetOpenState.value)
@@ -571,13 +600,18 @@ internal fun rememberMainReaderHeroCoordinator(
                         val retargetJob = launch {
                             doubleBackFlow.first { it }
                             retargetTriggered = true
-                            doubleBackRetargetAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(
+                            val retargetSpec = if (launchedFromAnnotationZoomState.value) {
+                                com.squartor.reader.ui.screens.Ios26ZoomSpec.popCloseSpringSpec()
+                            } else {
+                                spring(
                                     dampingRatio = 0.92f,
                                     stiffness = 760f,
                                     visibilityThreshold = 0.002f,
-                                ),
+                                )
+                            }
+                            doubleBackRetargetAnim.animateTo(
+                                targetValue = 1f,
+                                animationSpec = retargetSpec,
                             )
                         }
                         coroutineScope {
@@ -675,6 +709,8 @@ internal fun rememberMainReaderHeroCoordinator(
             launchedChapterOverrideState.value = null
             pendingAnnotationSpecRef[0] = null
             launchedFromSeriesSheetState.value = false
+            launchedFromAnnotationZoomState.value = false
+            launchAnnotationWallSourceRectState.value = null
             readerFirstContentReadyState.value = false
             heroMountReaderState.value = false
             doubleBackRetargetAnim.snapTo(0f)
@@ -706,15 +742,18 @@ internal fun rememberMainReaderHeroCoordinator(
         if (matchingIdx >= 0) {
             val retiring = retiringHeroFlights.removeAt(matchingIdx)
             retiring.animJob?.cancel()
-            val rx = retiring.expandX.value
-            val ry = retiring.expandY.value
-            val rd = retiring.backdropDepth.value
-            coordinatorScope.launch {
-                heroExpandX.snapTo(rx)
-                heroExpandY.snapTo(ry)
-                heroBackdropDepth.snapTo(rd)
-            }
+            pendingRetiringReclaimRef[0] = PendingRetiringHeroReclaim(
+                bookId = nextBookId,
+                expandX = retiring.expandX.value.coerceIn(0f, 1f),
+                expandY = retiring.expandY.value.coerceIn(0f, 1f),
+                backdropDepth = retiring.backdropDepth.value.coerceIn(0f, 1f),
+                velX = retiring.expandX.velocity,
+                velY = retiring.expandY.velocity,
+                velDepth = retiring.backdropDepth.velocity,
+            )
             lastAnimatedReaderBookIdRef[0] = nextBookId
+        } else {
+            pendingRetiringReclaimRef[0] = null
         }
     }
 
@@ -751,6 +790,15 @@ internal fun rememberMainReaderHeroCoordinator(
         openSessionNonceState.intValue += 1
         launchOriginTabState.intValue = selectedTabState.intValue
         launchedFromSeriesSheetState.value = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value
+        val isAnnotZoomLaunch = effectiveSlotKind == HeroLandingSlotKind.AnnotationCard &&
+            chromeState.sharedTopChromeHost.tab2AnnotationsZoomOpen
+        launchedFromAnnotationZoomState.value = isAnnotZoomLaunch
+        launchAnnotationWallSourceRectState.value = if (isAnnotZoomLaunch) {
+            chromeState.sharedTopChromeHost.tab2AnnotationsZoomWallSourceRectState.value
+                ?.takeIf { it.width >= 8f && it.height >= 8f }
+        } else {
+            null
+        }
         launchRestingSlotAlphaState.floatValue = if (
             selectedTabState.intValue == 1 &&
             !shelfSeriesSheetOpenState.value &&
@@ -791,6 +839,8 @@ internal fun rememberMainReaderHeroCoordinator(
         activeReaderBookIdState.value = book.id
         launchOriginTabState.intValue = selectedTabState.intValue
         launchedFromSeriesSheetState.value = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value
+        launchedFromAnnotationZoomState.value = false
+        launchAnnotationWallSourceRectState.value = null
         if (!recentlyTracked) {
             launchRestingSlotAlphaState.floatValue = 1f
         }
@@ -1051,6 +1101,8 @@ internal fun rememberMainReaderHeroCoordinator(
             shelfClipBoundsResolverState = shelfClipBoundsResolverState,
             shelfSeriesLeadBookResolverState = shelfSeriesLeadBookResolverState,
             launchedFromSeriesSheetState = launchedFromSeriesSheetState,
+            launchedFromAnnotationZoomState = launchedFromAnnotationZoomState,
+            launchAnnotationWallSourceRectState = launchAnnotationWallSourceRectState,
             heroExpandX = heroExpandX,
             heroExpandY = heroExpandY,
             heroBackdropDepth = heroBackdropDepth,

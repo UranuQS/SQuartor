@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -23,16 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -223,7 +214,7 @@ private fun SeriesHeaderMoreOrbVisual(
             .background(orbFill),
     ) {
         Icon(
-            imageVector = Icons.Rounded.MoreHoriz,
+            imageVector = SquartorIcons.MoreHoriz,
             contentDescription = null,
             tint = iconTint,
             modifier = Modifier.size(18.dp),
@@ -244,7 +235,7 @@ internal fun SeriesVolumeMoreDotsVisual(
         ),
     ) {
         Icon(
-            imageVector = Icons.Rounded.MoreHoriz,
+            imageVector = SquartorIcons.MoreHoriz,
             contentDescription = null,
             tint = iconTint,
             modifier = Modifier.size(if (isGridMode) 16.dp else 18.dp),
@@ -476,7 +467,7 @@ internal fun ShelfSeriesModalHeader(
                                 ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = SquartorIcons.Close,
                                 contentDescription = null,
                                 tint = palette.text.copy(alpha = 0.88f),
                                 modifier = Modifier.size(16.dp),
@@ -702,7 +693,7 @@ internal fun ShelfSeriesSubModalsHost(
         listOf(
             VitroGlassPopoverItem(
                 label = if (seriesDrawerGridMode) "切换为列表视图" else "切换为网格视图",
-                icon = if (seriesDrawerGridMode) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                icon = if (seriesDrawerGridMode) SquartorIcons.ViewList else SquartorIcons.GridView,
                 onClick = {
                     subModalUiState.closeHeaderMoreMenu()
                     onToggleGridMode()
@@ -710,21 +701,21 @@ internal fun ShelfSeriesSubModalsHost(
             ),
             VitroGlassPopoverItem(
                 label = "调整分卷顺序",
-                icon = Icons.Rounded.SwapVert,
+                icon = SquartorIcons.SwapVert,
                 onClick = {
                     subModalUiState.toggleReorderMode()
                 },
             ),
             VitroGlassPopoverItem(
                 label = "批量选择分卷",
-                icon = Icons.Rounded.CheckCircleOutline,
+                icon = SquartorIcons.CheckCircleOutline,
                 onClick = {
                     subModalUiState.enterManageMode()
                 },
             ),
             VitroGlassPopoverItem(
                 label = "重命名系列",
-                icon = Icons.Rounded.Edit,
+                icon = SquartorIcons.Edit,
                 onClick = {
                     subModalUiState.closeHeaderMoreMenu()
                     retainedSeriesBlock?.let { subModalUiState.renamingSeriesBlockState.value = it }
@@ -772,7 +763,7 @@ internal fun ShelfSeriesSubModalsHost(
             listOf(
                 VitroGlassPopoverItem(
                     label = "编辑信息",
-                    icon = Icons.Rounded.Edit,
+                    icon = SquartorIcons.Edit,
                     onClick = {
                         subModalUiState.closeVolumeContextMenu()
                         onEditBook(target)
@@ -780,7 +771,7 @@ internal fun ShelfSeriesSubModalsHost(
                 ),
                 VitroGlassPopoverItem(
                     label = "从头阅读",
-                    icon = Icons.Rounded.Replay,
+                    icon = SquartorIcons.Replay,
                     onClick = {
                         subModalUiState.closeVolumeContextMenu()
                         onRestartReading(target.id)
@@ -788,7 +779,7 @@ internal fun ShelfSeriesSubModalsHost(
                 ),
                 VitroGlassPopoverItem(
                     label = "移出系列",
-                    icon = Icons.Rounded.RemoveCircleOutline,
+                    icon = SquartorIcons.RemoveCircleOutline,
                     tint = dangerFg,
                     onClick = {
                         val willCollapse = (retainedSeriesBlock?.books?.size ?: 0) <= 2

@@ -1,5 +1,6 @@
 package com.squartor.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,9 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -129,7 +127,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                 modifier = Modifier.size(16.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = SquartorIcons.ChevronDown,
                     contentDescription = "背景滤镜设置",
                     tint = tab0ChevronInk,
                     modifier = Modifier
@@ -143,7 +141,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                         },
                 )
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = SquartorIcons.ChevronDown,
                     contentDescription = "切换书架",
                     tint = tab1ChevronInk,
                     modifier = Modifier
@@ -274,7 +272,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                imageVector = SquartorIcons.ChevronDown,
                                 contentDescription = "背景滤镜设置",
                                 tint = tab0ChevronInk,
                                 modifier = Modifier.size(16.dp),
@@ -304,7 +302,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                imageVector = SquartorIcons.ChevronDown,
                                 contentDescription = "切换书源",
                                 tint = tab01ChevronInk,
                                 modifier = Modifier.size(16.dp),
@@ -353,7 +351,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                     }
                     Spacer(modifier = Modifier.width(3.dp))
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = SquartorIcons.ChevronDown,
                         contentDescription = "切换书架",
                         tint = tab1ChevronInk,
                         modifier = Modifier.size(16.dp),
@@ -386,7 +384,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
         ) {
             Spacer(modifier = Modifier.width(3.dp))
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                imageVector = SquartorIcons.ChevronDown,
                 contentDescription = "背景滤镜设置",
                 tint = tab0ChevronInk,
                 modifier = Modifier.size(16.dp),
@@ -435,7 +433,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
             }
             Spacer(modifier = Modifier.width(3.dp))
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                imageVector = SquartorIcons.ChevronDown,
                 contentDescription = "切换书架",
                 tint = tab1ChevronInk,
                 modifier = Modifier.size(16.dp),
@@ -584,7 +582,7 @@ internal fun SharedTopLeftTab23BadgeSlots(
                     }
                     Spacer(modifier = Modifier.width(3.dp))
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = SquartorIcons.ChevronDown,
                         contentDescription = "切换标注分类",
                         tint = tab2ChevronInk,
                         modifier = Modifier
@@ -716,7 +714,7 @@ internal fun SharedTopLeftSecondaryLayers(
                 },
         ) {
             Icon(
-                imageVector = Icons.Rounded.ChevronLeft,
+                imageVector = SquartorIcons.ChevronLeft,
                 contentDescription = "返回系列总览",
                 tint = tab2PrimaryInk,
                 modifier = Modifier.size(20.dp),

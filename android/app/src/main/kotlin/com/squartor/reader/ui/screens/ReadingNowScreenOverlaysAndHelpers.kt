@@ -1,14 +1,12 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable as FloatAnimatable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesomeMotion
-import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -93,7 +91,7 @@ internal fun ReadingNowStylePopoverMenu(
         listOf(
             VitroGlassPopoverItem(
                 label = "瀑布流滤镜",
-                icon = Icons.Rounded.FormatPaint,
+                icon = SquartorIcons.FormatPaint,
                 subItems = LightWaterfallFilter.entriesFor(isLightTheme).map { mode ->
                     VitroGlassPopoverItem(
                         label = mode.label,
@@ -108,7 +106,7 @@ internal fun ReadingNowStylePopoverMenu(
             ),
             VitroGlassPopoverItem(
                 label = "过渡光幕",
-                icon = Icons.Rounded.AutoAwesomeMotion,
+                icon = SquartorIcons.AutoAwesomeMotion,
                 subItems = LightWaterfallTransitionStyle.entries.map { mode ->
                     VitroGlassPopoverItem(
                         label = mode.label,

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.runtimeShaderEffect
@@ -31,14 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
-import androidx.compose.material.icons.rounded.AutoAwesomeMotion
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -296,7 +289,7 @@ internal fun LiquidDockBatchRow(
         horizontalArrangement = Arrangement.Center,
     ) {
         DockBatchActionSlot(
-            icon = if (batchAllSelected) Icons.Rounded.CheckCircle else Icons.Rounded.SelectAll,
+            icon = if (batchAllSelected) SquartorIcons.CheckCircle else SquartorIcons.SelectAll,
             label = if (batchAllSelected) "取消全选" else "全选",
             tint = if (batchAllSelected) activeTint else inactiveColor,
             enabled = batchInteractive,
@@ -326,7 +319,7 @@ internal fun LiquidDockBatchRow(
                         },
                 ) {
                     DockBatchActionSlot(
-                        icon = Icons.Rounded.Edit,
+                        icon = SquartorIcons.Edit,
                         label = "编辑标注",
                         tint = inactiveColor,
                         enabled = batchInteractive && batchSingleSelected && editM > 0.55f,
@@ -342,7 +335,7 @@ internal fun LiquidDockBatchRow(
             }
         } else {
             DockBatchActionSlot(
-                icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                icon = SquartorIcons.DriveFileMove,
                 label = "移至书架",
                 tint = inactiveColor,
                 enabled = batchInteractive && batchHasSelection,
@@ -355,7 +348,7 @@ internal fun LiquidDockBatchRow(
                     .fillMaxHeight(),
             )
             DockBatchActionSlot(
-                icon = if (batchSingleSelected) Icons.Rounded.Edit else Icons.Rounded.AutoAwesomeMotion,
+                icon = if (batchSingleSelected) SquartorIcons.Edit else SquartorIcons.AutoAwesomeMotion,
                 label = if (batchSingleSelected) "编辑信息" else "合并系列",
                 tint = inactiveColor,
                 enabled = batchInteractive && batchHasSelection,
@@ -373,7 +366,7 @@ internal fun LiquidDockBatchRow(
             )
         }
         DockBatchActionSlot(
-            icon = if (batchDeleteArmed) Icons.Rounded.Check else Icons.Rounded.DeleteOutline,
+            icon = if (batchDeleteArmed) SquartorIcons.Check else SquartorIcons.DeleteOutline,
             label = if (batchDeleteArmed) "确认删除" else "删除",
             tint = dangerTint,
             enabled = batchInteractive && batchHasSelection,

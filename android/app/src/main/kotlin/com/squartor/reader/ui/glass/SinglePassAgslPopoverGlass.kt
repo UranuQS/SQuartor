@@ -365,8 +365,8 @@ internal fun SinglePassAgslPopoverGlassLayer(
     surfaceAlphaProvider: () -> Float,
     isDark: Boolean,
     blurLevel: Float,
-    isDockOrbAnchor: Boolean = false,
-    isDockAnchorProvider: (() -> Boolean)? = null,
+    @Suppress("UNUSED_PARAMETER") isDockOrbAnchor: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") isDockAnchorProvider: (() -> Boolean)? = null,
     panelTintOverride: Color = Color.Unspecified,
     anchorTintOverride: Color = Color.Unspecified,
     pointerOverlayProvider: () -> Offset = { Offset.Unspecified },
@@ -381,8 +381,6 @@ internal fun SinglePassAgslPopoverGlassLayer(
     val latestSurfaceAlpha by rememberUpdatedState(surfaceAlphaProvider)
     val latestIsDark by rememberUpdatedState(isDark)
     val latestBlur by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
-    val latestIsDockOrbAnchor by rememberUpdatedState(isDockOrbAnchor)
-    val latestIsDockAnchorProvider by rememberUpdatedState(isDockAnchorProvider)
     val latestPanelTintOverride by rememberUpdatedState(panelTintOverride)
     val latestAnchorTintOverride by rememberUpdatedState(anchorTintOverride)
     val latestPointer by rememberUpdatedState(pointerOverlayProvider)
@@ -440,7 +438,6 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 // Small resting capsules remain crystal-clear (`defaultAnchorTint`), while expanded
                 // cards gain restrained frosted depth + chained hardware Gaussian scattering so underlying
                 // text and cover edges dissolve into soft ambient glow without turning into flat paint.
-                val isDockAnchorNow = latestIsDockAnchorProvider?.invoke() ?: latestIsDockOrbAnchor
                 val isStretchSnap = snap.opening == LiquidGlassPopupOpening.Stretch
                 val defaultPanelTint = if (latestIsDark) {
                     Color(0xFF1C1D27).copy(alpha = (0.48f + ease * 0.14f).coerceIn(0.48f, 0.62f))
@@ -453,13 +450,10 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     defaultPanelTint
                 }
                 // Match resting SinglePassAgslLiquidGlass (Chrome top capsule), FloatingBottomMiniDock, and
-                // TRUE_REFRACTION_FUSED_DUAL_AGSL (Dock orb) 1:1 including their exact tint-alpha scaling.
+                // TRUE_REFRACTION_FUSED_DUAL_AGSL (Dock orb — unified with ios27ChromeTint in SinglePassAgslLiquidGlass)
+                // 1:1 including exact tint-alpha scaling so Dock `+`/`×` popover handoff has 0 brightness jump.
                 val defaultAnchorTint = if (latestIsDark) {
-                    if (isDockAnchorNow) {
-                        Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
-                    } else {
-                        Color(0xFF1E1E28).copy(alpha = (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f)
-                    }
+                    Color(0xFF1E1E28).copy(alpha = (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f)
                 } else {
                     Color.White.copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f)
                 }
@@ -480,13 +474,19 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     1f
                 }
                 val tMat = if (snap.useOpposingGradientUnion && snap.hasAnchorBody && latestPanelTintOverride.isSpecified) {
-                    val anchorSpan = max(aRect.width, aRect.height).coerceAtLeast(1f)
-                    val excessRatio = (max(pRect.width - aRect.width, pRect.height - aRect.height) / anchorSpan)
-                        .coerceIn(0f, 2.6f)
-                    // Keep tint lightly anchored only while the sheet is still genuinely large (>1.65x orb),
-                    // releasing smoothly to pure crystal orb glass well before landing so there is zero dark-to-bright pop.
-                    val geomTintFloor = popupSmoothStep(0.65f, 2.50f, excessRatio) * 0.55f
-                    max(baseTMat, geomTintFloor).coerceIn(0f, 1f)
+                    // For high-opacity Reader sheets (`panelTint.alpha > 0.72f`), let the opaque reading
+                    // paint dissolve smoothly into crystal Liquid Glass as the sheet contracts into a
+                    // round droplet orb (matching Discover Fig 2 -> Fig 3) instead of carrying flat opaque
+                    // paint over the shrinking orb, while keeping thick-glass scattering alive via `thickGlassT`.
+                    if (panelTint.alpha > 0.72f) {
+                        (baseTMat * baseTMat).coerceIn(0f, 1f)
+                    } else {
+                        val anchorSpan = max(aRect.width, aRect.height).coerceAtLeast(1f)
+                        val excessRatio = (max(pRect.width - aRect.width, pRect.height - aRect.height) / anchorSpan)
+                            .coerceIn(0f, 2.6f)
+                        val geomTintFloor = popupSmoothStep(0.65f, 2.50f, excessRatio) * 0.35f
+                        max(baseTMat, geomTintFloor).coerceIn(0f, 1f)
+                    }
                 } else {
                     baseTMat
                 }
@@ -677,12 +677,12 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         drawCache.lastBakeVersion = h.bakeVersion
                     }
 
-                    val anchorDarkBright = if (isDockAnchorNow) (0.22f + blur * 0.16f) else (0.36f + blur * 0.28f)
+                    val anchorDarkBright = 0.36f + blur * 0.28f
                     val panelDarkBright = 0.22f + blur * 0.16f
                     val effDarkBright = anchorDarkBright + (panelDarkBright - anchorDarkBright) * tMat
                     val effBright = (0.06f + blur * 0.52f) * lightF + effDarkBright * darkF
 
-                    val anchorDarkSat = if (isDockAnchorNow) 1.04f else 1.12f
+                    val anchorDarkSat = 1.12f
                     val panelDarkSat = 1.04f
                     val effDarkSat = anchorDarkSat + (panelDarkSat - anchorDarkSat) * tMat
                     val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + effDarkSat * darkF
@@ -797,7 +797,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     shader.setFloatUniform("uAlpha", alphaNow)
 
                     val thickGlassT = when {
-                        snap.useOpposingGradientUnion -> tMat
+                        snap.useOpposingGradientUnion -> max(tMat, geomShadowFloor * 0.85f).coerceIn(0f, 1f)
                         isStretchSnap -> popupSmoothStep(0.26f, 0.78f, snap.openProgress)
                         else -> snap.outFactor.coerceIn(0f, 1f)
                     }

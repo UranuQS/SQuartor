@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -19,8 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -542,10 +541,9 @@ private fun rememberOnlineDetailLowerTabController(
             ) {
                 latestOnFetchCommentsPage(1, false)
             }
-            val divBottom = dividerBottomInRootPxState.floatValue
-            val isPastTabHeaderNow = lazyListState.firstVisibleItemIndex >= 1 ||
-                (divBottom > 0f && divBottom <= latestTopVisibleThresholdPx + 2f)
-            if (targetTab != latestEffectiveLowerTab && isPastTabHeaderNow) {
+            val isScrolledDownNow = lazyListState.firstVisibleItemIndex >= 1 ||
+                lazyListState.firstVisibleItemScrollOffset > 2
+            if (targetTab != latestEffectiveLowerTab && isScrolledDownNow) {
                 pinLowerTabAtTopState.value = true
             }
             pagerSettleJob?.cancel()
@@ -563,8 +561,11 @@ private fun rememberOnlineDetailLowerTabController(
                         val divBottomAtSettle = dividerBottomInRootPxState.floatValue
                         val pastHeaderAtSettle = lazyListState.firstVisibleItemIndex >= 1 ||
                             (divBottomAtSettle > 0f && divBottomAtSettle <= latestTopVisibleThresholdPx + 2f)
-                        if (pastHeaderAtSettle) {
+                        val scrolledAtSettle = pastHeaderAtSettle || lazyListState.firstVisibleItemScrollOffset > 2
+                        if (scrolledAtSettle) {
                             pinLowerTabAtTopState.value = true
+                        }
+                        if (pastHeaderAtSettle) {
                             hidePinnedTopHeaderBehindBarState.value = true
                             // Land item 1 cleanly below the floating top bar (matching `overlayTopPx`
                             // during the horizontal slide) so volume filters/chapters never collide
@@ -647,9 +648,8 @@ private fun rememberOnlineDetailLowerTabController(
                                 break
                             }
                             horizontalLocked = true
-                            val divBottomLock = dividerBottomInRootPxState.floatValue
                             if (lazyListState.firstVisibleItemIndex >= 1 ||
-                                (divBottomLock > 0f && divBottomLock <= latestTopVisibleThresholdPx + 2f)
+                                lazyListState.firstVisibleItemScrollOffset > 2
                             ) {
                                 pinLowerTabAtTopState.value = true
                             }
@@ -1046,6 +1046,25 @@ internal fun OnlineComicDetailMainBody(
         }.collect { nearEnd ->
             if (nearEnd && !commentsLoading && !commentsLoadingMore && commentsPage < commentsMaxPage) {
                 onFetchCommentsPage(commentsPage + 1, true)
+            }
+        }
+    }
+
+    var prevSynopsisExpanded by remember(summaryKey) { mutableStateOf(synopsisExpanded) }
+    LaunchedEffect(synopsisExpanded, summaryKey) {
+        val wasExpanded = prevSynopsisExpanded
+        prevSynopsisExpanded = synopsisExpanded
+        if (wasExpanded && !synopsisExpanded) {
+            val curIdx = lazyListState.firstVisibleItemIndex
+            val curOff = lazyListState.firstVisibleItemScrollOffset
+            if (curIdx > 0 || curOff > 2) {
+                pagerCtrl.pinLowerTabAtTopState.value = true
+                val deepScrollThresholdPx = with(density) { 360.dp.toPx() }.roundToInt()
+                if (curIdx > 0 || curOff > deepScrollThresholdPx) {
+                    runCatching {
+                        lazyListState.animateScrollToItem(index = 0, scrollOffset = 0)
+                    }
+                }
             }
         }
     }
@@ -1676,13 +1695,13 @@ internal fun OnlineComicDetailFlightOverlays(
                                 val typoFontSize = when {
                                     isDetailCoverSlot -> 14.sp
                                     isLibraryBookCoverSlot -> if (typoCompact) 10.sp else 12.sp
-                                    isOnlineListSlot -> 11.sp
+                                    isOnlineListSlot -> 11.5.sp
                                     else -> 11.5.sp
                                 }
                                 val typoLineHeight = when {
                                     isDetailCoverSlot -> 19.sp
                                     isLibraryBookCoverSlot -> if (typoCompact) 13.5.sp else 16.sp
-                                    isOnlineListSlot -> 15.sp
+                                    isOnlineListSlot -> 16.sp
                                     else -> 16.sp
                                 }
                                 val typoMaxLines = when {
@@ -1923,7 +1942,7 @@ internal fun OnlineComicDetailFlightOverlays(
                 },
         ) {
             Icon(
-                imageVector = Icons.Rounded.AutoStories,
+                imageVector = SquartorIcons.AutoStories,
                 contentDescription = null,
                 tint = matchedOrbIconInk,
                 modifier = Modifier.size(17.dp),

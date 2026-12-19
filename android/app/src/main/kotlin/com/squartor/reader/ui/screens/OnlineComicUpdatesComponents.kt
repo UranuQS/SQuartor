@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
@@ -15,6 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,14 +42,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -75,6 +69,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -616,7 +612,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 modifier = Modifier.widthIn(max = 88.dp),
             )
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                imageVector = SquartorIcons.ChevronDown,
                 contentDescription = "切换书源",
                 tint = if (sourceAnchorActive) accentText else palette.text.copy(alpha = if (isLight) 0.56f else 0.68f),
                 modifier = Modifier
@@ -732,29 +728,15 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     novelEnabled -> "将在线轻小说加入书架后，可在此一键追更"
                     else -> "将在线漫画加入书架后，可在此一键追更"
                 }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 32.dp),
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoStories,
-                        contentDescription = null,
-                        tint = palette.muted.copy(alpha = 0.48f),
-                        modifier = Modifier.size(38.dp),
-                    )
-                    Text(
-                        text = emptyTitle,
-                        color = palette.text,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = emptySubtitle,
-                        color = palette.muted,
-                        fontSize = 12.5.sp,
+                    AppleEmptyStateView(
+                        icon = SquartorIcons.AutoStories,
+                        headline = emptyTitle,
+                        subtitle = emptySubtitle,
+                        palette = palette,
                     )
                 }
             } else {
@@ -803,6 +785,44 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         val listState = rememberLazyListState()
                         val overscrollMod = Modifier.shelfTanhVerticalOverscroll()
 
+                        val updatesDensity = androidx.compose.ui.platform.LocalDensity.current
+
+                        fun prewarmUpdateDetailHero(
+                            summaryKey: String,
+                            book: BookEntry,
+                            rect: Rect,
+                            bmp: Bitmap?,
+                        ): Bitmap? {
+                            val resolvedBmp = bmp?.takeIf { !it.isRecycled }
+                                ?: com.squartor.reader.ui.glass.CoverAssetCache.getThumb(book.id)
+                                    ?.asAndroidBitmap()
+                                    ?.takeIf { !it.isRecycled }
+                            if (resolvedBmp != null) {
+                                if (OnlineComicBlurredHeaderCache.get(summaryKey) == null) {
+                                    scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                                        OnlineComicBlurredHeaderCache.getOrCreate(summaryKey, resolvedBmp)
+                                    }
+                                }
+                                if (rect.width >= 8f && rect.height >= 8f) {
+                                    flipHost.activeDetailBackdropCoverPatchState.value =
+                                        com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                                            key = summaryKey,
+                                            launchId = 0L,
+                                            rectInRoot = rect,
+                                            imageBitmap = resolvedBmp.asImageBitmap(),
+                                            cornerRadiusPx = com.squartor.reader.HeroMotionSpec.resolveHeroStartCornerPx(
+                                                HeroLandingSlotKind.UpdatesList,
+                                                rect,
+                                                updatesDensity,
+                                            ),
+                                            restingAlpha = 1f,
+                                            isOnlineCard = false,
+                                        )
+                                }
+                            }
+                            return resolvedBmp
+                        }
+
                         fun openUpdateRow(book: BookEntry, rect: Rect, bmp: Bitmap?, clearPendingDelta: Boolean) {
                             if (clearPendingDelta) {
                                 val rec = records[book.id]
@@ -824,12 +844,14 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             if (book.format == BookFormat.webNovel && book.remoteNovelMeta != null) {
                                 val novelSummary = book.toOnlineNovelSummary() ?: return
                                 val unifiedSummary = novelSummary.toUnifiedFeedSummary()
+                                val summaryKey = "${unifiedSummary.sourceKey}::${unifiedSummary.id}"
+                                val resolvedBmp = prewarmUpdateDetailHero(summaryKey, book, rect, bmp)
                                 flipHost.pendingOpenDetailSummaryState.value = unifiedSummary
                                 flipHost.pendingOpenDetailNovelSummaryState.value = novelSummary
                                 flipHost.pendingOpenDetailOriginRectState.value = rect
                                 flipHost.pendingOpenDetailSourceBookIdState.value = book.id
                                 flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.UpdatesList
-                                flipHost.pendingOpenDetailInitialCoverState.value = bmp?.takeIf { !it.isRecycled }
+                                flipHost.pendingOpenDetailInitialCoverState.value = resolvedBmp
                                 flipHost.pendingOpenDetailInstantState.value = false
                                 flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = true
                                 flipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = true
@@ -838,12 +860,14 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                 return
                             }
                             val summary = book.toOnlineComicSummary() ?: return
+                            val summaryKey = "${summary.sourceKey}::${summary.id}"
+                            val resolvedBmp = prewarmUpdateDetailHero(summaryKey, book, rect, bmp)
                             flipHost.pendingOpenDetailSummaryState.value = summary
                             flipHost.pendingOpenDetailNovelSummaryState.value = null
                             flipHost.pendingOpenDetailOriginRectState.value = rect
                             flipHost.pendingOpenDetailSourceBookIdState.value = book.id
                             flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.UpdatesList
-                            flipHost.pendingOpenDetailInitialCoverState.value = bmp
+                            flipHost.pendingOpenDetailInitialCoverState.value = resolvedBmp
                             flipHost.pendingOpenDetailInstantState.value = false
                             flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = true
                             flipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = true
@@ -854,43 +878,30 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         if (filteredBooks.isEmpty()) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 32.dp),
+                                modifier = Modifier.fillMaxSize(),
                             ) {
-                                Text(
-                                    text = when (UpdatesMediaTab.entries.getOrElse(tabIndex) { UpdatesMediaTab.All }) {
+                                AppleEmptyStateView(
+                                    icon = SquartorIcons.AutoStories,
+                                    headline = when (UpdatesMediaTab.entries.getOrElse(tabIndex) { UpdatesMediaTab.All }) {
                                         UpdatesMediaTab.Comic -> "暂无收藏的在线漫画"
                                         UpdatesMediaTab.Novel -> "暂无收藏的在线轻小说"
                                         UpdatesMediaTab.All -> "暂无追更作品"
                                     },
-                                    color = palette.muted,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    subtitle = "切换其他分类或从发现页收藏作品后即可在此追更",
+                                    palette = palette,
                                 )
                             }
                         } else if (updatedItems.isEmpty() && catchingUpItems.isEmpty() && notStartedItems.isEmpty()) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 32.dp),
+                                modifier = Modifier.fillMaxSize(),
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = "已全部追平",
-                                        color = palette.text,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "可点击右上角刷新按钮拉取最新章节",
-                                        color = palette.muted,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Normal,
-                                    )
-                                }
+                                AppleEmptyStateView(
+                                    icon = SquartorIcons.AutoStories,
+                                    headline = "已全部追平",
+                                    subtitle = "可点击右上角刷新按钮拉取最新章节",
+                                    palette = palette,
+                                )
                             }
                         } else {
                             var firstSectionClaimed = false
@@ -912,8 +923,8 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                     contentPadding = PaddingValues(
                                         top = topInset + 10.dp + 44.dp + 16.dp,
                                         bottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) + 44.dp + 24.dp,
-                                        start = 20.dp,
-                                        end = 20.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
                                     ),
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -961,7 +972,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                     .animateItem(
                                                         fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                                         fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                                        placementSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                                                        placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                                     )
                                                     .graphicsLayer {
                                                         val p = dissolveAnim.value.coerceIn(0f, 1f)
@@ -1005,7 +1016,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 modifier = Modifier.animateItem(
                                                     fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                                     fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                                 ),
                                             )
                                         }
@@ -1040,7 +1051,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 modifier = Modifier.animateItem(
                                                     fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                                     fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                                 ),
                                             )
                                         }
@@ -1076,7 +1087,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp)
+                .padding(top = topInset + 10.dp, start = 16.dp, end = 16.dp)
                 .height(44.dp),
         ) {
             Box(
@@ -1105,7 +1116,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ChevronLeft,
+                    imageVector = SquartorIcons.ChevronLeft,
                     contentDescription = "返回",
                     tint = animatedPalette.text,
                     modifier = Modifier.size(22.dp),
@@ -1155,7 +1166,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
+                            imageVector = SquartorIcons.Refresh,
                             contentDescription = "检查更新",
                             tint = if (activeBooksForCheck.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
                             modifier = Modifier.size(20.dp),
@@ -1215,8 +1226,46 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         if (availableSourcesForTab.isNotEmpty()) {
                             // Sibling Glass Shell (`isInteractive = false` + ios27DockMilkyTintColor matching
                             // StandaloneFloatingSegmentedMiniDock & SinglePassAgslPopoverGlassLayer 1:1) + Live GPU
-                            // PopoverAnchorPortal: pure Glasmio Grow morph with zero legacy close-landing bounce!
+                            // PopoverAnchorPortal + Glasmio outward press puff & AGSL BigGlow+LittleGlow!
                             val sourcePillDockTint = ios27DockMilkyTintColor(palette = palette, style = readingStyle)
+                            val sourcePillDensity = androidx.compose.ui.platform.LocalDensity.current
+                            val sourcePillInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            val sourcePillPuffAnim = remember { Animatable(0f) }
+                            val sourcePillGlowDriver = com.squartor.reader.ui.glass.rememberGlasmioPressGlowDriver()
+                            LaunchedEffect(sourcePillInteraction) {
+                                var activePresses = 0
+                                sourcePillInteraction.interactions.collect { ev ->
+                                    val wasPressed = activePresses > 0
+                                    when (ev) {
+                                        is androidx.compose.foundation.interaction.PressInteraction.Press -> {
+                                            activePresses++
+                                            sourcePillGlowDriver.onPressDown(this, ev.pressPosition)
+                                        }
+                                        is androidx.compose.foundation.interaction.PressInteraction.Release -> {
+                                            activePresses = (activePresses - 1).coerceAtLeast(0)
+                                            if (activePresses == 0) sourcePillGlowDriver.onPressUp(this)
+                                        }
+                                        is androidx.compose.foundation.interaction.PressInteraction.Cancel -> {
+                                            activePresses = (activePresses - 1).coerceAtLeast(0)
+                                            if (activePresses == 0) sourcePillGlowDriver.cancel(this)
+                                        }
+                                    }
+                                    val nowPressed = activePresses > 0
+                                    if (nowPressed != wasPressed) {
+                                        val wDp = (sourcePillSizeRef[0] / sourcePillDensity.density).coerceAtLeast(44f)
+                                        launch {
+                                            sourcePillPuffAnim.animateTo(
+                                                targetValue = if (nowPressed) 1f else 0f,
+                                                animationSpec = if (nowPressed) {
+                                                    com.squartor.reader.ui.glass.glasmioControlPressSpring(wDp)
+                                                } else {
+                                                    com.squartor.reader.ui.glass.glasmioControlReleaseSpring(wDp)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -1228,13 +1277,24 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                         sourcePillSizeRef[0] = sz.width.toFloat()
                                         sourcePillSizeRef[1] = sz.height.toFloat()
                                     }
-                                    .glassPressable(
-                                        shape = CircleShape,
-                                        tier = GlassPressTier.CapsuleItem,
+                                    .graphicsLayer {
+                                        val wDp = (size.width / density).coerceAtLeast(44f)
+                                        val s = com.squartor.reader.ui.glass.computeGlasmioControlPressScale(
+                                            widthDp = wDp,
+                                            heightDp = 44f,
+                                            puff = sourcePillPuffAnim.value,
+                                        )
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .clickable(
+                                        interactionSource = sourcePillInteraction,
+                                        indication = null,
                                         enabled = !showSourceMenu && !sourceCommittedPresenting,
-                                        isDarkSurface = isDark,
-                                        onClick = { showSourceMenu = true },
-                                    ),
+                                    ) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showSourceMenu = true
+                                    },
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1262,6 +1322,14 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                             shadowScale = 1f,
                                             suspendVitroBlur = isolatedBottomBackdrop == null,
                                             showFingerHighlight = false,
+                                            pressGlowProvider = { wPx, hPx ->
+                                                sourcePillGlowDriver.buildPressGlow(
+                                                    density = sourcePillDensity.density,
+                                                    wPx = wPx,
+                                                    hPx = hPx,
+                                                    isDark = !palette.isLight,
+                                                )
+                                            },
                                         ),
                                 )
                                 Box(
@@ -1301,7 +1369,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     add(
                         VitroGlassPopoverItem(
                             label = "全部书源 (${mediaFilteredBooks.size})",
-                            icon = Icons.Rounded.GridView,
+                            icon = SquartorIcons.GridView,
                             selected = activeSourceOption == null,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1319,7 +1387,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         add(
                             VitroGlassPopoverItem(
                                 label = if (hasNew) "• $displayName (${opt.count})" else "$displayName (${opt.count})",
-                                icon = Icons.Rounded.Extension,
+                                icon = SquartorIcons.Extension,
                                 selected = activeSourceOption?.sourceKey == opt.sourceKey,
                                 tint = if (hasNew) accentText else Color.Unspecified,
                                 onClick = {

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -24,10 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -225,7 +222,7 @@ internal fun SeriesVolumeGridTile(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DragIndicator,
+                            imageVector = SquartorIcons.DragIndicator,
                             contentDescription = "拖动调整顺序",
                             tint = Color.White,
                             modifier = Modifier.size(14.dp),
@@ -258,7 +255,7 @@ internal fun SeriesVolumeGridTile(
                 ) {
                     if (isSelected) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = SquartorIcons.Check,
                             contentDescription = "已选中",
                             tint = Color.White,
                             modifier = Modifier.size(13.dp),
@@ -581,7 +578,7 @@ internal fun SeriesVolumeRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DragHandle,
+                        imageVector = SquartorIcons.DragHandle,
                         contentDescription = "拖动调整顺序",
                         tint = lerpColor(palette.text.copy(alpha = 0.64f), accentOnGlass, hl),
                         modifier = Modifier.size(20.dp),
@@ -626,7 +623,7 @@ internal fun SeriesVolumeRow(
                     ) {
                         if (isSelected) {
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = SquartorIcons.Check,
                                 contentDescription = "已选中",
                                 tint = Color.White,
                                 modifier = Modifier.size(14.dp),

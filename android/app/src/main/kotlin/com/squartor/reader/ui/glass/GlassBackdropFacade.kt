@@ -1,13 +1,21 @@
 package com.squartor.reader.ui.glass
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -15,6 +23,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -152,6 +161,209 @@ fun Modifier.glassSceneBackdropWithHeroPatchFreeze(
                 drawLayer(sharedLayer)
             }
         }
+}
+
+/**
+ * Unified pre-blurred Single-Pass AGSL backdrop bundle for all standalone full-screen subpages
+ * and modal hosts, guaranteeing 1:1 optical, refraction, and `BigGlow+LittleGlow` parity with
+ * the root shell without duplicating boilerplate in `ui/screens/`.
+ */
+@Stable
+class SubpageGlassPreBlurBundle internal constructor(
+    val sourceBackdrop: GlassSceneBackdrop,
+    val effectiveBackdrop: GlassSceneBackdrop,
+    internal val preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop>,
+    val preBlurredLayers: List<GraphicsLayer>,
+    internal val preBlur: SharedPreBlurredVitroBackdrop,
+    internal val usePreBlur: Boolean,
+    internal val preBlurDp: Float,
+    internal val preBlurScale: Float,
+    internal val coordsRef: Array<LayoutCoordinates?>,
+    internal val coordsReadyState: MutableState<Boolean>,
+    internal val lastFullFrameBakeRef: BooleanArray,
+    internal val wasHeroFrozenRef: BooleanArray,
+    internal val refreshTickState: MutableIntState,
+    internal val lastRefreshTickRef: IntArray,
+) {
+    fun requestRefresh() {
+        refreshTickState.intValue = refreshTickState.intValue + 1
+    }
+}
+
+@Composable
+fun rememberSubpageGlassPreBlurBundle(
+    readingStyle: ReadingStyle,
+    isLight: Boolean,
+    enabled: Boolean = true,
+): SubpageGlassPreBlurBundle {
+    val isRobolectric = remember { Build.FINGERPRINT.contains("robolectric", ignoreCase = true) }
+    val sourceBackdrop = rememberGlassSceneBackdrop()
+    val preBlurScale = resolvePreBlurDownsampleScale(
+        blurLevel = readingStyle.glassBlurLevel,
+        liquidPreBlurScale = RenderPerfLabState.preBlurResolution.scale,
+    )
+    val preBlurDp = computeSharedPreBlurFullResDp(
+        blurLevel = readingStyle.glassBlurLevel,
+    )
+    val usePreBlur = enabled && !isRobolectric && preBlurScale > 0f && preBlurDp > 0.01f
+    val preBlur = rememberSharedPreBlurredVitroBackdrop(enabled = usePreBlur)
+    val coordsRef = remember(sourceBackdrop) { arrayOfNulls<LayoutCoordinates>(1) }
+    val coordsReadyState = remember(sourceBackdrop) { mutableStateOf(false) }
+    val lastFullFrameBakeRef = remember(sourceBackdrop) { booleanArrayOf(false) }
+    val wasHeroFrozenRef = remember(sourceBackdrop) { booleanArrayOf(false) }
+    val refreshTickState = remember(sourceBackdrop) { mutableIntStateOf(0) }
+    val lastRefreshTickRef = remember(sourceBackdrop) { intArrayOf(0) }
+
+    DisposableEffect(preBlur) {
+        onDispose { preBlur.releaseOffscreen() }
+    }
+    LaunchedEffect(usePreBlur, coordsReadyState.value, isLight, readingStyle.glassBlurLevel) {
+        if (usePreBlur && coordsReadyState.value) {
+            withFrameNanos { }
+            preBlur.notifyReadyIfBaked()
+        }
+    }
+
+    val parentBackdrops = LocalPreBlurredVitroBackdrops.current
+    val parentLayers = LocalPreBlurredVitroLayers.current
+    val preBlurredBackdrops = remember(usePreBlur, preBlur, parentBackdrops) {
+        if (usePreBlur && preBlur.backdrop != null) parentBackdrops + preBlur else parentBackdrops
+    }
+    val preBlurredLayers = remember(usePreBlur, preBlur, parentLayers) {
+        if (usePreBlur && preBlur.backdrop != null) parentLayers + preBlur.outputLayer else parentLayers
+    }
+    val effectiveBackdrop = if (usePreBlur && preBlur.backdrop != null) {
+        preBlur.backdrop
+    } else {
+        sourceBackdrop
+    }
+    return remember(
+        sourceBackdrop,
+        effectiveBackdrop,
+        preBlurredBackdrops,
+        preBlurredLayers,
+        preBlur,
+        usePreBlur,
+        preBlurDp,
+        preBlurScale,
+    ) {
+        SubpageGlassPreBlurBundle(
+            sourceBackdrop = sourceBackdrop,
+            effectiveBackdrop = effectiveBackdrop,
+            preBlurredBackdrops = preBlurredBackdrops,
+            preBlurredLayers = preBlurredLayers,
+            preBlur = preBlur,
+            usePreBlur = usePreBlur,
+            preBlurDp = preBlurDp,
+            preBlurScale = preBlurScale,
+            coordsRef = coordsRef,
+            coordsReadyState = coordsReadyState,
+            lastFullFrameBakeRef = lastFullFrameBakeRef,
+            wasHeroFrozenRef = wasHeroFrozenRef,
+            refreshTickState = refreshTickState,
+            lastRefreshTickRef = lastRefreshTickRef,
+        )
+    }
+}
+
+@Composable
+fun ProvideSubpageGlassPreBlur(
+    bundle: SubpageGlassPreBlurBundle,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(
+        LocalPreBlurredVitroBackdrops provides bundle.preBlurredBackdrops,
+        LocalPreBlurredVitroLayers provides bundle.preBlurredLayers,
+        content = content,
+    )
+}
+
+@Composable
+fun Modifier.subpageGlassSceneBackdrop(
+    bundle: SubpageGlassPreBlurBundle,
+    fullFrameBakeProvider: () -> Boolean = { false },
+    topBandDp: Dp = 156.dp,
+    bottomBandDp: Dp = 188.dp,
+    topOnly: Boolean = false,
+    topOnlyFraction: Float = 0.28f,
+    useHeroPatchFreeze: Boolean = false,
+): Modifier {
+    val heroPatchHost = if (useHeroPatchFreeze) LocalHeroBackdropPatchOverlayHost.current else null
+    val recordMod = if (useHeroPatchFreeze) {
+        Modifier.glassSceneBackdropWithHeroPatchFreeze(bundle.sourceBackdrop)
+    } else {
+        Modifier.glassSceneBackdrop(bundle.sourceBackdrop)
+    }
+    return this
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                bundle.coordsRef[0] = coords
+                if (!bundle.coordsReadyState.value) bundle.coordsReadyState.value = true
+            }
+        }
+        .drawWithContent {
+            val curRefreshTick = bundle.refreshTickState.intValue
+            this@drawWithContent.drawContent()
+            if (bundle.usePreBlur) {
+                val heroFreeze = heroPatchHost != null && heroPatchHost.isFreezeActive()
+                val heroFreezeExited = bundle.wasHeroFrozenRef[0] && !heroFreeze
+                bundle.wasHeroFrozenRef[0] = heroFreeze
+                val curHeroPatchSig = if (heroFreeze) heroPatchHost.patchSignature() else 0L
+                val heroPatchDirty = curHeroPatchSig != bundle.preBlur.bakedHeroPatchSignature || heroFreezeExited
+                val refreshRequested = curRefreshTick != bundle.lastRefreshTickRef[0]
+                if (refreshRequested) {
+                    bundle.lastRefreshTickRef[0] = curRefreshTick
+                }
+                val fullBlurPx = bundle.preBlurDp.dp.toPx()
+                val fullFrameNow = fullFrameBakeProvider()
+                val modeTransitioned = bundle.lastFullFrameBakeRef[0] != fullFrameNow
+                if (modeTransitioned) {
+                    bundle.lastFullFrameBakeRef[0] = fullFrameNow
+                    bundle.preBlur.requestGlassPaneRefresh()
+                }
+                val forceImmediateBake = modeTransitioned || heroPatchDirty || refreshRequested
+                if (!(heroFreeze && bundle.preBlur.hasBaked) || forceImmediateBake) {
+                    if (fullFrameNow) {
+                        bundle.preBlur.bakeFrom(
+                            drawScope = this,
+                            sourceBackdrop = bundle.sourceBackdrop,
+                            fullResBlurPx = fullBlurPx,
+                            downsampleScale = bundle.preBlurScale,
+                            sourceCoords = bundle.coordsRef[0],
+                            minBakeIntervalMs = if (forceImmediateBake) 0L else 48L,
+                            heroPatchSignature = curHeroPatchSig,
+                        )
+                    } else if (topOnly) {
+                        bundle.preBlur.bakeTopRegion(
+                            drawScope = this,
+                            sourceBackdrop = bundle.sourceBackdrop,
+                            fullResBlurPx = fullBlurPx,
+                            downsampleScale = bundle.preBlurScale,
+                            heightFraction = topOnlyFraction,
+                            sourceCoords = bundle.coordsRef[0],
+                            minBakeIntervalMs = if (forceImmediateBake) 0L else 28L,
+                            heroPatchSignature = curHeroPatchSig,
+                        )
+                    } else {
+                        bundle.preBlur.bakeDualBands(
+                            drawScope = this,
+                            sourceBackdrop = bundle.sourceBackdrop,
+                            fullResBlurPx = fullBlurPx,
+                            downsampleScale = bundle.preBlurScale,
+                            topBandPx = topBandDp.toPx(),
+                            bottomBandPx = bottomBandDp.toPx(),
+                            sourceCoords = bundle.coordsRef[0],
+                            minBakeIntervalMs = if (forceImmediateBake) 0L else 28L,
+                            heroPatchSignature = curHeroPatchSig,
+                        )
+                    }
+                    if (heroPatchDirty) {
+                        heroPatchHost?.onBackdropRecorded?.invoke()
+                    }
+                }
+            }
+        }
+        .then(recordMod)
 }
 
 @Composable

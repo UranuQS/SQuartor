@@ -81,7 +81,7 @@ internal fun OnlineComicChapterShimmerGrid(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
     ) {
         repeat(6) { rowIdx ->
             Row(
@@ -185,7 +185,7 @@ internal fun OnlineNovelDirectoryChapterRow(
         modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -261,7 +261,7 @@ internal fun OnlineNovelDirectoryShimmerList(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
                 OnlineComicShimmerBlock(
                     palette = palette,
@@ -288,9 +288,9 @@ internal fun OnlineNovelDirectoryShimmerList(
             }
             if (idx < 3) {
                 HorizontalDivider(
-                    thickness = 0.6.dp,
+                    thickness = 0.5.dp,
                     color = dividerColor,
-                    modifier = Modifier.padding(horizontal = 20.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
         }

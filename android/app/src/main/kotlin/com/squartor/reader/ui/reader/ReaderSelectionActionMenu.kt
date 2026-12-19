@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -25,16 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.Collections
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -142,7 +133,7 @@ internal fun CompactSelectionBarRow(
                 ),
         ) {
             Icon(
-                imageVector = Icons.Rounded.MoreHoriz,
+                imageVector = SquartorIcons.MoreHoriz,
                 contentDescription = null,
                 tint = glass.text,
                 modifier = Modifier.size(18.dp),
@@ -222,7 +213,7 @@ internal fun HighlightStyleAndColorPanel(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ChevronLeft,
+                    imageVector = SquartorIcons.ChevronLeft,
                     contentDescription = null,
                     tint = glass.text,
                     modifier = Modifier.size(18.dp),
@@ -307,7 +298,7 @@ internal fun HighlightStyleAndColorPanel(
                         ),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
+                        imageVector = SquartorIcons.DeleteOutline,
                         contentDescription = null,
                         tint = Color(0xFFE5484D),
                         modifier = Modifier.size(16.dp),
@@ -344,7 +335,7 @@ internal fun HighlightStyleAndColorPanel(
                 ) {
                     if (selected) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = SquartorIcons.Check,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(16.dp),
@@ -464,7 +455,7 @@ internal fun NoteEditorPanel(
                         ) {
                             if (selected) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = SquartorIcons.Check,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(11.dp),
@@ -598,11 +589,11 @@ internal fun SelectionMoreMenuPanel(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            MoreActionPill(Icons.Rounded.PlayArrow, "从此处朗读", glass, selectedAccent, onReadFromHere)
-            MoreActionPill(Icons.Rounded.Search, "书内搜索", glass, glass.text, onSearchInBook)
-            MoreActionPill(Icons.Rounded.Collections, "摘录卡片", glass, glass.text, onQuoteCard)
-            MoreActionPill(Icons.Rounded.Edit, "设为人物", glass, glass.text, onSetCharacter)
-            MoreActionPill(Icons.Rounded.Share, "分享文本", glass, glass.text, onShare)
+            MoreActionPill(SquartorIcons.PlayArrow, "从此处朗读", glass, selectedAccent, onReadFromHere)
+            MoreActionPill(SquartorIcons.Search, "书内搜索", glass, glass.text, onSearchInBook)
+            MoreActionPill(SquartorIcons.Collections, "摘录卡片", glass, glass.text, onQuoteCard)
+            MoreActionPill(SquartorIcons.Edit, "设为人物", glass, glass.text, onSetCharacter)
+            MoreActionPill(SquartorIcons.Share, "分享文本", glass, glass.text, onShare)
         }
         Row(
             horizontalArrangement = Arrangement.End,

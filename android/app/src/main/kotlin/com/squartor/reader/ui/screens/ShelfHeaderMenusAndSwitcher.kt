@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,28 +26,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.automirrored.rounded.TrendingUp
-import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SortByAlpha
-import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -288,7 +269,7 @@ internal fun ShelfHeaderMenus(
                     add(
                         VitroGlassPopoverItem(
                             label = "默认书架",
-                            icon = Icons.Rounded.CollectionsBookmark,
+                            icon = SquartorIcons.CollectionsBookmark,
                             selected = selectedShelf == DEFAULT_SHELF_NAME,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -300,7 +281,7 @@ internal fun ShelfHeaderMenus(
                         add(
                             VitroGlassPopoverItem(
                                 label = shelf,
-                                icon = Icons.Rounded.FolderOpen,
+                                icon = SquartorIcons.FolderOpen,
                                 selected = selectedShelf == shelf,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -314,7 +295,7 @@ internal fun ShelfHeaderMenus(
                         add(
                             VitroGlassPopoverItem(
                                 label = "重命名书架",
-                                icon = Icons.Rounded.Edit,
+                                icon = SquartorIcons.Edit,
                                 sectionBreakBefore = true,
                                 onClick = {
                                     deleteShelfArmedInMenu = false
@@ -329,7 +310,7 @@ internal fun ShelfHeaderMenus(
                             VitroGlassPopoverItem(
                                 label = if (armedForDelete) "确认删除「$selectedShelf」" else "删除「$selectedShelf」",
                                 reserveLabel = "确认删除「$selectedShelf」",
-                                icon = Icons.Rounded.DeleteOutline,
+                                icon = SquartorIcons.DeleteOutline,
                                 tint = Color(0xFFEF4444),
                                 dismissOnClick = armedForDelete,
                                 armedHighlight = armedForDelete,
@@ -349,7 +330,7 @@ internal fun ShelfHeaderMenus(
                     add(
                         VitroGlassPopoverItem(
                             label = "新建书架",
-                            icon = Icons.Rounded.Add,
+                            icon = SquartorIcons.Add,
                             tint = if (useWashInk) popoverMenuPalette.primary else accentOnGlass,
                             sectionBreakBefore = !isCustomShelfSelected,
                             onClick = {
@@ -424,7 +405,7 @@ internal fun ShelfHeaderMenus(
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = SquartorIcons.ChevronDown,
                         contentDescription = null,
                         tint = anchorChevronInk,
                         modifier = Modifier.size(16.dp),
@@ -438,9 +419,9 @@ internal fun ShelfHeaderMenus(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 ) {
                     listOf(
-                        Icons.Rounded.Search,
-                        Icons.AutoMirrored.Rounded.Sort,
-                        Icons.Rounded.MoreHoriz,
+                        SquartorIcons.Search,
+                        SquartorIcons.Sort,
+                        SquartorIcons.MoreHoriz,
                     ).forEach { ic ->
                         Box(
                             contentAlignment = Alignment.Center,
@@ -589,7 +570,7 @@ internal fun ShelfHeaderMenus(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = SquartorIcons.Close,
                                 contentDescription = "取消",
                                 tint = palette.text.copy(alpha = 0.78f),
                                 modifier = Modifier.size(18.dp),
@@ -710,7 +691,7 @@ internal fun ShelfHeaderMenus(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = SquartorIcons.Close,
                                     contentDescription = "清空",
                                     tint = palette.text.copy(alpha = 0.56f),
                                     modifier = Modifier.size(13.dp),
@@ -725,10 +706,10 @@ internal fun ShelfHeaderMenus(
             val sortMenuItems = remember(sortMode, haptics) {
                 ShelfSortMode.entries.map { mode ->
                     val modeIcon = when (mode) {
-                        ShelfSortMode.Recent -> Icons.Rounded.History
-                        ShelfSortMode.Title -> Icons.Rounded.SortByAlpha
-                        ShelfSortMode.Imported -> Icons.Rounded.Schedule
-                        ShelfSortMode.Progress -> Icons.AutoMirrored.Rounded.TrendingUp
+                        ShelfSortMode.Recent -> SquartorIcons.History
+                        ShelfSortMode.Title -> SquartorIcons.SortByAlpha
+                        ShelfSortMode.Imported -> SquartorIcons.Schedule
+                        ShelfSortMode.Progress -> SquartorIcons.TrendingUp
                     }
                     VitroGlassPopoverItem(
                         label = mode.label,
@@ -770,8 +751,8 @@ internal fun ShelfHeaderMenus(
                 buildList {
                     ShelfViewMode.entries.forEach { mode ->
                         val modeIcon = when (mode) {
-                            ShelfViewMode.Grid3 -> Icons.Rounded.GridView
-                            ShelfViewMode.ListView -> Icons.AutoMirrored.Rounded.ViewList
+                            ShelfViewMode.Grid3 -> SquartorIcons.GridView
+                            ShelfViewMode.ListView -> SquartorIcons.ViewList
                         }
                         add(
                             VitroGlassPopoverItem(
@@ -787,8 +768,8 @@ internal fun ShelfHeaderMenus(
                     }
                     ShelfBrowseMode.entries.forEachIndexed { idx, mode ->
                         val modeIcon = when (mode) {
-                            ShelfBrowseMode.PagedFlip -> Icons.Rounded.AutoStories
-                            ShelfBrowseMode.ContinuousScroll -> Icons.Rounded.ViewStream
+                            ShelfBrowseMode.PagedFlip -> SquartorIcons.AutoStories
+                            ShelfBrowseMode.ContinuousScroll -> SquartorIcons.ViewStream
                         }
                         add(
                             VitroGlassPopoverItem(

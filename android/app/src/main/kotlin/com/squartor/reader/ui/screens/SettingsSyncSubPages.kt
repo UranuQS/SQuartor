@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -25,12 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -144,7 +139,7 @@ internal fun HyperOsStorageLegendItem(
             }
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            imageVector = SquartorIcons.ChevronRight,
             contentDescription = null,
             tint = if (selected) dotColor else palette.subtle.copy(alpha = 0.65f),
             modifier = Modifier.size(16.dp),
@@ -234,7 +229,7 @@ internal fun CloudSyncSubPage(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                imageVector = if (showPassword) SquartorIcons.VisibilityOff else SquartorIcons.Visibility,
                                 contentDescription = if (showPassword) "隐藏授权码" else "显示授权码",
                                 tint = palette.muted,
                                 modifier = Modifier.size(18.dp),
@@ -246,7 +241,7 @@ internal fun CloudSyncSubPage(
 
             Ios27GlassCapsuleButton(
                 text = if (isSyncing) "正在连接…" else "保存并连接",
-                icon = Icons.Rounded.Save,
+                icon = SquartorIcons.Save,
                 palette = accentPalette,
                 enabled = canSaveInline,
                 prominent = true,
@@ -393,7 +388,7 @@ internal fun CloudSyncSubPage(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                imageVector = SquartorIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = palette.muted.copy(alpha = 0.55f),
                                 modifier = Modifier.size(18.dp),
@@ -561,7 +556,7 @@ internal fun WebDavConfigBottomSheet(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = "取消",
                     tint = palette.text.copy(alpha = 0.78f),
                     modifier = Modifier.size(16.dp),
@@ -671,7 +666,7 @@ internal fun WebDavConfigBottomSheet(
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
-                            imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            imageVector = if (showPassword) SquartorIcons.VisibilityOff else SquartorIcons.Visibility,
                             contentDescription = if (showPassword) "隐藏授权码" else "显示授权码",
                             tint = palette.muted,
                             modifier = Modifier.size(18.dp),

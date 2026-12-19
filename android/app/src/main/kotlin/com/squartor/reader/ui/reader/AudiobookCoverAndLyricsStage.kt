@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
@@ -41,11 +42,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -528,7 +524,7 @@ internal fun AudiobookFramelessTopChrome(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = SquartorIcons.ChevronDown,
                     contentDescription = null,
                     tint = colors.inkPrimary.copy(alpha = 0.74f),
                     modifier = Modifier.size(26.dp),
@@ -586,7 +582,7 @@ internal fun AudiobookFramelessTopChrome(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = null,
                     tint = colors.inkPrimary.copy(alpha = 0.72f),
                     modifier = Modifier.size(20.dp),
@@ -979,7 +975,7 @@ internal fun AudiobookSharedCoverLyricsStage(
                 ) {
                     if (t > 0.5f) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoStories,
+                            imageVector = SquartorIcons.AutoStories,
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.92f),
                             modifier = Modifier.size(18.dp),
@@ -990,7 +986,7 @@ internal fun AudiobookSharedCoverLyricsStage(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Headphones,
+                                imageVector = SquartorIcons.Headphones,
                                 contentDescription = null,
                                 tint = Color.White.copy(alpha = 0.72f),
                                 modifier = Modifier.size(28.dp),

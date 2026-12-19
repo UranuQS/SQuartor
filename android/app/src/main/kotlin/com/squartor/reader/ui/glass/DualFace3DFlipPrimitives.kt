@@ -657,11 +657,13 @@ internal fun DrawScope.drawDualFaceFlipThickSpecularLighting(
 internal fun DrawScope.drawDualFaceFlipSubtleBevelLighting(
     progress: Float,
     isFrontFace: Boolean,
+    isDark: Boolean = true,
 ) {
     val t = progress.coerceIn(0f, 1f)
     if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) return
     if (isFrontFace) {
-        val dimAlpha = (0.16f * t).coerceIn(0f, 0.24f)
+        val peakDim = if (isDark) 0.22f else 0.12f
+        val dimAlpha = (peakDim * t).coerceIn(0f, 0.30f)
         if (dimAlpha > 0.002f) {
             drawRect(color = Color.Black.copy(alpha = dimAlpha))
         }
@@ -670,6 +672,11 @@ internal fun DrawScope.drawDualFaceFlipSubtleBevelLighting(
         if (rimFade > 0.005f) {
             val radiusPx = DUAL_FACE_DECK_SHEET_CORNER_DP * density * rimFade
             val strokePx = (1.0f * density).coerceAtLeast(1f)
+            val rimColor = if (isDark) {
+                Color.White.copy(alpha = 0.20f * rimFade)
+            } else {
+                Color.Black.copy(alpha = 0.08f * rimFade)
+            }
             clipRect(
                 left = 0f,
                 top = 0f,
@@ -677,7 +684,7 @@ internal fun DrawScope.drawDualFaceFlipSubtleBevelLighting(
                 bottom = (radiusPx + strokePx * 2f).coerceAtMost(size.height),
             ) {
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.16f * rimFade),
+                    color = rimColor,
                     topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
                     size = Size(
                         (size.width - strokePx).coerceAtLeast(1f),

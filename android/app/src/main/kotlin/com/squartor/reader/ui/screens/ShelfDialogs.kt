@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
@@ -33,10 +34,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -311,7 +308,7 @@ internal fun ShelfManagementDialogsAndSheets(
                             .background(closeBtnBg),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = "关闭",
                             tint = palette.text,
                             modifier = Modifier.size(18.dp),
@@ -359,7 +356,7 @@ internal fun ShelfManagementDialogsAndSheets(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = dividerColor)
+                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
@@ -460,7 +457,7 @@ internal fun ShelfManagementDialogsAndSheets(
                                 .padding(horizontal = 14.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = SquartorIcons.Add,
                                 contentDescription = null,
                                 tint = accent,
                                 modifier = Modifier.size(16.dp),
@@ -657,7 +654,7 @@ internal fun ShelfManagementDialogsAndSheets(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = "取消",
                         tint = palette.text.copy(alpha = 0.78f),
                         modifier = Modifier.size(16.dp),
@@ -782,7 +779,7 @@ internal fun ShelfManagementDialogsAndSheets(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CollectionsBookmark,
+                                imageVector = SquartorIcons.CollectionsBookmark,
                                 contentDescription = null,
                                 tint = accent,
                                 modifier = Modifier.size(22.dp),
@@ -870,7 +867,7 @@ internal fun ShelfManagementDialogsAndSheets(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = "清空",
                             tint = palette.text.copy(alpha = 0.58f),
                             modifier = Modifier.size(14.dp),

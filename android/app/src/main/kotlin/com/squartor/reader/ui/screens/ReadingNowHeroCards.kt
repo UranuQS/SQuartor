@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -24,10 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -250,7 +247,7 @@ internal fun ReadingNowTopBar(
             }
             Spacer(modifier = Modifier.width(3.dp))
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                imageVector = SquartorIcons.ChevronDown,
                 contentDescription = "舞台风格设置",
                 tint = palette.text.copy(alpha = if (isLight) 0.68f else 0.72f),
                 modifier = Modifier.size(16.dp),
@@ -332,7 +329,7 @@ internal fun ReadingNowTopBar(
 
                         ThemeOrbIconMode.Light -> {
                             Icon(
-                                imageVector = Icons.Outlined.LightMode,
+                                imageVector = SquartorIcons.LightMode,
                                 contentDescription = "深浅色：浅色",
                                 tint = palette.text,
                                 modifier = Modifier.size(19.5.dp),
@@ -341,7 +338,7 @@ internal fun ReadingNowTopBar(
 
                         ThemeOrbIconMode.Dark -> {
                             Icon(
-                                imageVector = Icons.Outlined.DarkMode,
+                                imageVector = SquartorIcons.DarkMode,
                                 contentDescription = "深浅色：深色",
                                 tint = palette.text,
                                 modifier = Modifier.size(19.5.dp),
@@ -539,6 +536,7 @@ internal fun TopReadingFootprintCard(
                     fontSize = weekDurationFontSp,
                     lineHeight = (24.5f * compactScale).sp,
                     style = TextStyle(
+                        fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         shadow = glassTextHalo,
                     ),

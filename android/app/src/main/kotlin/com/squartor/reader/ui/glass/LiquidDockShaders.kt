@@ -1,15 +1,7 @@
 package com.squartor.reader.ui.glass
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.EaseOut
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
-import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
-import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.Insights
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
@@ -293,10 +285,10 @@ data class DockContextualAction(
 )
 
 val defaultDockDestinations = listOf(
-    DockDestination(Icons.Outlined.AutoStories, Icons.Filled.AutoStories, "在读"),
-    DockDestination(Icons.AutoMirrored.Outlined.LibraryBooks, Icons.AutoMirrored.Filled.LibraryBooks, "书架"),
-    DockDestination(Icons.Outlined.Insights, Icons.Filled.Insights, "统计"),
-    DockDestination(Icons.Outlined.Settings, Icons.Filled.Settings, "设置"),
+    DockDestination(SquartorIcons.DockReadingNow, SquartorIcons.DockReadingNow, "在读"),
+    DockDestination(SquartorIcons.DockShelf, SquartorIcons.DockShelf, "书架"),
+    DockDestination(SquartorIcons.DockStats, SquartorIcons.DockStats, "统计"),
+    DockDestination(SquartorIcons.DockSettings, SquartorIcons.DockSettings, "设置"),
 )
 
 internal data class SpringSpec(

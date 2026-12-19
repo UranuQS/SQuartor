@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -23,12 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -584,7 +579,7 @@ internal fun ReaderChapterTitleStrip(
                                     ),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Headphones,
+                                    imageVector = SquartorIcons.Headphones,
                                     contentDescription = null,
                                     tint = chapterTitleInk.copy(alpha = if (isLight) 0.72f else 0.82f),
                                     modifier = Modifier.size(18.dp),
@@ -623,7 +618,7 @@ internal fun ReaderChapterTitleStrip(
                                 ),
                         ) {
                             Icon(
-                                imageVector = if (ttsState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                imageVector = if (ttsState.isPlaying) SquartorIcons.Pause else SquartorIcons.PlayArrow,
                                 contentDescription = null,
                                 tint = activeTint,
                                 modifier = Modifier.size(20.dp),
@@ -741,7 +736,7 @@ internal fun ReaderChapterTitleStrip(
                                 ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Schedule,
+                                imageVector = SquartorIcons.Schedule,
                                 contentDescription = null,
                                 tint = if (timerActive) activeTint else chapterTitleInk.copy(alpha = 0.76f),
                                 modifier = Modifier.size(16.dp),
@@ -768,7 +763,7 @@ internal fun ReaderChapterTitleStrip(
                                 ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = SquartorIcons.Close,
                                 contentDescription = null,
                                 tint = chapterTitleInk.copy(alpha = 0.68f),
                                 modifier = Modifier.size(15.dp),

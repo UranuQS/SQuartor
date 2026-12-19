@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -20,20 +21,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.StickyNote2
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BorderColor
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ObserverModifierNode
@@ -139,16 +134,24 @@ internal fun BoxScope.StatsScreenOverlays(
 ) {
     // Layer 2: Standalone fallback Top Capsules (when hosted in MainAppShell, SharedTopChromeBar morphs in place!)
     if (sharedTopChromeHost == null) {
-        AnimatedVisibility(
-            visible = !isPureAllShowcase,
-            enter = fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
-                scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f)),
-            exit = fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing)) +
-                scaleOut(targetScale = 0.94f, animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f)),
+        val topHeaderVis by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (!isPureAllShowcase) 1f else 0f,
+            animationSpec = tween(durationMillis = if (!isPureAllShowcase) 180 else 130, easing = FastOutSlowInEasing),
+            label = "statsStandaloneHeaderVis",
+        )
+        if (topHeaderVis > 0.004f) {
+        Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = topInset + 10.dp),
+                .padding(start = 20.dp, end = 20.dp, top = topInset + 10.dp)
+                .graphicsLayer {
+                    alpha = topHeaderVis
+                    val s = 0.94f + 0.06f * topHeaderVis
+                    scaleX = s
+                    scaleY = s
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                },
         ) {
             StatsIos27TopHeader(
                 periodLabel = snapshot.periodLabel,
@@ -180,6 +183,7 @@ internal fun BoxScope.StatsScreenOverlays(
                 onExportAnnotations = stableExportAnnotationsAction,
             )
         }
+        }
     }
 
     // Layer 2c: Annotations Wall top-left `标注 | 全部 ⌄` category filter popover (`全部 / 书签 / 划线 / 想法`)
@@ -187,10 +191,10 @@ internal fun BoxScope.StatsScreenOverlays(
         val accent = if (palette.isLight) palette.accentText else palette.primarySoft
         StatsAnnotationFilterKind.entries.map { kind ->
             val icon = when (kind) {
-                StatsAnnotationFilterKind.All -> Icons.Rounded.GridView
-                StatsAnnotationFilterKind.Bookmark -> Icons.Rounded.Bookmark
-                StatsAnnotationFilterKind.Highlight -> Icons.Rounded.BorderColor
-                StatsAnnotationFilterKind.Note -> Icons.AutoMirrored.Rounded.StickyNote2
+                StatsAnnotationFilterKind.All -> SquartorIcons.GridView
+                StatsAnnotationFilterKind.Bookmark -> SquartorIcons.Bookmark
+                StatsAnnotationFilterKind.Highlight -> SquartorIcons.BorderColor
+                StatsAnnotationFilterKind.Note -> SquartorIcons.StickyNote2
             }
             VitroGlassPopoverItem(
                 label = kind.label,
@@ -260,7 +264,7 @@ internal fun BoxScope.StatsScreenOverlays(
                 .padding(horizontal = 13.dp, vertical = 6.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.VisibilityOff,
+                imageVector = SquartorIcons.VisibilityOff,
                 contentDescription = null,
                 tint = noticeInk.copy(alpha = 0.78f),
                 modifier = Modifier.size(13.dp),
@@ -305,13 +309,13 @@ internal fun BoxScope.StatsScreenOverlays(
             VitroGlassPopoverItem(
                 label = "导出完整封面海报墙",
                 selected = false,
-                icon = Icons.Rounded.Image,
+                icon = SquartorIcons.Image,
                 onClick = { triggerPosterExport(false) },
             ),
             VitroGlassPopoverItem(
                 label = "无书名隐私版",
                 selected = false,
-                icon = Icons.Rounded.VisibilityOff,
+                icon = SquartorIcons.VisibilityOff,
                 onClick = { triggerPosterExport(true) },
             ),
         )
@@ -389,7 +393,9 @@ fun StatsDetailScreen(
     onBack: () -> Unit,
     onOpenBook: (BookEntry) -> Unit,
 ) {
-    val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topInset = maxOf(statusTop, cutoutTop)
     Box(modifier = Modifier.fillMaxSize()) {
         StatsScreen(
             books = books,
@@ -417,7 +423,7 @@ fun StatsDetailScreen(
                 ),
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                imageVector = SquartorIcons.ChevronLeft,
                 contentDescription = "返回",
                 tint = palette.text,
                 modifier = Modifier.size(20.dp),

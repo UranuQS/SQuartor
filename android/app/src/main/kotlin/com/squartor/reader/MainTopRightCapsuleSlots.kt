@@ -1,5 +1,6 @@
 package com.squartor.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -26,18 +27,6 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Update
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -286,7 +275,7 @@ internal fun SharedTopRightStatsSlot(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = if (isSeries) Icons.Rounded.Layers else Icons.AutoMirrored.Rounded.MenuBook,
+                                imageVector = if (isSeries) SquartorIcons.Layers else SquartorIcons.MenuBook,
                                 contentDescription = null,
                                 tint = if (isSeries) Color.White else tab2PrimaryInk.copy(alpha = 0.90f),
                                 modifier = Modifier.size(14.5.dp),
@@ -337,7 +326,7 @@ internal fun SharedTopRightStatsSlot(
                         ),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Image,
+                        imageVector = SquartorIcons.Image,
                         contentDescription = null,
                         tint = if (host.tab2CanExport) tab2PrimaryInk.copy(alpha = 0.90f) else tab2PrimaryInk.copy(alpha = 0.34f),
                         modifier = Modifier.size(17.5.dp),
@@ -372,7 +361,7 @@ internal fun SharedTopRightWebDavPopover(
         listOf(
             VitroGlassPopoverItem(
                 label = "上传到 WebDAV",
-                icon = Icons.Rounded.CloudUpload,
+                icon = SquartorIcons.CloudUpload,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     homeSearchFlipHost?.onSyncUpload?.invoke()
@@ -380,7 +369,7 @@ internal fun SharedTopRightWebDavPopover(
             ),
             VitroGlassPopoverItem(
                 label = "从 WebDAV 下载",
-                icon = Icons.Rounded.CloudDownload,
+                icon = SquartorIcons.CloudDownload,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     homeSearchFlipHost?.onSyncDownload?.invoke()
@@ -452,7 +441,7 @@ internal fun SharedTopRightWebDavPopover(
                             modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Update,
+                                imageVector = SquartorIcons.Update,
                                 contentDescription = null,
                                 tint = anchorUpdatesTint,
                                 modifier = Modifier.size(19.5.dp),
@@ -490,19 +479,19 @@ internal fun SharedTopRightWebDavPopover(
                                     modifier = Modifier.size(17.dp),
                                 )
                                 2 -> Icon(
-                                    imageVector = Icons.Rounded.Warning,
+                                    imageVector = SquartorIcons.Warning,
                                     contentDescription = null,
                                     tint = anchorFailInk,
                                     modifier = Modifier.size(19.5.dp),
                                 )
                                 3 -> Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = SquartorIcons.Check,
                                     contentDescription = null,
                                     tint = anchorSuccessInk,
                                     modifier = Modifier.size(20.dp),
                                 )
                                 else -> Icon(
-                                    imageVector = Icons.Rounded.CloudSync,
+                                    imageVector = SquartorIcons.CloudSync,
                                     contentDescription = null,
                                     tint = anchorWebDavTint,
                                     modifier = Modifier.size(19.5.dp),
@@ -628,7 +617,7 @@ internal fun SharedThemeOrbIcon(
 
             SharedThemeOrbMode.Light -> {
                 Icon(
-                    imageVector = Icons.Outlined.LightMode,
+                    imageVector = SquartorIcons.LightMode,
                     contentDescription = "深浅色：浅色",
                     tint = tint,
                     modifier = Modifier.size(19.5.dp),
@@ -637,7 +626,7 @@ internal fun SharedThemeOrbIcon(
 
             SharedThemeOrbMode.Dark -> {
                 Icon(
-                    imageVector = Icons.Outlined.DarkMode,
+                    imageVector = SquartorIcons.DarkMode,
                     contentDescription = "深浅色：深色",
                     tint = tint,
                     modifier = Modifier.size(19.5.dp),

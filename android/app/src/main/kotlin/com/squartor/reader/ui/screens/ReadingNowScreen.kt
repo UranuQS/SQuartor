@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.Animatable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -28,8 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1319,7 +1318,7 @@ fun ReadingNowScreen(
                                             verticalOnly = false,
                                             maxPullDp = 16.dp,
                                             useLayoutOffset = true,
-                                            pressScaleTarget = 1.05f,
+                                            pressScaleTarget = null,
                                             showFingerHighlight = true,
                                             isHidden = recentPillGlassHidden,
                                             showFloatingCapsuleChrome = false,
@@ -1348,7 +1347,7 @@ fun ReadingNowScreen(
                                     )
                                     Spacer(modifier = Modifier.width(1.dp))
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
+                                        imageVector = SquartorIcons.ChevronRight,
                                         contentDescription = "查看全部最近阅读",
                                         tint = palette.text.copy(alpha = 0.62f),
                                         modifier = Modifier.size(15.dp),

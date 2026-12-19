@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -41,16 +42,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -123,6 +114,7 @@ import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -179,7 +171,12 @@ internal fun StatsAnnotationsWallContent(
 ) {
     val isDark = !palette.isLight
     val sharedTopChromeHost = LocalSharedTopChromeHost.current
-    val localContentBackdrop = rememberGlassSceneBackdrop()
+    val readingStyleForPreBlur = LocalReadingStyle.current
+    val localContentPreBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
+        readingStyle = readingStyleForPreBlur,
+        isLight = palette.isLight,
+    )
+    val localContentBackdrop = localContentPreBlurBundle.effectiveBackdrop
     val effectiveBackdrop = backdrop ?: localContentBackdrop
     val context = LocalContext.current
     val clipboardManager = remember(context) {
@@ -205,6 +202,7 @@ internal fun StatsAnnotationsWallContent(
     var zoomedSourceRect by remember { mutableStateOf<Rect?>(null) }
     var zoomedPreloadedMangaThumb by remember { mutableStateOf<ImageBitmap?>(null) }
     var zoomedModalMounted by remember { mutableStateOf(false) }
+    var zoomModalHiddenForHeroRedirect by remember { mutableStateOf(false) }
 
     // Long-press multi-select batch mode state (44dp icon-only dock: 全选 | [单选时 编辑] | 删除)
     var isSelectionMode by remember { mutableStateOf(false) }
@@ -507,6 +505,24 @@ internal fun StatsAnnotationsWallContent(
                 showBorder = false,
                 cornerDp = Ios26ZoomSpec.SCRAPBOOK_MODAL_CORNER_DP.dp,
                 centerVerticallyAtFullWidth = true,
+                doubleBackWallCornerDp = Ios26ZoomSpec.SCRAPBOOK_CARD_CORNER_DP.dp,
+                renderDoubleBackMorphContent = { morphT, sourceWidthDp, sourceHeightDp, targetWidthDp, targetHeightDp ->
+                    StatsAnnotationItemHeroProxyCard(
+                        item = item,
+                        bookCoverThumb = proxyCover,
+                        preloadedMangaThumb = capturedPageThumb,
+                        nowMillis = nowMillis,
+                        colorSemantics = colorSemantics,
+                        palette = palette,
+                        isDark = isDark,
+                        canDelete = canDeleteProxy,
+                        morphT = morphT,
+                        sourceWidthDp = sourceWidthDp,
+                        sourceHeightDp = sourceHeightDp,
+                        targetWidthDp = targetWidthDp,
+                        targetHeightDp = targetHeightDp,
+                    )
+                },
                 renderContent = {
                     StatsAnnotationItemHeroProxyCard(
                         item = item,
@@ -526,6 +542,7 @@ internal fun StatsAnnotationsWallContent(
 
     val openItemZoomCard: (StatsAnnotationWallItem, Rect?, ImageBitmap?) -> Unit = { item, rect, preloadedManga ->
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        zoomModalHiddenForHeroRedirect = false
         zoomedSourceRect = rect
         zoomedPreloadedMangaThumb = preloadedManga
         zoomedItemKey = item.key
@@ -533,6 +550,8 @@ internal fun StatsAnnotationsWallContent(
         zoomedModalMounted = true
         sharedTopChromeHost?.let { host ->
             host.tab2AnnotationsZoomSessionIdState.intValue += 1
+            host.tab2AnnotationsZoomWallSourceRectState.value = rect
+            host.tab2AnnotationsZoomOpen = true
             host.tab2AnnotationsZoomModalActive = true
         }
     }
@@ -577,13 +596,23 @@ internal fun StatsAnnotationsWallContent(
                     onDeleteAnnotation?.invoke(target.book.id, target.id)
                 }
             },
-            onDismissRequest = { zoomedItemKey = null },
+            onDismissRequest = {
+                val dismissingKey = zoomedItemKey ?: retainedZoomItem?.key
+                if (dismissingKey != null && heroAnnotationSlotAlpha(dismissingKey) < 0.5f) {
+                    zoomModalHiddenForHeroRedirect = true
+                }
+                zoomedItemKey = null
+                sharedTopChromeHost?.tab2AnnotationsZoomOpen = false
+            },
+            suppressCardForHeroRedirect = zoomModalHiddenForHeroRedirect,
             onDismissFinished = {
                 zoomedModalMounted = false
+                zoomModalHiddenForHeroRedirect = false
                 retainedZoomItem = null
                 zoomedPreloadedMangaThumb = null
                 sharedTopChromeHost?.let { host ->
                     host.tab2AnnotationsZoomDepthState.floatValue = 0f
+                    host.tab2AnnotationsZoomOpen = false
                     host.tab2AnnotationsZoomModalActive = false
                 }
             },
@@ -650,7 +679,7 @@ internal fun StatsAnnotationsWallContent(
                 listOf(
                     ShelfActionPillItem(
                         key = "annot_sort",
-                        icon = Icons.Rounded.MoreHoriz,
+                        icon = SquartorIcons.MoreHoriz,
                         contentDescription = "排序与导出",
                         tint = if (sortOrder != StatsAnnotationSortOrder.NewestFirst) accentInk else palette.text,
                         onClick = onSortClick,
@@ -660,7 +689,7 @@ internal fun StatsAnnotationsWallContent(
                 listOf(
                     ShelfActionPillItem(
                         key = "annot_search",
-                        icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                        icon = if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search,
                         contentDescription = if (searchExpanded) "收起搜索" else "搜索标注",
                         tint = if (searchExpanded || searchQuery.isNotBlank()) accentInk else palette.text,
                         animateIconChange = true,
@@ -668,14 +697,14 @@ internal fun StatsAnnotationsWallContent(
                     ),
                     ShelfActionPillItem(
                         key = "annot_books",
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        icon = SquartorIcons.MenuBook,
                         contentDescription = "按书籍筛选",
                         tint = if (selectedBookId != null) accentInk else palette.text,
                         onClick = onBooksClick,
                     ),
                     ShelfActionPillItem(
                         key = "annot_sort",
-                        icon = Icons.Rounded.MoreHoriz,
+                        icon = SquartorIcons.MoreHoriz,
                         contentDescription = "排序与导出",
                         tint = if (sortOrder != StatsAnnotationSortOrder.NewestFirst) accentInk else palette.text,
                         onClick = onSortClick,
@@ -770,6 +799,10 @@ internal fun StatsAnnotationsWallContent(
             if (sharedTopChromeHost.tab2AnnotationsZoomModalActive != zoomModalActiveNow) {
                 sharedTopChromeHost.tab2AnnotationsZoomModalActive = zoomModalActiveNow
             }
+            val zoomOpenNow = activeZoomItem != null
+            if (sharedTopChromeHost.tab2AnnotationsZoomOpen != zoomOpenNow) {
+                sharedTopChromeHost.tab2AnnotationsZoomOpen = zoomOpenNow
+            }
             if (sharedTopChromeHost.tab2AnnotIsSelectionMode != isSelectionMode) {
                 sharedTopChromeHost.tab2AnnotIsSelectionMode = isSelectionMode
             }
@@ -816,6 +849,7 @@ internal fun StatsAnnotationsWallContent(
                 sharedTopChromeHost.tab2AnnotOnSelectIndex = null
                 sharedTopChromeHost.tab2AnnotationsZoomModalContent = null
                 sharedTopChromeHost.tab2AnnotationsZoomModalActive = false
+                sharedTopChromeHost.tab2AnnotationsZoomOpen = false
                 sharedTopChromeHost.tab2AnnotationsZoomDepthState.floatValue = 0f
                 sharedTopChromeHost.tab2AnnotIsSelectionMode = false
                 sharedTopChromeHost.tab2AnnotSelectedCount = 0
@@ -867,6 +901,7 @@ internal fun StatsAnnotationsWallContent(
         }
     }
 
+    com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(localContentPreBlurBundle) {
     Box(
         modifier = modifier.fillMaxSize(),
     ) {
@@ -876,7 +911,12 @@ internal fun StatsAnnotationsWallContent(
                 .then(
                     if (recordLocalBackdrop) {
                         Modifier
-                            .glassSceneBackdrop(localContentBackdrop)
+                            .subpageGlassSceneBackdrop(
+                                bundle = localContentPreBlurBundle,
+                                topOnly = true,
+                                topOnlyFraction = 0.28f,
+                                useHeroPatchFreeze = false,
+                            )
                             .drawBehind {
                                 drawRect(annotationsCanvasBg)
                                 if (darkTopCoolBlackBrush != null) {
@@ -900,7 +940,7 @@ internal fun StatsAnnotationsWallContent(
                     selectedKind = filterKind,
                     summary = aggregation.summary,
                     palette = palette,
-                    tabPillBackdrop = null,
+                    tabPillBackdrop = localContentBackdrop,
                     suspended = false,
                     suppressOuterGlass = false,
                     onSelectKind = onSelectFilterKind,
@@ -1057,7 +1097,8 @@ internal fun StatsAnnotationsWallContent(
                                     null
                                 }
                             }
-                            val isHiddenForZoom = (zoomedItemKey ?: retainedZoomItem?.key) == wallItem.key &&
+                            val isHiddenForZoom = !zoomModalHiddenForHeroRedirect &&
+                                (zoomedItemKey ?: retainedZoomItem?.key) == wallItem.key &&
                                 zoomedModalMounted
                             val isDissolving = wallItem.key in batchDeletingKeys
                             StatsAnnotationScrapbookCard(
@@ -1117,7 +1158,7 @@ internal fun StatsAnnotationsWallContent(
                                     val clusterAnimMod = Modifier.animateItem(
                                         fadeInSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                                         fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                        placementSpec = spring(dampingRatio = 0.84f, stiffness = 400f),
+                                        placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                     )
                                     when (cluster) {
                                         is StatsScrapbookBentoCluster.TallMangaWithTwoStacked -> {
@@ -1263,7 +1304,7 @@ internal fun StatsAnnotationsWallContent(
                 if (isSelectionMode) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
                         Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
+                            imageVector = SquartorIcons.MoreHoriz,
                             contentDescription = null,
                             tint = if (sortOrder != StatsAnnotationSortOrder.NewestFirst) accentInk else palette.text,
                             modifier = Modifier.size(19.5.dp),
@@ -1277,7 +1318,7 @@ internal fun StatsAnnotationsWallContent(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp)) {
                             Icon(
-                                imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                                imageVector = if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search,
                                 contentDescription = null,
                                 tint = if (searchExpanded || searchQuery.isNotBlank()) accentInk else palette.text,
                                 modifier = Modifier.size(19.5.dp),
@@ -1285,7 +1326,7 @@ internal fun StatsAnnotationsWallContent(
                         }
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp)) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                imageVector = SquartorIcons.MenuBook,
                                 contentDescription = null,
                                 tint = if (selectedBookId != null) accentInk else palette.text,
                                 modifier = Modifier.size(19.5.dp),
@@ -1293,7 +1334,7 @@ internal fun StatsAnnotationsWallContent(
                         }
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp)) {
                             Icon(
-                                imageVector = Icons.Rounded.MoreHoriz,
+                                imageVector = SquartorIcons.MoreHoriz,
                                 contentDescription = null,
                                 tint = if (sortOrder != StatsAnnotationSortOrder.NewestFirst) accentInk else palette.text,
                                 modifier = Modifier.size(19.5.dp),
@@ -1317,8 +1358,8 @@ internal fun StatsAnnotationsWallContent(
             buildList {
                 StatsAnnotationSortOrder.entries.forEach { order ->
                     val icon = when (order) {
-                        StatsAnnotationSortOrder.NewestFirst -> Icons.Rounded.Schedule
-                        StatsAnnotationSortOrder.OldestFirst -> Icons.Rounded.History
+                        StatsAnnotationSortOrder.NewestFirst -> SquartorIcons.Schedule
+                        StatsAnnotationSortOrder.OldestFirst -> SquartorIcons.History
                     }
                     add(
                         VitroGlassPopoverItem(
@@ -1337,7 +1378,7 @@ internal fun StatsAnnotationsWallContent(
                 add(
                     VitroGlassPopoverItem(
                         label = "导出 Markdown",
-                        icon = Icons.Rounded.Share,
+                        icon = SquartorIcons.Share,
                         sectionBreakBefore = true,
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1399,7 +1440,7 @@ internal fun StatsAnnotationsWallContent(
                 add(
                     VitroGlassPopoverItem(
                         label = "全部书籍",
-                        icon = Icons.Rounded.CollectionsBookmark,
+                        icon = SquartorIcons.CollectionsBookmark,
                         selected = selectedBookId == null,
                         tint = if (selectedBookId == null) accentInk else Color.Unspecified,
                         onClick = {
@@ -1419,7 +1460,7 @@ internal fun StatsAnnotationsWallContent(
                     add(
                         VitroGlassPopoverItem(
                             label = cleanBookTitle(bk.title).displayAppZh(convertZh),
-                            icon = Icons.AutoMirrored.Rounded.MenuBook,
+                            icon = SquartorIcons.MenuBook,
                             leadingThumbnail = bkCover,
                             selected = isBookSelected,
                             tint = if (isBookSelected) accentInk else Color.Unspecified,
@@ -1479,6 +1520,7 @@ internal fun StatsAnnotationsWallContent(
                 selectedItemKeys = emptySet()
             },
         )
+    }
     }
 }
 
@@ -1590,7 +1632,7 @@ private fun StatsAnnotationEditSheet(
                     .background(neutralOrbBg),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = "取消",
                     tint = primaryText.copy(alpha = 0.78f),
                     modifier = Modifier.size(16.dp),
@@ -1694,7 +1736,7 @@ private fun StatsAnnotationEditSheet(
                         ) {
                             if (picked) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = SquartorIcons.Check,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(15.dp),
@@ -1774,7 +1816,7 @@ private fun StatsAnnotationEditSheet(
                         ),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = "清空",
                         tint = secondaryText,
                         modifier = Modifier.size(13.dp),

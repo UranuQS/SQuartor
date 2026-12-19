@@ -706,7 +706,7 @@ class LiquidGlassPopupPhysicsTest {
     }
 
     @Test
-    fun largeSheetClose_wideCapsuleAnchor_roundsIntoStadiumPillAndMatchesHorizontalCapsule() {
+    fun largeSheetClose_wideCapsuleAnchor_contractsIntoLiquidOrbAndFusesIntoHorizontalCapsule() {
         val anchors = listOf(
             "BookInfo" to Rect(240f, 2019f, 840f, 2161f), // ~228x54dp bottom book capsule
             "TopRightCapsule" to Rect(586f, 130f, 932f, 246f), // ~132x44dp top-right 3-action capsule
@@ -720,15 +720,20 @@ class LiquidGlassPopupPhysicsTest {
                 opening = LiquidGlassPopupOpening.Grow,
                 initiallyOpen = true,
                 largeSheetMode = true,
+                useNativeGlasmioOptics = true,
             )
             val anchorCornerPx = anchor.height * 0.5f
             driver.evaluateSnapshot(anchor, fullSheet, anchorCornerPx, panelCornerPx, density)
             driver.requestGoal(goalOpen = false)
 
             var maxMidFlightRoundness = 0f
+            var minOrbAspectDeviation = Float.POSITIVE_INFINITY
+            var maxNeckBlendDp = 0f
+            var maxLensHeightDp = 0f
+            var maxContentBlurDp = 0f
             var maxOvershootY = 0f
-            var finalWidth = 0f
-            var finalHeight = 0f
+            var finalPanelRect = Rect.Zero
+            var finalAnchorRect = Rect.Zero
             var steps = 0
             val closingDownward = anchor.center.y > fullSheet.center.y
             while (driver.isMoving && steps < 400) {
@@ -736,24 +741,35 @@ class LiquidGlassPopupPhysicsTest {
                 val snap = driver.evaluateSnapshot(anchor, fullSheet, anchorCornerPx, panelCornerPx, density)
                 val minDim = minOf(snap.panelRect.width, snap.panelRect.height).coerceAtLeast(1f)
                 val roundness = minOf(snap.panelRadiusXPx, snap.panelRadiusYPx) / (minDim * 0.5f)
-                if (steps in 5..35 && roundness > maxMidFlightRoundness) {
-                    maxMidFlightRoundness = roundness
+                if (steps in 5..55) {
+                    if (roundness > maxMidFlightRoundness) maxMidFlightRoundness = roundness
+                    val aspectDev = abs(snap.panelRect.width / snap.panelRect.height.coerceAtLeast(1f) - 1f)
+                    if (aspectDev < minOrbAspectDeviation) minOrbAspectDeviation = aspectDev
                 }
+                if (snap.joined) {
+                    val neckDp = snap.neckBlendPx / density
+                    if (neckDp > maxNeckBlendDp) maxNeckBlendDp = neckDp
+                }
+                val lensDp = snap.morphLensHeightPx / density
+                if (lensDp > maxLensHeightDp) maxLensHeightDp = lensDp
+                if (snap.contentBlurDp > maxContentBlurDp) maxContentBlurDp = snap.contentBlurDp
                 val overshootY = if (closingDownward) {
                     (snap.anchorBodyRect.center.y - anchor.center.y).coerceAtLeast(0f)
                 } else {
                     (anchor.center.y - snap.anchorBodyRect.center.y).coerceAtLeast(0f)
                 }
                 if (overshootY > maxOvershootY) maxOvershootY = overshootY
-                finalWidth = snap.panelRect.width
-                finalHeight = snap.panelRect.height
+                finalPanelRect = snap.panelRect
+                finalAnchorRect = snap.anchorBodyRect
                 steps++
             }
             assertTrue("$label wide-capsule close must settle cleanly (steps=$steps)", driver.isSettledClosed && steps in 25..179)
-            assertTrue("$label wide-capsule close must round into stadium pill mid-flight (roundness=$maxMidFlightRoundness)", maxMidFlightRoundness >= 0.85f)
+            assertTrue("$label wide-capsule close must first contract into a 1:1 round droplet orb (roundness=$maxMidFlightRoundness, aspectDev=$minOrbAspectDeviation)", maxMidFlightRoundness >= 0.88f && minOrbAspectDeviation <= 0.16f)
+            assertTrue("$label orb-into-capsule close must engage dual-lobe smin liquid neck (maxNeckDp=$maxNeckBlendDp)", maxNeckBlendDp >= 10f)
+            assertTrue("$label large sheet close must enable native Glasmio thick-droplet optics (lensDp=$maxLensHeightDp, blurDp=$maxContentBlurDp)", maxLensHeightDp >= 20f && maxContentBlurDp >= 3.5f)
             assertTrue("$label landing capsule overshoot must stay calm <= 14px (overshootY=$maxOvershootY)", maxOvershootY <= 14f)
-            assertTrue("$label final width must stay concentric with wide capsule (finalW=$finalWidth vs anchorW=${anchor.width})", finalWidth >= anchor.width * 0.88f && finalWidth <= anchor.width * 1.05f)
-            assertTrue("$label final height must match capsule height (finalH=$finalHeight vs anchorH=${anchor.height})", finalHeight >= anchor.height * 0.84f && finalHeight <= anchor.height * 1.08f)
+            assertTrue("$label settled anchorBodyRect must match horizontal capsule 1:1 (finalAnchor=$finalAnchorRect vs anchor=$anchor)", abs(finalAnchorRect.width - anchor.width) <= 3f && abs(finalAnchorRect.height - anchor.height) <= 3f)
+            assertTrue("$label settled round orb must nest cleanly inside horizontal capsule without pinhole collapse (finalPanel=$finalPanelRect vs anchor=$anchor)", finalPanelRect.left >= anchor.left - 3f && finalPanelRect.right <= anchor.right + 3f && finalPanelRect.width >= anchor.height * 0.84f)
         }
     }
 

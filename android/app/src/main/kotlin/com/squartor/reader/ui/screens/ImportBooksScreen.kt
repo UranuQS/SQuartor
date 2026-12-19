@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -32,16 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -78,13 +70,13 @@ import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.state.ImportActivity
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import com.squartor.reader.ui.glass.GlassScrollEdgeStyle
 import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import com.squartor.reader.ui.glass.glassSceneEffectContainer
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import com.squartor.reader.ui.glass.glassScrollEdgeEffect
@@ -106,7 +98,11 @@ fun ImportBooksScreen(
     val isLight = palette.isLight
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    val importBackdrop = rememberGlassSceneBackdrop()
+    val importPreBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
+        readingStyle = readingStyle,
+        isLight = isLight,
+    )
+    val importBackdrop = importPreBlurBundle.effectiveBackdrop
     val scrollState = rememberScrollState()
     val isScrolled by remember { derivedStateOf { scrollState.value > 20 } }
 
@@ -125,6 +121,7 @@ fun ImportBooksScreen(
 
     var showCreateShelfDialog by remember { mutableStateOf(false) }
 
+    com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(importPreBlurBundle) {
     CompositionLocalProvider(
         LocalVitroBackdrop provides importBackdrop,
         LocalGlassSurfaceDark provides !isLight,
@@ -134,11 +131,15 @@ fun ImportBooksScreen(
                 .fillMaxSize()
                 .background(palette.background),
         ) {
-            // 1. 专属 Backdrop 光场层：给上方 iOS 27 液态玻璃控件提供折射来源
+            // 1. 专属 Backdrop 光场层：单趟 AGSL 预模糊同源折射来源
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .glassSceneBackdrop(importBackdrop)
+                    .subpageGlassSceneBackdrop(
+                        bundle = importPreBlurBundle,
+                        fullFrameBakeProvider = { showCreateShelfDialog },
+                        useHeroPatchFreeze = false,
+                    )
                     .background(palette.background),
             ) {
                 AmbientSubpageBackground(
@@ -161,9 +162,9 @@ fun ImportBooksScreen(
                     )
                     .verticalScroll(scrollState)
                     .padding(
-                        start = 20.dp,
+                        start = 16.dp,
                         top = topBarClearance,
-                        end = 20.dp,
+                        end = 16.dp,
                         bottom = navBottom + 32.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -232,7 +233,7 @@ fun ImportBooksScreen(
                     title = "导入文件",
                     subtitle = "从本地或云盘文档器同时多选 EPUB、PDF、CBZ、MOBI、TXT 文件，逐一高速解析入库。",
                     badges = listOf("EPUB 电子书", "PDF 文档", "CBZ 漫画", "MOBI", "TXT 纯文本"),
-                    icon = Icons.Rounded.UploadFile,
+                    icon = SquartorIcons.UploadFile,
                     palette = palette,
                     backdrop = importBackdrop,
                     accentOnGlass = accentOnGlass,
@@ -248,7 +249,7 @@ fun ImportBooksScreen(
                     title = "扫描文件夹",
                     subtitle = "选定书籍文件夹后递归扫描全部子目录，自动跳过重复条目。",
                     badges = listOf("递归目录", "自动去重"),
-                    icon = Icons.Rounded.FolderOpen,
+                    icon = SquartorIcons.FolderOpen,
                     palette = palette,
                     backdrop = importBackdrop,
                     accentOnGlass = accentOnGlass,
@@ -260,10 +261,6 @@ fun ImportBooksScreen(
                 )
 
                 // 次级辅助行：快速新建书架
-                val createShelfInteraction = remember { MutableInteractionSource() }
-                val createShelfGlassState = rememberSafeGlassEffectState(
-                    interactionSource = createShelfInteraction,
-                )
                 val shelfRowShape = RoundedCornerShape(20.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -271,26 +268,21 @@ fun ImportBooksScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 62.dp)
-                        .ios27GlassSurface(
+                        .vitroInteractiveCard(
                             shape = shelfRowShape,
+                            variant = Ios27GlassVariant.Card,
                             palette = palette,
                             style = readingStyle,
-                            variant = Ios27GlassVariant.Card,
                             backdrop = importBackdrop,
-                            isInteractive = true,
-                            state = createShelfGlassState,
-                            interactionSource = createShelfInteraction,
-                            showContrastBorder = false,
-                            showFingerHighlight = false,
+                            disableVitroBackdrop = false,
+                            maxPullDp = 16.dp,
+                            pressScaleTarget = null,
+                            showFingerHighlight = true,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showCreateShelfDialog = true
+                            },
                         )
-                        .clip(shelfRowShape)
-                        .clickable(
-                            interactionSource = createShelfInteraction,
-                            indication = null,
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showCreateShelfDialog = true
-                        }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     Box(
@@ -301,7 +293,7 @@ fun ImportBooksScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CreateNewFolder,
+                            imageVector = SquartorIcons.CreateNewFolder,
                             contentDescription = null,
                             tint = accentOnGlass,
                             modifier = Modifier.size(20.dp),
@@ -324,7 +316,7 @@ fun ImportBooksScreen(
                         )
                     }
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        imageVector = SquartorIcons.ChevronRight,
                         contentDescription = null,
                         tint = palette.text.copy(alpha = if (isLight) 0.45f else 0.52f),
                         modifier = Modifier.size(20.dp),
@@ -337,7 +329,7 @@ fun ImportBooksScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ImportCapabilityTile(
-                        icon = Icons.Rounded.AutoStories,
+                        icon = SquartorIcons.AutoStories,
                         title = "EPUB 图文引擎",
                         subtitle = "提取封面、插画与原生目录层级",
                         palette = palette,
@@ -345,7 +337,7 @@ fun ImportBooksScreen(
                         modifier = Modifier.weight(1f),
                     )
                     ImportCapabilityTile(
-                        icon = Icons.Rounded.Description,
+                        icon = SquartorIcons.Description,
                         title = "TXT 智能分章",
                         subtitle = "UTF-8 / GB18030 自适应识别",
                         palette = palette,
@@ -357,35 +349,26 @@ fun ImportBooksScreen(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 // 底部快捷跳转书架按钮
-                val goShelfInteraction = remember { MutableInteractionSource() }
-                val goShelfGlassState = rememberSafeGlassEffectState(
-                    interactionSource = goShelfInteraction,
-                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
-                        .ios27GlassSurface(
+                        .vitroInteractiveCard(
                             shape = CircleShape,
+                            variant = Ios27GlassVariant.SubtlePill,
                             palette = palette,
                             style = readingStyle,
-                            variant = Ios27GlassVariant.SubtlePill,
                             backdrop = importBackdrop,
-                            isInteractive = true,
-                            state = goShelfGlassState,
-                            interactionSource = goShelfInteraction,
-                            showContrastBorder = false,
-                            showFingerHighlight = false,
+                            disableVitroBackdrop = false,
+                            maxPullDp = 16.dp,
+                            pressScaleTarget = null,
+                            showFingerHighlight = true,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onGoToShelf()
+                            },
                         )
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = goShelfInteraction,
-                            indication = null,
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onGoToShelf()
-                        }
                         .padding(vertical = 12.dp),
                 ) {
                     Text(
@@ -398,59 +381,58 @@ fun ImportBooksScreen(
             }
 
             // 3. 悬浮在 Backdrop 之上的 iOS 27 顶部导航栏
+            val importTitleVis by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (isScrolled) 1f else 0f,
+                animationSpec = tween(durationMillis = if (isScrolled) 180 else 140),
+                label = "importTopTitleVis",
+            )
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .padding(start = 18.dp, top = topInset + 10.dp, end = 18.dp)
+                    .padding(start = 16.dp, top = topInset + 10.dp, end = 16.dp)
                     .glassSceneEffectContainer(spacing = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val backInteraction = remember { MutableInteractionSource() }
-                val backGlassState = rememberSafeGlassEffectState(
-                    interactionSource = backInteraction,
-                )
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .ios27GlassSurface(
+                        .vitroInteractiveCard(
                             shape = CircleShape,
+                            variant = Ios27GlassVariant.Chrome,
                             palette = palette,
                             style = readingStyle,
-                            variant = Ios27GlassVariant.Chrome,
                             backdrop = importBackdrop,
-                            isInteractive = true,
-                            state = backGlassState,
-                            interactionSource = backInteraction,
-                            showContrastBorder = false,
-                            showFingerHighlight = false,
-                        )
-                        .clickable(
-                            interactionSource = backInteraction,
-                            indication = null,
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onBack()
-                        },
+                            disableVitroBackdrop = false,
+                            showFloatingCapsuleChrome = true,
+                            verticalOnly = false,
+                            maxPullDp = 16.dp,
+                            pressScaleTarget = null,
+                            showFingerHighlight = true,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onBack()
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = SquartorIcons.ChevronLeft,
                         contentDescription = "返回",
                         tint = palette.text,
                         modifier = Modifier.size(20.dp),
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = isScrolled,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(140)),
-                ) {
+                if (importTitleVis > 0.004f) {
                     Box(
                         modifier = Modifier
-                            .height(40.dp)
+                            .graphicsLayer {
+                                alpha = importTitleVis
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            }
+                            .height(44.dp)
                             .ios27GlassSurface(
                                 shape = CircleShape,
                                 palette = palette,
@@ -485,6 +467,7 @@ fun ImportBooksScreen(
                 },
             )
         }
+    }
     }
 }
 
@@ -600,7 +583,7 @@ private fun ImportOptionHeroCard(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                imageVector = SquartorIcons.ChevronRight,
                 contentDescription = null,
                 tint = palette.text.copy(alpha = if (isLight) 0.58f else 0.68f),
                 modifier = Modifier.size(20.dp),
@@ -650,13 +633,13 @@ private fun ImportStatusGlassCard(
                     modifier = Modifier.size(20.dp),
                 )
                 activity.failed -> Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
+                    imageVector = SquartorIcons.ErrorOutline,
                     contentDescription = null,
                     tint = statusTint,
                     modifier = Modifier.size(22.dp),
                 )
                 else -> Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
+                    imageVector = SquartorIcons.CheckCircle,
                     contentDescription = null,
                     tint = statusTint,
                     modifier = Modifier.size(22.dp),

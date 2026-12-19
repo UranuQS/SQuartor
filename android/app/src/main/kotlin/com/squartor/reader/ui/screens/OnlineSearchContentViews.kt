@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -38,9 +39,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -54,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -186,15 +185,9 @@ internal fun OnlineSearchTypingHistoryView(
                                             tier = GlassPressTier.CapsuleItem,
                                             isDarkSurface = isDark,
                                         )
-                                        .ios27GlassSurface(
-                                            shape = CircleShape,
-                                            palette = palette,
-                                            style = readingStyle,
-                                            variant = Ios27GlassVariant.SubtlePill,
-                                            backdrop = null,
-                                            isInteractive = false,
-                                            showContrastBorder = false,
-                                            showFingerHighlight = false,
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
                                         )
                                         .padding(horizontal = 13.dp),
                                 ) {
@@ -242,11 +235,21 @@ internal fun OnlineSearchTypingHistoryView(
             } else {
                 if (directMatchLoading && directMatches.isEmpty()) {
                     item(key = "direct_id_loading") {
-                        OnlineComicDirectIdSkeleton(
-                            cardHeight = listRowSlotHeightDp,
-                            rowVerticalPad = listRowVerticalPadDp,
-                            palette = palette,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                    fadeOutSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                    placementSpec = null,
+                                ),
+                        ) {
+                            OnlineComicDirectIdSkeleton(
+                                cardHeight = listRowSlotHeightDp,
+                                rowVerticalPad = listRowVerticalPadDp,
+                                palette = palette,
+                            )
+                        }
                     }
                 }
                 if (directMatches.isNotEmpty()) {
@@ -256,12 +259,17 @@ internal fun OnlineSearchTypingHistoryView(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                    fadeOutSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                    placementSpec = null,
+                                )
                                 .padding(bottom = 4.dp),
                         ) {
                             Text(
                                 text = "直达漫画",
                                 color = palette.text.copy(alpha = 0.72f),
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             if (directMatchLoading) {
@@ -282,6 +290,15 @@ internal fun OnlineSearchTypingHistoryView(
                     ) { idx ->
                         val comic = directMatches[idx]
                         val comicKey = "${comic.sourceKey}::${comic.id}"
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                    fadeOutSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                    placementSpec = null,
+                                ),
+                        ) {
                         OnlineComicListRow(
                             comic = comic,
                             existingBook = savedWebComicsByKey[comicKey],
@@ -300,6 +317,7 @@ internal fun OnlineSearchTypingHistoryView(
                                 onSelectDirectComic(comic, originRect, coverBmp)
                             },
                         )
+                        }
                     }
                 }
             }
@@ -402,7 +420,7 @@ internal fun OnlineGroupedSearchResultsView(
                                 .padding(vertical = 56.dp, horizontal = 24.dp),
                         ) {
                             AppleEmptyStateView(
-                                icon = Icons.Rounded.Search,
+                                icon = SquartorIcons.Search,
                                 headline = if (isNovelBrowseMode) "未找到相关轻小说" else "未找到相关漫画",
                                 subtitle = if (failedSections.isNotEmpty()) {
                                     "部分书源请求异常，可检查下方失败原因，或更换关键词重试。"
@@ -436,7 +454,7 @@ internal fun OnlineGroupedSearchResultsView(
                                 .animateItem(
                                     fadeInSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                                     fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                    placementSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
+                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                 ),
                         ) {
                             AnimatedContent(
@@ -491,7 +509,7 @@ internal fun OnlineGroupedSearchResultsView(
                                             Spacer(modifier = Modifier.weight(1f))
                                             if (canDrillDown) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.ChevronRight,
+                                                    imageVector = SquartorIcons.ChevronRight,
                                                     contentDescription = "查看全部",
                                                     tint = palette.muted.copy(alpha = 0.80f),
                                                     modifier = Modifier.size(20.dp),
@@ -504,7 +522,7 @@ internal fun OnlineGroupedSearchResultsView(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 16.dp)
-                                                    .height(0.65.dp)
+                                                    .height(0.5.dp)
                                                     .background(listRowDividerColor),
                                             )
                                         } else {
@@ -601,7 +619,7 @@ internal fun OnlineGroupedSearchResultsView(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
+                                        imageVector = SquartorIcons.ChevronRight,
                                         contentDescription = if (failedExpanded) "收起失败详情" else "查看失败详情",
                                         tint = palette.muted.copy(alpha = 0.72f),
                                         modifier = Modifier
@@ -678,7 +696,7 @@ private fun OnlineSearchFailedSourcesList(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(0.6.dp)
+                        .height(0.5.dp)
                         .background(listRowDividerColor),
                 )
             }

@@ -832,20 +832,36 @@ internal class LiquidGlassPopupDriver(
         }
 
         val f = glasmioMotion.frame
-        val transitionOptics = if (sourceHasGlassBackground) {
-            (f.contentProgress / 0.1f).coerceIn(0f, 1f)
-        } else {
-            1f
-        }
-        val enableNativeOptics = !largeSheetMode && useNativeGlasmioOptics
-        val maxLensHeightDp = if (enableNativeOptics) 44f else 14f
-        val maxLensAmountDp = if (enableNativeOptics) 9f else 4.2f
-        val lensHeightPx = (f.lensHeight * transitionOptics).coerceAtMost(maxLensHeightDp * d)
-        val lensAmountPx = (lensHeightPx * 0.22f).coerceAtMost(maxLensAmountDp * d)
         val rawOutgoing = f.sourceLobe
         val outgoingVisible = sourceHasGlassBackground &&
             rawOutgoing != null &&
             !isGlasmioOutgoingBuried(rawOutgoing, f.bounds, f.radiusX, f.radiusY, f.smoothing)
+        val largeSheetProtrusionDp = if (largeSheetMode && outgoingVisible) {
+            maxOf(
+                rawOutgoing.left - f.bounds.left,
+                rawOutgoing.top - f.bounds.top,
+                f.bounds.right - rawOutgoing.right,
+                f.bounds.bottom - rawOutgoing.bottom,
+                0f,
+            ) / d
+        } else {
+            0f
+        }
+        val transitionOptics = if (sourceHasGlassBackground) {
+            val contentOptics = (f.contentProgress / 0.1f).coerceIn(0f, 1f)
+            if (largeSheetMode && outgoingVisible) {
+                maxOf(contentOptics, ((largeSheetProtrusionDp - 1.5f) / 10f).coerceIn(0f, 1f))
+            } else {
+                contentOptics
+            }
+        } else {
+            1f
+        }
+        val enableNativeOptics = useNativeGlasmioOptics
+        val maxLensHeightDp = if (enableNativeOptics) 44f else 14f
+        val maxLensAmountDp = if (enableNativeOptics) 9f else 4.2f
+        val lensHeightPx = (f.lensHeight * transitionOptics).coerceAtMost(maxLensHeightDp * d)
+        val lensAmountPx = (lensHeightPx * 0.22f).coerceAtMost(maxLensAmountDp * d)
         // For compact menus, once contentProgress drops below 0.12f while sourceLobe is visible, tuck any
         // lagging empty incoming circle cleanly inside sourceLobe (goal-invariant so mid-close reopen has 0px jump).
         // Large Reader sheets drive bounds directly to the exact anchor orb via SheetClosePosSpring/ScaleSpring,
@@ -874,18 +890,15 @@ internal class LiquidGlassPopupDriver(
             else -> f.smoothing
         }
         // Taper dual-lobe union smoothing smoothly to 0 before single-lobe resting parity so there is
-        // zero contour or bevel step (compact menus gate by contentProgress; large sheets by geometric arrival).
+        // zero contour or bevel step (both compact menus and orb-into-capsule large sheets taper smoothly
+        // once the round droplet nests inside `rawOutgoing` and `contentProgress` approaches 0.045f).
         val smoothingTaper = if (outgoingVisible) {
+            val contentTaper = ((f.contentProgress - 0.045f) / 0.045f).coerceIn(0f, 1f)
             if (largeSheetMode) {
-                val geomGapDp = maxOf(
-                    abs(f.bounds.left - rawOutgoing.left),
-                    abs(f.bounds.top - rawOutgoing.top),
-                    abs(f.bounds.right - rawOutgoing.right),
-                    abs(f.bounds.bottom - rawOutgoing.bottom),
-                ) / d
-                ((geomGapDp - 2f) / 14f).coerceIn(0f, 1f)
+                val geomTaper = ((largeSheetProtrusionDp - 1.5f) / 10f).coerceIn(0f, 1f)
+                maxOf(contentTaper, geomTaper)
             } else {
-                ((f.contentProgress - 0.045f) / 0.045f).coerceIn(0f, 1f)
+                contentTaper
             }
         } else {
             1f

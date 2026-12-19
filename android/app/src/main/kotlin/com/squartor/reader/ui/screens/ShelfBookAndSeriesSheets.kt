@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -32,12 +33,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -169,7 +164,7 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = "取消",
                         tint = palette.text.copy(alpha = 0.78f),
                         modifier = Modifier.size(16.dp),
@@ -290,7 +285,7 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = "清空",
                             tint = palette.text.copy(alpha = 0.58f),
                             modifier = Modifier.size(14.dp),
@@ -458,7 +453,7 @@ internal fun BookMetaEditBottomSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = "取消",
                         tint = palette.text.copy(alpha = 0.78f),
                         modifier = Modifier.size(16.dp),
@@ -580,7 +575,7 @@ internal fun BookMetaEditBottomSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PhotoCamera,
+                            imageVector = SquartorIcons.PhotoCamera,
                             contentDescription = "更换封面",
                             tint = Color.White,
                             modifier = Modifier.size(13.dp),
@@ -711,7 +706,7 @@ internal fun BookMetaEditBottomSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = "清空书名",
                             tint = palette.text.copy(alpha = 0.58f),
                             modifier = Modifier.size(14.dp),
@@ -797,7 +792,7 @@ internal fun BookMetaEditBottomSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = "清空作者",
                             tint = palette.text.copy(alpha = 0.58f),
                             modifier = Modifier.size(14.dp),
@@ -840,7 +835,7 @@ internal fun BookMetaEditBottomSheet(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Replay,
+                        imageVector = SquartorIcons.Replay,
                         contentDescription = null,
                         tint = actionInk,
                         modifier = Modifier.size(16.dp),
@@ -882,7 +877,7 @@ internal fun BookMetaEditBottomSheet(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = SquartorIcons.Check,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(17.dp),

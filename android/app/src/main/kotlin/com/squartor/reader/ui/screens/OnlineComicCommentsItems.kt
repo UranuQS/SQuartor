@@ -104,14 +104,14 @@ internal fun OnlineComicCommentRowItem(
         cm.time?.takeIf { it.isNotBlank() }?.let { formatComicCommentTime(it) }.orEmpty()
     }
 
-    // Concentric with the 44.dp floating back / back-to-top orbs (start=20.dp, centerX=42.dp, right=64.dp):
-    // 24.dp start + 18.dp avatar radius = 42.dp axis; avatar is vertically centered right between
-    // username & timestamp, and the bubble column starts at 24+46 = 70.dp (6.dp clear of orbs).
+    // Concentric with the 44.dp floating back / back-to-top orbs (start=16.dp, centerX=38.dp, right=60.dp):
+    // 20.dp start + 18.dp avatar radius = 38.dp axis; avatar is vertically centered right between
+    // username & timestamp, and the bubble column starts at 20+46 = 66.dp (6.dp clear of orbs).
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(rowModifier)
-            .padding(start = 24.dp, end = 20.dp, top = 7.dp, bottom = 7.dp),
+            .padding(start = 20.dp, end = 16.dp, top = 7.dp, bottom = 7.dp),
     ) {
         val avatarUrl = cm.avatar?.trim().orEmpty()
         val resolvedNovelRepo = novelRepo
@@ -193,6 +193,7 @@ internal fun OnlineComicCommentRowItem(
                         lineHeight = 14.sp,
                         maxLines = 1,
                         style = androidx.compose.ui.text.TextStyle(
+                            fontFeatureSettings = "tnum",
                             platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
@@ -295,7 +296,7 @@ internal fun OnlineComicCommentRowItem(
                         Text(
                             text = quotedText.displayAppZh(),
                             color = palette.muted,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             lineHeight = 17.5.sp,
                             maxLines = if (quoteExpanded) Int.MAX_VALUE else 2,
                             overflow = if (quoteExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
@@ -320,7 +321,7 @@ internal fun OnlineComicCommentRowItem(
                 Text(
                     text = parsed.replyBody.displayAppZh(),
                     color = palette.text,
-                    fontSize = 14.8.sp,
+                    fontSize = 15.sp,
                     lineHeight = 22.sp,
                 )
             }
@@ -335,6 +336,7 @@ internal fun OnlineComicCommentRowItem(
                     text = footerMeta,
                     color = palette.muted.copy(alpha = 0.85f),
                     fontSize = 11.5.sp,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.padding(start = 4.dp),
                 )
             }
@@ -351,7 +353,7 @@ internal fun OnlineComicCommentsLoadMoreFooter(
     accentOnGlass: Color,
     isDark: Boolean,
     triggerKey: Any? = Unit,
-    horizontalPadding: androidx.compose.ui.unit.Dp = 20.dp,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
     topPadding: androidx.compose.ui.unit.Dp = 14.dp,
     bottomPadding: androidx.compose.ui.unit.Dp = 16.dp,
     onLoadMore: () -> Unit,
@@ -373,7 +375,7 @@ internal fun OnlineComicCommentsLoadMoreFooter(
             Text(
                 text = "加载失败，轻点重试",
                 color = accentOnGlass,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .clickable { latestOnLoadMore.value() }

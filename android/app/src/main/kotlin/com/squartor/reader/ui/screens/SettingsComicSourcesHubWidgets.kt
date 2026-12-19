@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -26,8 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -61,13 +60,6 @@ internal enum class SettingsSourceKindTab {
     Comic,
     LightNovel,
 }
-
-internal enum class ComicSourcesOriginCard {
-    SourceManagement,
-}
-
-internal fun ComicSourcesChildPage.originCard(): ComicSourcesOriginCard =
-    ComicSourcesOriginCard.SourceManagement
 
 @Composable
 internal fun OnlineExtensionsToggleSection(
@@ -425,7 +417,7 @@ internal fun ComicSourcesHubNavRow(
         }
         if (showChevron) {
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = SquartorIcons.ChevronRight,
                 contentDescription = null,
                 tint = palette.muted.copy(alpha = 0.62f),
                 modifier = Modifier.size(18.dp),

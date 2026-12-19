@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -42,11 +43,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -171,6 +167,7 @@ internal fun StatsAnnotationItemZoomModal(
     onDeleteItem: (StatsAnnotationWallItem) -> Unit,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit,
+    suppressCardForHeroRedirect: Boolean = false,
 ) {
     val retainedItemRef = remember { arrayOfNulls<StatsAnnotationWallItem>(1) }
     val retainedRectRef = remember { arrayOfNulls<Rect>(1) }
@@ -1022,17 +1019,18 @@ internal fun StatsAnnotationItemZoomModal(
             contentAlignment = Alignment.TopStart,
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = currentFrame.rect.left
-                    translationY = currentFrame.rect.top - if (deleteP > 0.001f) 10.dp.toPx() * deleteP else 0f
+                    translationX = currentFrame.rect.left + currentFrame.overshootOffset.x
+                    translationY = currentFrame.rect.top + currentFrame.overshootOffset.y -
+                        if (deleteP > 0.001f) 10.dp.toPx() * deleteP else 0f
                     val dissolveAlpha = 1f - deleteP
-                    alpha = heroSlotAlphaProvider(activeItem.key) * dissolveAlpha
+                    alpha = if (suppressCardForHeroRedirect) 0f else heroSlotAlphaProvider(activeItem.key) * dissolveAlpha
                     if (deleteP > 0.001f) {
                         val ds = 1f - 0.14f * deleteP
-                        scaleX = ds
-                        scaleY = ds
+                        scaleX = ds * currentFrame.overshootScaleX
+                        scaleY = ds * currentFrame.overshootScaleY
                     } else {
-                        scaleX = 1f
-                        scaleY = 1f
+                        scaleX = currentFrame.overshootScaleX
+                        scaleY = currentFrame.overshootScaleY
                     }
                 }
                 .size(width = curWDp, height = curHDp)
@@ -1095,11 +1093,13 @@ internal fun StatsAnnotationItemZoomModal(
                                     }
                                 }
                             }
-                            .pointerInput(visible, touchSlop) {
+                            .pointerInput(visible, touchSlop, rootW) {
+                                val edgeReservePx = com.squartor.reader.ui.components.SYSTEM_EDGE_RESERVE_DP.dp.toPx()
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     val startTopLeft = currentModalFrameRef[0]?.rect?.topLeft ?: Offset.Zero
                                     val startRoot = startTopLeft + down.position
+                                    val inSystemEdge = startRoot.x < edgeReservePx || startRoot.x > (rootW - edgeReservePx)
                                     val tracker = VelocityTracker()
                                     tracker.addPosition(down.uptimeMillis, startRoot)
                                     var accX = 0f
@@ -1123,7 +1123,7 @@ internal fun StatsAnnotationItemZoomModal(
                                         if (lockedGesture == null) {
                                             accX += deltaRoot.x
                                             accY += deltaRoot.y
-                                            if (accX > touchSlop && accX > abs(accY) * 1.15f) {
+                                            if (!inSystemEdge && accX > touchSlop && accX > abs(accY) * 1.15f) {
                                                 lockedGesture = Ios26DismissGesture.BackSwipe
                                                 beginInteractiveDrag(Ios26DismissGesture.BackSwipe, startRoot)
                                                 change.consume()
@@ -1560,7 +1560,7 @@ private fun StatsAnnotationItemActionFooter(
                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                imageVector = SquartorIcons.ArrowForward,
                 contentDescription = null,
                 tint = primaryInk,
                 modifier = Modifier.size(15.dp),
@@ -1571,7 +1571,7 @@ private fun StatsAnnotationItemActionFooter(
 
         if (showCopy) {
             StatsItemUtilityOrbButton(
-                icon = Icons.Rounded.ContentCopy,
+                icon = SquartorIcons.ContentCopy,
                 contentDescription = "复制摘录",
                 bg = utilityOrbBg,
                 tint = primaryText.copy(alpha = 0.80f),
@@ -1582,7 +1582,7 @@ private fun StatsAnnotationItemActionFooter(
         }
         if (showShare) {
             StatsItemUtilityOrbButton(
-                icon = Icons.Rounded.Share,
+                icon = SquartorIcons.Share,
                 contentDescription = "导出 Markdown",
                 bg = utilityOrbBg,
                 tint = primaryText.copy(alpha = 0.80f),
@@ -1648,7 +1648,7 @@ private fun StatsItemDeleteButton(
             .padding(horizontal = if (armed) 12.dp else 0.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.DeleteOutline,
+            imageVector = SquartorIcons.DeleteOutline,
             contentDescription = null,
             tint = ink,
             modifier = Modifier.size(17.dp),
@@ -2347,7 +2347,7 @@ private fun StatsAnnotationOneShotTextContent(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(0.6.dp)
+                            .height(0.5.dp)
                             .background(hairlineColor),
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -2389,6 +2389,11 @@ internal fun StatsAnnotationItemHeroProxyCard(
     palette: AppPalette,
     isDark: Boolean,
     canDelete: Boolean,
+    morphT: Float = 1f,
+    sourceWidthDp: Dp? = null,
+    sourceHeightDp: Dp? = null,
+    targetWidthDp: Dp? = null,
+    targetHeightDp: Dp? = null,
 ) {
     val cardSurface = remember(item.kind, item.highlightColorIndex, item.isMangaBook, isDark) {
         resolveScrapbookCardSurfaceColor(item = item, isDark = isDark)
@@ -2403,18 +2408,41 @@ internal fun StatsAnnotationItemHeroProxyCard(
     val noteCalloutBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF10131C).copy(alpha = 0.038f)
     val utilityOrbBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF10131C).copy(alpha = 0.055f)
     val isMangaPolaroid = item.isMangaBook && item.kind == StatsAnnotationItemKind.Bookmark
+    val clampedMorphT = morphT.coerceIn(0f, 1f)
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(cardSurface),
     ) {
+        val effSourceWDp = sourceWidthDp ?: maxWidth
+        val effSourceHDp = sourceHeightDp ?: maxHeight
+        val effTargetWDp = targetWidthDp ?: maxWidth
+        val effTargetHDp = targetHeightDp ?: maxHeight
         if (isMangaPolaroid) {
             val pageNum = resolveMangaBookmarkDisplayPageNumber(item)
             val relTime = formatWallRelativeTime(item.createdAtMillis, nowMillis)
             val placeholderBg = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFECEEF3)
+            val mangaCardAspect = preloadedMangaThumb?.let { bmp ->
+                if (bmp.width > 0 && bmp.height > 0) {
+                    (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.64f, 1.25f)
+                } else {
+                    0.74f
+                }
+            } ?: 0.74f
+            val sourceCaptionHDp = (
+                effSourceHDp.value - 6f - ((effSourceWDp.value - 12f).coerceAtLeast(32f) / mangaCardAspect)
+                ).coerceIn(28f, 46f)
+            val expandedFooterHDp = 116f
+            val imgPadDp = lerp(6f, 10f, clampedMorphT).dp
+            val artCornerDp = lerp(13f, 18f, clampedMorphT).dp
+            val bottomSlotHDp = lerp(sourceCaptionHDp, expandedFooterHDp, clampedMorphT).dp
+            val mangaCaptionAlpha = 1f - zoomSmoothstep01(0.06f, 0.24f, clampedMorphT)
+            val mangaFooterAlpha = zoomSmoothstep01(0.30f, 0.68f, clampedMorphT)
+            val sourceScale = (maxWidth.value / effSourceWDp.value.coerceAtLeast(1f)).coerceIn(0.45f, 3.0f)
+            val detailScale = (maxWidth.value / effTargetWDp.value.coerceAtLeast(1f)).coerceIn(0.22f, 1.15f)
+
             Column(
-                verticalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 Box(
@@ -2422,8 +2450,8 @@ internal fun StatsAnnotationItemHeroProxyCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(start = 10.dp, top = 10.dp, end = 10.dp)
-                        .clip(AppleContinuousRoundedCornerShape(18.dp))
+                        .padding(start = imgPadDp, top = imgPadDp, end = imgPadDp)
+                        .clip(AppleContinuousRoundedCornerShape(artCornerDp))
                         .background(if (preloadedMangaThumb != null) cardSurface else placeholderBg),
                 ) {
                     if (preloadedMangaThumb != null) {
@@ -2442,24 +2470,65 @@ internal fun StatsAnnotationItemHeroProxyCard(
                         )
                     }
                 }
-                StatsMangaExpandedFooter(
-                    bookTitle = item.bookTitle,
-                    pageNum = pageNum,
-                    relTime = relTime,
-                    canDelete = canDelete,
-                    palette = palette,
-                    isDark = isDark,
-                    utilityOrbBg = utilityOrbBg,
-                    primaryText = primaryText,
-                    subtleText = subtleText,
-                    onPrimaryClick = {},
-                    onExportClick = {},
-                    onDeleteClick = {},
-                    interactive = false,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(116.dp),
-                )
+                        .height(bottomSlotHDp),
+                ) {
+                    if (mangaCaptionAlpha > 0.004f) {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                                .width(effSourceWDp)
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0f)
+                                    scaleX = sourceScale
+                                    scaleY = sourceScale
+                                    alpha = mangaCaptionAlpha
+                                },
+                        ) {
+                            Text(
+                                text = "${item.bookTitle} · P$pageNum",
+                                color = primaryText.copy(alpha = if (isDark) 0.84f else 0.82f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                            )
+                        }
+                    }
+                    if (mangaFooterAlpha > 0.004f) {
+                        StatsMangaExpandedFooter(
+                            bookTitle = item.bookTitle,
+                            pageNum = pageNum,
+                            relTime = relTime,
+                            canDelete = canDelete,
+                            palette = palette,
+                            isDark = isDark,
+                            utilityOrbBg = utilityOrbBg,
+                            primaryText = primaryText,
+                            subtleText = subtleText,
+                            onPrimaryClick = {},
+                            onExportClick = {},
+                            onDeleteClick = {},
+                            interactive = false,
+                            modifier = Modifier
+                                .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                                .width(effTargetWDp)
+                                .height(expandedFooterHDp.dp)
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0f)
+                                    scaleX = detailScale
+                                    scaleY = detailScale
+                                    alpha = mangaFooterAlpha
+                                },
+                        )
+                    }
+                }
             }
         } else {
             StatsAnnotationOneShotTextContent(
@@ -2476,10 +2545,10 @@ internal fun StatsAnnotationItemHeroProxyCard(
                 noteCalloutBg = noteCalloutBg,
                 utilityOrbBg = utilityOrbBg,
                 canDelete = canDelete,
-                morphT = 1f,
-                sourceWidthDp = maxWidth,
-                targetWidthDp = maxWidth,
-                targetHeightDp = maxHeight,
+                morphT = clampedMorphT,
+                sourceWidthDp = effSourceWDp,
+                targetWidthDp = effTargetWDp,
+                targetHeightDp = effTargetHDp,
                 scrollState = null,
                 nestedScrollConnection = null,
                 interactive = false,

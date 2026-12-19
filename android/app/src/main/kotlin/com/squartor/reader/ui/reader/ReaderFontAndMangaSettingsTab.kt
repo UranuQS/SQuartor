@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
@@ -18,13 +19,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -137,7 +131,7 @@ internal fun ReaderSettingsBookOverrideBanner(
                         .background(bannerCloseFill),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = null,
                         tint = glass.muted,
                         modifier = Modifier.size(13.dp),
@@ -347,7 +341,7 @@ internal fun ReaderSettingsHomePage(
             val paperLabel = readerBackgroundLabel(effectiveStyle.readerBackground)
             val turnLabel = if (globalStyle.tapPageTurnEnabled) "点击翻页" else "手势翻页"
             ReaderSubpageNavRow(
-                icon = Icons.Rounded.Tune,
+                icon = SquartorIcons.Tune,
                 title = "纸张与操控偏好",
                 summary = "$paperLabel · $turnLabel · $opacityPct",
                 accentTint = accentTint,
@@ -468,7 +462,7 @@ internal fun ReaderSettingsHomePage(
                     .background(glass.solidCard),
             ) {
                 ReaderSubpageNavRow(
-                    icon = Icons.AutoMirrored.Rounded.FormatAlignLeft,
+                    icon = SquartorIcons.FormatAlignLeft,
                     title = "版式精调",
                     summary = "$presetLabel · $lineHeightSummary · $directionLabel",
                     accentTint = accentTint,
@@ -485,7 +479,7 @@ internal fun ReaderSettingsHomePage(
                         .background(glass.solidHairline),
                 )
                 ReaderSubpageNavRow(
-                    icon = Icons.Rounded.Tune,
+                    icon = SquartorIcons.Tune,
                     title = "文本与交互",
                     summary = "$activeScriptLabel · ${effectiveStyle.japaneseTextDisplayMode.label} · $opacityPct",
                     accentTint = accentTint,
@@ -587,7 +581,7 @@ internal fun ReaderPaperSwatchesRow(
                     if (selected) {
                         val checkTint = if (swatchColor.luminance() < 0.5f) Color.White else Color(0xFF1D1D1F)
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = SquartorIcons.Check,
                             contentDescription = null,
                             tint = checkTint,
                             modifier = Modifier.size(15.dp),
@@ -695,7 +689,7 @@ internal fun ReaderSubpageNavRow(
             )
         }
         Icon(
-            imageVector = Icons.Rounded.ChevronRight,
+            imageVector = SquartorIcons.ChevronRight,
             contentDescription = null,
             tint = glass.muted.copy(alpha = 0.78f),
             modifier = Modifier.size(18.dp),
@@ -817,7 +811,7 @@ private fun ReaderFontHorizontalStrip(
                         .padding(horizontal = 12.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = SquartorIcons.Add,
                         contentDescription = null,
                         tint = accentTint,
                         modifier = Modifier.size(14.dp),

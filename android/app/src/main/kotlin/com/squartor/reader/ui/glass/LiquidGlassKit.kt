@@ -138,6 +138,14 @@ data class AnnotationHeroCardSpec(
     val cornerDp: Dp = 18.dp,
     val centerContentVertically: Boolean = false,
     val centerVerticallyAtFullWidth: Boolean = false,
+    val doubleBackWallCornerDp: Dp = 18.dp,
+    val renderDoubleBackMorphContent: (@Composable (
+        morphT: Float,
+        sourceWidthDp: Dp,
+        sourceHeightDp: Dp,
+        targetWidthDp: Dp,
+        targetHeightDp: Dp,
+    ) -> Unit)? = null,
     val renderContent: @Composable () -> Unit,
 )
 

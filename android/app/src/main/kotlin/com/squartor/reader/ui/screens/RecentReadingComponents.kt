@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -39,8 +40,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -230,7 +229,7 @@ private fun RecentSelectionBadge(
                     .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    imageVector = SquartorIcons.Check,
                     contentDescription = "已选中",
                     tint = Color.White,
                     modifier = Modifier.size((size.value * 0.6f).dp),
@@ -284,7 +283,7 @@ internal fun RecentReadingGridCard(
             if (nowPressed != wasPressed) {
                 launch {
                     pressScaleAnim.animateTo(
-                        targetValue = if (nowPressed) 0.965f else 1f,
+                        targetValue = if (nowPressed) com.squartor.reader.ui.theme.SquartorMotion.SolidRowPressScale else 1f,
                         animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
                     )
                 }
@@ -382,6 +381,29 @@ internal fun RecentReadingListRow(
         selectProgress.coerceIn(0f, 1f),
     )
     val coverBoundsRef = remember(book.id) { arrayOfNulls<Rect>(1) }
+    val rowInteraction = remember(book.id) { MutableInteractionSource() }
+    val rowPressScaleAnim = remember(book.id) { Animatable(1f) }
+    LaunchedEffect(rowInteraction) {
+        var pressCount = 0
+        rowInteraction.interactions.collect { ev ->
+            val wasPressed = pressCount > 0
+            when (ev) {
+                is PressInteraction.Press -> pressCount++
+                is PressInteraction.Release,
+                is PressInteraction.Cancel,
+                -> pressCount = (pressCount - 1).coerceAtLeast(0)
+            }
+            val nowPressed = pressCount > 0
+            if (nowPressed != wasPressed) {
+                launch {
+                    rowPressScaleAnim.animateTo(
+                        targetValue = if (nowPressed) com.squartor.reader.ui.theme.SquartorMotion.SolidRowPressScale else 1f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+                    )
+                }
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -389,7 +411,7 @@ internal fun RecentReadingListRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
-                    interactionSource = remember(book.id) { MutableInteractionSource() },
+                    interactionSource = rowInteraction,
                     indication = null,
                     onClick = { onClick(coverBoundsRef[0]) },
                     onLongClick = { onLongPress(coverBoundsRef[0]) },
@@ -406,6 +428,9 @@ internal fun RecentReadingListRow(
                         }
                     }
                     .graphicsLayer {
+                        val s = rowPressScaleAnim.value
+                        scaleX = s
+                        scaleY = s
                         alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f)
                     }
                     .clip(coverShape)
@@ -470,7 +495,7 @@ internal fun RecentReadingListRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 72.dp)
-                    .height(0.6.dp)
+                    .height(0.5.dp)
                     .background(dividerColor),
             )
         }

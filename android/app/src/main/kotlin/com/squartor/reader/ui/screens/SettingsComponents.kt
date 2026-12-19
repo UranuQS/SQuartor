@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -21,12 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -126,7 +121,7 @@ internal fun <T> SettingsPickerRow(
                         .size(10.dp)
                         .clip(CircleShape)
                         .background(leadingSwatchColor)
-                        .border(0.6.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                        .border(0.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
                 )
             }
             Text(
@@ -134,11 +129,12 @@ internal fun <T> SettingsPickerRow(
                 color = palette.muted,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Normal,
+                style = TabularNumStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Icon(
-                imageVector = Icons.Rounded.UnfoldMore,
+                imageVector = SquartorIcons.UnfoldMore,
                 contentDescription = "选择$title",
                 tint = palette.text.copy(alpha = 0.36f),
                 modifier = Modifier.size(17.dp),
@@ -291,7 +287,7 @@ internal fun <T> SettingsPickerRow(
                         if (isSel) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = SquartorIcons.Check,
                                 contentDescription = null,
                                 tint = accentPalette.primary,
                                 modifier = Modifier.size(18.dp),
@@ -448,7 +444,7 @@ internal fun SettingsActionRow(
         }
         if (showChevron) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                imageVector = SquartorIcons.ChevronRight,
                 contentDescription = null,
                 tint = palette.text.copy(alpha = 0.34f),
                 modifier = Modifier.size(18.dp),
@@ -592,7 +588,7 @@ internal fun CircularColorSwatchItem(
         ) {
             if (selected) {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    imageVector = SquartorIcons.Check,
                     contentDescription = label,
                     tint = checkTint,
                     modifier = Modifier.size(13.dp),
@@ -630,7 +626,7 @@ internal fun SyncFeedbackStatusPill(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.CheckCircle,
+            imageVector = SquartorIcons.CheckCircle,
             contentDescription = null,
             tint = palette.accentText,
             modifier = Modifier.size(18.dp),
@@ -643,7 +639,7 @@ internal fun SyncFeedbackStatusPill(
             modifier = Modifier.weight(1f),
         )
         Icon(
-            imageVector = Icons.Rounded.Close,
+            imageVector = SquartorIcons.Close,
             contentDescription = "关闭提示",
             tint = palette.muted,
             modifier = Modifier.size(15.dp),

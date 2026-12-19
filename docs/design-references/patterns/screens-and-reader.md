@@ -20,7 +20,7 @@
   - 外墙 `16.dp`；顶部采用水洗色/封面氛围天幕 + 瀑布流（深色 `waterfallSlideLayer` 裁切至 `0.68h`）；深色模式 `最近阅读 >` 胶囊须与浅色同源接入预模糊宿主；右上融合胶囊有在线扩展时 3 图标 `[ 追更 | 同步 | 昼夜 ]`，无扩展时 2 图标 `[ 同步 | 昼夜 ]`（追更提醒为 `5.5.dp` 主题微点，同步中形变为 `17.dp` 进度圈）。
   - 视觉主角为在读大 Hero 书封卡（`13.dp` 圆角 + `PrebakedOuterShadow`），下方开放画布横滑最近阅读轨（`10.dp` 圆角），阅读返回重排序与消失条目保持统一 `ListReorder` 连续动画；周时长与相对时间等所有动态数字强制开启 `tnum`。
 - **发现页与搜索页（唯一宿主：`ReadingNowOnlineComicSearchFace.kt`）**：
-  - 外墙 `16.dp`，三列网格与书架 1:1 统一（列缝 `10.5.dp`、比例 `0.714`、`10.dp` 圆角），列表行与书架 1:1 统一（比例 `0.67`、`12.dp` 圆角）；全部 3 类封面卡必须将 `.onGloballyPositioned` 置于按压缩放 `.graphicsLayer` 之前；所有空态统一用 `AppleEmptyStateView`。
+  - 外墙 `16.dp`，三列网格与书架 1:1 统一（列缝 `10.5.dp`、比例 `0.714`、`10.dp` 圆角），列表行与书架 1:1 统一（比例 `0.67`、`12.dp` 圆角）；全部 3 类封面卡必须将 `.onGloballyPositioned` 置于按压缩放 `.graphicsLayer` 之前；所有空态统一用 `AppleEmptyStateView`；搜索页与搜索详情页均完整接入预测性返回（支持撤回平滑回弹），顶栏 `× ↔ 🔍` 图标色绑定 `homeSearchExpanded` 连续过渡无末帧跳色。
   - 顶栏须挂载顶部边缘渐隐（修复根面纱对 Tab 0 背面漏出 `0f` 问题）；分页模式整页对齐（`9k / 3k / k×rows`），末屏有下一页时，底部小 Dock 右侧以单趟 AGSL 融合浮现 `44.dp` `[ › ]` 球并整体左移居中；直达 ID 搜索与分类抽屉加载必配 `160/240ms` 骨架交叉溶出。
   - **分类与筛选浮层（`AppleCategorySheet`）**：外层 `.regular` 液态玻璃（无抓手条、无不透明顶栏底板），内层 0 描边纯实心 Inset Grouped 2 列卡（`20.dp` 同心圆角 + `0.5.dp` 发丝线）+ 全高 `Box` + `ScrollEdgeTokens.TocSheet`。
 
@@ -30,8 +30,8 @@
 
 - **全屏详情页（唯一宿主：`OnlineComicDetailPage.kt`，根级 `z = 65f` / 独立 `z = 84f` / 阅读器内 `z = 88f`）**：
   - 接入统一预模糊宿主 + `glassSceneBackdropWithHeroPatchFreeze`；外墙统一 `16.dp`；顶栏 `44.dp` 返回球、吸顶标题胶囊（溢出挂载 `AGSL_HORIZONTAL_SCROLL_EDGE_VEIL` 水平软渐隐跑马灯）、回顶球与复制提示 Toast 统一走 `LiquidGlassOrb` / `LiquidGlassCapsule`（`Color.Unspecified` 自适应染层 + `ModulateAlpha` 防投影灰框）；底部悬浮小 Dock 下方挂载 `BottomMiniDockScrollEdgeFade`；书签球与排序胶囊严禁反向按缩或 `backdrop = null`。
-  - 上半区 `138.dp × 0.71` `16.dp` 圆角封面（目标框使用 `unclippedBoundsInRoot()`）、左 `48.dp` 书签球 + 右 `48.dp` 主题主按钮、开放画布折叠简介（垂直幕布连续展开）。
-  - 下半区顶行 `章节目录` + `22.dp` + `吐槽/评论` + 右对齐 `⇅ 正序/倒序`，仅顶行保留唯一弹簧跟手主题下划线；漫画目录采用 0 描边双栏 `0.5.dp` 发丝线排版（当前话左侧 `3.dp` 主题竖条 + `在读` 轻标），目录与评论两个 Tab 均须具备骨架屏交叉溶出；轻小说采用默认全收起无框单列折叠分卷；评论行左 `36.dp` 头像与顶栏圆球垂直同轴、无描边气泡（`5/15/15/15.dp` 圆角、`Body 15.sp/22.sp` 正文、时间戳与点赞数开启 `tnum`）。
+  - 上半区 `138.dp × 0.71` `16.dp` 圆角封面（目标框使用 `unclippedBoundsInRoot()`）、左 `48.dp` 书签球 + 右 `48.dp` 主题主按钮、开放画布折叠简介（`rememberTextMeasurer()` 首帧同步测高 + `0.90/340` 弹簧 + 省略号交叉溶出 + 深滚收起防触底瞬移）。
+  - 下半区顶行 `章节目录` + `22.dp` + `吐槽/评论` + 右对齐 `⇅ 正序/倒序`，仅顶行保留唯一弹簧跟手主题下划线；双页签在头部已滚动（`scrollOffset > 2px`）时切换必须临时锚定底部占位防止 `LazyColumn` 夹断回跳，评论行与加载更多移除二次 `animateItem` 淡入；漫画目录采用 0 描边双栏 `0.5.dp` 发丝线排版（当前话左侧 `3.dp` 主题竖条 + `在读` 轻标），目录与评论两个 Tab 均须具备骨架屏交叉溶出；轻小说采用默认全收起无框单列折叠分卷；评论行左 `36.dp` 头像与顶栏圆球垂直同轴、无描边气泡（`5/15/15/15.dp` 圆角、`Body 15.sp/22.sp` 正文、时间戳与点赞数开启 `tnum`）。
 - **全屏列表页（最近阅读 / 追更，`z = 28f`）**：
   - 统一接入 `PredictiveBackSubpageHost` + `glassSceneBackdropWithHeroPatchFreeze` + `SharedPreBlurredVitroBackdrop` + `SubpageBottomMiniDockPortal (z = 66f)`（底栏严禁裸 `AnimatedVisibility` 裁切投影；底部辅助筛选胶囊必须向外膨胀，严禁 `0.94f` 按缩）；
   - 外墙统一 `16.dp`（与展开搜索栏对齐零凸出）；列表行 `58×78.dp` `8.dp` 圆角封面 + `0.968f` 按缩 + `0.5.dp` 缩进发丝线；最近阅读不放进度条与百分比，其 Popover 必传 `anchorContent`；追更页仅保留「有新章节 / 追更中」（不展示已追平栏目），点开详情同步写入底栏封面补丁，无封面行与飞行详情 1:1 复用 `TypographicCoverPlaceholder`，且仅当真实进入阅读器并达成有效停留/翻页/切章后才清除 `+N` 更新标并平滑消融条目。
@@ -53,14 +53,14 @@
 - **统计海报墙（`StatsScreen`）**：外墙 `16.dp`、`topInset` 补齐 `displayCutout`；左胶囊纯展示 `• 统计 | 本期 · 时长`（`tnum`，无下拉箭头，保留 2D 果冻拖拽；系列钻取呈 `‹ 系列名 | N卷`）；右胶囊精简 `单本 / 系列` + 导出菜单（严禁在玻璃胶囊外手画 `.border()` 硬描边）；动态条带 `ratio^0.82`、纯画布 `2.dp` 实心暗缝、双线性滤波抗摩尔纹、焦点放大 `wallTargetZ = min(scaleX, scaleY)`；系列钻取保留 `SeriesCardFlip`。
 - **标注墙（`StatsAnnotationsWall`）**：
   - 外墙 `16.dp`；顶栏状态栏渐隐与全站统一（`36.dp`）；搜索栏与 Zoom 弹窗均须接入 `SharedPreBlurredVitroBackdrop` 走单趟 AGSL；底部采用 `44.dp` 时间段小 Dock（`周 / 月 / 年 / 全部`），切至 `全部` 时保持干净简洁，切时段卡片不得上顶跳位；
-  - 深色模式下**严禁**把彩色铺成方块大底色，仅以强调色呈现语义标记；全部卡片（Scrapbook 与 Today）非多选态关闭点击按缩且使用 `unclippedBoundsInRoot()`，点击触发 App Store Today 风格一镜到底 Zoom 展开（`z = 68f`，关闭阈值统一 `0.0005f`，`BookZoomModal` 与 `ItemZoomModal` 均支持交互退出途中 0ms 重入不瞬移，并严格保留 `36.dp` 系统返回边缘区）；
+  - 深色模式下**严禁**把彩色铺成方块大底色，仅以强调色呈现语义标记；全部卡片（Scrapbook 与 Today）非多选态关闭点击按缩且使用 `unclippedBoundsInRoot()`，点击触发 App Store Today 风格一镜到底 Zoom 展开（`z = 68f`，关闭与双连返回统一 `0.72 / 235` iOS 26 顺向 GPU 惯性过冲回弹 + 阈值 `0.0005f`，`BookZoomModal` 与 `ItemZoomModal` 均支持交互退出途中 0ms 重入不瞬移，并严格保留 `36.dp` 系统返回边缘区）；
   - 漫画收藏页按精确 `pageIndex` 高清渲染真实收藏页（严禁模糊缩略图/封面回退/黑底角标）；长按进入与书架统一的 `44.dp` 纯图标多选小 Dock（全选、单选态编辑、确认删除 + `[ × ]` 球）。
 
 ---
 
 ## 6. Tab 3：设置页重构规范（方案 B 已定稿）、书源管理与导入
 
-> **设置页重构唯一准绳**：后续重设计设置主页与全部二级/三级子页时，必须 100% 按本节执行，确保材质、排版、交互、进入退出与预测性返回与全站完全同源。
+> **设置页重构唯一准绳（已落地）**：设置主页与全部二级/三级子页已完成方案 B 重构（退役旧卡片形变控制器、接入 `PredictiveBackSubpageHost`、Framework7 `SquartorIcons`、Inter Variable 与自定义本地 UI 字体导入），后续新增设置项必须 100% 遵循本节。
 
 ### 6.1 页面结构、画布与导航转场（方案 B）
 - **画布与外墙**：全部设置主页与二级/深层子页使用 **L0-Grouped 画布**（浅 `#F2F2F7` / 深 `#000000`）+ **`16.dp` 统一左右外墙**（与主壳 `16.dp` 顶/底栏垂直严丝合缝，消除旧版 `4.dp` 错轴）。
@@ -106,7 +106,7 @@
 
 - **阅读器 HUD（`ReaderChromeTopAndFooter` / `ReaderDockBar`）**：顶栏（`44.dp`）与底栏（`54.dp` 胶囊 + `44.dp` 球）100% 走 `LiquidGlassOrb` / `LiquidGlassCapsule` / `LiquidGlassContactGroup`（含视口裁切防边缘偏移）；搜索态仅搜索图标变主题色不加按钮底色；顶部浮层跳章收起至纯阅读态时冻结顶栏坐标，待浮层落位后再滑出屏幕防上飘。
 - **阅读目录与排版设置**：多卷目录收容在一张连续 **0 描边 L1-Inset 卡片**内（纯实心高度展开，禁透明淡入淡出、禁全宽直角色带拦腰切白卡）；拖动排版滑块透视预览时 `sheetGhostAlphaProvider` 仅淡出玻璃壳/投影/压暗幕布与底栏，保留正在拖动的滑块可见；二级排版页底禁叠 `ScrollEdgeTokens.SheetBottom`。
-- **注释气泡 & 划词标注**：统一走 `rememberLiquidGlassPopupDriver(Grow)` 单层真折射 + 2D `tanh` 微拖关闭；注释气泡 **0 页面压暗**；划词顶行仅留 `‹` + 3 颗纯图标无字胶囊 + 删除球，底行 5 色珠使用 2 字语义标签（`金句 / 共鸣 / 伏笔 / 喜爱 / 存疑`）。
+- **阅读器大卡片形变 & 划词标注**：阅读器大卡片（插图 / 搜索 / 书籍信息 / 目录 / 版式）统一走 `largeSheetMode` 单实体同频舒展「1:1 圆球 → `20dp smin` 水滴颈部 → 胶囊」形变（开 `0.364s` / 关 `0.448s`、`44dp/9dp` 原生透镜、`CLAMP` 等比散焦、底漆二次平滑透出玻璃折射）；注释气泡 & 划词标注走 `rememberLiquidGlassPopupDriver(Grow)` 单层真折射 + 2D `tanh` 微拖关闭，**点击空白收起划词菜单时正文高亮必须随菜单退出进度同步淡出**；注释气泡 **0 页面压暗**；划词顶行仅留 `‹` + 3 颗纯图标无字胶囊 + 删除球，底行 5 色珠使用 2 字语义标签（`金句 / 共鸣 / 伏笔 / 喜爱 / 存疑`）。
 - **漫画 / PDF / 固定版式阅读器**：保持全屏洁净视口（不挂多余悬浮退出按钮，漫画页脚不显示冗余百分比）；高清解码优先于模糊缩略图；`MangaLoupeOverlay` 放大镜与 `ReaderImagesGalleryPanel` 插图画廊保持与主 HUD 一致的圆角、手势阻尼与退出连续过渡。
 - **听书播放器（`AudiobookPlayerSheet`, `z = 92f`）& 全局悬浮迷你条（`z = 72f`）**：
   - 迷你条悬浮于底栏与阅读器之上（`z = 72f`），复用实时液态玻璃采样与封面锚点追踪；

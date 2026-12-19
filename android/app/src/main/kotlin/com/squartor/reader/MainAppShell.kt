@@ -927,7 +927,14 @@ internal fun SQuartorRootApp(
         LocalScreenPointerGazeState provides remember { ScreenPointerGazeState() },
     ) {
         val screenPointerGazeState = LocalScreenPointerGazeState.current
-        MaterialTheme(colorScheme = themeBundle.colorScheme) {
+        val uiFontFamily = com.squartor.reader.ui.theme.rememberSquartorUiFontFamily(style.appFontPath)
+        val squartorTypography = remember(uiFontFamily) {
+            com.squartor.reader.ui.theme.buildSquartorMaterialTypography(uiFontFamily)
+        }
+        MaterialTheme(
+            colorScheme = themeBundle.colorScheme,
+            typography = squartorTypography,
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2065,6 +2072,7 @@ internal fun SQuartorRootApp(
                                         showImportPageState = chromeState.showImportPageState,
                                         settingsSubPageOpenState = chromeState.settingsSubPageOpenState,
                                         sharedTopChromeHost = chromeState.sharedTopChromeHost,
+                                        homeSearchFlipHost = chromeState.homeSearchFlipHost,
                                         modifier = Modifier.align(Alignment.TopCenter),
                                     )
                                     MainChromeAndSubpagesHost(

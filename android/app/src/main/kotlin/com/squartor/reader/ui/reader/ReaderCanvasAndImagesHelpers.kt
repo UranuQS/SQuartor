@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.text.TextPaint
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
@@ -38,9 +39,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -137,6 +135,7 @@ internal fun ReaderPageViewport(
     activeSelectionChapterIndex: Int = -1,
     selectionBloomProgress: Float = 1f,
     selectionBloomOrigin: Offset? = null,
+    isSelectionDismissing: Boolean = false,
     ttsHighlightRange: IntRange? = null,
     ttsHighlightChapterIndex: Int = -1,
     onTapAnnotation: ((ReaderAnnotation, Rect) -> Unit)? = null,
@@ -269,6 +268,7 @@ internal fun ReaderPageViewport(
                         activeSelectionChapterIndex = resolvedSelectionChapter,
                         selectionBloomProgress = selectionBloomProgress,
                         selectionBloomOrigin = selectionBloomOrigin,
+                        isSelectionDismissing = isSelectionDismissing,
                         ttsHighlightRange = ttsHighlightRange,
                         ttsHighlightChapterIndex = resolvedTtsChapter,
                         onTapAnnotation = onTapAnnotation,
@@ -451,6 +451,7 @@ internal fun ReaderPageViewport(
                                 activeSelectionChapterIndex = resolvedSelectionChapter,
                                 selectionBloomProgress = selectionBloomProgress,
                                 selectionBloomOrigin = selectionBloomOrigin,
+                                isSelectionDismissing = isSelectionDismissing,
                                 ttsHighlightRange = ttsHighlightRange,
                                 ttsHighlightChapterIndex = resolvedTtsChapter,
                                 onTapAnnotation = onTapAnnotation,
@@ -627,6 +628,7 @@ internal fun ReaderPageViewport(
                                         activeSelectionChapterIndex = resolvedSelectionChapter,
                                         selectionBloomProgress = selectionBloomProgress,
                                         selectionBloomOrigin = selectionBloomOrigin,
+                                        isSelectionDismissing = isSelectionDismissing,
                                         ttsHighlightRange = ttsHighlightRange,
                                         ttsHighlightChapterIndex = resolvedTtsChapter,
                                         onTapAnnotation = onTapAnnotation,
@@ -968,6 +970,7 @@ internal fun ReaderPageViewport(
                                         activeSelectionChapterIndex = resolvedSelectionChapter,
                                         selectionBloomProgress = selectionBloomProgress,
                                         selectionBloomOrigin = selectionBloomOrigin,
+                                        isSelectionDismissing = isSelectionDismissing,
                                         ttsHighlightRange = ttsHighlightRange,
                                         ttsHighlightChapterIndex = resolvedTtsChapter,
                                         onTapAnnotation = onTapAnnotation,
@@ -1083,7 +1086,7 @@ internal fun ReaderPageViewport(
                                         .padding(horizontal = 18.dp, vertical = 10.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        imageVector = SquartorIcons.ArrowUpward,
                                         contentDescription = null,
                                         tint = pillTextColor,
                                         modifier = Modifier
@@ -1216,7 +1219,7 @@ internal fun ReaderPageViewport(
                                     .padding(horizontal = 16.dp, vertical = 9.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ArrowDownward,
+                                    imageVector = SquartorIcons.ArrowDownward,
                                     contentDescription = null,
                                     tint = indicatorTint,
                                     modifier = Modifier

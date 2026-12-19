@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -23,9 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -339,23 +337,15 @@ internal fun ComicUpdateListRow(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else if (isNovel) {
-                        OnlineTypographicPlaceholderCover(
-                            title = book.title.ifBlank { "未命名轻小说" }.displayAppZh(),
-                            palette = palette,
-                            author = book.author.displayAppZh(),
-                            fontSize = 9.5.sp,
-                            lineHeight = 12.5.sp,
-                            maxLines = 3,
-                            contentPadding = 5.dp,
-                            modifier = Modifier.fillMaxSize(),
-                        )
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoStories,
-                            contentDescription = null,
-                            tint = palette.muted.copy(alpha = 0.55f),
-                            modifier = Modifier.size(20.dp),
+                        // Match `OnlineComicDetailBodyAndOverlays` & `MainHeroCoverFlightState` 1:1
+                        // so coverless Updates rows (both novels & comics) have zero typography pop
+                        // on Hero launch and landing.
+                        TypographicCoverPlaceholder(
+                            book = book,
+                            palette = palette,
+                            isCompact = true,
+                            isLarge = false,
                         )
                     }
                 }
@@ -434,7 +424,7 @@ internal fun ComicUpdateListRow(
                 }
             } else {
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = SquartorIcons.ChevronRight,
                     contentDescription = null,
                     tint = palette.muted.copy(alpha = if (isLight) 0.45f else 0.36f),
                     modifier = Modifier.size(18.dp),
@@ -447,7 +437,7 @@ internal fun ComicUpdateListRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 72.dp)
-                    .height(0.6.dp)
+                    .height(0.5.dp)
                     .background(dividerColor),
             )
         }

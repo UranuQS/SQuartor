@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.AnimatedContent
@@ -33,9 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -728,7 +726,7 @@ internal fun VitroPopoverParentMenuContent(
                         if (hasSub) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
+                                imageVector = SquartorIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = palette.muted.copy(alpha = 0.72f),
                                 modifier = Modifier.size(18.dp),
@@ -736,7 +734,7 @@ internal fun VitroPopoverParentMenuContent(
                         } else if (item.selected) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = SquartorIcons.Check,
                                 contentDescription = null,
                                 tint = palette.accentText,
                                 modifier = Modifier.size(18.dp),
@@ -1043,7 +1041,7 @@ internal fun VitroPopoverChildSubmenuContent(
                     Spacer(modifier = Modifier.width(8.dp))
                     // Smoothly rotates `>` counterclockwise -90° into `^` (finishes returning to 0° before handoff!)
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = SquartorIcons.ChevronRight,
                         contentDescription = "收起二级菜单",
                         tint = if (backRowHovered) palette.accentText else palette.muted.copy(alpha = 0.72f),
                         modifier = Modifier
@@ -1130,7 +1128,7 @@ internal fun VitroPopoverChildSubmenuContent(
                             if (subItem.selected) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = SquartorIcons.Check,
                                     contentDescription = null,
                                     tint = palette.accentText,
                                     modifier = Modifier.size(18.dp),

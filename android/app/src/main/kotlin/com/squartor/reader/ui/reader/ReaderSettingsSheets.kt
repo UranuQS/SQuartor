@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -28,9 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -496,7 +494,7 @@ internal fun ReaderSettingsFloatingPanel(
                                         .background(headerOrbFill),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronLeft,
+                                        imageVector = SquartorIcons.ChevronLeft,
                                         contentDescription = null,
                                         tint = glass.text,
                                         modifier = Modifier.size(19.dp),
@@ -597,7 +595,7 @@ internal fun ReaderSettingsFloatingPanel(
                         .background(headerOrbFill),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = null,
                         tint = glass.text,
                         modifier = Modifier.size(15.dp),

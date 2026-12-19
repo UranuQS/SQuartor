@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -258,6 +259,9 @@ internal fun MainReaderHeroOverlay(
     launchRestingSlotAlphaState: FloatState = remember { mutableFloatStateOf(1f) },
     tabCoord: TabTransitionCoordinator,
     launchedFromSeriesSheetState: State<Boolean>,
+    launchedFromAnnotationZoomState: State<Boolean> = remember { mutableStateOf(false) },
+    launchAnnotationWallSourceRectState: State<Rect?> = remember { mutableStateOf(null) },
+    annotZoomOpenState: State<Boolean> = remember { mutableStateOf(false) },
     selectedTabState: IntState,
     showStatsDetailState: State<Boolean>,
     showImportPageState: State<Boolean>,
@@ -423,14 +427,22 @@ internal fun MainReaderHeroOverlay(
                         heroExpandX.animateTo(
                             targetValue = 1f,
                             initialVelocity = releaseVel,
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                            animationSpec = spring(
+                                dampingRatio = 0.88f,
+                                stiffness = 460f,
+                                visibilityThreshold = HeroMotionSpec.CLOSE_COVER_AXIS_VISIBILITY_THRESHOLD,
+                            ),
                         )
                     }
                     launch {
                         heroExpandY.animateTo(
                             targetValue = 1f,
                             initialVelocity = releaseVel,
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                            animationSpec = spring(
+                                dampingRatio = 0.88f,
+                                stiffness = 460f,
+                                visibilityThreshold = HeroMotionSpec.CLOSE_COVER_AXIS_VISIBILITY_THRESHOLD,
+                            ),
                         )
                     }
                 }
@@ -598,6 +610,19 @@ internal fun MainReaderHeroOverlay(
             if (
                 activeReaderBookIdState.value == null &&
                 closingId != null &&
+                launchedFromAnnotationZoomState.value &&
+                !annotZoomOpenState.value
+            ) {
+                val wallRect = launchAnnotationWallSourceRectState.value
+                    ?.takeIf { it.width >= 8f && it.height >= 8f }
+                if (wallRect != null) {
+                    lerpHeroRect(startRect, wallRect, doubleBackRetargetAnim.value.coerceIn(0f, 1f))
+                } else {
+                    startRect
+                }
+            } else if (
+                activeReaderBookIdState.value == null &&
+                closingId != null &&
                 selectedTabState.intValue == 1 &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value &&
@@ -621,8 +646,17 @@ internal fun MainReaderHeroOverlay(
         val shelfStackCornerPx = with(rootDensity) {
             (if (shelfIsGrid3State.value) 10.dp else 12.dp).toPx()
         }
+        val annotationWallCornerPx = with(rootDensity) {
+            (launchAnnotationSpecState?.value?.doubleBackWallCornerDp ?: 18.dp).toPx()
+        }
         val resolveEffectiveStartCornerPx: () -> Float = {
             if (
+                activeReaderBookIdState.value == null &&
+                launchedFromAnnotationZoomState.value &&
+                !annotZoomOpenState.value
+            ) {
+                heroFlightLerpFloat(startCornerPx, annotationWallCornerPx, doubleBackRetargetAnim.value.coerceIn(0f, 1f))
+            } else if (
                 activeReaderBookIdState.value == null &&
                 launchedFromSeriesSheetState.value &&
                 !shelfSeriesSheetOpenState.value
@@ -1243,11 +1277,50 @@ internal fun MainReaderHeroOverlay(
                         val combinedAlpha = stackFade * annotationFade * fadeToDetailAlpha
                         if (isFadeClosingToDetailState.value) {
                             val s = heroFlightLerpFloat(0.965f, 1f, readerContentReveal.value.coerceIn(0f, 1f))
+                            transformOrigin = TransformOrigin.Center
+                            translationX = 0f
+                            translationY = 0f
                             scaleX = s
                             scaleY = s
                         } else {
-                            scaleX = 1f
-                            scaleY = 1f
+                            val wallRect = if (
+                                activeReaderBookIdState.value == null &&
+                                launchedFromAnnotationZoomState.value &&
+                                !annotZoomOpenState.value
+                            ) {
+                                launchAnnotationWallSourceRectState.value
+                            } else {
+                                null
+                            }
+                            val over = (doubleBackRetargetAnim.value - 1f).coerceIn(0f, 0.08f)
+                            if (
+                                wallRect != null &&
+                                over > 0.0005f &&
+                                wallRect.width > 1f &&
+                                wallRect.height > 1f &&
+                                size.width > 1f &&
+                                size.height > 1f
+                            ) {
+                                val u = 1f + over
+                                val extLeft = heroFlightLerpFloat(startRect.left, wallRect.left, u)
+                                val extTop = heroFlightLerpFloat(startRect.top, wallRect.top, u)
+                                val extRight = heroFlightLerpFloat(startRect.right, wallRect.right, u)
+                                val extBottom = heroFlightLerpFloat(startRect.bottom, wallRect.bottom, u)
+                                transformOrigin = TransformOrigin(
+                                    (wallRect.center.x / size.width).coerceIn(0f, 1f),
+                                    (wallRect.center.y / size.height).coerceIn(0f, 1f),
+                                )
+                                translationX = (extLeft + extRight) * 0.5f - wallRect.center.x
+                                translationY = (extTop + extBottom) * 0.5f - wallRect.center.y
+                                scaleX = ((extRight - extLeft) / wallRect.width).coerceIn(0.86f, 1.08f)
+                                scaleY = ((extBottom - extTop) / wallRect.height).coerceIn(0.86f, 1.08f)
+                            } else {
+                                transformOrigin = TransformOrigin.Center
+                                translationX = 0f
+                                translationY = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                            }
                         }
                         shape = if (fullyExpanded) RectangleShape else heroCardBoundsShape
                         clip = !fullyExpanded
@@ -1343,6 +1416,16 @@ internal fun MainReaderHeroOverlay(
                         heroExpandY = heroExpandY,
                         readerContentReveal = readerContentReveal,
                         resolveCoverBoxState = resolveCoverBoxState,
+                        doubleBackWallRect = if (launchedFromAnnotationZoomState.value) {
+                            launchAnnotationWallSourceRectState.value
+                        } else {
+                            null
+                        },
+                        doubleBackRetargetAnim = if (launchedFromAnnotationZoomState.value) {
+                            doubleBackRetargetAnim
+                        } else {
+                            null
+                        },
                     )
                 } else {
                     HeroCoverFlightDisplayLayer(

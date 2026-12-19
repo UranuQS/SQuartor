@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -31,10 +32,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -334,7 +331,7 @@ private fun TocSwipeableDeleteRowContainer(
                         },
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = SquartorIcons.DeleteOutline,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(18.dp),
@@ -729,7 +726,7 @@ internal fun SwipeableBookmarkRow(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = SquartorIcons.Check,
                             contentDescription = null,
                             tint = selectedAccent,
                             modifier = Modifier.size(16.dp),
@@ -751,7 +748,7 @@ internal fun SwipeableBookmarkRow(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = null,
                             tint = glass.muted,
                             modifier = Modifier.size(15.dp),

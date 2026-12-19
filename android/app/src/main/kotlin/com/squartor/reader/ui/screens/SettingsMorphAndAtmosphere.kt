@@ -1,35 +1,17 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.BitmapFactory
-import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntSize
 import com.squartor.reader.R
 import com.squartor.reader.comic.VeneraComicDetails
@@ -91,31 +73,6 @@ internal enum class SettingsSubPage(val title: String) {
     About("关于 SQuartor"),
 }
 
-internal enum class SettingsCardSlot {
-    TopHeroBanner,
-    BentoAppearance,
-    BentoSources,
-    RowAudiobook,
-    BentoCloudSync,
-    BentoStorage,
-    UnifiedLowerSheet,
-}
-
-internal fun SettingsSubPage.originCardSlot(): SettingsCardSlot = when (this) {
-    SettingsSubPage.Appearance -> SettingsCardSlot.BentoAppearance
-    SettingsSubPage.ComicSources -> SettingsCardSlot.BentoSources
-    SettingsSubPage.Audiobook -> SettingsCardSlot.RowAudiobook
-    SettingsSubPage.CloudSync -> SettingsCardSlot.BentoCloudSync
-    SettingsSubPage.Storage -> SettingsCardSlot.BentoStorage
-    SettingsSubPage.About,
-    SettingsSubPage.RenderPerfLab -> SettingsCardSlot.UnifiedLowerSheet
-}
-
-internal fun settingsMorphSmooth01(v: Float): Float {
-    val c = v.coerceIn(0f, 1f)
-    return c * c * (3f - 2f * c)
-}
-
 internal fun snapGlassLevel(raw: Float): Float {
     val clamped = raw.coerceIn(0f, 1f)
     return when {
@@ -125,215 +82,6 @@ internal fun snapGlassLevel(raw: Float): Float {
         else -> (clamped * 100f).roundToInt() / 100f
     }
 }
-
-internal class MorphRectOutlineShape(
-    private val left: Float,
-    private val top: Float,
-    private val right: Float,
-    private val bottom: Float,
-    private val cornerPx: Float,
-) : androidx.compose.ui.graphics.Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-        density: androidx.compose.ui.unit.Density,
-    ): androidx.compose.ui.graphics.Outline {
-        val r = right.coerceAtLeast(left + 1f)
-        val b = bottom.coerceAtLeast(top + 1f)
-        val c = cornerPx.coerceIn(0f, minOf(r - left, b - top) * 0.5f)
-        return androidx.compose.ui.graphics.Outline.Rounded(
-            RoundRect(
-                left = left,
-                top = top,
-                right = r,
-                bottom = b,
-                cornerRadius = CornerRadius(c, c),
-            ),
-        )
-    }
-}
-
-internal fun clampMorphBounds(
-    origin: Rect,
-    w: Float,
-    h: Float,
-): Rect {
-    val safeW = w.coerceAtLeast(1f)
-    val safeH = h.coerceAtLeast(1f)
-    val maxLeft = (safeW - 1f).coerceAtLeast(0f)
-    val maxTop = (safeH - 1f).coerceAtLeast(0f)
-    val oLeft = origin.left.coerceIn(0f, maxLeft)
-    val oTop = origin.top.coerceIn(0f, maxTop)
-    val minRight = (oLeft + 8f).coerceAtMost(safeW)
-    val minBottom = (oTop + 8f).coerceAtMost(safeH)
-    val oRight = origin.right.coerceIn(minRight, safeW)
-    val oBottom = origin.bottom.coerceIn(minBottom, safeH)
-    return Rect(left = oLeft, top = oTop, right = oRight, bottom = oBottom)
-}
-
-@Composable
-internal fun SettingsFastPropertyMorphOverlay(
-    morphOrigin: Rect,
-    pushPopAnim: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
-    isClosingProvider: () -> Boolean,
-    hideForPrep: Boolean,
-    forcePreRaster: Boolean,
-    cardOriginCornerPx: Float,
-    screenCornerRadiusPx: Float,
-    isLightPalette: Boolean,
-    originCardShellLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
-    isShellRecordedProvider: () -> Boolean,
-    shellRecordedSizeProvider: () -> IntSize,
-    subPageFrozenLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
-    isSubPageRecordedProvider: () -> Boolean,
-    originCardContentLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
-    isContentRecordedProvider: () -> Boolean,
-    contentRecordedSizeProvider: () -> IntSize,
-    shellBackingColor: Color = if (isLightPalette) Color(0xFFF5F6FA) else Color(0xFF17151C),
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                if (size.width <= 1f || size.height <= 1f) {
-                    alpha = 0f
-                    clip = false
-                    return@graphicsLayer
-                }
-                val w = size.width
-                val h = size.height
-                val t = pushPopAnim.value.coerceIn(0f, 1f)
-                val o = clampMorphBounds(morphOrigin, w, h)
-                val curLeft = o.left * (1f - t)
-                val curTop = o.top * (1f - t)
-                val curRight = o.right + (w - o.right) * t
-                val curBottom = o.bottom + (h - o.bottom) * t
-                val curW = (curRight - curLeft).coerceAtLeast(1f)
-                val curH = (curBottom - curTop).coerceAtLeast(1f)
-                val curCorner = (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * settingsMorphSmooth01(t))
-                    .coerceIn(0f, minOf(curW, curH) * 0.5f)
-                alpha = if (hideForPrep) 0f else 1f
-                shape = MorphRectOutlineShape(curLeft, curTop, curRight, curBottom, curCorner)
-                clip = true
-            }
-            // Guaranteed 100% opaque base strictly clipped to MorphRectOutlineShape so Z=0 cards/Hero
-            // can NEVER bleed through the morphing card on open OR close (even if shell FBO is recapturing).
-            .background(shellBackingColor),
-    ) {
-        // Child 1: Frozen one-shot glass shell (NEVER reads pushPopAnim in drawBehind!)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (size.width <= 1f || size.height <= 1f) {
-                        alpha = 0f
-                        return@graphicsLayer
-                    }
-                    val w = size.width
-                    val h = size.height
-                    val t = pushPopAnim.value.coerceIn(0f, 1f)
-                    val isClosingNow = isClosingProvider()
-                    val subAlpha = if (!isClosingNow) {
-                        settingsMorphSmooth01(((t - 0.06f) / 0.18f).coerceIn(0f, 1f))
-                    } else {
-                        settingsMorphSmooth01(((t - 0.18f) / 0.42f).coerceIn(0f, 1f))
-                    }
-                    val o = clampMorphBounds(morphOrigin, w, h)
-                    val curLeft = o.left * (1f - t)
-                    val curTop = o.top * (1f - t)
-                    val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
-                    val curH = ((o.bottom + (h - o.bottom) * t) - curTop).coerceAtLeast(1f)
-                    val recSize = shellRecordedSizeProvider()
-                    val shellW = recSize.width.toFloat().coerceAtLeast(1f)
-                    val shellH = recSize.height.toFloat().coerceAtLeast(1f)
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    translationX = curLeft
-                    translationY = curTop
-                    scaleX = (curW / shellW).coerceAtLeast(0.05f)
-                    scaleY = (curH / shellH).coerceAtLeast(0.05f)
-                    alpha = if (subAlpha < 0.996f && isShellRecordedProvider()) 1f else 0f
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                }
-                .drawBehind {
-                    drawLayer(originCardShellLayer)
-                },
-        )
-        // Child 2: Frozen full-screen SubPage (NEVER reads pushPopAnim in drawBehind!)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (size.width <= 1f || size.height <= 1f) {
-                        alpha = 0f
-                        return@graphicsLayer
-                    }
-                    val w = size.width
-                    val h = size.height
-                    val t = pushPopAnim.value.coerceIn(0f, 1f)
-                    val isClosingNow = isClosingProvider()
-                    val subAlpha = if (!isClosingNow) {
-                        settingsMorphSmooth01(((t - 0.06f) / 0.18f).coerceIn(0f, 1f))
-                    } else {
-                        settingsMorphSmooth01(((t - 0.18f) / 0.42f).coerceIn(0f, 1f))
-                    }
-                    val o = clampMorphBounds(morphOrigin, w, h)
-                    val curLeft = o.left * (1f - t)
-                    val curTop = o.top * (1f - t)
-                    val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
-                    val curH = ((o.bottom + (h - o.bottom) * t) - curTop).coerceAtLeast(1f)
-                    val subScale = maxOf(curW / w, curH / h).coerceAtLeast(0.05f)
-                    val subDx = curLeft + (curW - w * subScale) * 0.5f
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    translationX = subDx
-                    translationY = curTop
-                    scaleX = subScale
-                    scaleY = subScale
-                    alpha = if (forcePreRaster && subAlpha <= 0.004f) 0.004f else subAlpha
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                }
-                .drawBehind {
-                    drawLayer(subPageFrozenLayer)
-                },
-        )
-        // Child 3: Frozen foreground-only card content (NEVER reads pushPopAnim in drawBehind!)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (size.width <= 1f || size.height <= 1f) {
-                        alpha = 0f
-                        return@graphicsLayer
-                    }
-                    val w = size.width
-                    val h = size.height
-                    val t = pushPopAnim.value.coerceIn(0f, 1f)
-                    val isClosingNow = isClosingProvider()
-                    val cardAlpha = if (!isClosingNow) {
-                        1f - settingsMorphSmooth01(((t - 0.02f) / 0.16f).coerceIn(0f, 1f))
-                    } else {
-                        1f - settingsMorphSmooth01(((t - 0.22f) / 0.40f).coerceIn(0f, 1f))
-                    }
-                    val o = clampMorphBounds(morphOrigin, w, h)
-                    val curLeft = o.left * (1f - t)
-                    val curTop = o.top * (1f - t)
-                    val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
-                    val recW = contentRecordedSizeProvider().width.toFloat().coerceAtLeast(1f)
-                    val cardScale = (curW / recW).coerceAtLeast(0.05f)
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    translationX = curLeft
-                    translationY = curTop
-                    scaleX = cardScale
-                    scaleY = cardScale
-                    alpha = if (isContentRecordedProvider()) cardAlpha else 0f
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                }
-                .drawBehind {
-                    drawLayer(originCardContentLayer)
-                },
-        )
-    }
-}
-
 
 internal object SettingsHeroExtractedColorCache {
     private val cache = java.util.concurrent.ConcurrentHashMap<Int, Pair<Color, Color>>()
@@ -363,9 +111,7 @@ internal fun prewarmSettingsColdStartAssets(
 ) {
     val isLight = palette.isLight
     val heroRes = R.drawable.settings_hero
-    // 1. Decode Settings Hero lossless PNG off the UI thread so Tab 3 Frame 0 never hits synchronous painterResource() decode.
     SettingsHeroBitmapCache.prewarm(context, heroRes)
-    // 2. Populate extracted hero color cache off-thread before Tab 3 mounts so Frame 0 glow/backdrop never re-bakes.
     val colors = SettingsHeroExtractedColorCache.get(heroRes) ?: runCatching {
         val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
         val bmp = BitmapFactory.decodeResource(context.resources, heroRes, opts)
@@ -383,7 +129,6 @@ internal fun prewarmSettingsColdStartAssets(
         SettingsHeroTheme.update(themed)
     } ?: (SettingsHeroTheme.primary to SettingsHeroTheme.secondary)
 
-    // 3. Pre-render the 1/4-res Settings skylight bitmap off the UI thread so Tab 3 first draw is 0.00ms CPU.
     val dm = context.resources.displayMetrics
     val fullW = dm.widthPixels.coerceAtLeast(360)
     val fullH = dm.heightPixels.coerceAtLeast(640)
@@ -451,7 +196,7 @@ internal object SettingsAtmosphereGlowBitmapCache {
 
 /**
  * 设置页氛围光背景：顶部线性天光（无底部 Dock 氛围光，保持设置页底部干净纯色）。
- * 1/4 分辨率抖动烘焙后，可见背景、玻璃预模糊与 Hero 过渡共用同一张位图。
+ * 1/4 分辨率抖动烘焙后，可见背景与玻璃预模糊共用同一张位图。
  */
 @Composable
 internal fun SettingsThemeAtmosphereGlow(
@@ -487,4 +232,3 @@ internal fun SettingsThemeAtmosphereGlow(
             },
     )
 }
-

@@ -45,9 +45,13 @@ internal object Ios26ZoomSpec {
     const val HERO_HEADER_MIN_HEIGHT_DP = 208f
     const val HERO_HEADER_MAX_HEIGHT_DP = 248f
 
-    // Brisk critically-damped iOS 26 card zoom spring (snappy landing with zero sluggish tail)
+    // Brisk critically-damped iOS 26 open spring + authentic iOS 26 cushioned landing spring
+    // (ω ≈ 15.3 rad/s, ζ = 0.72 -> ~3.8% smooth flight-vector inertia overshoot + unhurried settle,
+    // matching native iOS 26/27 `ZoomDismissPhysics.landingSpring` feel on tap-close & double-back).
     const val PUSH_STIFFNESS = 440f
     const val PUSH_DAMPING_RATIO = 1.0f
+    const val POP_CLOSE_STIFFNESS = 235f
+    const val POP_CLOSE_DAMPING_RATIO = 0.72f
 
     // Aspect lead/lag along the flight line (`zoomVerticalProgress`)
     const val PUSH_VERTICAL_LEAD = -0.05f
@@ -100,9 +104,9 @@ internal object Ios26ZoomSpec {
     )
 
     fun popCloseSpringSpec(): SpringSpec<Float> = spring(
-        dampingRatio = PUSH_DAMPING_RATIO,
-        stiffness = 480f,
-        visibilityThreshold = 0.002f,
+        dampingRatio = POP_CLOSE_DAMPING_RATIO,
+        stiffness = POP_CLOSE_STIFFNESS,
+        visibilityThreshold = 0.0005f,
     )
 
     fun returnSpringSpec(): SpringSpec<Float> = spring(
@@ -138,6 +142,9 @@ internal data class Ios26ZoomFrame(
     val rect: Rect,
     val cornerDp: Float,
     val sourceOpacity: Float,
+    val overshootOffset: Offset = Offset.Zero,
+    val overshootScaleX: Float = 1f,
+    val overshootScaleY: Float = 1f,
 )
 
 @Immutable
@@ -505,10 +512,32 @@ internal fun ios26FlightFrame(
     } else {
         ((Ios26ZoomSpec.CROSS_FADE_POP_START - clamped) / Ios26ZoomSpec.CROSS_FADE_PUSH_WINDOW).coerceIn(0f, 1f)
     }
+    var overshootOffset = Offset.Zero
+    var overshootScaleX = 1f
+    var overshootScaleY = 1f
+    if (!pushing && t < 0f && sourceRect.width > 1f && sourceRect.height > 1f) {
+        // Exact C1-continuous linear extrapolation of `Rect.lerp(sourceRect, targetRect, t)` past t=0:
+        // carries the card's real flight-vector momentum (position + size) smoothly past the slot and
+        // springs back into rest, while keeping layout bounds locked at `sourceRect` (0 text reflow).
+        val safeT = t.coerceAtLeast(-0.08f)
+        val extLeft = lerp(sourceRect.left, targetRect.left, safeT)
+        val extTop = lerp(sourceRect.top, targetRect.top, safeT)
+        val extRight = lerp(sourceRect.right, targetRect.right, safeT)
+        val extBottom = lerp(sourceRect.bottom, targetRect.bottom, safeT)
+        overshootOffset = Offset(
+            x = (extLeft + extRight) * 0.5f - sourceRect.center.x,
+            y = (extTop + extBottom) * 0.5f - sourceRect.center.y,
+        )
+        overshootScaleX = ((extRight - extLeft) / sourceRect.width).coerceIn(0.86f, 1.08f)
+        overshootScaleY = ((extBottom - extTop) / sourceRect.height).coerceIn(0.86f, 1.08f)
+    }
     return Ios26ZoomFrame(
         rect = rect,
         cornerDp = cornerDp,
         sourceOpacity = sourceOpacity,
+        overshootOffset = overshootOffset,
+        overshootScaleX = overshootScaleX,
+        overshootScaleY = overshootScaleY,
     )
 }
 

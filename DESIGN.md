@@ -1,6 +1,6 @@
 ---
 name: "SQuartor Design System"
-version: "2.1.0"
+version: "2.2.0"
 spec: "google-stitch-9-section+w3c-3-tier"
 platform: "Android 13–16 (API 33–36) · Jetpack Compose · Apple iOS 26 Liquid Glass"
 kotlin_tokens: "android/app/src/main/kotlin/com/squartor/reader/ui/theme/SquartorDesignTokens.kt"
@@ -203,9 +203,9 @@ z_layers:
 
 | 浮层级别 | 唯一对外原语 | `Ios27GlassVariant` | 圆角与布局几何 | 内部结构规则 | 展开 / 收起曲线 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **锚点弹出菜单（`···` / 排序 / 筛选 / Picker）** | `LiquidGlassPopover` | `Chrome`（预模糊 `LocalVitroBackdrop`） | `24–26.dp` · 宽 `196–220.dp` · 项高 `>= 44.dp` · 图标 `18.dp` · 字 `Subhead`/`Body` | `placement = CoverAnchor, opening = Grow`；严格遵守 `patterns/glass-and-hwui.md` 4 条零突变契约；必须传 `anchorContent` 或 `anchorPortal` 防锚点空白 | `Glasmio Grow` 原位融合；**严禁落位二次抖动回弹** |
+| **锚点弹出菜单（`···` / 排序 / 筛选 / Picker）** | `LiquidGlassPopover` | `Chrome`（预模糊 `LocalVitroBackdrop`） | `24–26.dp` · 宽 `196–220.dp` · 项高 `>= 44.dp` · 图标 `18.dp` · 字 `Subhead`/`Body` | `placement = CoverAnchor, opening = Grow`；严格遵守 `patterns/glass-and-hwui.md` 4 条零突变契约；必须传 `anchorContent` 或 `anchorPortal` 防锚点空白；**列表滑选按 iOS 26 原生方案 B 仅留滑动选中胶囊与面板弹性（禁菜单内大面积手指亮斑/整面泛白）** | `Glasmio Grow` 原位融合；**严禁落位二次抖动回弹** |
 | **半高液态玻璃表单抽屉（编辑书/移书架/登录/设置表单）** | `LiquidGlassSheet` | `ReaderSheet`（厚玻璃额外散射 `9..13.dp`） | `30.dp` · 底部留白 `12.dp` · 抓手条 `36×5.dp` · 三段顶栏 `36.dp`（左 `34.dp` `[×]` 球 / 中 `SheetTitle` / 右 `34.dp` 主色胶囊） | 内部表单项用 **0 描边 L1-Inset 实心卡**；深色基色统一取 `ios27ReaderSheetTint`（禁各页私造 7 套杂色）；Insets 强制用 `IgnoringVisibility`；禁 `backdrop=null` / `preferOpaqueIosSheet=true` / 居中 `AlertDialog` / `Dialog` | `0.80/360` 进、`0.94/520` 退；下拉可关；软键盘抬升时折射坐标实时重绘 |
-| **阅读器大卡片 & 分类筛选面板（目录/搜索/Aa/发现筛选）** | `ReaderMorphingSheetHost` / `AppleCategorySheet` | `ReaderSheet` | 外层 `26–30.dp` · 内部 L1-Inset 卡 `20.dp`（同心圆角） | 全高 `Box` 叠放「滚动视口 + 悬浮透明顶栏」+ `ScrollEdgeTokens.TocSheet`（二级排版页底部禁叠 `SheetBottom` 挡滑块） | **必须保留 `largeSheetMode` 独立低惯性收起阻尼**，禁混用小菜单高弹曲线 |
+| **阅读器大卡片 & 分类筛选面板（目录/搜索/Aa/发现筛选）** | `ReaderMorphingSheetHost` / `AppleCategorySheet` | `ReaderSheet` | 外层 `26–30.dp` · 内部 L1-Inset 卡 `20.dp`（同心圆角） | 全高 `Box` 叠放「滚动视口 + 悬浮透明顶栏」+ `ScrollEdgeTokens.TocSheet`（二级排版页底部禁叠 `SheetBottom` 挡滑块）；阅读器内容层采用等比 cover 缩放 + `TileMode.CLAMP` 散焦模糊 | **保留 `largeSheetMode` 高阻尼单实体同频「圆球 → 20dp `smin` 水滴颈部 → 胶囊」舒展形变**（展开 `0.364s` / 收起 `0.448s`、`44dp/9dp` 原生透镜、`kick = 0`），禁混用小菜单高弹曲线或宽胶囊硬压扁 |
 | **轻量阅读气泡（注释 / 划词 / 词典）** | `rememberLiquidGlassPopupDriver(Grow)` | `ReaderControl` | `20–24.dp` · 无抓手条 | 正文直铺清透玻璃面不套内框；注释气泡 **0 页面压暗**；支持 2D `tanh` 微拖与拖离关闭 | `Grow` 单层真折射 |
 
 ### 4.3 L1 实体表面与通用交互状态组件
@@ -316,11 +316,11 @@ z_layers:
 | 交互场景 | 唯一指定转场 | 严禁做法 |
 | :--- | :--- | :--- |
 | **点击书封进阅读器 / 在线详情** | **Hero 封面飞行**（一镜到底，支持退场池 + 同步回收） | 禁起飞后异步换目标框、禁关闭阈值 `> 0.0005f` |
-| **点击标注卡片展开全文/书内集** | **App Store Today Zoom**（一镜到底，`ω=19`, `z=68f`，文字/分割线零漂移） | 禁淡入淡出+缩放假冒一镜到底 |
-| **点击顶栏/行内选项（`<= 7` 项）** | **Glasmio Grow Popover**（原位融合，`CoverAnchor`） | 禁脱离原位弹出、禁落位二次抖动 |
-| **表单编辑 / 长列表选择 / 确认 / 分类筛选** | **`LiquidGlassSheet`**（底部玻璃抽屉，`largeSheetMode` 独立低惯性） | 禁居中方框弹窗、禁不透明灰底假弹窗 |
+| **点击标注卡片展开全文/书内集** | **App Store Today Zoom**（一镜到底，`z=68f`，开 `1.0/440`，关/双连返回 `0.72/235` 顺向 GPU 惯性过冲 ~3.8% 零重排，文字/分割线零漂移） | 禁淡入淡出+缩放假冒一镜到底、禁撞墙原地急抖 |
+| **点击顶栏/行内选项（`<= 7` 项）** | **Glasmio Grow Popover**（原位融合，`CoverAnchor`，列表内仅滑动选中胶囊无大光斑） | 禁脱离原位弹出、禁落位二次抖动、禁整面泛白手电筒光斑 |
+| **表单编辑 / 长列表选择 / 确认 / 分类筛选** | **`LiquidGlassSheet`**（底部玻璃抽屉，阅读器大卡片走 `largeSheetMode` 单实体舒展圆球融胶囊） | 禁居中方框弹窗、禁不透明灰底假弹窗 |
 | **主 Tab 正背面切换（在读↔发现、统计↔标注）** | **T1 竖向 Sheet Deck**（`rotationY = 0f`，正面退后 `0.95×` + 背面圆角拱顶） | 禁整页 3D 翻转、禁过渡期冻结 `rootPreBlur` |
-| **所有二级全屏页（最近阅读 / 追更 / 导入 / 设置全部二级与深层子页）** | **`PredictiveBackSubpageHost` 标准 iOS 横向 Push**（`-33%` 视差 + `36.dp` 边缘保留 + `ω=38`） | 禁进场未落位就响应侧滑、禁各页手写第二套卡片离屏形变 |
+| **所有二级全屏页（最近阅读 / 追更 / 搜索与搜索详情 / 导入 / 设置全部二级与深层子页）** | **`PredictiveBackSubpageHost` / `PredictiveBackHandler` 标准 iOS 横向 Push**（`-33%` 视差 + `36.dp` 边缘保留 + `ω=38` + 撤回必回弹） | 禁进场未落位就响应侧滑、禁取消侧滑卡死半空、禁各页手写第二套卡片离屏形变 |
 
 ### 8.3 交互四态与触感反馈分级（Haptics）
 

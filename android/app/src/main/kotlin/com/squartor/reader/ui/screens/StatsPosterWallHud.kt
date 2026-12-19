@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -20,9 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +60,7 @@ import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.glassPressable
 import kotlin.math.roundToInt
 
@@ -332,7 +331,7 @@ internal fun StatsFocusedCardHudOverlayContent(
             modifier = closeModifier,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Close,
+                imageVector = SquartorIcons.Close,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.92f),
                 modifier = Modifier.size(16.dp),
@@ -437,7 +436,7 @@ internal fun StatsFocusedCardHudOverlayContent(
                     modifier = ctaModifier,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
+                        imageVector = SquartorIcons.PlayArrow,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(15.dp),
@@ -572,7 +571,7 @@ internal fun EmptyPosterWallState(
                 var btnBounds by remember { mutableStateOf<Rect?>(null) }
                 Box(
                     modifier = Modifier
-                        .onGloballyPositioned { if (it.isAttached) btnBounds = it.boundsInRoot() }
+                        .onGloballyPositioned { if (it.isAttached) btnBounds = it.unclippedBoundsInRoot() }
                         .clip(CircleShape)
                         .background(palette.primary)
                         .glassPressable(

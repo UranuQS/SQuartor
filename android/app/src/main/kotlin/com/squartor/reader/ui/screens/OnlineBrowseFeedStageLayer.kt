@@ -1,7 +1,10 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -13,25 +16,28 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -176,7 +182,11 @@ internal fun OnlineBrowseFeedStageLayer(
     novelController: OnlineLightNovelBrowseController,
     isShowingSearch: Boolean,
     expandedSearchSourceKey: String?,
+    retainedSingleSearchKey: String? = expandedSearchSourceKey,
     onExpandedSearchSourceKeyChanged: (String?) -> Unit,
+    searchPresenceProvider: () -> Float = { if (searchExpanded) 1f else 0f },
+    searchPushBackModeProvider: () -> Boolean = { false },
+    singleSearchPresenceProvider: () -> Float = { if (expandedSearchSourceKey != null) 1f else 0f },
     activeTagCategory: ActiveTagCategoryState?,
     activeExploreSource: VeneraSourceRecord?,
     activeNovelSource: LegadoBookSource?,
@@ -289,87 +299,89 @@ internal fun OnlineBrowseFeedStageLayer(
         val isNovelBrowseMode = browseMode == OnlineBrowseMode.LightNovel
         if (!isNovelBrowseMode && enabledSources.isEmpty()) {
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
                         top = metrics.listTopPadding + 16.dp,
-                        start = 20.dp,
-                        end = 20.dp,
+                        start = 16.dp,
+                        end = 16.dp,
                         bottom = metrics.dockBottom + 96.dp,
                     ),
             ) {
-                LiquidGlassEmptyStateCard(
-                    icon = Icons.Rounded.Extension,
-                    iconTint = accent,
-                    title = "还没有启用漫画书源",
-                    body = "前往「扩展与书源」粘贴书源仓库链接或导入本地 .js 脚本即可浏览与搜索。",
-                    ctaLabel = "打开扩展与书源",
-                    onCtaClick = { flipHost?.onOpenComicSourcesSettings?.invoke() },
+                AppleEmptyStateView(
+                    icon = SquartorIcons.Extension,
+                    headline = "还没有启用漫画书源",
+                    subtitle = "前往「扩展与书源」粘贴书源仓库链接或导入本地 .js 脚本即可浏览与搜索。",
                     palette = palette,
-                    accent = accent,
-                    ctaInk = ctaInk,
-                    bottomClearance = 0.dp,
+                    primaryAction = AppleEmptyStateAction(
+                        label = "打开扩展与书源",
+                        onClick = { flipHost?.onOpenComicSourcesSettings?.invoke() },
+                    ),
+                    accentOverride = accent,
+                    iconTintOverride = accent,
                 )
             }
         } else if (isNovelBrowseMode && enabledNovelSources.isEmpty()) {
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
                         top = metrics.listTopPadding + 16.dp,
-                        start = 20.dp,
-                        end = 20.dp,
+                        start = 16.dp,
+                        end = 16.dp,
                         bottom = metrics.dockBottom + 96.dp,
                     ),
             ) {
-                LiquidGlassEmptyStateCard(
-                    icon = Icons.AutoMirrored.Rounded.MenuBook,
-                    iconTint = accent,
-                    title = "还没有启用轻小说书源",
-                    body = "前往「扩展与书源」订阅 Legado JSON 书源链接或导入本地 .json 书源文件，即可浏览、搜索与在线阅读轻小说。",
-                    ctaLabel = "打开扩展与书源",
-                    onCtaClick = { flipHost?.onOpenComicSourcesSettings?.invoke() },
+                AppleEmptyStateView(
+                    icon = SquartorIcons.MenuBook,
+                    headline = "还没有启用轻小说书源",
+                    subtitle = "前往「扩展与书源」订阅 Legado JSON 书源链接或导入本地 .json 书源文件，即可浏览、搜索与在线阅读轻小说。",
                     palette = palette,
-                    accent = accent,
-                    ctaInk = ctaInk,
-                    bottomClearance = 0.dp,
+                    primaryAction = AppleEmptyStateAction(
+                        label = "打开扩展与书源",
+                        onClick = { flipHost?.onOpenComicSourcesSettings?.invoke() },
+                    ),
+                    accentOverride = accent,
+                    iconTintOverride = accent,
                 )
             }
         } else {
-            // Shelf-identical unified feed pipeline shared 1:1 between Comic AND Light Novel:
-            // - Tab / Page switch -> pure opaque horizontal slide (ZERO translucent flash!)
-            // - ViewMode switch (Grid <-> List) or Explore <-> Search -> crisp pure fadeIn+scaleIn(0.98f) (ZERO sideways jump!)
-            val novelShowingSearch = isNovelBrowseMode && searchExpanded && novelController.submittedSearch.isNotBlank()
-            val activeSingleSearchKey = when {
-                isNovelBrowseMode && novelShowingSearch && expandedSearchSourceKey != null -> expandedSearchSourceKey
-                !isNovelBrowseMode && isShowingSearch && expandedSearchSourceKey != null -> expandedSearchSourceKey
-                else -> null
+            // 3-Layer Persistent Stack for genuine iOS horizontal Push & Predictive Back:
+            //   Layer 0 (Bottom): Discover Explore Feed (always warm underneath while Search is active)
+            //   Layer 1 (Middle): Search Page (Typing History <-> Grouped Results, always warm under Search Detail)
+            //   Layer 2 (Top):    Single-Source Search Detail overlay (slides cleanly over Grouped Results)
+            val novelShowingSearch = isNovelBrowseMode && novelController.submittedSearch.isNotBlank()
+            val showSearchOverlay = searchExpanded || searchPresenceProvider() > 0.001f
+            val showingGroupedSearch = if (isNovelBrowseMode) novelShowingSearch else isShowingSearch
+            val effectiveSingleSearchKey = retainedSingleSearchKey ?: expandedSearchSourceKey
+            val showSingleSearchOverlay = showSearchOverlay &&
+                effectiveSingleSearchKey != null &&
+                (expandedSearchSourceKey != null || singleSearchPresenceProvider() > 0.001f)
+
+            val exploreMetrics = remember(metrics) {
+                metrics.copy(
+                    searchShiftDp = 0.dp,
+                    listTopPadding = (metrics.listTopPadding - metrics.searchShiftDp).coerceAtLeast(0.dp),
+                )
             }
-            val tagCat = if (!isNovelBrowseMode && !searchExpanded) activeTagCategory else null
-            val modeTag = when {
-                isNovelBrowseMode && searchExpanded && !novelShowingSearch -> "search_typing"
-                isNovelBrowseMode && novelShowingSearch && activeSingleSearchKey != null -> "novel_search_single_$activeSingleSearchKey"
-                isNovelBrowseMode && novelShowingSearch -> "search_grouped"
+            val singleSearchMetrics = remember(metrics) {
+                val baseListTop = (metrics.listTopPadding - metrics.searchShiftDp).coerceAtLeast(0.dp)
+                metrics.copy(
+                    searchShiftDp = 56.dp,
+                    listTopPadding = baseListTop + 56.dp,
+                )
+            }
+            val tagCat = if (!isNovelBrowseMode) activeTagCategory else null
+            val exploreModeTag = when {
                 isNovelBrowseMode -> "novel_explore_${activeNovelSource?.bookSourceUrl.orEmpty()}_${novelController.selectedKindIdx}"
-                searchExpanded && !isShowingSearch -> "search_typing"
-                !isShowingSearch && tagCat != null -> "tag_cat_${tagCat.sourceKey}_${tagCat.category}"
-                !isShowingSearch -> "explore"
-                activeSingleSearchKey != null -> "search_single_$activeSingleSearchKey"
-                else -> "search_grouped"
+                tagCat != null -> "tag_cat_${tagCat.sourceKey}_${tagCat.category}"
+                else -> "explore"
             }
-            val activeSingleSearchPage = activeSingleSearchKey?.let { key ->
-                val sec = if (isNovelBrowseMode) {
-                    novelController.searchSections.firstOrNull { it.sourceKey == key }
-                } else {
-                    searchSections.firstOrNull { it.sourceKey == key }
-                }
-                sec?.currentPage
-            } ?: 1
-            val transitionKey = remember(
+            val exploreTransitionKey = remember(
                 isNovelBrowseMode,
-                modeTag,
-                activeSingleSearchKey,
-                activeSingleSearchPage,
+                exploreModeTag,
                 activeExploreSource?.key,
                 explorePage,
                 exploreContinuousAnchorPage,
@@ -385,13 +397,11 @@ internal fun OnlineBrowseFeedStageLayer(
                 feedBrowseFlow,
             ) {
                 val activeFilterSignature = when {
-                    isNovelBrowseMode && !searchExpanded -> novelController.webFilterState.toString()
+                    isNovelBrowseMode -> novelController.webFilterState.toString()
                     tagCat != null -> tagCat.selectedOptions.joinToString("|")
                     else -> ""
                 }
                 val activePageNum = when {
-                    activeSingleSearchKey != null && !isContinuousScrollFlow -> activeSingleSearchPage
-                    searchExpanded -> 0
                     isContinuousScrollFlow && isNovelBrowseMode -> novelController.continuousAnchorPage
                     isContinuousScrollFlow && tagCat != null -> tagContinuousAnchorPage
                     isContinuousScrollFlow -> exploreContinuousAnchorPage
@@ -400,8 +410,6 @@ internal fun OnlineBrowseFeedStageLayer(
                     else -> explorePage
                 }
                 val activeTabId = when {
-                    activeSingleSearchKey != null && !isContinuousScrollFlow -> "${modeTag}_p$activeSingleSearchPage"
-                    searchExpanded -> modeTag
                     isNovelBrowseMode -> if (isContinuousScrollFlow) {
                         novelController.exploreContinuousTabId(
                             activeNovelSource?.bookSourceUrl,
@@ -427,7 +435,7 @@ internal fun OnlineBrowseFeedStageLayer(
                     }
                 }
                 ComicFeedTransitionKey(
-                    modeTag = modeTag,
+                    modeTag = exploreModeTag,
                     tabIndex = activePageNum,
                     tabId = activeTabId,
                     viewMode = viewMode,
@@ -435,177 +443,506 @@ internal fun OnlineBrowseFeedStageLayer(
                     filterSignature = activeFilterSignature,
                 )
             }
+            val inertScrollCheckRef = remember { arrayOfNulls<(() -> Boolean)?>(1) }
+            val edgeShadowColor = Color.Black.copy(alpha = if (palette.isLight) 0.09f else 0.24f)
+            val edgeShadowWidthPx = with(stageDensity) { 16.dp.toPx() }
+            val layer0ScrimFadeTopPx = with(stageDensity) { (metrics.topInset + 50.dp).toPx() }
+            val layer0ScrimSolidTopPx = with(stageDensity) { (metrics.topInset + 72.dp).toPx() }
+            val layer1ScrimFadeTopPx = with(stageDensity) { (metrics.topInset + 102.dp).toPx() }
+            val layer1ScrimSolidTopPx = with(stageDensity) { (metrics.topInset + 124.dp).toPx() }
             val sharedShimmerClock = rememberOnlineComicShimmerClock()
             CompositionLocalProvider(LocalOnlineComicShimmerClock provides sharedShimmerClock) {
-                AnimatedContent(
-                    targetState = transitionKey,
-                    transitionSpec = {
-                        val isSameSourcePageTurn = (targetState.modeTag == "explore" ||
-                            targetState.modeTag.startsWith("tag_cat_") ||
-                            targetState.modeTag.startsWith("novel_explore_") ||
-                            targetState.modeTag.startsWith("search_single_") ||
-                            targetState.modeTag.startsWith("novel_search_single_")) &&
-                            targetState.modeTag == initialState.modeTag &&
-                            targetState.filterSignature == initialState.filterSignature &&
-                            targetState.viewMode == initialState.viewMode &&
-                            targetState.tabId.substringBefore("_p") == initialState.tabId.substringBefore("_p") &&
-                            targetState.tabIndex != initialState.tabIndex
-                        if (isSameSourcePageTurn) {
-                            val slideSpec = spring<IntOffset>(
-                                dampingRatio = 0.82f,
-                                stiffness = 460f,
-                                visibilityThreshold = IntOffset(1, 1),
-                            )
-                            val forward = targetState.tabIndex > initialState.tabIndex
-                            if (forward) {
-                                slideInHorizontally(slideSpec) { w -> w } togetherWith
-                                    slideOutHorizontally(slideSpec) { w -> -w }
-                            } else {
-                                slideInHorizontally(slideSpec) { w -> -w } togetherWith
-                                    slideOutHorizontally(slideSpec) { w -> w }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // ── Layer 0: Persistently Mounted Discover Explore Feed ──
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                val sp = searchPresenceProvider().coerceIn(0f, 1f)
+                                if (sp < 0.999f) {
+                                    drawContent()
+                                    if (sp > 0.001f && searchPushBackModeProvider()) {
+                                        val scrimA = com.squartor.reader.ui.components.computeUnderlyingParallaxScrimAlpha(
+                                            foregroundPresence = sp,
+                                            isLight = palette.isLight,
+                                        )
+                                        if (scrimA > 0.001f && size.height > layer0ScrimFadeTopPx) {
+                                            val fadeH = (layer0ScrimSolidTopPx - layer0ScrimFadeTopPx).coerceAtLeast(1f)
+                                            drawRect(
+                                                brush = Brush.verticalGradient(
+                                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = scrimA)),
+                                                    startY = layer0ScrimFadeTopPx,
+                                                    endY = layer0ScrimFadeTopPx + fadeH,
+                                                ),
+                                                topLeft = Offset(0f, layer0ScrimFadeTopPx),
+                                                size = Size(size.width, fadeH),
+                                            )
+                                            val solidH = (size.height - layer0ScrimSolidTopPx).coerceAtLeast(0f)
+                                            if (solidH > 0f) {
+                                                drawRect(
+                                                    color = Color.Black.copy(alpha = scrimA),
+                                                    topLeft = Offset(0f, layer0ScrimSolidTopPx),
+                                                    size = Size(size.width, solidH),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        } else {
-                            (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.98f, animationSpec = tween(200, easing = FastOutSlowInEasing))) togetherWith
-                                fadeOut(tween(130, easing = FastOutSlowInEasing))
-                        }
-                    },
-                    label = "comicSegmentFeedTransition",
-                    modifier = Modifier.fillMaxSize(),
-                ) { target ->
-                    if (target.modeTag == "search_typing") {
-                        OnlineSearchTypingHistoryView(
-                            browseMode = browseMode,
-                            searchQuery = searchQuery,
-                            searchHistory = searchHistory,
-                            directMatches = directMatches,
-                            directMatchLoading = directMatchLoading,
-                            savedWebComicsByKey = savedWebComicsByKey,
-                            listRowSlotHeightDp = metrics.listRowSlotHeightDp,
-                            listRowVerticalPadDp = metrics.listRowVerticalPadDp,
-                            listDividerStartIndentDp = metrics.listDividerStartIndentDp,
-                            listRowDividerColor = metrics.listRowDividerColor,
-                            dynamicChromeBottomDp = dynamicChromeBottomDp,
-                            dockBottom = metrics.dockBottom,
-                            repo = repo,
-                            palette = palette,
-                            accent = accent,
-                            heroSlotAlphaProvider = heroSlotAlphaProvider,
-                            liveComicCoverRects = liveComicCoverRects,
-                            activeFeedScrollCheckRef = activeFeedScrollCheckRef,
-                            onClearHistory = {
-                                onClearSearchHistory()
-                                saveOnlineSearchHistory(context, emptyList())
-                            },
-                            onSelectHistoryKeyword = { kw ->
-                                if (isNovelBrowseMode) {
-                                    flipHost?.searchQueryState?.value = kw
-                                    onExpandedSearchSourceKeyChanged(null)
-                                    recordHistory(kw)
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                    novelController.runSearch(kw, searchableNovelSources)
+                            .graphicsLayer {
+                                val sp = searchPresenceProvider().coerceIn(0f, 1f)
+                                translationX = if (sp > 0.001f && searchPushBackModeProvider()) {
+                                    com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX(
+                                        widthPx = size.width,
+                                        foregroundPresence = sp,
+                                    )
                                 } else {
-                                    runSearch(kw)
+                                    0f
                                 }
                             },
-                            onSelectDirectComic = { comic, originRect, coverBmp ->
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                                launchOnlineComicDetail(
-                                    ActiveOnlineComicLaunch(
-                                        summary = comic,
-                                        originRect = originRect,
-                                        initialCoverBitmap = coverBmp,
-                                        sourceSlotKind = HeroLandingSlotKind.ShelfList,
-                                    ),
-                                )
+                    ) {
+                        AnimatedContent(
+                            targetState = exploreTransitionKey,
+                            transitionSpec = {
+                                val isSameSourcePageTurn = targetState.modeTag == initialState.modeTag &&
+                                    targetState.filterSignature == initialState.filterSignature &&
+                                    targetState.viewMode == initialState.viewMode &&
+                                    targetState.tabId.substringBefore("_p") == initialState.tabId.substringBefore("_p") &&
+                                    targetState.tabIndex != initialState.tabIndex
+                                if (isSameSourcePageTurn) {
+                                    val slideSpec = spring<IntOffset>(
+                                        dampingRatio = 0.82f,
+                                        stiffness = 460f,
+                                        visibilityThreshold = IntOffset(1, 1),
+                                    )
+                                    val forward = targetState.tabIndex > initialState.tabIndex
+                                    if (forward) {
+                                        slideInHorizontally(slideSpec) { w -> w } togetherWith
+                                            slideOutHorizontally(slideSpec) { w -> -w }
+                                    } else {
+                                        slideInHorizontally(slideSpec) { w -> -w } togetherWith
+                                            slideOutHorizontally(slideSpec) { w -> w }
+                                    }
+                                } else {
+                                    (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.98f, animationSpec = tween(200, easing = FastOutSlowInEasing))) togetherWith
+                                        fadeOut(tween(130, easing = FastOutSlowInEasing))
+                                }
                             },
-                        )
-                    } else if (target.modeTag == "search_grouped") {
-                        OnlineGroupedSearchResultsView(
-                            isNovelBrowseMode = isNovelBrowseMode,
-                            activeSearchSections = if (isNovelBrowseMode) novelController.searchSections else searchSections,
-                            novelController = novelController,
-                            searchExpanded = searchExpanded,
-                            topInset = metrics.topInset,
-                            dynamicChromeBottomDp = dynamicChromeBottomDp,
-                            dockBottom = metrics.dockBottom,
-                            dockPillTopFromBottom = metrics.dockPillTopFromBottom,
-                            canvasBg = canvasBg,
-                            listRowDividerColor = metrics.listRowDividerColor,
-                            repo = repo,
-                            palette = palette,
-                            heroSlotAlphaProvider = heroSlotAlphaProvider,
-                            liveComicCoverRects = liveComicCoverRects,
-                            activeFeedScrollCheckRef = activeFeedScrollCheckRef,
-                            onExpandSource = { sourceKey ->
-                                flipHost?.resetSingleSearchRefine()
-                                onExpandedSearchSourceKeyChanged(sourceKey)
-                            },
-                            onLaunchComicDetail = launchOnlineComicDetail,
-                        )
-                    } else {
-                        OnlineBrowseFeedGridView(
-                            target = target,
-                            activeSingleSearchKey = activeSingleSearchKey,
-                            tagCat = tagCat,
-                            activeExploreSource = activeExploreSource,
-                            activeNovelSource = activeNovelSource,
-                            explorePage = explorePage,
-                            exploreContinuousAnchorPage = exploreContinuousAnchorPage,
-                            tagContinuousAnchorPage = tagContinuousAnchorPage,
-                            exploreComics = exploreComics,
-                            exploreLoading = exploreLoading,
-                            exploreLoadingMore = exploreLoadingMore,
-                            exploreError = exploreError,
-                            exploreHasMore = exploreHasMore,
-                            exploreSnapshotsByTabId = exploreSnapshotsByTabId,
-                            tagSnapshotsByTabId = tagSnapshotsByTabId,
-                            searchSections = searchSections,
-                            novelController = novelController,
-                            searchExpanded = searchExpanded,
-                            singleSearchSortMode = flipHost?.singleSearchSortModeState?.value ?: SingleSearchSortMode.Default,
-                            singleSearchStatusFilter = flipHost?.singleSearchStatusFilterState?.value,
-                            singleSearchEngineFilter = flipHost?.singleSearchEngineFilterState?.value,
-                            singleSearchTagFilter = flipHost?.singleSearchTagFilterState?.value,
-                            onResetSingleSearchRefine = { flipHost?.resetSingleSearchRefine() },
-                            savedWebComicsByKey = savedWebComicsByKey,
-                            savedWebNovelsByKey = savedWebNovelsByKey,
-                            metrics = metrics,
-                            canvasBg = canvasBg,
-                            accent = accent,
-                            accentOnGlass = accentOnGlass,
-                            sharedShimmerClock = sharedShimmerClock,
-                            isSlideTransitioningProvider = { transition.currentState != transition.targetState },
-                            isFeedSlideTransitioningState = isFeedSlideTransitioningState,
-                            repo = repo,
-                            palette = palette,
-                            heroSlotAlphaProvider = heroSlotAlphaProvider,
-                            liveComicCoverRects = liveComicCoverRects,
-                            activeFeedScrollCheckRef = activeFeedScrollCheckRef,
-                            onLaunchComicDetail = launchOnlineComicDetail,
-                            onRetryExplore = onRetryExplore,
-                            onRetryTagCategory = onRetryTagCategory,
-                            onLoadNextExplorePage = onLoadNextExplorePage,
-                            onLoadMoreExplorePage = onLoadMoreExplorePage,
-                            onLoadNextTagCategoryPage = onLoadNextTagCategoryPage,
-                            onLoadMoreTagCategoryPage = onLoadMoreTagCategoryPage,
-                            onLoadMoreSourceSearch = onLoadMoreSourceSearch,
-                            onOpenNovelLogin = onOpenNovelLogin,
-                            onOpenSourcesSettings = { flipHost?.onOpenComicSourcesSettings?.invoke() },
-                            activeContinuousBoundaries = when {
-                                target.modeTag.startsWith("novel_") -> novelController.explorePageBoundaries
-                                target.modeTag.startsWith("tag_cat_") -> tagPageBoundaries
-                                else -> explorePageBoundaries
-                            },
-                            continuousScrollCommand = continuousScrollCommand,
-                            isContinuousScrollResetting = isContinuousScrollResetting,
-                            onContinuousScrollCommandHandled = onContinuousScrollCommandHandled,
-                            onContinuousVisiblePageChanged = { visibleP ->
-                                onContinuousVisiblePageChanged(target.modeTag, visibleP)
-                            },
-                        )
+                            label = "comicSegmentFeedTransition",
+                            modifier = Modifier.fillMaxSize(),
+                        ) { target ->
+                            OnlineBrowseFeedGridView(
+                                target = target,
+                                activeSingleSearchKey = null,
+                                tagCat = tagCat,
+                                activeExploreSource = activeExploreSource,
+                                activeNovelSource = activeNovelSource,
+                                explorePage = explorePage,
+                                exploreContinuousAnchorPage = exploreContinuousAnchorPage,
+                                tagContinuousAnchorPage = tagContinuousAnchorPage,
+                                exploreComics = exploreComics,
+                                exploreLoading = exploreLoading,
+                                exploreLoadingMore = exploreLoadingMore,
+                                exploreError = exploreError,
+                                exploreHasMore = exploreHasMore,
+                                exploreSnapshotsByTabId = exploreSnapshotsByTabId,
+                                tagSnapshotsByTabId = tagSnapshotsByTabId,
+                                searchSections = searchSections,
+                                novelController = novelController,
+                                searchExpanded = false,
+                                savedWebComicsByKey = savedWebComicsByKey,
+                                savedWebNovelsByKey = savedWebNovelsByKey,
+                                metrics = exploreMetrics,
+                                canvasBg = canvasBg,
+                                accent = accent,
+                                accentOnGlass = accentOnGlass,
+                                sharedShimmerClock = sharedShimmerClock,
+                                isSlideTransitioningProvider = { transition.currentState != transition.targetState },
+                                isFeedSlideTransitioningState = isFeedSlideTransitioningState,
+                                repo = repo,
+                                palette = palette,
+                                heroSlotAlphaProvider = heroSlotAlphaProvider,
+                                liveComicCoverRects = liveComicCoverRects,
+                                activeFeedScrollCheckRef = if (showSearchOverlay) inertScrollCheckRef else activeFeedScrollCheckRef,
+                                onLaunchComicDetail = launchOnlineComicDetail,
+                                onRetryExplore = onRetryExplore,
+                                onRetryTagCategory = onRetryTagCategory,
+                                onLoadNextExplorePage = onLoadNextExplorePage,
+                                onLoadMoreExplorePage = onLoadMoreExplorePage,
+                                onLoadNextTagCategoryPage = onLoadNextTagCategoryPage,
+                                onLoadMoreTagCategoryPage = onLoadMoreTagCategoryPage,
+                                onLoadMoreSourceSearch = onLoadMoreSourceSearch,
+                                onOpenNovelLogin = onOpenNovelLogin,
+                                onOpenSourcesSettings = { flipHost?.onOpenComicSourcesSettings?.invoke() },
+                                activeContinuousBoundaries = when {
+                                    target.modeTag.startsWith("novel_") -> novelController.explorePageBoundaries
+                                    target.modeTag.startsWith("tag_cat_") -> tagPageBoundaries
+                                    else -> explorePageBoundaries
+                                },
+                                continuousScrollCommand = continuousScrollCommand,
+                                isContinuousScrollResetting = isContinuousScrollResetting,
+                                onContinuousScrollCommandHandled = onContinuousScrollCommandHandled,
+                                onContinuousVisiblePageChanged = { visibleP ->
+                                    onContinuousVisiblePageChanged(target.modeTag, visibleP)
+                                },
+                            )
+                        }
+                    }
+
+                    // ── Layer 1: Search Page Overlay (Typing History <-> Grouped Results) ──
+                    if (showSearchOverlay) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val sp = searchPresenceProvider().coerceIn(0f, 1f)
+                                    val isPushBack = searchPushBackModeProvider()
+                                    if (isPushBack) {
+                                        translationX = com.squartor.reader.ui.components.computeForegroundPushTranslationX(
+                                            widthPx = size.width,
+                                            foregroundPresence = sp,
+                                        )
+                                        alpha = 1f
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                    } else {
+                                        translationX = 0f
+                                        val s = 0.98f + 0.02f * sp
+                                        scaleX = s
+                                        scaleY = s
+                                        alpha = sp
+                                        if (sp < 0.999f) {
+                                            // Flatten Layer 1 + Layer 2 into a single offscreen sheet while fading
+                                            // so opaque canvasBg, GroupedSearch, and SearchDetail never bleed
+                                            // through each other as a triple-exposure ghost!
+                                            compositingStrategy = CompositingStrategy.Offscreen
+                                        }
+                                    }
+                                }
+                                .drawBehind {
+                                    val sp = searchPresenceProvider().coerceIn(0f, 1f)
+                                    if (searchPushBackModeProvider() && sp in 0.001f..0.999f) {
+                                        drawRect(
+                                            brush = Brush.horizontalGradient(
+                                                colors = listOf(Color.Transparent, edgeShadowColor.copy(alpha = edgeShadowColor.alpha * sp)),
+                                                startX = -edgeShadowWidthPx,
+                                                endX = 0f,
+                                            ),
+                                            topLeft = Offset(-edgeShadowWidthPx, 0f),
+                                            size = Size(edgeShadowWidthPx, size.height),
+                                        )
+                                    }
+                                    drawRect(canvasBg)
+                                    if (darkTopCoolBlackBrush != null) {
+                                        drawRect(
+                                            brush = darkTopCoolBlackBrush,
+                                            size = Size(size.width, darkTopCoolBlackHeightPx),
+                                        )
+                                    }
+                                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {},
+                                ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .drawWithContent {
+                                        val detailP = if (showSingleSearchOverlay) {
+                                            singleSearchPresenceProvider().coerceIn(0f, 1f)
+                                        } else {
+                                            0f
+                                        }
+                                        if (detailP < 0.999f) {
+                                            drawContent()
+                                            if (detailP > 0.001f) {
+                                                val scrimA = com.squartor.reader.ui.components.computeUnderlyingParallaxScrimAlpha(
+                                                    foregroundPresence = detailP,
+                                                    isLight = palette.isLight,
+                                                )
+                                                if (scrimA > 0.001f && size.height > layer1ScrimFadeTopPx) {
+                                                    // Keep scrim strictly below the shared translucent Search Bar so the
+                                                    // glass Search Bar is never bisected into dark-left / bright-right halves!
+                                                    val fadeH = (layer1ScrimSolidTopPx - layer1ScrimFadeTopPx).coerceAtLeast(1f)
+                                                    drawRect(
+                                                        brush = Brush.verticalGradient(
+                                                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = scrimA)),
+                                                            startY = layer1ScrimFadeTopPx,
+                                                            endY = layer1ScrimFadeTopPx + fadeH,
+                                                        ),
+                                                        topLeft = Offset(0f, layer1ScrimFadeTopPx),
+                                                        size = Size(size.width, fadeH),
+                                                    )
+                                                    val solidH = (size.height - layer1ScrimSolidTopPx).coerceAtLeast(0f)
+                                                    if (solidH > 0f) {
+                                                        drawRect(
+                                                            color = Color.Black.copy(alpha = scrimA),
+                                                            topLeft = Offset(0f, layer1ScrimSolidTopPx),
+                                                            size = Size(size.width, solidH),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        val detailP = if (showSingleSearchOverlay) {
+                                            singleSearchPresenceProvider().coerceIn(0f, 1f)
+                                        } else {
+                                            0f
+                                        }
+                                        translationX = if (detailP > 0.001f) {
+                                            com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX(
+                                                widthPx = size.width,
+                                                foregroundPresence = detailP,
+                                            )
+                                        } else {
+                                            0f
+                                        }
+                                    },
+                            ) {
+                                AnimatedContent(
+                                    targetState = showingGroupedSearch,
+                                    transitionSpec = {
+                                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                            scaleIn(initialScale = 0.985f, animationSpec = tween(180, easing = FastOutSlowInEasing))) togetherWith
+                                            fadeOut(tween(120, easing = FastOutSlowInEasing))
+                                    },
+                                    label = "onlineSearchInnerModeTransition",
+                                    modifier = Modifier.fillMaxSize(),
+                                ) { grouped ->
+                                    if (!grouped) {
+                                        OnlineSearchTypingHistoryView(
+                                            browseMode = browseMode,
+                                            searchQuery = searchQuery,
+                                            searchHistory = searchHistory,
+                                            directMatches = directMatches,
+                                            directMatchLoading = directMatchLoading,
+                                            savedWebComicsByKey = savedWebComicsByKey,
+                                            listRowSlotHeightDp = metrics.listRowSlotHeightDp,
+                                            listRowVerticalPadDp = metrics.listRowVerticalPadDp,
+                                            listDividerStartIndentDp = metrics.listDividerStartIndentDp,
+                                            listRowDividerColor = metrics.listRowDividerColor,
+                                            dynamicChromeBottomDp = dynamicChromeBottomDp,
+                                            dockBottom = metrics.dockBottom,
+                                            repo = repo,
+                                            palette = palette,
+                                            accent = accent,
+                                            heroSlotAlphaProvider = heroSlotAlphaProvider,
+                                            liveComicCoverRects = liveComicCoverRects,
+                                            activeFeedScrollCheckRef = if (showSingleSearchOverlay) inertScrollCheckRef else activeFeedScrollCheckRef,
+                                            onClearHistory = {
+                                                onClearSearchHistory()
+                                                saveOnlineSearchHistory(context, emptyList())
+                                            },
+                                            onSelectHistoryKeyword = { kw ->
+                                                if (isNovelBrowseMode) {
+                                                    flipHost?.searchQueryState?.value = kw
+                                                    onExpandedSearchSourceKeyChanged(null)
+                                                    recordHistory(kw)
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                    novelController.runSearch(kw, searchableNovelSources)
+                                                } else {
+                                                    runSearch(kw)
+                                                }
+                                            },
+                                            onSelectDirectComic = { comic, originRect, coverBmp ->
+                                                focusManager.clearFocus()
+                                                keyboardController?.hide()
+                                                launchOnlineComicDetail(
+                                                    ActiveOnlineComicLaunch(
+                                                        summary = comic,
+                                                        originRect = originRect,
+                                                        initialCoverBitmap = coverBmp,
+                                                        sourceSlotKind = HeroLandingSlotKind.ShelfList,
+                                                    ),
+                                                )
+                                            },
+                                        )
+                                    } else {
+                                        OnlineGroupedSearchResultsView(
+                                            isNovelBrowseMode = isNovelBrowseMode,
+                                            activeSearchSections = if (isNovelBrowseMode) novelController.searchSections else searchSections,
+                                            novelController = novelController,
+                                            searchExpanded = true,
+                                            topInset = metrics.topInset,
+                                            dynamicChromeBottomDp = dynamicChromeBottomDp,
+                                            dockBottom = metrics.dockBottom,
+                                            dockPillTopFromBottom = metrics.dockPillTopFromBottom,
+                                            canvasBg = canvasBg,
+                                            listRowDividerColor = metrics.listRowDividerColor,
+                                            repo = repo,
+                                            palette = palette,
+                                            heroSlotAlphaProvider = heroSlotAlphaProvider,
+                                            liveComicCoverRects = liveComicCoverRects,
+                                            activeFeedScrollCheckRef = if (showSingleSearchOverlay) inertScrollCheckRef else activeFeedScrollCheckRef,
+                                            onExpandSource = { sourceKey ->
+                                                flipHost?.resetSingleSearchRefine()
+                                                onExpandedSearchSourceKeyChanged(sourceKey)
+                                            },
+                                            onLaunchComicDetail = launchOnlineComicDetail,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // ── Layer 2: Single-Source Search Detail Overlay (iOS Push + Predictive Back) ──
+                            if (showSingleSearchOverlay) {
+                                val singleModeTag = if (isNovelBrowseMode) {
+                                    "novel_search_single_$effectiveSingleSearchKey"
+                                } else {
+                                    "search_single_$effectiveSingleSearchKey"
+                                }
+                                val singleSearchPage = run {
+                                    val sec = if (isNovelBrowseMode) {
+                                        novelController.searchSections.firstOrNull { it.sourceKey == effectiveSingleSearchKey }
+                                    } else {
+                                        searchSections.firstOrNull { it.sourceKey == effectiveSingleSearchKey }
+                                    }
+                                    sec?.currentPage ?: 1
+                                }
+                                val singleTransitionKey = remember(
+                                    singleModeTag,
+                                    singleSearchPage,
+                                    viewMode,
+                                    feedBrowseFlow,
+                                    isContinuousScrollFlow,
+                                ) {
+                                    ComicFeedTransitionKey(
+                                        modeTag = singleModeTag,
+                                        tabIndex = if (isContinuousScrollFlow) 0 else singleSearchPage,
+                                        tabId = if (isContinuousScrollFlow) singleModeTag else "${singleModeTag}_p$singleSearchPage",
+                                        viewMode = viewMode,
+                                        browseFlow = feedBrowseFlow,
+                                        filterSignature = "",
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val presence = singleSearchPresenceProvider().coerceIn(0f, 1f)
+                                            translationX = com.squartor.reader.ui.components.computeForegroundPushTranslationX(
+                                                widthPx = size.width,
+                                                foregroundPresence = presence,
+                                            )
+                                        }
+                                        .drawBehind {
+                                            val presence = singleSearchPresenceProvider().coerceIn(0f, 1f)
+                                            if (presence in 0.001f..0.999f) {
+                                                drawRect(
+                                                    brush = Brush.horizontalGradient(
+                                                        colors = listOf(Color.Transparent, edgeShadowColor.copy(alpha = edgeShadowColor.alpha * presence)),
+                                                        startX = -edgeShadowWidthPx,
+                                                        endX = 0f,
+                                                    ),
+                                                    topLeft = Offset(-edgeShadowWidthPx, 0f),
+                                                    size = Size(edgeShadowWidthPx, size.height),
+                                                )
+                                            }
+                                            drawRect(canvasBg)
+                                            if (darkTopCoolBlackBrush != null) {
+                                                drawRect(
+                                                    brush = darkTopCoolBlackBrush,
+                                                    size = Size(size.width, darkTopCoolBlackHeightPx),
+                                                )
+                                            }
+                                        }
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {},
+                                        ),
+                                ) {
+                                    AnimatedContent(
+                                        targetState = singleTransitionKey,
+                                        transitionSpec = {
+                                            val isPageTurn = targetState.modeTag == initialState.modeTag &&
+                                                targetState.viewMode == initialState.viewMode &&
+                                                targetState.tabIndex != initialState.tabIndex
+                                            if (isPageTurn) {
+                                                val slideSpec = spring<IntOffset>(
+                                                    dampingRatio = 0.82f,
+                                                    stiffness = 460f,
+                                                    visibilityThreshold = IntOffset(1, 1),
+                                                )
+                                                val forward = targetState.tabIndex > initialState.tabIndex
+                                                if (forward) {
+                                                    slideInHorizontally(slideSpec) { w -> w } togetherWith
+                                                        slideOutHorizontally(slideSpec) { w -> -w }
+                                                } else {
+                                                    slideInHorizontally(slideSpec) { w -> -w } togetherWith
+                                                        slideOutHorizontally(slideSpec) { w -> w }
+                                                }
+                                            } else {
+                                                EnterTransition.None togetherWith ExitTransition.None
+                                            }
+                                        },
+                                        label = "singleSearchDetailPageTransition",
+                                        modifier = Modifier.fillMaxSize(),
+                                    ) { detailTarget ->
+                                        OnlineBrowseFeedGridView(
+                                            target = detailTarget,
+                                            activeSingleSearchKey = effectiveSingleSearchKey,
+                                            tagCat = null,
+                                            activeExploreSource = activeExploreSource,
+                                            activeNovelSource = activeNovelSource,
+                                            explorePage = explorePage,
+                                            exploreContinuousAnchorPage = exploreContinuousAnchorPage,
+                                            tagContinuousAnchorPage = tagContinuousAnchorPage,
+                                            exploreComics = exploreComics,
+                                            exploreLoading = exploreLoading,
+                                            exploreLoadingMore = exploreLoadingMore,
+                                            exploreError = exploreError,
+                                            exploreHasMore = exploreHasMore,
+                                            exploreSnapshotsByTabId = exploreSnapshotsByTabId,
+                                            tagSnapshotsByTabId = tagSnapshotsByTabId,
+                                            searchSections = searchSections,
+                                            novelController = novelController,
+                                            searchExpanded = true,
+                                            singleSearchSortMode = flipHost?.singleSearchSortModeState?.value ?: SingleSearchSortMode.Default,
+                                            singleSearchStatusFilter = flipHost?.singleSearchStatusFilterState?.value,
+                                            singleSearchEngineFilter = flipHost?.singleSearchEngineFilterState?.value,
+                                            singleSearchTagFilter = flipHost?.singleSearchTagFilterState?.value,
+                                            onResetSingleSearchRefine = { flipHost?.resetSingleSearchRefine() },
+                                            savedWebComicsByKey = savedWebComicsByKey,
+                                            savedWebNovelsByKey = savedWebNovelsByKey,
+                                            metrics = singleSearchMetrics,
+                                            canvasBg = canvasBg,
+                                            accent = accent,
+                                            accentOnGlass = accentOnGlass,
+                                            sharedShimmerClock = sharedShimmerClock,
+                                            isSlideTransitioningProvider = { transition.currentState != transition.targetState },
+                                            isFeedSlideTransitioningState = isFeedSlideTransitioningState,
+                                            repo = repo,
+                                            palette = palette,
+                                            heroSlotAlphaProvider = heroSlotAlphaProvider,
+                                            liveComicCoverRects = liveComicCoverRects,
+                                            activeFeedScrollCheckRef = activeFeedScrollCheckRef,
+                                            onLaunchComicDetail = launchOnlineComicDetail,
+                                            onRetryExplore = onRetryExplore,
+                                            onRetryTagCategory = onRetryTagCategory,
+                                            onLoadNextExplorePage = onLoadNextExplorePage,
+                                            onLoadMoreExplorePage = onLoadMoreExplorePage,
+                                            onLoadNextTagCategoryPage = onLoadNextTagCategoryPage,
+                                            onLoadMoreTagCategoryPage = onLoadMoreTagCategoryPage,
+                                            onLoadMoreSourceSearch = onLoadMoreSourceSearch,
+                                            onOpenNovelLogin = onOpenNovelLogin,
+                                            onOpenSourcesSettings = { flipHost?.onOpenComicSourcesSettings?.invoke() },
+                                            activeContinuousBoundaries = emptyList(),
+                                            continuousScrollCommand = null,
+                                            isContinuousScrollResetting = false,
+                                            onContinuousScrollCommandHandled = {},
+                                            onContinuousVisiblePageChanged = {},
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

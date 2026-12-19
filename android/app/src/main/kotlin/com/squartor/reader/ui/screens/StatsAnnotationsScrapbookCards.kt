@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -22,9 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +58,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.AppleContinuousRoundedCornerShape
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.glassPressable
 
 internal const val SCRAPBOOK_BENTO_WIDE_WEIGHT = 0.56f
@@ -219,7 +218,7 @@ internal fun StatsScrapbookBookMiniCover(
             )
         } else {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                imageVector = SquartorIcons.MenuBook,
                 contentDescription = null,
                 tint = placeholderTint,
                 modifier = Modifier.size((width * 0.65f).coerceAtLeast(10.dp)),
@@ -325,7 +324,7 @@ internal fun StatsAnnotationScrapbookCard(
                 }
             }
             .onGloballyPositioned { coords ->
-                if (coords.isAttached) cardRect = coords.boundsInRoot()
+                if (coords.isAttached) cardRect = coords.unclippedBoundsInRoot()
             }
             // Keep `scaleOnPress = isSelectionMode` so normal taps launch the Zoom Modal from
             // exact 1.000f resting bounds (0% 1.00 -> 0.94 -> 1.00 pre-flight recoil jitter, 1:1 Shelf!).
@@ -492,7 +491,7 @@ internal fun StatsAnnotationScrapbookCard(
                             .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = SquartorIcons.Check,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(14.dp),

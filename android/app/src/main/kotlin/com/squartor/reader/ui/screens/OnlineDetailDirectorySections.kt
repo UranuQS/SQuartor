@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -28,9 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -82,7 +80,7 @@ import com.squartor.reader.ui.glass.squartorDirectoryExpandEnter
 import com.squartor.reader.ui.glass.squartorDirectoryExpandExit
 import kotlin.math.roundToInt
 
-internal val DETAIL_DIRECTORY_HORIZONTAL_PAD = 20.dp
+internal val DETAIL_DIRECTORY_HORIZONTAL_PAD = 16.dp
 internal val DETAIL_DIRECTORY_COL_GAP = 9.dp
 internal val DETAIL_DIRECTORY_EDITORIAL_COL_GAP = 20.dp
 
@@ -255,16 +253,9 @@ internal fun OnlineDetailLowerTabHeader(
                                 tier = GlassPressTier.CapsuleItem,
                                 isDarkSurface = isDark,
                             )
-                            .ios27GlassSurface(
-                                shape = CircleShape,
-                                palette = palette,
-                                style = readingStyle,
-                                variant = Ios27GlassVariant.Chrome,
-                                backdrop = null,
-                                isInteractive = false,
-                                showContrastBorder = false,
-                                shadowScale = 0.40f,
-                                showFingerHighlight = false,
+                            .clip(CircleShape)
+                            .background(
+                                if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
                             )
                             .padding(horizontal = 11.dp),
                     ) {
@@ -273,7 +264,7 @@ internal fun OnlineDetailLowerTabHeader(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.SwapVert,
+                                imageVector = SquartorIcons.SwapVert,
                                 contentDescription = null,
                                 tint = palette.text.copy(alpha = 0.8f),
                                 modifier = Modifier.size(13.5.dp),
@@ -424,7 +415,7 @@ internal fun OnlineDetailChapterFilterControls(
                             Text(
                                 text = label,
                                 color = textColor,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                 style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                                 maxLines = 1,
@@ -694,7 +685,7 @@ internal fun OnlineDetailIncomingChaptersPreview(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 28.dp, horizontal = 20.dp),
+                                .padding(vertical = 28.dp, horizontal = 16.dp),
                         ) {
                             Text(
                                 text = errorMsg ?: "加载失败",
@@ -769,7 +760,7 @@ internal fun OnlineDetailIncomingChaptersPreview(
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            imageVector = SquartorIcons.ChevronDown,
                             contentDescription = null,
                             tint = palette.muted,
                             modifier = Modifier.size(20.dp),
@@ -777,7 +768,7 @@ internal fun OnlineDetailIncomingChaptersPreview(
                     }
                     if (secIndex < previewSections.lastIndex) {
                         HorizontalDivider(
-                            thickness = 0.6.dp,
+                            thickness = 0.5.dp,
                             color = dividerInk,
                             modifier = Modifier.padding(horizontal = DETAIL_DIRECTORY_HORIZONTAL_PAD),
                         )
@@ -1058,7 +1049,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 28.dp, horizontal = 20.dp),
+                                .padding(vertical = 28.dp, horizontal = 16.dp),
                         ) {
                             Text(
                                 text = errorMsg ?: "加载失败",
@@ -1174,7 +1165,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onToggleNovelSectionExpanded(section.id, !isExpanded)
                             }
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1205,7 +1196,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            imageVector = SquartorIcons.ChevronDown,
                             contentDescription = null,
                             tint = chevronTint,
                             modifier = Modifier
@@ -1215,10 +1206,10 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                     }
                     if (!isLastSection) {
                         HorizontalDivider(
-                            thickness = 0.6.dp,
+                            thickness = 0.5.dp,
                             color = dividerInk,
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
+                                .padding(horizontal = 16.dp)
                                 .graphicsLayer { alpha = collapsedDividerAlpha },
                         )
                     }
@@ -1259,9 +1250,9 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         }
                         if (tailChapters.isEmpty() && !isLastSection) {
                             HorizontalDivider(
-                                thickness = 0.6.dp,
+                                thickness = 0.5.dp,
                                 color = dividerInk,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             )
                         }
                     }
@@ -1299,10 +1290,10 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                 if (!isLastSection) {
                     item(key = "ln_sec_div_${section.id}") {
                         HorizontalDivider(
-                            thickness = 0.6.dp,
+                            thickness = 0.5.dp,
                             color = dividerInk,
                             modifier = Modifier
-                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
                                 .graphicsLayer {
                                     alpha = lowerBodyAlphaProvider()
                                     translationX = lowerBodyOffsetXProvider()

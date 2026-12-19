@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -32,9 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -703,7 +701,7 @@ internal fun OnlineComicListRowSkeleton(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(start = dividerStartIndentDp)
-                    .height(0.65.dp)
+                    .height(0.5.dp)
                     .background(dividerColor),
             )
         }
@@ -762,7 +760,7 @@ internal fun OnlineNovelTextOnlyRowSkeleton(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(0.65.dp)
+                    .height(0.5.dp)
                     .background(dividerColor),
             )
         }
@@ -805,7 +803,7 @@ internal fun OnlineComicSearchPendingSourceSkeletonSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 2.dp),
+                .padding(horizontal = 16.dp, vertical = 2.dp),
         ) {
             if (sourceName.isNotBlank()) {
                 Text(
@@ -837,7 +835,7 @@ internal fun OnlineComicSearchPendingSourceSkeletonSection(
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
             userScrollEnabled = false,
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -931,7 +929,7 @@ internal fun OnlineComicNextPageDeckCard(
                 )
             } else {
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = SquartorIcons.ChevronRight,
                     contentDescription = "下一页",
                     tint = iconTint,
                     modifier = Modifier.size(34.dp),
@@ -948,7 +946,7 @@ internal fun OnlineComicNextPageDeckCard(
             Text(
                 text = "下一页",
                 color = iconTint,
-                fontSize = 11.8.sp,
+                fontSize = 12.sp,
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.15).sp,
@@ -960,7 +958,10 @@ internal fun OnlineComicNextPageDeckCard(
                 color = mutedText,
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
                 maxLines = 1,
             )
         }

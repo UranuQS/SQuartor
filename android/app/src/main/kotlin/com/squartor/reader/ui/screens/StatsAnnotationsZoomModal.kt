@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -41,11 +42,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -114,8 +110,10 @@ import com.squartor.reader.ui.glass.AppleProgressiveBlurSpec
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LiquidGlassOrb
+import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -426,7 +424,7 @@ internal fun StatsTodayNovelHeroArtworkAndGradient(
             ) {
                 if (mangaPlaceholderPageNumber == null) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoStories,
+                        imageVector = SquartorIcons.AutoStories,
                         contentDescription = null,
                         tint = heroTheme.titleColor.copy(alpha = 0.24f),
                         modifier = Modifier
@@ -1172,8 +1170,13 @@ internal fun StatsAnnotationBookZoomModal(
         }
     }
 
-    LaunchedEffect(visible) {
+    var lastFlightBookId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(visible, activeGroup.book.id) {
         if (visible) {
+            val switchedCard = lastFlightBookId != null && lastFlightBookId != activeGroup.book.id
+            val interruptedDeparture = activeDeparture
+            lastFlightBookId = activeGroup.book.id
             activeCancelJob?.cancel()
             activeFlightJob?.cancel()
             pendingInteractiveCommit = false
@@ -1185,6 +1188,19 @@ internal fun StatsAnnotationBookZoomModal(
             isOpeningFlight = true
             carryX.snapTo(0f)
             carryY.snapTo(0f)
+            if (switchedCard) {
+                flightProgress.snapTo(0f)
+                publishDepth(0f)
+            } else if (interruptedDeparture != null) {
+                val u = departureProgress.value.coerceIn(0f, 1f)
+                val liveProg = if (interruptedDeparture.toSource) {
+                    interruptedDeparture.progress * (1f - u)
+                } else {
+                    interruptedDeparture.progress + (1f - interruptedDeparture.progress) * u
+                }.coerceIn(0f, 1f)
+                flightProgress.snapTo(liveProg)
+                publishDepth(liveProg)
+            }
             flightProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = Ios26ZoomSpec.pushSpringSpec(),
@@ -1240,7 +1256,11 @@ internal fun StatsAnnotationBookZoomModal(
     val subtleText = if (isDark) Color(0xFF7B8094) else Color(0xFF818799)
     val hairlineColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF10131C).copy(alpha = 0.07f)
     val noteCalloutBg = if (isDark) Color.White.copy(alpha = 0.065f) else Color(0xFFF3F4F8)
-    val modalOrbBackdrop = rememberGlassSceneBackdrop()
+    val modalOrbPreBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
+        readingStyle = com.squartor.reader.ui.glass.LocalReadingStyle.current,
+        isLight = !isDark,
+    )
+    val modalOrbBackdrop = modalOrbPreBlurBundle.effectiveBackdrop
     val orbIconColor by animateColorAsState(
         targetValue = if (!isDark && isHeaderScrolledOut) Color(0xFF14161F) else Color.White,
         animationSpec = tween(durationMillis = 180),
@@ -1437,13 +1457,15 @@ internal fun StatsAnnotationBookZoomModal(
                     onClick = {},
                 ),
         ) {
-            val heroDragModifier = Modifier.pointerInput(visible, touchSlop) {
+            val edgeReservePx = with(density) { com.squartor.reader.ui.components.SYSTEM_EDGE_RESERVE_DP.dp.toPx() }
+            val heroDragModifier = Modifier.pointerInput(visible, touchSlop, rootW, edgeReservePx) {
                 if (!visible) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startTopLeft = currentModalFrameRef[0]?.rect?.topLeft ?: Offset.Zero
                     val startScale = currentRenderScaleRef[0]
                     val startRoot = startTopLeft + down.position * startScale
+                    val inSystemEdge = startRoot.x < edgeReservePx || startRoot.x > (rootW - edgeReservePx)
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, startRoot)
                     var accX = 0f
@@ -1474,7 +1496,7 @@ internal fun StatsAnnotationBookZoomModal(
                                 beginInteractiveDrag(Ios26DismissGesture.Pan, startRoot)
                                 change.consume()
                                 updateInteractivePanDelta(accY - touchSlop, curRoot)
-                            } else if (accX > touchSlop && accX > abs(accY) * 1.15f) {
+                            } else if (!inSystemEdge && accX > touchSlop && accX > abs(accY) * 1.15f) {
                                 lockedGesture = Ios26DismissGesture.BackSwipe
                                 beginInteractiveDrag(Ios26DismissGesture.BackSwipe, startRoot)
                                 change.consume()
@@ -1528,7 +1550,12 @@ internal fun StatsAnnotationBookZoomModal(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .glassSceneBackdrop(modalOrbBackdrop)
+                        .subpageGlassSceneBackdrop(
+                            bundle = modalOrbPreBlurBundle,
+                            topOnly = true,
+                            topOnlyFraction = 0.24f,
+                            useHeroPatchFreeze = false,
+                        )
                         .background(bodySurface),
                 ) {
                     if (activeGroup.isMangaBookmarkOnly) {
@@ -1595,6 +1622,7 @@ internal fun StatsAnnotationBookZoomModal(
                 }
 
                 // Concentric top-right Liquid Glass Orbs: [ Share Markdown ] + [ × Close ]
+                com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(modalOrbPreBlurBundle) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1614,7 +1642,7 @@ internal fun StatsAnnotationBookZoomModal(
                         contentDescription = "导出本书 Markdown",
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Share,
+                            imageVector = SquartorIcons.Share,
                             contentDescription = null,
                             tint = orbIconColor,
                             modifier = Modifier.size(16.dp),
@@ -1631,12 +1659,13 @@ internal fun StatsAnnotationBookZoomModal(
                         contentDescription = "关闭书籍标注卡片",
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = null,
                             tint = orbIconColor,
                             modifier = Modifier.size(17.dp),
                         )
                     }
+                }
                 }
             }
 
@@ -1856,7 +1885,7 @@ private fun StatsFloatingNovelBookBody(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onGloballyPositioned { coords ->
-                                    if (coords.isAttached) rowRect = coords.boundsInRoot()
+                                    if (coords.isAttached) rowRect = coords.unclippedBoundsInRoot()
                                 }
                                 .clip(rowShape)
                                 .then(
@@ -1916,7 +1945,7 @@ private fun StatsFloatingNovelBookBody(
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Edit,
+                                        imageVector = SquartorIcons.Edit,
                                         contentDescription = null,
                                         tint = secondaryText.copy(alpha = 0.72f),
                                         modifier = Modifier
@@ -2144,7 +2173,7 @@ private fun StatsFloatingMangaBookBody(
                                 modifier = modifier
                                     .graphicsLayer { alpha = bodyContentAlpha * slotAlphaProvider(item.key) }
                                     .onGloballyPositioned { coords ->
-                                        if (coords.isAttached) pageRect = coords.boundsInRoot()
+                                        if (coords.isAttached) pageRect = coords.unclippedBoundsInRoot()
                                     }
                                     .clip(AppleContinuousRoundedCornerShape(9.dp))
                                     .then(

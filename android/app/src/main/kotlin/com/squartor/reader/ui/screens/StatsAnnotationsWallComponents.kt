@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -40,10 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -110,6 +107,7 @@ import com.squartor.reader.ui.glass.AppleProgressiveBlurSpec
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
@@ -553,7 +551,7 @@ internal fun StatsAnnotationsSearchBar(
                     .padding(horizontal = 15.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Search,
+                    imageVector = SquartorIcons.Search,
                     contentDescription = null,
                     tint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.65f),
                     modifier = Modifier.size(18.dp),
@@ -611,7 +609,7 @@ internal fun StatsAnnotationsSearchBar(
                             ) { onQueryChange("") },
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = "清空搜索",
                             tint = palette.text.copy(alpha = 0.68f),
                             modifier = Modifier.size(16.dp),
@@ -686,7 +684,7 @@ internal fun StatsTextBookGroupMasonryCard(
                 }
             }
             .onGloballyPositioned { coords ->
-                if (coords.isAttached) cardRect = coords.boundsInRoot()
+                if (coords.isAttached) cardRect = coords.unclippedBoundsInRoot()
             }
             .then(
                 if (!isDark) {
@@ -712,6 +710,7 @@ internal fun StatsTextBookGroupMasonryCard(
                 onClick = { onOpenBookZoom(group, cardRect, heroTheme) },
                 shape = cardShape,
                 tier = GlassPressTier.CapsuleItem,
+                scaleOnPress = false,
                 isDarkSurface = heroTheme.isDarkHero,
                 onLongPressStart = if (soleItem != null) {
                     { onLongPressItem(soleItem, cardRect) }
@@ -807,7 +806,7 @@ internal fun StatsGroupedTextAnnotationRow(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Edit,
+                    imageVector = SquartorIcons.Edit,
                     contentDescription = null,
                     tint = secondaryText.copy(alpha = 0.72f),
                     modifier = Modifier
@@ -920,7 +919,7 @@ internal fun StatsMangaBookGroupMasonryCard(
                 }
             }
             .onGloballyPositioned { coords ->
-                if (coords.isAttached) cardRect = coords.boundsInRoot()
+                if (coords.isAttached) cardRect = coords.unclippedBoundsInRoot()
             }
             .then(
                 if (!isDark) {
@@ -946,6 +945,7 @@ internal fun StatsMangaBookGroupMasonryCard(
                 onClick = { onOpenBookZoom(group, cardRect, bookCoverThumb, heroTheme) },
                 shape = cardShape,
                 tier = GlassPressTier.CapsuleItem,
+                scaleOnPress = false,
                 isDarkSurface = heroTheme.isDarkHero,
                 onLongPressStart = if (soleItem != null) {
                     { onLongPressPage(soleItem, cardRect) }
@@ -1017,6 +1017,7 @@ internal fun StatsMangaHeroProxyTile(
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun StatsAnnotationsEmptyState(
     tabKind: StatsAnnotationFilterKind,
@@ -1031,9 +1032,6 @@ internal fun StatsAnnotationsEmptyState(
     onSwitchToAll: () -> Unit,
     onResetFilters: () -> Unit,
 ) {
-    val isDark = !palette.isLight
-    val accent = if (isDark) lerpColor(palette.primarySoft, Color.White, 0.16f) else palette.accentText
-    val quoteTint = (if (isDark) palette.primarySoft else palette.primary).copy(alpha = 0.14f)
     val headline = when {
         hasActiveFilters -> "当前筛选下暂无记录"
         periodTotalCount == 0 && granularity == StatsGranularity.All -> "还没有标注或书签"
@@ -1046,93 +1044,17 @@ internal fun StatsAnnotationsEmptyState(
     } else {
         "阅读时划词或添加书签，会汇聚到这里"
     }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp),
-    ) {
-        Text(
-            text = "“",
-            color = quoteTint,
-            fontSize = 64.sp,
-            lineHeight = 48.sp,
-            fontWeight = FontWeight.Light,
-            style = TextStyle(
-                fontFamily = FontFamily.Serif,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-            maxLines = 1,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = headline,
-            color = primaryText,
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = hint,
-            color = secondaryText.copy(alpha = 0.85f),
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            modifier = Modifier.widthIn(max = 260.dp),
-        )
-        if (showSwitchToAll) {
-            Spacer(modifier = Modifier.height(14.dp))
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .heightIn(min = 38.dp)
-                    .clip(CircleShape)
-                    .glassPressable(
-                        onClick = onSwitchToAll,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = isDark,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = "查看全部时间 ›",
-                    color = accent,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
-            }
-        } else if (hasActiveFilters) {
-            Spacer(modifier = Modifier.height(14.dp))
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .heightIn(min = 38.dp)
-                    .clip(CircleShape)
-                    .glassPressable(
-                        onClick = onResetFilters,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = isDark,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = "重置筛选",
-                    color = accent,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                )
-            }
-        }
+    val action = when {
+        showSwitchToAll -> AppleEmptyStateAction(label = "查看全部时间 ›", onClick = onSwitchToAll)
+        hasActiveFilters -> AppleEmptyStateAction(label = "重置筛选", onClick = onResetFilters)
+        else -> null
     }
+
+    AppleEmptyStateView(
+        icon = if (hasActiveFilters) SquartorIcons.Search else SquartorIcons.Edit,
+        headline = headline,
+        subtitle = hint,
+        palette = palette,
+        primaryAction = action,
+    )
 }

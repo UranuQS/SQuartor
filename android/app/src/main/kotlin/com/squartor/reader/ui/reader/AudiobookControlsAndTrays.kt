@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -34,18 +35,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -221,7 +210,7 @@ internal fun AudiobookControlsAndTraysSection(
     ) {
         val speedLabel = formatExactSpeedRate(state.speechRate)
         AudiobookFramelessBottomActionButton(
-            icon = Icons.Rounded.Speed,
+            icon = SquartorIcons.Speed,
             label = speedLabel,
             selected = activeTray == AudiobookPlayerTray.Speed,
             colors = colors,
@@ -238,7 +227,7 @@ internal fun AudiobookControlsAndTraysSection(
         )
 
         AudiobookFramelessBottomActionButton(
-            icon = Icons.AutoMirrored.Rounded.FormatAlignLeft,
+            icon = SquartorIcons.FormatAlignLeft,
             label = "词句",
             selected = lyricsMode,
             colors = colors,
@@ -254,7 +243,7 @@ internal fun AudiobookControlsAndTraysSection(
             else -> "定时"
         }
         AudiobookFramelessBottomActionButton(
-            icon = Icons.Rounded.Schedule,
+            icon = SquartorIcons.Schedule,
             label = timerLabel,
             selected = activeTray == AudiobookPlayerTray.Timer ||
                 state.sleepTimerRemainingSec != null ||
@@ -273,7 +262,7 @@ internal fun AudiobookControlsAndTraysSection(
         )
 
         AudiobookFramelessBottomActionButton(
-            icon = Icons.Rounded.RecordVoiceOver,
+            icon = SquartorIcons.RecordVoiceOver,
             label = "音色",
             selected = activeTray == AudiobookPlayerTray.Voice,
             colors = colors,
@@ -491,7 +480,7 @@ internal fun AudiobookFramelessTransportRow(
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         FramelessTransportGlyph(
-            icon = Icons.Rounded.SkipPrevious,
+            icon = SquartorIcons.SkipPrevious,
             contentDescription = "上一章",
             enabled = canPrevCh,
             iconSize = 34.dp,
@@ -500,7 +489,7 @@ internal fun AudiobookFramelessTransportRow(
         )
 
         FramelessTransportGlyph(
-            icon = Icons.Rounded.Replay10,
+            icon = SquartorIcons.Replay10,
             contentDescription = "上一句",
             enabled = state.active,
             iconSize = 36.dp,
@@ -531,7 +520,7 @@ internal fun AudiobookFramelessTransportRow(
                 )
             } else {
                 Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    imageVector = if (state.isPlaying) SquartorIcons.Pause else SquartorIcons.PlayArrow,
                     contentDescription = null,
                     tint = colors.inkPrimary,
                     modifier = Modifier.size(56.dp),
@@ -540,7 +529,7 @@ internal fun AudiobookFramelessTransportRow(
         }
 
         FramelessTransportGlyph(
-            icon = Icons.Rounded.Forward10,
+            icon = SquartorIcons.Forward10,
             contentDescription = "下一句",
             enabled = state.active,
             iconSize = 36.dp,
@@ -549,7 +538,7 @@ internal fun AudiobookFramelessTransportRow(
         )
 
         FramelessTransportGlyph(
-            icon = Icons.Rounded.SkipNext,
+            icon = SquartorIcons.SkipNext,
             contentDescription = "下一章",
             enabled = canNextCh,
             iconSize = 34.dp,
@@ -925,7 +914,7 @@ private fun VoiceRowItem(
         )
         if (selected) {
             Icon(
-                imageVector = Icons.Rounded.Check,
+                imageVector = SquartorIcons.Check,
                 contentDescription = null,
                 tint = colors.accent,
                 modifier = Modifier.size(16.dp),

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -30,14 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -174,7 +167,7 @@ internal fun ReaderTtsSettingsPanel(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Headphones,
+                    imageVector = SquartorIcons.Headphones,
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier.size(18.dp),
@@ -221,7 +214,7 @@ internal fun ReaderTtsSettingsPanel(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.OpenInFull,
+                            imageVector = SquartorIcons.OpenInFull,
                             contentDescription = null,
                             tint = glass.muted,
                             modifier = Modifier.size(14.dp),
@@ -246,7 +239,7 @@ internal fun ReaderTtsSettingsPanel(
                         ),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = null,
                         tint = glass.text,
                         modifier = Modifier.size(15.dp),
@@ -281,7 +274,7 @@ internal fun ReaderTtsSettingsPanel(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
+                    imageVector = SquartorIcons.SkipPrevious,
                     contentDescription = null,
                     tint = if (totalSentences > 1) glass.text else glass.muted.copy(alpha = 0.45f),
                     modifier = Modifier.size(20.dp),
@@ -310,7 +303,7 @@ internal fun ReaderTtsSettingsPanel(
                     ),
             ) {
                 Icon(
-                    imageVector = if (ttsState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    imageVector = if (ttsState.isPlaying) SquartorIcons.Pause else SquartorIcons.PlayArrow,
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier.size(20.dp),
@@ -349,7 +342,7 @@ internal fun ReaderTtsSettingsPanel(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SkipNext,
+                    imageVector = SquartorIcons.SkipNext,
                     contentDescription = null,
                     tint = if (totalSentences > 1) glass.text else glass.muted.copy(alpha = 0.45f),
                     modifier = Modifier.size(20.dp),
@@ -768,7 +761,7 @@ internal fun ReaderTtsMiniFloatingCapsule(
                         },
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = SquartorIcons.Close,
                         contentDescription = "停止听书",
                         tint = inkColor.copy(alpha = 0.85f),
                         modifier = Modifier.size(12.dp),

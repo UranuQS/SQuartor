@@ -1,15 +1,15 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -32,11 +32,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LiquidGlassOrb
+import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalReadingStyle
@@ -83,8 +85,9 @@ import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
-import com.squartor.reader.ui.glass.vitroInteractiveCard
+import com.squartor.reader.ui.glass.glassSafeHorizontalEdgeFade
 import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -387,7 +390,12 @@ internal fun SubPageScaffold(
 
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
     val useTopChromeLiveBackdrop = !isRobolectric
-    val subPageContentBackdrop = rememberGlassSceneBackdrop()
+    val subPageTopPreBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
+        readingStyle = style,
+        isLight = palette.isLight,
+        enabled = useTopChromeLiveBackdrop,
+    )
+    val subPageContentBackdrop = subPageTopPreBlurBundle.effectiveBackdrop
     val canScroll by remember {
         derivedStateOf {
             scrollState.maxValue > 0
@@ -414,19 +422,25 @@ internal fun SubPageScaffold(
         ) {
             val hostBackdrop = LocalVitroBackdrop.current
             val topChromeBackdrop = if (useTopChromeLiveBackdrop) subPageContentBackdrop else hostBackdrop
-            val topChromeTint = if (palette.isLight) {
-                Color.White.copy(alpha = 0.24f)
-            } else {
-                Color(0xFF1A1D26).copy(alpha = 0.42f)
-            }
+            val topChromeTint = Color.Unspecified
 
-            // Wrap unified SettingsThemeAtmosphereGlow + transparent scroll column inside subPageContentBackdrop
-            // so the floating top chrome refracts both the unified ambient glow and scrolling content without
-            // painting an opaque canvasBg over the ambient layer.
+            // Wrap unified SettingsThemeAtmosphereGlow + transparent scroll column inside subPageTopPreBlurBundle
+            // so the floating top chrome runs Single-Pass AGSL + BigGlow+LittleGlow over live scrolling content!
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (useTopChromeLiveBackdrop) Modifier.glassSceneBackdrop(subPageContentBackdrop) else Modifier),
+                    .then(
+                        if (useTopChromeLiveBackdrop) {
+                            Modifier.subpageGlassSceneBackdrop(
+                                bundle = subPageTopPreBlurBundle,
+                                topOnly = true,
+                                topOnlyFraction = 0.28f,
+                                useHeroPatchFreeze = false,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 if (useTopChromeLiveBackdrop) {
                     SettingsThemeAtmosphereGlow(
@@ -443,9 +457,9 @@ internal fun SubPageScaffold(
                         .fillMaxSize()
                         .verticalScroll(scrollState, enabled = canScroll || isRobolectric)
                         .padding(
-                            start = 20.dp,
+                            start = 16.dp,
                             top = topInset + 66.dp,
-                            end = 20.dp,
+                            end = 16.dp,
                             bottom = bottomInset + bottomPadding,
                         ),
                     verticalArrangement = Arrangement.spacedBy(headerGap),
@@ -467,45 +481,44 @@ internal fun SubPageScaffold(
                 }
             }
 
-            // Floating top chrome: 1:1 OnlineDetailFloatingChromeOverlay (`←` orb + centered Liquid Glass title capsule)
-            CompositionLocalProvider(
-                LocalPreBlurredVitroBackdrops provides emptyList(),
-                LocalPreBlurredVitroLayers provides emptyList(),
-            ) {
+            StatusBarEdgeVeil(
+                topInset = topInset,
+                palette = palette,
+                extraFadeDp = 36.dp,
+                surfaceColor = canvasBg,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+
+            // Floating top chrome: 1:1 OnlineDetailFloatingChromeOverlay (`LiquidGlassOrb` + centered ModulateAlpha marquee title pill)
+            com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(subPageTopPreBlurBundle) {
+                val titlePillVis by animateFloatAsState(
+                    targetValue = if (isScrolled) 1f else 0f,
+                    animationSpec = tween(durationMillis = if (isScrolled) 180 else 140, easing = FastOutSlowInEasing),
+                    label = "subPageTitlePillVis",
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(start = 20.dp, top = topInset + 10.dp, end = 20.dp)
+                        .padding(start = 16.dp, top = topInset + 10.dp, end = 16.dp)
                         .height(44.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "返回"
-                            }
-                            .vitroInteractiveCard(
-                                shape = CircleShape,
-                                variant = Ios27GlassVariant.Chrome,
-                                palette = palette,
-                                style = style,
-                                backdrop = topChromeBackdrop,
-                                disableVitroBackdrop = topChromeBackdrop == null,
-                                tintOverride = topChromeTint,
-                                showFloatingCapsuleChrome = true,
-                                verticalOnly = false,
-                                maxPullDp = 14.dp,
-                                pressScaleTarget = null,
-                                showFingerHighlight = true,
-                                onClick = onBack,
-                            ),
-                        contentAlignment = Alignment.Center,
+                    LiquidGlassOrb(
+                        onTap = { onBack() },
+                        palette = palette,
+                        size = 44.dp,
+                        style = style,
+                        variant = Ios27GlassVariant.Chrome,
+                        backdrop = topChromeBackdrop,
+                        tintOverride = topChromeTint,
+                        maxPullX = 16.dp,
+                        maxPullY = 16.dp,
+                        contentDescription = "返回",
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            imageVector = SquartorIcons.ChevronLeft,
                             contentDescription = null,
                             tint = palette.text,
                             modifier = Modifier.size(20.dp),
@@ -516,14 +529,18 @@ internal fun SubPageScaffold(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.weight(1f),
                     ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = isScrolled,
-                            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(140)),
-                        ) {
+                        if (titlePillVis > 0.004f) {
+                            var marqueeViewportWidthPx by remember(title) { mutableIntStateOf(0) }
+                            var titleTextWidthPx by remember(title) { mutableIntStateOf(0) }
+                            val titleOverflows = marqueeViewportWidthPx > 0 && titleTextWidthPx > marqueeViewportWidthPx
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .wrapContentSize(unbounded = true)
+                                    .graphicsLayer {
+                                        alpha = titlePillVis
+                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                    }
                                     .height(44.dp)
                                     .ios27GlassSurface(
                                         shape = CircleShape,
@@ -536,16 +553,39 @@ internal fun SubPageScaffold(
                                         showFingerHighlight = false,
                                         tintOverride = topChromeTint,
                                     )
-                                    .padding(horizontal = 18.dp),
+                                    .padding(horizontal = if (titleOverflows) 6.dp else 18.dp),
                             ) {
-                                Text(
-                                    text = title,
-                                    color = palette.text,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .onSizeChanged { marqueeViewportWidthPx = it.width }
+                                        .glassSafeHorizontalEdgeFade(
+                                            fadeWidth = 14.dp,
+                                            enabled = titleOverflows,
+                                        )
+                                        .basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1200,
+                                            repeatDelayMillis = 1800,
+                                            spacing = MarqueeSpacing(32.dp),
+                                            velocity = 34.dp,
+                                        )
+                                        .padding(horizontal = if (titleOverflows) 10.dp else 0.dp),
+                                ) {
+                                    Text(
+                                        text = title,
+                                        color = palette.text,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        onTextLayout = { res ->
+                                            val w = res.size.width
+                                            if (w != titleTextWidthPx) titleTextWidthPx = w
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -582,10 +622,12 @@ internal fun IosSettingsSection(
             Text(
                 text = header,
                 color = palette.muted,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.15.sp,
-                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 7.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
             )
         }
         HyperOsUnifiedGlassSheet(
@@ -609,7 +651,7 @@ internal fun IosSettingsSection(
                 color = palette.muted.copy(alpha = 0.84f),
                 fontSize = 12.sp,
                 lineHeight = 16.5.sp,
-                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 7.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
             )
         }
     }
@@ -670,12 +712,12 @@ internal fun SettingsTonalSection(
             Text(
                 text = header,
                 color = palette.muted,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.15.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
             )
         }
         SettingsTonalGroupCard(
@@ -689,7 +731,7 @@ internal fun SettingsTonalSection(
                 color = palette.muted.copy(alpha = 0.84f),
                 fontSize = 12.sp,
                 lineHeight = 16.5.sp,
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
             )
         }
     }

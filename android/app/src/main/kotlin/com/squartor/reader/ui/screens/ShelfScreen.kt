@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.os.Build
 import android.util.LruCache
 import com.squartor.reader.ui.glass.glassLayerBackdrop
@@ -35,11 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1979,7 +1975,7 @@ fun ShelfScreen(
                             add(
                                 ShelfActionPillItem(
                                     key = "search",
-                                    icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    icon = if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search,
                                     contentDescription = if (searchExpanded) "收起搜索" else "搜索书架",
                                     tint = if (searchExpanded || searchQuery.isNotBlank()) shelfAccentOnGlass else restingTopIconTint,
                                     animateIconChange = true,
@@ -1989,7 +1985,7 @@ fun ShelfScreen(
                             add(
                                 ShelfActionPillItem(
                                     key = "sort",
-                                    icon = Icons.AutoMirrored.Rounded.Sort,
+                                    icon = SquartorIcons.Sort,
                                     contentDescription = "排序方式",
                                     tint = restingTopIconTint,
                                     onClick = onSortButtonClick,
@@ -1999,7 +1995,7 @@ fun ShelfScreen(
                         add(
                             ShelfActionPillItem(
                                 key = "more",
-                                icon = Icons.Rounded.MoreHoriz,
+                                icon = SquartorIcons.MoreHoriz,
                                 contentDescription = "更多操作",
                                 tint = restingTopIconTint,
                                 onClick = onMoreButtonClick,

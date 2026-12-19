@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -28,11 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -555,7 +551,7 @@ fun GlobalAudiobookMiniBar(
                                         .background(spineColor.copy(alpha = 0.72f)),
                                 )
                                 Icon(
-                                    imageVector = Icons.Rounded.Headphones,
+                                    imageVector = SquartorIcons.Headphones,
                                     contentDescription = null,
                                     tint = palette.accentText,
                                     modifier = Modifier
@@ -620,7 +616,7 @@ fun GlobalAudiobookMiniBar(
                             ),
                     ) {
                         Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            imageVector = if (state.isPlaying) SquartorIcons.Pause else SquartorIcons.PlayArrow,
                             contentDescription = null,
                             tint = palette.text.copy(alpha = if (isLight) 0.90f else 0.94f),
                             modifier = Modifier.size(22.dp),
@@ -671,7 +667,7 @@ fun GlobalAudiobookMiniBar(
                                 ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = SquartorIcons.Close,
                                 contentDescription = null,
                                 tint = palette.muted,
                                 modifier = Modifier.size(16.dp),

@@ -1,5 +1,6 @@
 package com.squartor.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.Choreographer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -9,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material3.Icon
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -84,13 +84,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
@@ -563,7 +556,7 @@ internal fun BoxScope.SharedTopChromeBar(
                                         ),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronLeft,
+                                        imageVector = SquartorIcons.ChevronLeft,
                                         contentDescription = "返回全部结果",
                                         tint = palette.text,
                                         modifier = Modifier.size(22.dp),
@@ -665,11 +658,11 @@ internal fun BoxScope.SharedTopChromeBar(
         val transitRightIcons: List<Pair<androidx.compose.ui.graphics.vector.ImageVector, androidx.compose.ui.graphics.Color>> = if (isTab0Transit) {
             remember(transitIsNovel, transitBothExt, palette.text) {
                 buildList {
-                    add(Icons.Rounded.Search to palette.text)
+                    add(SquartorIcons.Search to palette.text)
                     if (transitBothExt) {
-                        add((if (transitIsNovel) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension) to palette.text)
+                        add((if (transitIsNovel) SquartorIcons.MenuBook else SquartorIcons.Extension) to palette.text)
                     }
-                    add(Icons.Rounded.MoreHoriz to palette.text)
+                    add(SquartorIcons.MoreHoriz to palette.text)
                 }
             }
         } else {
@@ -678,9 +671,9 @@ internal fun BoxScope.SharedTopChromeBar(
                     host.tab2AnnotationsActionItems.map { it.icon to it.tint }
                 } else {
                     listOf(
-                        Icons.Rounded.Search to palette.text,
-                        Icons.AutoMirrored.Rounded.MenuBook to palette.text,
-                        Icons.Rounded.MoreHoriz to palette.text,
+                        SquartorIcons.Search to palette.text,
+                        SquartorIcons.MenuBook to palette.text,
+                        SquartorIcons.MoreHoriz to palette.text,
                     )
                 }
             }
@@ -781,6 +774,7 @@ internal fun DualFaceBackSheetTransitTopBar(
             androidx.compose.ui.text.TextStyle(
                 fontSize = 12.5.sp,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                fontFeatureSettings = "tnum",
                 shadow = textHalo,
                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
             ),
@@ -1031,7 +1025,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         androidx.compose.material3.Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            imageVector = SquartorIcons.ChevronDown,
                             contentDescription = null,
                             tint = chevronInk,
                             modifier = Modifier.size(16.dp),

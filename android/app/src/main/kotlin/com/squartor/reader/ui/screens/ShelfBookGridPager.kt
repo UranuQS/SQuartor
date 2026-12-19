@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -38,13 +39,6 @@ import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.LibraryAdd
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -852,7 +846,7 @@ internal fun ShelfListContinuousScroll(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .padding(start = dividerStartIndentDp)
-                            .height(0.65.dp)
+                            .height(0.5.dp)
                             .background(rowDividerColor),
                     )
                 }
@@ -1379,135 +1373,51 @@ internal fun EmptyShelfPlaceholder(
     onSwitchToAllTab: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val isLight = palette.isLight
-    val accentPillBg = if (isLight) palette.primary else lerpColor(palette.primary, Color.White, 0.08f)
-    val secondaryPillBg = if (isLight) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.11f)
-    val iconSurfaceBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.085f)
-    val iconTint = if (isLight) palette.text.copy(alpha = 0.52f) else palette.text.copy(alpha = 0.68f)
     val isFilterOnlyEmpty = !hasSearchQuery && shelfHasAnyBooks && (activeFilterTab == "未读" || activeFilterTab == "在读")
+    val emptyIcon = when {
+        hasSearchQuery -> SquartorIcons.Search
+        isFilterOnlyEmpty && activeFilterTab == "未读" -> SquartorIcons.DoneAll
+        isFilterOnlyEmpty && activeFilterTab == "在读" -> SquartorIcons.MenuBook
+        else -> SquartorIcons.LibraryAdd
+    }
+    val emptyHeadline = when {
+        hasSearchQuery -> "未找到匹配的书籍"
+        isFilterOnlyEmpty && activeFilterTab == "未读" -> "暂无未读书籍"
+        isFilterOnlyEmpty && activeFilterTab == "在读" -> "暂无在读书籍"
+        isAllShelf -> "导入你的第一本书"
+        else -> "当前书架分类暂无书籍"
+    }
+    val emptySubtitle = when {
+        hasSearchQuery -> "试试切换其他书架标签，或调整书名与作者关键词。"
+        isFilterOnlyEmpty && activeFilterTab == "未读" -> "当前书架里的书籍都已开始阅读或读完。"
+        isFilterOnlyEmpty && activeFilterTab == "在读" -> "当前书架暂无正在阅读的书籍，可从全部书籍中挑选开读。"
+        isAllShelf -> "支持 EPUB、PDF、CBZ、MOBI 与 TXT 本地直读，自动识别系列分卷并保留插画与原书排版。"
+        else -> "可直接导入书籍到当前书架（同步收录于默认书架），或长按已有书籍移入此分类。"
+    }
+    val primaryAction = when {
+        hasSearchQuery -> AppleEmptyStateAction(label = "清除搜索条件", onClick = onClearSearch)
+        isFilterOnlyEmpty && onSwitchToAllTab != null -> AppleEmptyStateAction(label = "查看全部", onClick = onSwitchToAllTab)
+        else -> AppleEmptyStateAction(label = "导入文件", icon = SquartorIcons.UploadFile, onClick = onImportFiles)
+    }
+    val secondaryAction = if (!hasSearchQuery && !(isFilterOnlyEmpty && onSwitchToAllTab != null)) {
+        AppleEmptyStateAction(label = "扫描文件夹", icon = SquartorIcons.FolderOpen, onClick = onImportFolder)
+    } else {
+        null
+    }
 
-    // True borderless open-canvas empty gallery state (matching Stats empty state & Apple Books):
-    // no outer card box, no dull fallback hairline borders on action pills.
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 32.dp, vertical = 24.dp),
+            .padding(vertical = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(iconSurfaceBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = when {
-                        hasSearchQuery -> Icons.Rounded.Search
-                        isFilterOnlyEmpty && activeFilterTab == "未读" -> Icons.Rounded.DoneAll
-                        isFilterOnlyEmpty && activeFilterTab == "在读" -> Icons.AutoMirrored.Rounded.MenuBook
-                        else -> Icons.Rounded.LibraryAdd
-                    },
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(26.dp),
-                )
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = when {
-                    hasSearchQuery -> "未找到匹配的书籍"
-                    isFilterOnlyEmpty && activeFilterTab == "未读" -> "暂无未读书籍"
-                    isFilterOnlyEmpty && activeFilterTab == "在读" -> "暂无在读书籍"
-                    isAllShelf -> "导入你的第一本书"
-                    else -> "当前书架分类暂无书籍"
-                },
-                color = palette.text,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = appleOpticalTracking(18.sp, isCjk = true),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Text(
-                text = when {
-                    hasSearchQuery -> "试试切换其他书架标签，或调整书名与作者关键词。"
-                    isFilterOnlyEmpty && activeFilterTab == "未读" -> "当前书架里的书籍都已开始阅读或读完。"
-                    isFilterOnlyEmpty && activeFilterTab == "在读" -> "当前书架暂无正在阅读的书籍，可从全部书籍中挑选开读。"
-                    isAllShelf -> "支持 EPUB、PDF、CBZ、MOBI 与 TXT 本地直读，自动识别系列分卷并保留插画与原书排版。"
-                    else -> "可直接导入书籍到当前书架（同步收录于默认书架），或长按已有书籍移入此分类。"
-                },
-                color = palette.text.copy(alpha = if (isLight) 0.58f else 0.66f),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            if (hasSearchQuery) {
-                ShelfDialogPillButton(
-                    label = "清除搜索条件",
-                    palette = palette,
-                    isPrimary = true,
-                    onClick = onClearSearch,
-                )
-            } else if (isFilterOnlyEmpty && onSwitchToAllTab != null) {
-                ShelfDialogPillButton(
-                    label = "查看全部",
-                    palette = palette,
-                    isPrimary = true,
-                    onClick = onSwitchToAllTab,
-                )
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 44.dp)
-                            .glassPressable(
-                                onClick = onImportFiles,
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = true,
-                                contentDescription = "导入文件",
-                            )
-                            .clip(CircleShape)
-                            .background(accentPillBg)
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                    ) {
-                        Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("导入文件", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 44.dp)
-                            .glassPressable(
-                                onClick = onImportFolder,
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = !isLight,
-                                contentDescription = "扫描文件夹",
-                            )
-                            .clip(CircleShape)
-                            .background(secondaryPillBg)
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                    ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = palette.text, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("扫描文件夹", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
+        AppleEmptyStateView(
+            icon = emptyIcon,
+            headline = emptyHeadline,
+            subtitle = emptySubtitle,
+            palette = palette,
+            primaryAction = primaryAction,
+            secondaryAction = secondaryAction,
+        )
     }
 }

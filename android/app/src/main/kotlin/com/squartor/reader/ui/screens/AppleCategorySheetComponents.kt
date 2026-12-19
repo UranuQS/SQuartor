@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -32,12 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -202,7 +197,7 @@ internal fun AppleSheetCloseButton(
             ),
     ) {
         Icon(
-            imageVector = Icons.Rounded.Close,
+            imageVector = SquartorIcons.Close,
             contentDescription = "关闭",
             tint = colors.textPrimary.copy(alpha = 0.88f),
             modifier = Modifier.size(16.dp),
@@ -638,7 +633,7 @@ private fun AppleInsetListCell(
         if (selected) {
             Spacer(modifier = Modifier.width(6.dp))
             Icon(
-                imageVector = Icons.Rounded.Check,
+                imageVector = SquartorIcons.Check,
                 contentDescription = null,
                 tint = if (colors.isDark) colors.textActive else colors.accentTint,
                 modifier = Modifier.size(16.dp),
@@ -724,8 +719,8 @@ internal data class AppleQuickActionItem(
 )
 
 internal fun resolveAppleQuickActionIcon(label: String): ImageVector = when {
-    label.contains("历史") || label.contains("记录") || label.contains("最近") -> Icons.Rounded.History
-    else -> Icons.Rounded.BookmarkBorder
+    label.contains("历史") || label.contains("记录") || label.contains("最近") -> SquartorIcons.History
+    else -> SquartorIcons.BookmarkBorder
 }
 
 @Composable
@@ -784,7 +779,7 @@ internal fun AppleQuickActionCard(
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = SquartorIcons.ChevronRight,
                     contentDescription = null,
                     tint = colors.textMuted.copy(alpha = 0.72f),
                     modifier = Modifier.size(16.dp),

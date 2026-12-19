@@ -6,6 +6,7 @@ import android.util.LruCache
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -935,6 +936,11 @@ internal fun ShelfUnifiedActionPillButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val animatedTint by animateColorAsState(
+        targetValue = tint,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "unifiedPillBtnTint",
+    )
     val pressScale by animateFloatAsState(
         targetValue = when {
             isScrubHighlighted -> 1.08f
@@ -987,7 +993,7 @@ internal fun ShelfUnifiedActionPillButton(
                 Icon(
                     imageVector = targetIcon,
                     contentDescription = contentDescription,
-                    tint = tint,
+                    tint = animatedTint,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -995,7 +1001,7 @@ internal fun ShelfUnifiedActionPillButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = tint,
+                tint = animatedTint,
                 modifier = Modifier.size(20.dp),
             )
         }

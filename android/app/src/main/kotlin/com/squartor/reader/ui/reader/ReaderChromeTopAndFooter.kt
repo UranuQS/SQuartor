@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
@@ -26,18 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.rounded.AutoAwesomeMotion
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Collections
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -236,7 +225,7 @@ internal fun BoxScope.ChromeTopBarHost(
             listOf(
                 FusedCapsuleAction(
                     key = "reader_search",
-                    icon = Icons.Rounded.Search,
+                    icon = SquartorIcons.Search,
                     contentDescription = "全书搜索",
                     tint = if (hasActiveSearchSession) dockActiveTint else glass.text,
                     active = false,
@@ -249,7 +238,7 @@ internal fun BoxScope.ChromeTopBarHost(
                 ),
                 FusedCapsuleAction(
                     key = "reader_gallery",
-                    icon = if (isWebComic) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.Collections,
+                    icon = if (isWebComic) SquartorIcons.ViewList else SquartorIcons.Collections,
                     contentDescription = if (isWebComic) "章节目录" else "书内插图",
                     tint = glass.text,
                     active = false,
@@ -262,7 +251,7 @@ internal fun BoxScope.ChromeTopBarHost(
                 ),
                 FusedCapsuleAction(
                     key = "reader_page_wheel",
-                    icon = Icons.Rounded.AutoAwesomeMotion,
+                    icon = SquartorIcons.AutoAwesomeMotion,
                     contentDescription = "页码跳转",
                     tint = glass.text,
                     active = false,
@@ -413,7 +402,7 @@ private fun ChromeTopCloseOrb(
         contentDescription = "退出阅读",
     ) {
         Icon(
-            imageVector = Icons.Rounded.Close,
+            imageVector = SquartorIcons.Close,
             contentDescription = null,
             tint = iconTint,
             modifier = Modifier
@@ -526,7 +515,7 @@ private fun ChromeTopSearchQuickJumpPill(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ChevronLeft,
+                            imageVector = SquartorIcons.ChevronLeft,
                             contentDescription = null,
                             tint = iconTint,
                             modifier = Modifier.size(17.dp),
@@ -550,7 +539,7 @@ private fun ChromeTopSearchQuickJumpPill(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
+                            imageVector = SquartorIcons.ChevronRight,
                             contentDescription = null,
                             tint = iconTint,
                             modifier = Modifier.size(17.dp),
@@ -624,7 +613,7 @@ private fun ChromeTopBookmarkOrb(
                 },
         ) {
             Icon(
-                imageVector = Icons.Outlined.BookmarkBorder,
+                imageVector = SquartorIcons.BookmarkBorder,
                 contentDescription = null,
                 tint = lerpColor(iconTint, dockActiveTint, bookmarkFillProgress * 0.65f),
                 modifier = Modifier
@@ -635,7 +624,7 @@ private fun ChromeTopBookmarkOrb(
             )
             if (bookmarkFillProgress > 0.005f) {
                 Icon(
-                    imageVector = Icons.Rounded.Bookmark,
+                    imageVector = SquartorIcons.Bookmark,
                     contentDescription = null,
                     tint = dockActiveTint,
                     modifier = Modifier
@@ -750,7 +739,7 @@ internal fun ReaderPaperFooter(
             ),
     ) {
         Icon(
-            imageVector = if (isPaperDark) Icons.Rounded.DarkMode else Icons.Rounded.WbSunny,
+            imageVector = if (isPaperDark) SquartorIcons.DarkMode else SquartorIcons.WbSunny,
             contentDescription = null,
             tint = inkColor.copy(alpha = (inkColor.alpha * 0.85f).coerceIn(0f, 1f)),
             modifier = Modifier.size(10.5.dp),
@@ -764,7 +753,7 @@ internal fun ReaderPaperFooter(
         Spacer(modifier = Modifier.weight(1f))
         if (isBookmarked) {
             Icon(
-                imageVector = Icons.Rounded.Bookmark,
+                imageVector = SquartorIcons.Bookmark,
                 contentDescription = null,
                 tint = accentColor.copy(alpha = 0.82f),
                 modifier = Modifier.size(11.dp),

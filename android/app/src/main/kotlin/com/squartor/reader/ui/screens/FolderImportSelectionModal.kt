@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
@@ -43,11 +44,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -408,7 +404,7 @@ internal fun FolderImportSelectionModal(
     val sheetTint = remember(palette.isLight, style.glassBlurLevel) {
         val blur = style.glassBlurLevel.coerceIn(0f, 1f)
         if (isDark) {
-            Color(0xFF1A1C24).copy(alpha = (0.74f + blur * 0.16f).coerceIn(0.72f, 0.92f))
+            Color(0xFF1A1B24).copy(alpha = (0.74f + blur * 0.16f).coerceIn(0.72f, 0.92f))
         } else {
             Color(0xFFF6F7FB).copy(alpha = (0.76f + blur * 0.16f).coerceIn(0.74f, 0.94f))
         }
@@ -845,7 +841,7 @@ internal fun FolderImportSelectionModal(
                                         .background(accentColor.copy(alpha = 0.14f)),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.CreateNewFolder,
+                                        imageVector = SquartorIcons.CreateNewFolder,
                                         contentDescription = null,
                                         tint = accentColor,
                                         modifier = Modifier.size(18.dp),
@@ -906,7 +902,7 @@ internal fun FolderImportSelectionModal(
                                         .clickable { onDismiss() },
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Close,
+                                        imageVector = SquartorIcons.Close,
                                         contentDescription = "关闭",
                                         tint = textPrimary.copy(alpha = 0.88f),
                                         modifier = Modifier.size(17.dp),
@@ -985,7 +981,7 @@ internal fun FolderImportSelectionModal(
                     },
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = SquartorIcons.Add,
                         contentDescription = null,
                         tint = textPrimary,
                         modifier = Modifier.size(23.dp),
@@ -1204,7 +1200,7 @@ private fun FolderImportCoverGridTile(
             ) {
                 if (isChecked) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = SquartorIcons.Check,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(13.5.dp),

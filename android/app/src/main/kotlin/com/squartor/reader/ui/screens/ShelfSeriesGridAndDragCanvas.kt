@@ -894,8 +894,8 @@ private fun SeriesModalGridBranch(
                                         easing = FastOutSlowInEasing,
                                     ),
                                     placementSpec = spring(
-                                        dampingRatio = 0.84f,
-                                        stiffness = 460f,
+                                        dampingRatio = 0.86f,
+                                        stiffness = 420f,
                                     ),
                                 )
                             },
@@ -1117,8 +1117,8 @@ private fun SeriesModalListBranch(
                                         easing = FastOutSlowInEasing,
                                     ),
                                     placementSpec = spring(
-                                        dampingRatio = 0.84f,
-                                        stiffness = 460f,
+                                        dampingRatio = 0.86f,
+                                        stiffness = 420f,
                                     ),
                                 )
                             },

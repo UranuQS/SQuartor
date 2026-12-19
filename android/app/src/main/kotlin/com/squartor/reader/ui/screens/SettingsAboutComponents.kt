@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,9 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -92,7 +90,7 @@ internal fun AboutIconDetailRow(
             )
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            imageVector = SquartorIcons.ChevronRight,
             contentDescription = null,
             tint = palette.muted.copy(alpha = 0.62f),
             modifier = Modifier.size(19.dp),
@@ -136,7 +134,7 @@ internal fun AboutIos26SheetHeader(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Close,
+                imageVector = SquartorIcons.Close,
                 contentDescription = "关闭",
                 tint = palette.text.copy(alpha = 0.78f),
                 modifier = Modifier.size(16.dp),
@@ -238,7 +236,7 @@ internal fun AboutSubPageActionRow(
             )
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            imageVector = SquartorIcons.ChevronRight,
             contentDescription = null,
             tint = palette.muted.copy(alpha = 0.65f),
             modifier = Modifier.size(19.dp),

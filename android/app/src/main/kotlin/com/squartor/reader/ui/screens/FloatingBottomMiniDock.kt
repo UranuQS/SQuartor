@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -26,8 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -286,6 +285,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     discoveryRightActive: Boolean = false,
     discoveryLeftVisProvider: () -> Float,
     discoveryCenterVisProvider: () -> Float,
+    discoverySwipeDismissProgressProvider: () -> Float = { 0f },
     onDiscoveryLeftPlaced: (Rect) -> Unit,
     onDiscoveryCenterPlaced: (Rect) -> Unit,
     onDiscoveryFullPillPlaced: ((Rect) -> Unit)? = null,
@@ -319,6 +319,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     onAnnotSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier,
     lowerToMainDockBottom: Boolean = false,
+    isSingleSearchDrill: Boolean = false,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -708,16 +709,40 @@ internal fun UnifiedFloatingBottomMiniDock(
     val shouldDropTarget = isPureAllShowcase || (lowerToMainDockBottom && settledModeState.value != UnifiedMiniDockMode.None)
     // Lock Tab 2 Stats (`周/月/年 <-> 全部`) Mini-Dock onto the exact same critically-damped `460f`
     // curve as Top Bar, Annotations Wall padding, and Main Dock so every layer glides in lockstep!
-    // Discover/Shelf scroll compaction retains its brisk asymmetric suction/lift choreography.
-    val dropProgressState = animateFloatAsState(
-        targetValue = if (shouldDropTarget) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = if (isStatsMiniDock) Spring.DampingRatioNoBouncy else if (shouldDropTarget) 0.78f else 0.84f,
-            stiffness = if (isStatsMiniDock) 460f else if (shouldDropTarget) 330f else 780f,
-            visibilityThreshold = 0.001f,
-        ),
-        label = "unifiedMiniDockDropProgress",
-    )
+    // Discover/Shelf scroll compaction retains its brisk asymmetric suction/lift choreography, while
+    // exiting Single-Source Search Drill snaps dropProgress immediately to 0f so Explore's Mini-Dock
+    // rises cleanly from behind Main Dock's top rim instead of colliding at Main Dock height.
+    val dropProgressAnim = remember { Animatable(if (shouldDropTarget) 1f else 0f) }
+    var prevWasSingleSearchDrill by remember { mutableStateOf(isSingleSearchDrill) }
+    LaunchedEffect(shouldDropTarget, isSingleSearchDrill, settledModeState.value) {
+        val exitedSingleSearchDrill = prevWasSingleSearchDrill && !isSingleSearchDrill
+        prevWasSingleSearchDrill = isSingleSearchDrill
+        val target = if (shouldDropTarget) 1f else 0f
+        if (!shouldDropTarget && (exitedSingleSearchDrill || settledModeState.value == UnifiedMiniDockMode.None)) {
+            if (exitedSingleSearchDrill && settledModeState.value == UnifiedMiniDockMode.Discovery) {
+                // Exited straight from Search Detail (`×`) to Explore: snap out of lowered slot and
+                // rise smoothly from behind Main Dock's top rim!
+                dropProgressAnim.snapTo(0f)
+                internalRevealAnim.snapTo(0f)
+                internalRevealAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                )
+            } else {
+                dropProgressAnim.snapTo(0f)
+            }
+        } else if (abs(dropProgressAnim.value - target) > 0.001f) {
+            dropProgressAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = if (isStatsMiniDock) Spring.DampingRatioNoBouncy else if (shouldDropTarget) 0.78f else 0.84f,
+                    stiffness = if (isStatsMiniDock) 460f else if (shouldDropTarget) 330f else 780f,
+                    visibilityThreshold = 0.001f,
+                ),
+            )
+        }
+    }
+    val dropProgressState = dropProgressAnim.asState()
 
     // Discovery popovers now use Stretch liquid-neck choreography: the Mini-Dock stays intact in place,
     // sags/recoils physically with the liquid bridge, and hands back atomically without an artificial bounce.
@@ -1449,13 +1474,28 @@ internal fun UnifiedFloatingBottomMiniDock(
                 .graphicsLayer {
                     val p = evalLiveRise()
                     val revealAlpha = computeStatsMiniDockRevealAlpha(p, isBehindMainDockSlot = true)
-                    translationY = (1f - p) * riseOffsetPx
-                    val riseScale = 0.80f + 0.20f * p.coerceIn(0f, 1.06f)
+                    val isDiscoverySwipeContext = selectedTabState.value == 0 &&
+                        !isTabPagerTransitioningState.value &&
+                        (settledModeState.value == UnifiedMiniDockMode.Discovery ||
+                            lastNonNoneMode == UnifiedMiniDockMode.Discovery)
+                    val swipeDismissP = if (isDiscoverySwipeContext) {
+                        discoverySwipeDismissProgressProvider().coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val screenWPx = view.width.takeIf { it > 0 }?.toFloat() ?: (392f * density.density)
+                    translationX = if (swipeDismissP > 0.001f) screenWPx * swipeDismissP else 0f
+                    translationY = if (swipeDismissP > 0.001f) 0f else (1f - p) * riseOffsetPx
+                    val riseScale = if (swipeDismissP > 0.001f) {
+                        1f
+                    } else {
+                        0.80f + 0.20f * p.coerceIn(0f, 1.06f)
+                    }
                     // Responsive narrow-screen cushion when centered between the two compacted 44dp orbs
                     // (scale stays 1.0f on 392dp+ phones like MEIZU 20, gracefully fits on 360dp devices).
                     val dropP = dropProgressState.value.coerceIn(0f, 1f)
                     val dropFitScale = if (dropP > 0.005f && !isPureAllShowcase) {
-                        val screenWdp = (view.width.takeIf { it > 0 }?.toFloat() ?: (392f * density.density)) / density.density
+                        val screenWdp = screenWPx / density.density
                         val availMidDp = (screenWdp - 132f).coerceAtLeast(160f)
                         val nextOrbExtraDp = 52f * evalNextOrbReveal()
                         val liveTotalDp = evalLiveWidthDp() + nextOrbExtraDp
@@ -1479,7 +1519,12 @@ internal fun UnifiedFloatingBottomMiniDock(
                         consumedShelfFlightEpoch = consumedShelfFlightEpochState.intValue,
                         shelfFlightToBottom = shelfFlightToBottom,
                     )
-                    alpha = if (hideForUpwardTakeover) 0f else revealAlpha.coerceIn(0f, 1f)
+                    val swipeAlpha = (1f - swipeDismissP * 1.15f).coerceIn(0f, 1f)
+                    alpha = if (hideForUpwardTakeover) {
+                        0f
+                    } else {
+                        (revealAlpha.coerceIn(0f, 1f) * swipeAlpha).coerceIn(0f, 1f)
+                    }
                 },
         ) {
             Box(
@@ -2375,7 +2420,7 @@ private fun MiniDockNextPageOrbButton(
             )
         } else {
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = SquartorIcons.ChevronRight,
                 contentDescription = "下一页",
                 tint = orbIconTint,
                 modifier = Modifier.size(22.dp),

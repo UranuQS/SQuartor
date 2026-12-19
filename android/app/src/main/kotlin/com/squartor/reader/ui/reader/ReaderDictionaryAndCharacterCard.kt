@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -53,14 +54,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.SaveAlt
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -249,7 +242,7 @@ internal fun OfflineDictionaryPanel(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = null,
                     tint = glass.text,
                     modifier = Modifier.size(15.dp),
@@ -310,7 +303,7 @@ internal fun OfflineDictionaryPanel(
                         }
                     }
                     Icon(
-                        imageVector = Icons.Rounded.Edit,
+                        imageVector = SquartorIcons.Edit,
                         contentDescription = "编辑人物",
                         tint = glass.muted,
                         modifier = Modifier
@@ -407,7 +400,7 @@ internal fun OfflineDictionaryPanel(
                                 style = TextStyle(fontFeatureSettings = "tnum"),
                             )
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                imageVector = SquartorIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = selectedAccent,
                                 modifier = Modifier.size(13.dp),
@@ -554,7 +547,7 @@ internal fun CharacterNoteEditorPanel(
                 ) {
                     if (active) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = SquartorIcons.Check,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(12.dp),
@@ -777,7 +770,7 @@ internal fun ReaderQuoteCardPreviewOverlay(
                         .padding(horizontal = 18.dp, vertical = 11.dp),
                 ) {
                     Icon(
-                        imageVector = if (savedFeedback) Icons.Rounded.Check else Icons.Rounded.SaveAlt,
+                        imageVector = if (savedFeedback) SquartorIcons.Check else SquartorIcons.SaveAlt,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(17.dp),
@@ -821,7 +814,7 @@ internal fun ReaderQuoteCardPreviewOverlay(
                         .padding(horizontal = 18.dp, vertical = 11.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Share,
+                        imageVector = SquartorIcons.Share,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(17.dp),
@@ -1106,7 +1099,7 @@ internal fun ReaderRecapFloatingCard(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoStories,
+                            imageVector = SquartorIcons.AutoStories,
                             contentDescription = null,
                             tint = accent,
                             modifier = Modifier.size(14.dp),
@@ -1120,7 +1113,7 @@ internal fun ReaderRecapFloatingCard(
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = SquartorIcons.Close,
                             contentDescription = "关闭提示",
                             tint = glass.muted,
                             modifier = Modifier

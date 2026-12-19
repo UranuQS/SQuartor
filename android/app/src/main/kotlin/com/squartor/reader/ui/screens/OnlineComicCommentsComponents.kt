@@ -114,7 +114,7 @@ internal fun OnlineComicCommentsNonListState(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 24.dp, end = 20.dp, top = 7.dp, bottom = 7.dp),
+                            .padding(start = 20.dp, end = 16.dp, top = 7.dp, bottom = 7.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -184,7 +184,7 @@ internal fun OnlineComicCommentsNonListState(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 32.dp),
+                        .padding(horizontal = 16.dp, vertical = 32.dp),
                 ) {
                     Text(
                         text = errorMsg,
@@ -209,7 +209,7 @@ internal fun OnlineComicCommentsNonListState(
                         Text(
                             text = "重试",
                             color = accentOnGlass,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -221,7 +221,7 @@ internal fun OnlineComicCommentsNonListState(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 36.dp),
+                        .padding(horizontal = 16.dp, vertical = 36.dp),
                 ) {
                     Text(
                         text = emptyLabel,

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Typeface
 import android.os.Build
@@ -25,8 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -446,7 +445,7 @@ internal fun ReaderChapterPageWheelPanel(
                     .padding(horizontal = 11.dp, vertical = 4.dp),
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                    imageVector = SquartorIcons.Undo,
                     contentDescription = null,
                     tint = selectedAccentColor,
                     modifier = Modifier.size(13.dp),

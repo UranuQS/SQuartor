@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,9 +44,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -609,7 +607,7 @@ internal fun ShelfSearchFilterSlot(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Search,
+                                    imageVector = SquartorIcons.Search,
                                     contentDescription = null,
                                     tint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.65f),
                                     modifier = Modifier.size(18.dp),
@@ -667,7 +665,7 @@ internal fun ShelfSearchFilterSlot(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Close,
+                                            imageVector = SquartorIcons.Close,
                                             contentDescription = "清除搜索词",
                                             tint = palette.text.copy(alpha = 0.68f),
                                             modifier = Modifier.size(16.dp),

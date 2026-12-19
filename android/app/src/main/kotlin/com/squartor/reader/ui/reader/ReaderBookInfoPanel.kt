@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -28,12 +29,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -466,7 +461,7 @@ internal fun ReaderBookInfoSheet(
                                     .padding(start = 11.dp, top = 5.dp, end = 7.dp, bottom = 5.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CollectionsBookmark,
+                                    imageVector = SquartorIcons.CollectionsBookmark,
                                     contentDescription = null,
                                     tint = selectedAccent,
                                     modifier = Modifier.size(14.dp),
@@ -480,7 +475,7 @@ internal fun ReaderBookInfoSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    imageVector = SquartorIcons.ChevronRight,
                                     contentDescription = null,
                                     tint = selectedAccent,
                                     modifier = Modifier.size(15.dp),
@@ -529,7 +524,7 @@ internal fun ReaderBookInfoSheet(
                                             .padding(horizontal = 9.dp, vertical = 3.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Replay,
+                                            imageVector = SquartorIcons.Replay,
                                             contentDescription = null,
                                             tint = selectedAccent,
                                             modifier = Modifier.size(12.5.dp),
@@ -919,7 +914,7 @@ internal fun ReaderBookInfoSheet(
                                 ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Edit,
+                                imageVector = SquartorIcons.Edit,
                                 contentDescription = null,
                                 tint = glass.text,
                                 modifier = Modifier.size(17.dp),

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.BitmapFactory
 import com.squartor.reader.ui.glass.toHardwareBitmapOrSelf
 import android.util.Base64
@@ -50,11 +51,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Collections
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -301,7 +297,7 @@ internal fun ReaderImagesGallerySheet(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Collections,
+                                    imageVector = SquartorIcons.Collections,
                                     contentDescription = null,
                                     tint = glass.muted.copy(alpha = 0.6f),
                                     modifier = Modifier.size(34.dp),
@@ -416,7 +412,7 @@ internal fun ReaderImagesGallerySheet(
                                 ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = SquartorIcons.Close,
                                 contentDescription = null,
                                 tint = glass.text,
                                 modifier = Modifier.size(18.dp),
@@ -578,7 +574,7 @@ private fun GalleryWaterfallCard(
                         },
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Collections,
+                        imageVector = SquartorIcons.Collections,
                         contentDescription = null,
                         tint = glass.subtle.copy(alpha = 0.45f * (1f - revealProgress.value).coerceIn(0f, 1f)),
                         modifier = Modifier.size(24.dp),
@@ -675,7 +671,7 @@ private fun GalleryWaterfallCard(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = SquartorIcons.ChevronRight,
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier.size(13.dp),
@@ -826,7 +822,7 @@ internal fun ReaderWebComicChaptersSheet(
                     .padding(horizontal = 11.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SwapVert,
+                    imageVector = SquartorIcons.SwapVert,
                     contentDescription = null,
                     tint = glass.text,
                     modifier = Modifier.size(15.dp),
@@ -855,7 +851,7 @@ internal fun ReaderWebComicChaptersSheet(
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = "关闭",
                     tint = glass.text,
                     modifier = Modifier.size(17.dp),

@@ -623,8 +623,8 @@ internal fun VitroGlassPopoverMenuCore(
                             rowLocalBounds = ::rowLocalBounds,
                         )
                     },
-                    onPointerChanged = { menuOverlayPointer = it },
-                    onTouchingChanged = { isMenuTouching = it },
+                    onPointerChanged = { pos -> menuOverlayPointer = pos },
+                    onTouchingChanged = { touching -> isMenuTouching = touching },
                     onHoveredIndexChanged = { hoveredIndex = it },
                     onExpandedSubmenuIndexChanged = { expandedSubmenuIndex = it },
                     onDismiss = { currentOnDismiss() },
@@ -649,10 +649,8 @@ internal fun VitroGlassPopoverMenuCore(
                         },
                         panelTintOverride = tintOverride,
                         anchorTintOverride = if (anchorTintOverride.isSpecified) anchorTintOverride else tintOverride,
-                        pointerOverlayProvider = {
-                            if (menuOverlayPointer != Offset.Unspecified && !submenuShowTarget) menuOverlayPointer else Offset.Unspecified
-                        },
-                        pointerPressedProvider = { isMenuTouching && !submenuShowTarget },
+                        pointerOverlayProvider = { Offset.Unspecified },
+                        pointerPressedProvider = { false },
                         reserveRectProvider = { resolveCascadedTargetRect() },
                         openGlowProvider = { boxLeft, boxTop ->
                             val aOverlay = anchorRectRef[0]
@@ -946,11 +944,12 @@ internal fun VitroGlassPopoverMenuCore(
                 bottomClearancePx = with(density) { bottomClearanceDp.toPx() },
                 neckAnchorCenterX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x },
             )
-            val targetRectChanged = targetRectRef[0] != targetGeo.targetRect
+            val resolvedTargetRect = if (!visible && targetRectRef[0] != null) targetRectRef[0]!! else targetGeo.targetRect
+            val targetRectChanged = targetRectRef[0] != resolvedTargetRect
             anchorRectRef[0] = targetGeo.anchorRect
-            targetRectRef[0] = targetGeo.targetRect
-            if (targetRectChanged && visible && !targetGeo.targetRect.isEmpty) {
-                currentOnTargetBoundsChanged?.invoke(targetGeo.targetRect.translate(overlayOriginInRoot))
+            targetRectRef[0] = resolvedTargetRect
+            if (targetRectChanged && visible && !resolvedTargetRect.isEmpty) {
+                currentOnTargetBoundsChanged?.invoke(resolvedTargetRect.translate(overlayOriginInRoot))
             }
 
             // Always sync Glasmio settled bounds inside Layout whenever targetRect resizes (e.g. armed-delete label
@@ -963,13 +962,13 @@ internal fun VitroGlassPopoverMenuCore(
             val activePanelRect = if (liveSnap != null && liveSnap.hasAnchorBody && liveSnap.openProgress < 0.08f) {
                 liveSnap.anchorBodyRect
             } else {
-                liveSnap?.panelRect ?: targetGeo.targetRect
+                liveSnap?.panelRect ?: resolvedTargetRect
             }
             val targetWithCascade = Rect(
-                left = targetGeo.targetRect.left + parentInsetPx * p,
-                top = targetGeo.targetRect.top - parentRisePx * p,
-                right = targetGeo.targetRect.right - parentInsetPx * p,
-                bottom = targetGeo.targetRect.bottom - parentRisePx * p,
+                left = resolvedTargetRect.left + parentInsetPx * p,
+                top = resolvedTargetRect.top - parentRisePx * p,
+                right = resolvedTargetRect.right - parentInsetPx * p,
+                bottom = resolvedTargetRect.bottom - parentRisePx * p,
             )
             panelLeftRef[0] = targetWithCascade.left
             panelTopRef[0] = targetWithCascade.top
@@ -1007,11 +1006,11 @@ internal fun VitroGlassPopoverMenuCore(
                     startRect = targetGeo.anchorRect,
                     startW = targetGeo.anchorRect.width.coerceAtLeast(16f),
                     startH = targetGeo.anchorRect.height.coerceAtLeast(16f),
-                    endW = targetGeo.targetRect.width,
-                    endH = targetGeo.targetRect.height,
+                    endW = resolvedTargetRect.width,
+                    endH = resolvedTargetRect.height,
                     anchoredBottom = targetGeo.anchoredBottom,
-                    baseLeft = targetGeo.targetRect.left,
-                    baseTop = targetGeo.targetRect.top,
+                    baseLeft = resolvedTargetRect.left,
+                    baseTop = resolvedTargetRect.top,
                     curW = activePanelRect.width,
                     curH = activePanelRect.height,
                     curLeft = activePanelRect.left,

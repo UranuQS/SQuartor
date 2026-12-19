@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
@@ -33,10 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -1173,7 +1170,7 @@ internal fun DiscoveryMiniDockInnerRow(
                 .padding(horizontal = 6.dp),
         ) {
             Icon(
-                imageVector = if (categoryIsRanking) Icons.Rounded.LocalFireDepartment else Icons.Rounded.GridView,
+                imageVector = if (categoryIsRanking) SquartorIcons.LocalFireDepartment else SquartorIcons.GridView,
                 contentDescription = "分类",
                 tint = leftTint,
                 modifier = Modifier.size(15.dp),
@@ -1281,7 +1278,7 @@ internal fun DiscoveryMiniDockInnerRow(
                 val iconAlpha = (1f - m / 0.58f).coerceIn(0f, 1f)
                 if (iconAlpha > 0.01f) {
                     Icon(
-                        imageVector = Icons.Rounded.UnfoldMore,
+                        imageVector = SquartorIcons.UnfoldMore,
                         contentDescription = null,
                         tint = (if (canJumpPage) restingInk else disabledInk).copy(
                             alpha = if (canJumpPage) 0.78f else 0.34f,

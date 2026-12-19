@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -35,10 +36,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -138,7 +135,7 @@ internal fun VeneraSourceSettingsSheet(
                     .clip(CircleShape)
                     .background(neutralOrbBg),
             ) {
-                Icon(Icons.Rounded.Close, "关闭", tint = palette.text, modifier = Modifier.size(16.dp))
+                Icon(SquartorIcons.Close, "关闭", tint = palette.text, modifier = Modifier.size(16.dp))
             }
             Text(
                 text = "${target.name} · 源设置",
@@ -573,7 +570,7 @@ internal fun VeneraSourceAccountSheet(
                     .clip(CircleShape)
                     .background(neutralOrbBg),
             ) {
-                Icon(Icons.Rounded.Close, "关闭", tint = palette.text.copy(alpha = 0.78f), modifier = Modifier.size(16.dp))
+                Icon(SquartorIcons.Close, "关闭", tint = palette.text.copy(alpha = 0.78f), modifier = Modifier.size(16.dp))
             }
             Text(
                 text = "${target.name} · 账号",
@@ -672,7 +669,7 @@ internal fun VeneraSourceAccountSheet(
                             isDarkSurface = isDark,
                         ),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, null, tint = Color(0xFFE5484D), modifier = Modifier.size(16.dp))
+                    Icon(SquartorIcons.Logout, null, tint = Color(0xFFE5484D), modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("退出登录", color = Color(0xFFE5484D), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -729,7 +726,7 @@ internal fun VeneraSourceAccountSheet(
                             ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Language,
+                            imageVector = SquartorIcons.Language,
                             contentDescription = null,
                             tint = accent,
                             modifier = Modifier.size(16.dp),
@@ -848,7 +845,7 @@ internal fun SheetInputField(
                     ) { onValueChange("") },
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = SquartorIcons.Close,
                     contentDescription = "清空$label",
                     tint = palette.text.copy(alpha = 0.58f),
                     modifier = Modifier.size(14.dp),
@@ -911,7 +908,7 @@ internal fun VeneraWebviewLoginSheet(
                     .clip(CircleShape)
                     .background(neutralOrbBg),
             ) {
-                Icon(Icons.Rounded.Close, "关闭", tint = palette.text, modifier = Modifier.size(16.dp))
+                Icon(SquartorIcons.Close, "关闭", tint = palette.text, modifier = Modifier.size(16.dp))
             }
 
             Text(

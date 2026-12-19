@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -34,23 +35,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,6 +79,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
@@ -97,12 +88,16 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassSegmentedDock
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.MINI_DOCK_HEIGHT
+import com.squartor.reader.ui.glass.MINI_DOCK_PAD
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
+import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.glass.glassSceneBackdropWithHeroPatchFreeze
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import java.time.Instant
 import java.time.LocalDate
@@ -163,8 +158,11 @@ fun RecentReadingFullScreenPage(
     val isDark = !palette.isLight
     val isLight = palette.isLight
 
-    val pageBackdrop = rememberGlassSceneBackdrop()
-    val effectiveBackdrop = pageBackdrop
+    val preBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
+        readingStyle = readingStyle,
+        isLight = isLight,
+    )
+    val effectiveBackdrop = preBlurBundle.effectiveBackdrop
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
 
@@ -444,17 +442,22 @@ fun RecentReadingFullScreenPage(
     // 单行顶栏(44) + 搜索槽(展开 56)；分段筛选已迁移至底部悬浮液态玻璃小 Dock，顶部释放更大阅读画布
     val topBarHeightDp = topInset + 10.dp + 44.dp
 
+    com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(preBlurBundle) {
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(canvasBg),
     ) {
-        // Layer 0 (recorded into pageBackdrop so top & hoisted bottom Liquid Glass controls refract
-        // live scrolling content and keep Hero cover patches during open/close with zero white-hole snap!)
+        // Layer 0 (recorded into pageBackdrop & pre-blurred into SubpageGlassPreBlurBundle so top &
+        // hoisted bottom Liquid Glass controls run Single-Pass AGSL + BigGlow with zero white-hole snap!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .glassSceneBackdropWithHeroPatchFreeze(pageBackdrop)
+                .subpageGlassSceneBackdrop(
+                    bundle = preBlurBundle,
+                    fullFrameBakeProvider = { showClearMenu || clearMenuPresenting || contextTargetBook != null },
+                    useHeroPatchFreeze = true,
+                )
                 .background(canvasBg),
         ) {
             DarkTopCoolBlackHeaderBand(
@@ -527,11 +530,11 @@ fun RecentReadingFullScreenPage(
                         state = gridState,
                         contentPadding = PaddingValues(
                             top = topBarHeightDp + 16.dp + 56.dp * searchExpandAnim.value,
-                            start = 20.dp,
-                            end = 20.dp,
+                            start = 16.dp,
+                            end = 16.dp,
                             bottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) + 44.dp + 24.dp,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(if (listMode) 0.dp else 13.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (listMode) 0.dp else 10.5.dp),
                         verticalArrangement = Arrangement.spacedBy(if (listMode) 0.dp else 14.dp),
                         modifier = Modifier
                             .fillMaxSize()
@@ -543,30 +546,23 @@ fun RecentReadingFullScreenPage(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 96.dp, bottom = 48.dp),
+                                        .padding(top = 88.dp, bottom = 48.dp),
                                 ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                            contentDescription = null,
-                                            tint = palette.muted.copy(alpha = 0.45f),
-                                            modifier = Modifier.size(38.dp),
-                                        )
-                                        Text(
-                                            text = when {
-                                                searchQuery.isNotBlank() -> "没有匹配的阅读记录"
-                                                tabFilter == RecentReadingFilterTab.All -> "还没有最近阅读记录"
-                                                tabFilter == RecentReadingFilterTab.Local -> "还没有本地书籍阅读记录"
-                                                else -> "还没有在线阅读记录"
-                                            },
-                                            color = palette.muted,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
+                                    AppleEmptyStateView(
+                                        icon = if (searchQuery.isNotBlank()) SquartorIcons.Search else SquartorIcons.MenuBook,
+                                        headline = when {
+                                            searchQuery.isNotBlank() -> "没有匹配的阅读记录"
+                                            tabFilter == RecentReadingFilterTab.All -> "还没有最近阅读记录"
+                                            tabFilter == RecentReadingFilterTab.Local -> "还没有本地书籍阅读记录"
+                                            else -> "还没有在线阅读记录"
+                                        },
+                                        subtitle = if (searchQuery.isNotBlank()) {
+                                            "试试调整书名或作者关键词"
+                                        } else {
+                                            "打开任意本地书籍或在线作品后，阅读足迹会出现在这里"
+                                        },
+                                        palette = palette,
+                                    )
                                 }
                             }
                         } else {
@@ -581,7 +577,7 @@ fun RecentReadingFullScreenPage(
                                             .animateItem(
                                                 fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                                 fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                                placementSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
+                                                placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                             )
                                             .fillMaxWidth()
                                             .padding(
@@ -601,6 +597,7 @@ fun RecentReadingFullScreenPage(
                                             color = palette.muted,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
                                         )
                                     }
                                 }
@@ -632,7 +629,7 @@ fun RecentReadingFullScreenPage(
                                         .animateItem(
                                             fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                             fadeOutSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                                            placementSpec = spring(dampingRatio = 0.80f, stiffness = 300f),
+                                            placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                         )
                                         .graphicsLayer {
                                             val p = dissolveProgress.value.coerceIn(0f, 1f)
@@ -730,7 +727,7 @@ fun RecentReadingFullScreenPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 16.dp)
                     .height(44.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -750,7 +747,7 @@ fun RecentReadingFullScreenPage(
                             modifier = Modifier.size(44.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ChevronLeft,
+                                imageVector = SquartorIcons.ChevronLeft,
                                 contentDescription = "返回",
                                 tint = palette.text,
                                 modifier = Modifier.size(22.dp),
@@ -763,7 +760,7 @@ fun RecentReadingFullScreenPage(
                             modifier = Modifier.size(44.dp),
                         ) {
                             ShelfUnifiedActionPillButton(
-                                icon = Icons.Rounded.Close,
+                                icon = SquartorIcons.Close,
                                 contentDescription = "退出选择",
                                 tint = palette.text,
                                 isLight = isLight,
@@ -783,7 +780,7 @@ fun RecentReadingFullScreenPage(
                 val actionItems = listOf(
                     ShelfActionPillItem(
                         key = "view",
-                        icon = if (isListView) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
+                        icon = if (isListView) SquartorIcons.GridView else SquartorIcons.ViewList,
                         contentDescription = if (isListView) "切换为三列网格" else "切换为列表视图",
                         tint = palette.text,
                         animateIconChange = true,
@@ -797,7 +794,7 @@ fun RecentReadingFullScreenPage(
                     ),
                     ShelfActionPillItem(
                         key = "search",
-                        icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                        icon = if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search,
                         contentDescription = if (searchExpanded) "收起搜索" else "搜索阅读记录",
                         tint = if (searchExpanded || searchQuery.isNotBlank()) accentText else palette.text,
                         animateIconChange = true,
@@ -816,7 +813,7 @@ fun RecentReadingFullScreenPage(
                     ),
                     ShelfActionPillItem(
                         key = "clear",
-                        icon = Icons.Rounded.DeleteOutline,
+                        icon = SquartorIcons.DeleteOutline,
                         contentDescription = "清除阅读历史",
                         tint = if (allItems.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
                         onClick = {
@@ -870,7 +867,7 @@ fun RecentReadingFullScreenPage(
                                 .padding(horizontal = 4.dp),
                         ) {
                             ShelfUnifiedActionPillButton(
-                                icon = Icons.Rounded.SelectAll,
+                                icon = SquartorIcons.SelectAll,
                                 contentDescription = "全选",
                                 tint = if (allVisibleSelected) accentText else palette.text,
                                 isLight = isLight,
@@ -882,7 +879,7 @@ fun RecentReadingFullScreenPage(
                                 },
                             )
                             ShelfUnifiedActionPillButton(
-                                icon = Icons.Rounded.SwapHoriz,
+                                icon = SquartorIcons.SwapHoriz,
                                 contentDescription = "反选",
                                 tint = palette.text,
                                 isLight = isLight,
@@ -894,7 +891,7 @@ fun RecentReadingFullScreenPage(
                                 },
                             )
                             ShelfUnifiedActionPillButton(
-                                icon = Icons.Rounded.Check,
+                                icon = SquartorIcons.Check,
                                 contentDescription = "确认删除",
                                 tint = RecentDangerColor.copy(alpha = if (selectedVisibleIds.isEmpty()) 0.38f else 1f),
                                 isLight = isLight,
@@ -934,51 +931,65 @@ fun RecentReadingFullScreenPage(
         }
 
         // Layer 2.5: 底部居中悬浮液态玻璃小 Dock（[ 全部 | 书架 | 漫画 ]，提升至 z=66f 与主发现页共享 Hero 退场/返场）
+        val recentBottomDockVis by animateFloatAsState(
+            targetValue = if (!searchExpanded && !isSelectionMode) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (!searchExpanded && !isSelectionMode) 180 else 140,
+                easing = FastOutSlowInEasing,
+            ),
+            label = "recentMiniDockVis",
+        )
         SubpageBottomMiniDockPortal(slotKey = "recent_reading") {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = !searchExpanded && !isSelectionMode,
-                enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                    androidx.compose.animation.slideInVertically(spring(dampingRatio = 0.84f, stiffness = 460f)) { h -> h / 2 },
-                exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                    androidx.compose.animation.slideOutVertically(
-                        spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy, stiffness = 520f),
-                    ) { h -> h / 2 },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = (com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) - 18.dp).coerceAtLeast(0.dp)),
-            ) {
-                Box(
-                    modifier = Modifier.drawBehind {
-                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
-                    },
-                ) {
-                    LiquidGlassSegmentedDock(
-                        labels = recentMiniDockLabels,
-                        selectedIndex = selectedFilter.ordinal,
-                        onSelectIndex = { idx ->
-                            RecentReadingFilterTab.entries.getOrNull(idx)?.let { next ->
-                                if (selectedFilter != next) {
-                                    exitSelection()
-                                    selectedFilter = next
-                                }
+            com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(preBlurBundle) {
+                if (recentBottomDockVis > 0.004f) {
+                    val segPillWidthDp = 68.dp * recentMiniDockLabels.size + MINI_DOCK_PAD * 2
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom))
+                            .graphicsLayer {
+                                alpha = recentBottomDockVis
+                                translationY = (1f - recentBottomDockVis) * 20.dp.toPx()
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                             }
-                        },
-                        palette = palette,
-                        backdrop = isolatedBottomBackdrop,
-                        slotWidth = 68.dp,
-                        style = readingStyle,
-                    )
+                            .width(segPillWidthDp)
+                            .height(MINI_DOCK_HEIGHT)
+                            .drawBehind {
+                                syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
+                            },
+                    ) {
+                        LiquidGlassSegmentedDock(
+                            labels = recentMiniDockLabels,
+                            selectedIndex = selectedFilter.ordinal,
+                            onSelectIndex = { idx ->
+                                RecentReadingFilterTab.entries.getOrNull(idx)?.let { next ->
+                                    if (selectedFilter != next) {
+                                        exitSelection()
+                                        selectedFilter = next
+                                    }
+                                }
+                            },
+                            palette = palette,
+                            backdrop = isolatedBottomBackdrop,
+                            slotWidth = 68.dp,
+                            style = readingStyle,
+                            isHidden = recentBottomDockVis <= 0.004f,
+                            touchEnabled = !searchExpanded && !isSelectionMode,
+                            modifier = Modifier.wrapContentSize(unbounded = true),
+                        )
+                    }
                 }
             }
         }
 
         // 清除阅读历史：点击右上垃圾桶后，整颗功能胶囊原位形变为液态玻璃列表做二次确认；
-        // 菜单呈现期间整颗胶囊让位，关闭归位时按 UI_DESIGN_SPEC §4 执行惯性回弹。
+        // 菜单呈现期间整颗胶囊让位，关闭归位时按 DESIGN.md §4 执行无回弹平滑落位。
         val clearItems = remember(allItems.size) {
             listOf(
                 VitroGlassPopoverItem(
                     label = "清除未收藏",
-                    icon = Icons.Rounded.DeleteOutline,
+                    icon = SquartorIcons.DeleteOutline,
                     tint = RecentDangerColor,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -987,7 +998,7 @@ fun RecentReadingFullScreenPage(
                 ),
                 VitroGlassPopoverItem(
                     label = "选择书籍删除",
-                    icon = Icons.Rounded.SelectAll,
+                    icon = SquartorIcons.SelectAll,
                     tint = RecentDangerColor,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1005,8 +1016,35 @@ fun RecentReadingFullScreenPage(
             backdrop = effectiveBackdrop,
             width = 212.dp,
             anchorCornerDp = 22.dp,
-            // 整颗胶囊本身就是形变主体：不叠加单个垃圾桶图标拷贝，避免看起来像「图标弹出列表」。
             anchorIcon = null,
+            anchorContent = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                    val anchorIcons = listOf(
+                        (if (isListView) SquartorIcons.GridView else SquartorIcons.ViewList) to palette.text,
+                        (if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search) to
+                            (if (searchExpanded || searchQuery.isNotBlank()) accentText else palette.text),
+                        SquartorIcons.DeleteOutline to
+                            (if (allItems.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text),
+                    )
+                    anchorIcons.forEach { (icon, tint) ->
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            },
             onPresentingChanged = { clearMenuPresenting = it },
             onOrbVisibilityChanged = { clearOrbVisibility = it },
         )
@@ -1020,7 +1058,7 @@ fun RecentReadingFullScreenPage(
                 listOf(
                     VitroGlassPopoverItem(
                         label = "移出最近阅读",
-                        icon = Icons.Rounded.DeleteOutline,
+                        icon = SquartorIcons.DeleteOutline,
                         tint = RecentDangerColor,
                         onClick = {
                             onRemoveTransientRecent(targetForMenu.book.id)
@@ -1039,6 +1077,18 @@ fun RecentReadingFullScreenPage(
             backdrop = effectiveBackdrop,
             width = 164.dp,
             anchorCornerDp = 14.dp,
+            anchorContent = {
+                Text(
+                    text = targetForMenu?.book?.title?.displayAppZh().orEmpty(),
+                    color = palette.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            },
         )
+    }
     }
 }

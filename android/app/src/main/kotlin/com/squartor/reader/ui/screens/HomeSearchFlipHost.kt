@@ -9,8 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -337,7 +335,7 @@ class HomeSearchFlipHost(
                             animationSpec = spring(
                                 dampingRatio = com.squartor.reader.HeroMotionSpec.DAMPING_CRITICAL,
                                 stiffness = com.squartor.reader.HeroMotionSpec.CLOSE_X_STIFFNESS,
-                                visibilityThreshold = com.squartor.reader.HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                                visibilityThreshold = com.squartor.reader.HeroMotionSpec.CLOSE_COVER_AXIS_VISIBILITY_THRESHOLD,
                             ),
                         )
                     }
@@ -485,9 +483,9 @@ class HomeSearchFlipHost(
         dismissPopovers()
         val next = !searchExpandedState.value
         searchExpandedState.value = next
-        if (!next) {
-            searchQueryState.value = ""
-        }
+        // Do NOT clear searchQueryState synchronously on close: ReadingNowOnlineComicSearchFace
+        // clears query & search sections after the exit fade/glide reaches 0f so the Search Bar
+        // and Search Detail never flash empty/placeholder mid-transition.
     }
 
     fun collapseSearch() {

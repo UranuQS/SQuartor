@@ -1,5 +1,6 @@
 package com.squartor.reader
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.os.Environment
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -8,18 +9,19 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import kotlinx.coroutines.launch
 /**
  * 「引用原文件」被用户移动 / 删除且自动找回失败时，覆盖在阅读页之上的明确兜底界面（绝不白屏）。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MissingBookSourceOverlay(
     viewModel: AppViewModel,
@@ -72,10 +75,13 @@ internal fun MissingBookSourceOverlay(
                 onClick = {},
             ),
     ) {
+        val stableTopInset = maxOf(
+            WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
+            WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
+        )
         Box(
             modifier = Modifier
-                .statusBarsPadding()
-                .padding(start = 20.dp, top = 12.dp)
+                .padding(start = 16.dp, top = stableTopInset + 10.dp)
                 .size(44.dp)
                 .clip(CircleShape)
                 .background(palette.card)
@@ -83,7 +89,7 @@ internal fun MissingBookSourceOverlay(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                imageVector = SquartorIcons.ChevronLeft,
                 contentDescription = "返回",
                 tint = palette.text,
                 modifier = Modifier.size(22.dp),
@@ -99,7 +105,7 @@ internal fun MissingBookSourceOverlay(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.LinkOff,
+                imageVector = SquartorIcons.LinkOff,
                 contentDescription = null,
                 tint = palette.muted,
                 modifier = Modifier.size(40.dp),

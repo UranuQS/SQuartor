@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -14,7 +15,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -28,13 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.SaveAlt
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -160,21 +153,6 @@ internal fun StatsIos27TopHeader(
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "statsTopGlassTint",
     )
-    val opticalRimBrush = remember(topIsLight) {
-        if (topIsLight) {
-            Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.72f),
-                0.38f to Color.Black.copy(alpha = 0.045f),
-                1f to Color.Black.copy(alpha = 0.075f),
-            )
-        } else {
-            Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.28f),
-                0.38f to Color.White.copy(alpha = 0.09f),
-                1f to Color.White.copy(alpha = 0.16f),
-            )
-        }
-    }
 
     // Left capsule landing recoil bounce matching SharedTopLeftTitlePill in MainSharedTopBar.kt 1:1
     val leftLandBounceScale = remember { Animatable(1f) }
@@ -279,8 +257,7 @@ internal fun StatsIos27TopHeader(
                     showFingerHighlight = true,
                     tintOverride = glassTintOverride,
                     onClick = stableLeftClick,
-                )
-                .border(width = 0.8.dp, brush = opticalRimBrush, shape = pillShape),
+                ),
         ) {
             CompositionLocalProvider(
                 LocalVitroBackdrop provides null,
@@ -328,7 +305,7 @@ internal fun StatsIos27TopHeader(
                         )
                     } else if (activeSeriesTitle != null) {
                         Icon(
-                            imageVector = Icons.Rounded.ChevronLeft,
+                            imageVector = SquartorIcons.ChevronLeft,
                             contentDescription = "返回系列总览",
                             tint = primaryInk,
                             modifier = Modifier.size(20.dp),
@@ -446,8 +423,7 @@ internal fun StatsIos27TopHeader(
                     showFingerHighlight = true,
                     tintOverride = glassTintOverride,
                     onClick = null,
-                )
-                .border(width = 0.8.dp, brush = opticalRimBrush, shape = pillShape),
+                ),
         ) {
             CompositionLocalProvider(
                 LocalVitroBackdrop provides null,
@@ -462,7 +438,7 @@ internal fun StatsIos27TopHeader(
                     val seriesInteraction = remember { MutableInteractionSource() }
                     val seriesPressed by seriesInteraction.collectIsPressedAsState()
                     val seriesBtnScale by animateFloatAsState(
-                        targetValue = if (seriesPressed) 0.90f else 1f,
+                        targetValue = if (seriesPressed) 1.08f else 1f,
                         animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
                         label = "statsSeriesBtnScale",
                     )
@@ -511,7 +487,7 @@ internal fun StatsIos27TopHeader(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.SwapHoriz,
+                                    imageVector = SquartorIcons.SwapHoriz,
                                     contentDescription = null,
                                     tint = primaryInk.copy(alpha = 0.90f),
                                     modifier = Modifier.size(15.dp),
@@ -539,7 +515,7 @@ internal fun StatsIos27TopHeader(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (isSeries) Icons.Rounded.Layers else Icons.AutoMirrored.Rounded.MenuBook,
+                                        imageVector = if (isSeries) SquartorIcons.Layers else SquartorIcons.MenuBook,
                                         contentDescription = null,
                                         tint = if (isSeries) Color.White else primaryInk.copy(alpha = 0.90f),
                                         modifier = Modifier.size(14.5.dp),
@@ -599,7 +575,7 @@ internal fun StatsIos27TopHeader(
                             ),
                     ) {
                         Icon(
-                            imageVector = if (isAnnotationsWall) Icons.Rounded.SaveAlt else Icons.Rounded.Image,
+                            imageVector = if (isAnnotationsWall) SquartorIcons.SaveAlt else SquartorIcons.Image,
                             contentDescription = null,
                             tint = if (exportEnabled) primaryInk.copy(alpha = 0.90f) else primaryInk.copy(alpha = 0.34f),
                             modifier = Modifier.size(17.5.dp),

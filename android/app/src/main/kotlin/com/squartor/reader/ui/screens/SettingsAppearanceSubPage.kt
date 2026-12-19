@@ -1,8 +1,11 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,23 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.DarkMode as RoundedDarkMode
-import androidx.compose.material.icons.rounded.LightMode as RoundedLightMode
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SettingsBrightness
-import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -78,6 +65,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -117,6 +105,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 internal val CURATED_CUSTOM_PRESETS: List<Pair<String, Int>> = listOf(
     "酒红" to 0xFF9E3A4A.toInt(),
@@ -146,9 +135,37 @@ internal fun AppearanceAndGlassSubPage(
     onBack: () -> Unit,
 ) {
     val currentStyle by rememberUpdatedState(style)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val accentPalette = rememberSettingsAccentPalette(palette)
+    var uiFontStatusHint by remember { mutableStateOf<String?>(null) }
+    val uiFontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val imported = com.squartor.reader.ui.theme.importCustomUiFontFromUri(context, uri)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (imported != null) {
+                    val prevPath = currentStyle.appFontPath
+                    onUpdateStyle(
+                        currentStyle.copy(
+                            appFontName = imported.displayName,
+                            appFontPath = imported.filePath,
+                        ),
+                    )
+                    if (prevPath != null && prevPath != imported.filePath) {
+                        com.squartor.reader.ui.theme.deleteManagedUiFontFileIfOwned(context, prevPath)
+                    }
+                    uiFontStatusHint = null
+                } else {
+                    uiFontStatusHint = "无法解析所选文件，请选择有效的 .ttf 或 .otf 字体"
+                }
+            }
+        }
+    }
 
     var isScrubbingBlur by remember { mutableStateOf(false) }
     var localBlur by remember { mutableFloatStateOf(style.glassBlurLevel) }
@@ -283,10 +300,10 @@ internal fun AppearanceAndGlassSubPage(
                 openCanvas = false,
                 optionIconProvider = { mode ->
                     when (mode) {
-                        AppBrightnessMode.system -> Icons.Rounded.SettingsBrightness
-                        AppBrightnessMode.light -> Icons.Rounded.RoundedLightMode
-                        AppBrightnessMode.dark -> Icons.Rounded.RoundedDarkMode
-                        AppBrightnessMode.scheduled -> Icons.Rounded.Schedule
+                        AppBrightnessMode.system -> SquartorIcons.SettingsBrightness
+                        AppBrightnessMode.light -> SquartorIcons.LightMode
+                        AppBrightnessMode.dark -> SquartorIcons.DarkMode
+                        AppBrightnessMode.scheduled -> SquartorIcons.Schedule
                     }
                 },
                 onSelect = { nextMode ->
@@ -337,9 +354,9 @@ internal fun AppearanceAndGlassSubPage(
                 openCanvas = false,
                 optionIconProvider = { src ->
                     when (src) {
-                        ThemeColorSource.bookCover -> Icons.Rounded.AutoStories
-                        ThemeColorSource.wallpaper -> Icons.Rounded.Wallpaper
-                        ThemeColorSource.custom -> Icons.Rounded.Palette
+                        ThemeColorSource.bookCover -> SquartorIcons.AutoStories
+                        ThemeColorSource.wallpaper -> SquartorIcons.Wallpaper
+                        ThemeColorSource.custom -> SquartorIcons.Palette
                     }
                 },
                 onSelect = { src ->
@@ -396,6 +413,34 @@ internal fun AppearanceAndGlassSubPage(
                 },
             )
             SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
+            UiFontImportRow(
+                customFontName = style.appFontName,
+                hasCustomFont = !style.appFontPath.isNullOrBlank(),
+                errorHint = uiFontStatusHint,
+                palette = palette,
+                accentColor = accentPalette.accentText,
+                onPickFont = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    uiFontPickerLauncher.launch(
+                        arrayOf(
+                            "font/ttf",
+                            "font/otf",
+                            "application/x-font-ttf",
+                            "application/x-font-opentype",
+                            "application/octet-stream",
+                            "*/*",
+                        ),
+                    )
+                },
+                onResetDefault = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    val prevPath = currentStyle.appFontPath
+                    onUpdateStyle(currentStyle.copy(appFontName = null, appFontPath = null))
+                    com.squartor.reader.ui.theme.deleteManagedUiFontFileIfOwned(context, prevPath)
+                    uiFontStatusHint = null
+                },
+            )
+            SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
             SettingsToggleRow(
                 title = "应用内繁体转简体",
                 checked = style.convertAppTraditionalToSimplified,
@@ -416,6 +461,112 @@ internal fun AppearanceAndGlassSubPage(
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onUpdateStyle(currentStyle.copy(hideR18InWaterfall = enabled))
                 },
+            )
+        }
+    }
+}
+
+@Composable
+private fun UiFontImportRow(
+    customFontName: String?,
+    hasCustomFont: Boolean,
+    errorHint: String?,
+    palette: AppPalette,
+    accentColor: Color,
+    onPickFont: () -> Unit,
+    onResetDefault: () -> Unit,
+) {
+    val pillBg = if (palette.isLight) Color(0xFF131826).copy(alpha = 0.06f) else Color.White.copy(alpha = 0.09f)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "应用界面字体",
+                    color = palette.text,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+                Text(
+                    text = if (hasCustomFont && !customFontName.isNullOrBlank()) {
+                        customFontName
+                    } else {
+                        "默认 · Inter + 系统中文"
+                    },
+                    color = palette.muted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+            if (hasCustomFont) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(CircleShape)
+                        .background(pillBg, CircleShape)
+                        .glassPressable(
+                            onClick = onResetDefault,
+                            shape = CircleShape,
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = !palette.isLight,
+                            contentDescription = "恢复默认界面字体",
+                        )
+                        .padding(horizontal = 11.dp),
+                ) {
+                    Text(
+                        text = "恢复默认",
+                        color = palette.text.copy(alpha = 0.82f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = if (palette.isLight) 0.12f else 0.18f), CircleShape)
+                    .glassPressable(
+                        onClick = onPickFont,
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = !palette.isLight,
+                        contentDescription = "导入本地界面字体",
+                    )
+                    .padding(horizontal = 12.dp),
+            ) {
+                Text(
+                    text = if (hasCustomFont) "更换" else "导入字体",
+                    color = accentColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (!errorHint.isNullOrBlank()) {
+            Text(
+                text = errorHint,
+                color = com.squartor.reader.ui.theme.SquartorSurfaces.danger(palette.isLight),
+                fontSize = 12.sp,
+                maxLines = 2,
             )
         }
     }
@@ -464,7 +615,7 @@ private fun ScheduledHourStepperRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Remove,
+                    imageVector = SquartorIcons.Remove,
                     contentDescription = "减少$label",
                     tint = palette.text,
                     modifier = Modifier.size(16.dp),
@@ -494,7 +645,7 @@ private fun ScheduledHourStepperRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = SquartorIcons.Add,
                     contentDescription = "增加$label",
                     tint = palette.text,
                     modifier = Modifier.size(16.dp),
@@ -699,7 +850,7 @@ internal fun HonestLiquidGlassLivePreview(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = if (previewIsDark) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                            imageVector = if (previewIsDark) SquartorIcons.DarkMode else SquartorIcons.LightMode,
                             contentDescription = null,
                             tint = previewPalette.text.copy(alpha = 0.88f),
                             modifier = Modifier.size(16.5.dp),
@@ -709,10 +860,10 @@ internal fun HonestLiquidGlassLivePreview(
                     // Layer 2B: Floating bottom live SQuartor Liquid Glass Dock (在读 / 书架 / 统计 / 设置) + Side Orb ([🔍])
                     val previewDockItems = remember {
                         listOf(
-                            Icons.AutoMirrored.Rounded.MenuBook to "在读",
-                            Icons.Rounded.CollectionsBookmark to "书架",
-                            Icons.Rounded.BarChart to "统计",
-                            Icons.Rounded.Settings to "设置",
+                            SquartorIcons.MenuBook to "在读",
+                            SquartorIcons.CollectionsBookmark to "书架",
+                            SquartorIcons.BarChart to "统计",
+                            SquartorIcons.Settings to "设置",
                         )
                     }
                     val activePillBg = if (previewIsDark) {
@@ -794,7 +945,7 @@ internal fun HonestLiquidGlassLivePreview(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Search,
+                                imageVector = SquartorIcons.Search,
                                 contentDescription = null,
                                 tint = previewPalette.text.copy(alpha = 0.88f),
                                 modifier = Modifier.size(21.dp),
