@@ -4,7 +4,7 @@
 
 ## 1. 当前基线与分支状态
 - 仓库：`/home/Uranu_QS/workspace/squartor`（WSL2 Ubuntu），Android 工程根在 `android/`。
-- 主开发分支：`main`（已完成 2026-12-19 全站一致性根治 Rounds 2–4C、Framework7 图标 + Inter Variable + 自定义 UI 字体、设置页方案 B 重构，以及真机逐帧验收精修：标注 iOS 26 顺向惯性过冲、菜单原生方案 B、详情页简介/双页签消跳变与阅读器大卡片单实体圆球融胶囊）。
+- 主开发分支：`main`（已完成 2026-12-19 全站一致性根治 Rounds 2–4C、Framework7 图标 + Inter Variable + 自定义 UI 字体、设置页方案 B 重构、真机逐帧验收精修，以及开新窗口前的规则瘦身与超大 UI 文件拆分整理）。
 - 沙盒与归档分支：
   - `ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。
   - `legacy/minsdk-26` + Tag `archive/minsdk-26-v1.1.2`（基于 `d6c65b6` 冻结的 Android 8–12 兼容版本快照）。
@@ -35,6 +35,9 @@
    - `StatsAnnotationsZoomEngine.kt` / `StatsAnnotationsItemZoomModal.kt` / `MainHeroTransitions.kt`：标注单次关闭与阅读器快速二连返回统一为真实 iOS 26 缓冲回弹（`stiffness = 235f, dampingRatio = 0.72f`）+ 零文字重排的 GPU $C^1$ 顺向位移/缩放外推（~3.8% 惯性冲过再柔和回正），双连返回共享同源单实体 `morphT` 代理卡。
    - `OnlineDetailHeaderAndSynopsis.kt` / `OnlineComicDetailBodyAndOverlays.kt` / `OnlineDetailDirectorySections.kt`：详情页简介改为 `rememberTextMeasurer()` 首帧同步测高 + `0.90/340` 弹簧 + 省略号交叉溶出 + 深滚防瞬移；目录 ↔ 吐槽切换在 `scrollOffset > 2px` 时临时锚定底部占位并移除评论行二次 `animateItem` 淡入。
    - `GlasmioLiquidMenuMorph.kt` / `LiquidGlassPopupPhysics.kt` / `SinglePassAgslPopoverGlass.kt` / `ReaderMorphingSheetHost.kt`：阅读器 `largeSheetMode` 升级为 Glasmio 原厂单实体同频舒展形变（展开 `0.364s` / 收起 `0.448s`、`kick = 0`），先快收成 1:1 饱满液态圆球再由基部铺展经 `20dp smin` 颈部融入横向胶囊，同步开启 `44dp/9dp` 原生透镜、`CLAMP` 等比散焦与高不透明底漆二次平滑透玻璃折射。
+6. **规则上下文瘦身、开发文档对齐与大文件模块化拆分**
+   - `AGENTS.md` 从 `13.6 KB / 101 行`（~4,520 tokens）精简至 `4.6 KB / 35 行`（约降 66%，零红线丢失），将静态签名验签、无线 ADB 排错、EPUB 解压坑点与 `ReaderPreloadCache` 键一致性契约分别沉淀至 `README.dev.md`（同步修正 `minSdk=33` 与正式 SHA-256 指纹）及 `docs/design-references/patterns/motion-and-back.md`。
+   - 行为 100% 等价拆分 3 个超大 Kotlin UI 文件：`StatsAnnotationsItemZoomModal.kt`（2,562 → 1,420 行，拆出 `StatsAnnotationsItemZoomContent.kt`）、`StatsAnnotationsZoomModal.kt`（2,249 → 979 行，拆出 `StatsAnnotationsTodayHeroTheme.kt` 与 `StatsAnnotationsZoomBookBody.kt`）、`FloatingBottomMiniDock.kt`（2,430 → 2,224 行，拆出 `FloatingBottomMiniDockHelpers.kt`）；清理残留 `.mcp-trash/`，全量编译 0 警告且 569 条单测全绿。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **子页预模糊同源**：所有独立全屏子页必须经 `rememberSubpageGlassPreBlurBundle` 提供 `SharedPreBlurredVitroBackdrop`（严禁写 `LocalPreBlurredVitroBackdrops provides emptyList()`），Hero 目标页（如 `OnlineComicDetailPage`）显式 `useHeroPatchFreeze = false`，含底栏小 Dock 的子页走 `SubpageBottomMiniDockPortal (z=66f)`。
@@ -45,7 +48,8 @@
 ## 4. 活跃待办（下一阶段演进）
 1. **冷启动首帧预热、书籍系列展开掉帧排查 & 长时间阅读发热掉帧优化**。
 2. **底层 Vitro 纯 `GraphicsLayer` 小范围替换评估**（仅限 `ui/glass/` 内部）与 iOS 26 实机参考素材按需补充。
-3. **发版准备（按需）**：待确认下个对外版本节奏时升级 `versionCode` / `versionName` 并打 Tag 触发 GitHub Actions Release。
+3. **剩余超大 Kotlin 文件渐进拆分（>1,800 行，按需随改随拆）**：`ReadingNowOnlineComicSearchFace.kt`（2,625）、`OnlineComicDetailPage.kt`（2,427）、`MainAppShell.kt`（2,319）、`LiquidNavigationDock.kt`（2,266）、`FloatingBottomMiniDock.kt`（2,224）、`ShelfScreen.kt`（2,203）、`ShelfMiniDockInkPet.kt`（2,107）、`OnlineComicDetailBodyAndOverlays.kt`（2,027）、`ReaderPaginationAndPrefetchHost.kt`（1,935）、`SettingsComicSourcesSubPage.kt`（1,880）、`ShelfAdaptiveHeader.kt`（1,859）、`StatsAnnotationsWall.kt`（1,828）、`StatsScreen.kt`（1,801）。
+4. **发版准备（按需）**：待确认下个对外版本节奏时升级 `versionCode` / `versionName` 并打 Tag 触发 GitHub Actions Release。
 
 ## 5. 快速迭代与验签小抄
 - **日常真机极速迭代包**（正式签名、跳过 R8/LintVital/ArtProfile、仅 `arm64-v8a`，不改脏 `gradle.properties`）：

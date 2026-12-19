@@ -18,7 +18,7 @@
 
 ## 2. Hero 封面飞行与快速连续重入可打断协议（`HeroMotionSpec.kt`）
 
-- **Frame-0 目标框确定性**：本地书籍与在线详情 1:1 共用 `HeroFrameGeometry`、`HeroDynamicCoverRectShape`、预烘焙 9-patch 投影（`PrebakedOuterShadow`，128×128 内部 `CLEAR` 挖空零堆分配）与 1/4 分辨率 3 级预模糊 + `5.5%` 景深退后。开书在 `t = 0ms` 必须获得确定性目标矩形（缓存命中或零 I/O `predictInitialCoverTargetForPage0`），严禁起飞后再因异步分页切框折线。
+- **Frame-0 目标框确定性 & 预热缓存 Key 一致性**：本地书籍与在线详情 1:1 共用 `HeroFrameGeometry`、`HeroDynamicCoverRectShape`、预烘焙 9-patch 投影（`PrebakedOuterShadow`，128×128 内部 `CLEAR` 挖空零堆分配）与 1/4 分辨率 3 级预模糊 + `5.5%` 景深退后。开书在 `t = 0ms` 必须获得确定性目标矩形（缓存命中或零 I/O `predictInitialCoverTargetForPage0`），严禁起飞后再因异步分页切框折线；`ReaderPreloadCache` 在预热写入、Frame-0 查询与 `ReaderScreen` 读写两端必须经 `normalizeSignature` 保持 Key 100% 一致，防止附加色值/版本号分段错位导致缓存 100% 穿透。
 - **防深色四角闪白**：详情页与阅读器解除物理 R 角裁切阈值严格锁定 `HeroMotionSpec.FULLY_EXPANDED_THRESHOLD`（`0.998f`），并同步 `window.decorView` 深浅背景色。
 - **非无缝正文页平滑溶出**：开书封面溶出 `0.22 → 0.68`（冷分页未就绪时由 loading-aware cover 托底），关书文字溶出 `0.88 → 0.48`、封面回显 `0.72 → 0.36`、纸底消退 `0.36 → 0.12`，全程 0 空纸闪白、0 裁切黑边。
 - **同步退场池 & 快速连续进出可打断**：
