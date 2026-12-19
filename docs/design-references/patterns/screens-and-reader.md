@@ -1,6 +1,6 @@
 # 全站页面、设置页（方案 B）与阅读器/听书专属结构契约
 
-> 本文件为 [DESIGN.md](../../../DESIGN.md) 的一层深度专题参考，汇集全站 7 大业务表面、设置页重构（方案 B）、阅读器与听书播放器的专属结构约定。所有页面均须服从 `DESIGN.md` 的 **`16.dp` 统一外墙**、`0.5.dp` 发丝线、`AppleEmptyStateView` 空态与 `SquartorTypography` 字阶铁律。
+> 本文件为 [DESIGN.md](../../../DESIGN.md) 的一层深度专题参考，汇集全站 7 大业务表面、设置页（方案 B）、阅读器与听书播放器的专属结构约定。所有页面均须服从 `DESIGN.md` 的 **`16.dp` 统一外墙**、`0.5.dp` 发丝线、`AppleEmptyStateView` 空态与 `SquartorTypography` 字阶铁律。
 
 ---
 
@@ -58,15 +58,15 @@
 
 ---
 
-## 6. Tab 3：设置页重构规范（方案 B 已定稿）、书源管理与导入
+## 6. Tab 3：设置页（方案 B）、书源管理与导入
 
-> **设置页重构唯一准绳（已落地）**：设置主页与全部二级/三级子页已完成方案 B 重构（退役旧卡片形变控制器、接入 `PredictiveBackSubpageHost`、Framework7 `SquartorIcons`、Inter Variable 与自定义本地 UI 字体导入），后续新增设置项必须 100% 遵循本节。
+> **设置页唯一准绳（已落地）**：设置主页与全部二级/三级子页已完成方案 B 架构统一（退役旧卡片形变控制器、接入 `PredictiveBackSubpageHost`、Framework7 `SquartorIcons`、Inter Variable 与自定义本地 UI 字体导入），后续新增设置项必须 100% 遵循本节。
 
 ### 6.1 页面结构、画布与导航转场（方案 B）
 - **画布与外墙**：全部设置主页与二级/深层子页使用 **L0-Grouped 画布**（浅 `#F2F2F7` / 深 `#000000`）+ **`16.dp` 统一左右外墙**（与主壳 `16.dp` 顶/底栏垂直严丝合缝，消除旧版 `4.dp` 错轴）。
 - **导航转场（方案 B · 标准 iOS 横向 Push）**：
   - **设置主页 → 全部二级设置子页（外观 / 阅读与排版默认 / 字体与图标 / 存储 / WebDAV 同步 / 听书 / 书源与账号 / 渲染实验室 / 关于），以及二级 → 三级子页，全部统一走 `PredictiveBackSubpageHost` 标准 iOS 横向 Push**（底层 `-33%` 视差、左右 `36.dp` 系统边缘保留区、`ω = 38` 平滑、进场 `0.88/380`、退场 `1.0/420`、取消回弹 `0.86/460` 保留松手速度、进场 `progress < 0.985f` 期间严格禁用侧滑）；
-  - 重构时彻底退役旧版 `SettingsFastPropertyMorphOverlay` 与 `SettingsNestedChildMorphController` 卡片离屏录制形变，根除离屏黑帧、进场侧滑跳大与跨卡打断硬切风险；
+  - 已彻底退役旧版 `SettingsFastPropertyMorphOverlay` 与 `SettingsNestedChildMorphController` 卡片离屏录制形变（由 `GlassArchitectureGuardrailTest` 自动守门禁回流），根除离屏黑帧、进场侧滑跳大与跨卡打断硬切风险；
   - 离开设置 Tab（切其他 Tab 或进阅读器）时同步状态与宿主 `settingsSubPageOpenState`，杜绝子页残留卡在主顶栏/底栏之下。
 
 ### 6.2 设置二级页统一脚手架与预模糊链（`SubPageScaffold`）

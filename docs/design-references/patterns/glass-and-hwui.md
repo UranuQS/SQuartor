@@ -8,9 +8,9 @@
 
 > **根因教训**：`LiquidGlassKit.kt` 在 `glassBlurLevel > 0%` 时仅当 `findPreBlurredBackdrop()` 命中 `LocalPreBlurredVitroBackdrops` 才启用 **单趟 AGSL 折射 + `BigGlow + LittleGlow` 涟漪**；未命中时静默跌落到多趟旧 Vitro + Canvas `.vitroFingerSpotlight`，造成不同页面同类控件观感出现细微割裂。
 
-1. **所有独立全屏子页强制接入统一预模糊链路**（对标 `OnlineComicUpdatesComponents.kt` 标杆）：
-   - Layer 0 内容根容器挂载 `Modifier.glassSceneBackdropWithHeroPatchFreeze(pageBackdrop)`（严禁在 `.graphicsLayer` 子树内靠绘制期布尔开关切帧，防止 Android 16 RenderNode 缓存漏拍白洞）；
-   - 同级创建 `pagePreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = true)`，在内容绘制后执行 `bakeDualBands`（有 Popover 展开时切 `bakeFrom` 全幅烘焙），并传入 `heroPatchSignature`；**切换采样模式或补丁签名变化时必须传 `minBakeIntervalMs = 0L` 立刻重烘**；
+1. **所有独立全屏子页强制接入统一预模糊链路**（优先经 `rememberSubpageGlassPreBlurBundle` + `Modifier.subpageGlassSceneBackdrop(...)` 接入，对标 `OnlineComicUpdatesComponents.kt` / `RecentReadingFullScreenPage.kt`）：
+   - Layer 0 内容根容器挂载 `Modifier.subpageGlassSceneBackdrop(...)`（或 `glassSceneBackdropWithHeroPatchFreeze`；严禁在 `.graphicsLayer` 子树内靠绘制期布尔开关切帧，防止 Android 16 RenderNode 缓存漏拍白洞）；Hero 目标页（如 `OnlineComicDetailPage`）显式保持 `useHeroPatchFreeze = false`；
+   - 由 `rememberSubpageGlassPreBlurBundle` 统一驱动 `SharedPreBlurredVitroBackdrop` 在内容绘制后执行 `bakeDualBands`（有 Popover 展开时切 `bakeFrom` 全幅烘焙），并响应 `heroPatchSignature`；**切换采样模式或补丁签名变化时必须传 `minBakeIntervalMs = 0L` 立刻重烘**；
    - 在浮动顶栏、Popover 宿主及 `SubpageBottomMiniDockPortal` 内部**完整提供 `LocalPreBlurredVitroBackdrops` 与 `LocalPreBlurredVitroLayers`**；
    - **绝对禁止**任何页面或 Scaffold 写 `LocalPreBlurredVitroBackdrops provides emptyList()` 主动清空预模糊！
 2. **根壳浮层与弹窗必须传预模糊句柄**：根级模态/横幅/弹窗必须传 `activeDockBackdrop`（即 `rootPreBlur.backdrop` / `LocalVitroBackdrop.current`），**严禁传未注册进 `LocalPreBlurredVitroBackdrops` 的裸 `rootBackdrop` 或局部 `tabBackdrop`**。

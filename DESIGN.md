@@ -25,7 +25,7 @@ typography:
     caption: { size: 12, line_height: 16, weight: 400 }
     micro_badge: { size: 11, line_height: 14, weight: 500 }
 icons:
-  target_family: "Framework7 Icons (MIT, iOS-native optical weight)"
+  family: "Framework7 Icons (MIT, iOS-native optical weight, via SquartorIcons)"
   main_dock_style: "iOS 26 all-filled Fill (unselected neutral gray -> selected accent)"
   sizes_dp: { micro: 11, inline: 16, menu: 18, bar: 20, dock: 23, empty_badge: 26 }
 spacing_dp:
@@ -80,6 +80,8 @@ motion_springs:
   overscroll_rebound: { damping: 0.62, stiffness: 420 }
   hero_open: { damping: 0.96, stiffness: 230 }
   hero_close: { damping: 0.96, stiffness: 280, close_visibility_threshold: 0.0005 }
+  annotation_zoom_close: { damping: 0.72, stiffness: 235, close_visibility_threshold: 0.0005 }
+  reader_large_sheet: { open_s: 0.364, close_s: 0.448, damping: "0.92..0.96", kick: 0 }
   predictive_back: { enter_settle_threshold: 0.985, smooth_omega: 38.0, parallax_ratio: 0.33 }
   skeleton_crossfade_ms: { out: 160, in: 240 }
 z_layers:
@@ -153,7 +155,7 @@ z_layers:
 
 ### 3.1 8 级全站字阶表（`SquartorTypography`）
 
-> 所有动态数字（百分比、时长、页码、容量、计数、时间戳、更新数、版本号）**强制**开启 `fontFeatureSettings = "tnum"`；`>= 17.sp` 标题统一配合 `appleOpticalTracking(size, isCjk = true)`。**严禁**随手发明 `11.8.sp` / `12.5.sp` / `14.5.sp` / `14.8.sp` 等散乱字号；新 UI 一律继承 `SquartorTypography`，保证未来切换 Inter Variable 与自定义本地 UI 字体即时全站生效。
+> 所有动态数字（百分比、时长、页码、容量、计数、时间戳、更新数、版本号）**强制**开启 `fontFeatureSettings = "tnum"`；`>= 17.sp` 标题统一配合 `appleOpticalTracking(size, isCjk = true)`。**严禁**随手发明 `11.8.sp` / `12.5.sp` / `14.5.sp` / `14.8.sp` 等散乱字号；新 UI 一律继承 `SquartorTypography`，确保 Inter Variable 与设置页自定义本地 UI 字体全站即时生效。
 
 | 级别 Token | 字号 / 行高 | 字重 | 字距与特性 | 适用场景 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -168,9 +170,9 @@ z_layers:
 
 ### 3.2 图标系统与 6 级尺寸表（`SquartorIconSizes`）
 
-- **UI 字体路线（已定稿）**：英文与数字内嵌开源 **Inter Variable**（SIL OFL，`~250–350 KB`，原生等宽 `tnum`）；中文默认跟随系统黑体，并在设置页提供**自定义本地 UI 字体导入**（`.ttf` / `.otf`，0 版权风险、0 包体暴涨）。
-- **目标图标体系（已定稿）**：全站向 **Framework7 Icons（MIT，iOS 原生光学线宽）** 统一迁移，收口至纯 Kotlin `ImageVector` 映射表 `SquartorIcons`；禁止同一页面混用粗细割裂的 Material Filled / Sharp 风格。
-- **选中态切换规则（已定稿 · 对齐 iOS 26）**：主导航 Dock 4 颗 Tab **未选中与选中统一采用全实心（Filled）形态**，靠中性次级灰 ↔ 主题色区分层次；顶栏/操作圆球与菜单项保持统一光学线宽。
+- **UI 字体体系（已落地）**：英文与数字内嵌开源 **Inter Variable**（SIL OFL，原生等宽 `tnum`）；中文默认跟随系统黑体，并在设置页提供**自定义本地 UI 字体导入**（`.ttf` / `.otf`，0 版权风险、0 包体暴涨）。
+- **图标体系（已全站落地）**：全站统一使用 **Framework7 Icons（MIT，iOS 原生光学线宽）** 纯 Kotlin `ImageVector` 映射表 `SquartorIcons`；生产代码严禁回流 `androidx.compose.material.icons`（由 `GlassArchitectureGuardrailTest` 自动守门）。
+- **选中态切换规则（对齐 iOS 26）**：主导航 Dock 4 颗 Tab **未选中与选中统一采用全实心（Filled）形态**，靠中性次级灰 ↔ 主题色区分层次；顶栏/操作圆球与菜单项保持统一光学线宽。
 - **视觉居中红线**：偏重心图标（播放三角、右箭头、搜索放大镜、返回箭头）必须按光学质心微调，胶囊内左右图标须对齐同一水平基线与对称内边距。
 
 | 级别 Token | 图标尺寸 | 对应容器与场景 |
@@ -220,7 +222,7 @@ z_layers:
 
 ### 4.4 L0 开放画布内容组件
 
-- **书封 6 档圆角梯度**（与 [HeroMotionSpec.kt](android/app/src/main/kotlin/com/squartor/reader/HeroMotionSpec.kt#L110-L125) 1:1 锁定，细边统一 `0.6.dp`）：
+- **书封 6 档圆角梯度**（与 [HeroMotionSpec.kt](android/app/src/main/kotlin/com/squartor/reader/HeroMotionSpec.kt#L106-L130) 1:1 锁定，细边统一 `0.6.dp`）：
   - 海报墙瓷砖 `0.dp`（`2.dp` 实心暗缝） · 系列列表小封 `7.dp` · 最近阅读/追更列表 `8.dp`（`58×78.dp`） · 三列网格/最近阅读网格 `10.dp`（缝 `10.5.dp`、比例 `0.714`） · 书架/发现列表/系列网格 `12.dp`（比例 `0.67`） · 在读大 Hero 封面 `13.dp` · 详情页大封 `16.dp`（`138.dp × 0.71`）。
 - **无封面书籍**：统一走 `UnifiedTypographicBookCover` / `TypographicCoverPlaceholder` 同源排版；任何 Hero/详情飞行必须传完整 `sourceBook`（书架 + `recentTransientBooks`）并保证静止卡与飞行卡的 `isCompact` / `isLarge` / 字号 / 行数 / 眉标 1:1 锁死。
 - **单行溢出跑马灯**：顶栏吸顶标题胶囊等窄容器跑马灯**必须**左右挂载水平边缘软渐隐（`AGSL_HORIZONTAL_SCROLL_EDGE_VEIL`），严禁左右硬裁切文字。
@@ -230,7 +232,7 @@ z_layers:
 
 ## 5. 布局、间距与滚动边缘渐隐（Layout, Spacing & Scroll Edge Veil）
 
-- **全站唯一水平外墙铁律（已定稿）**：**全站左右外墙统一锁死 `16.dp`**（`SquartorSpacing.ScreenHorizontal = 16.dp`），覆盖主壳 `SharedTopChromeBar`、`LiquidNavigationDock`、4 大主 Tab、以及全部二级全屏推进页（最近阅读、追更、在线详情、设置主页与所有设置子页、导入页），保证全站切页垂直对齐线 100% 严丝合缝。
+- **全站唯一水平外墙铁律**：**全站左右外墙统一锁死 `16.dp`**（`SquartorSpacing.ScreenHorizontal = 16.dp`），覆盖主壳 `SharedTopChromeBar`、`LiquidNavigationDock`、4 大主 Tab、以及全部二级全屏推进页（最近阅读、追更、在线详情、设置主页与所有设置子页、导入页），保证全站切页垂直对齐线 100% 严丝合缝。
 - **Spacing 刻度（`SquartorSpacing`，以 `4.dp` 为原子单位）**：`Xxs = 4.dp` · `Xs = 8.dp` · `Sm = 12.dp` · `Md = 16.dp` · `ScreenHorizontal = 16.dp` · `ReaderTopHorizontal = 16.dp` · `SectionGap = 18.dp` · `Lg = 24.dp` · `Xl = 32.dp`。
 - **顶栏基准与安全区铁律**：全站浮动顶栏高度统一 `44.dp`、顶距统一 `topInset + 10.dp`，且 **`topInset` 必须统一取 `maxOf(WindowInsets.statusBarsIgnoringVisibility, WindowInsets.displayCutout)`**；评论头像圆心与 `44.dp` 悬浮圆球垂直同轴。
 - **同心圆角公式**：嵌套容器须满足 `R_inner = max(8.dp, R_outer - padding)`（例：`30.dp` 抽屉内距 `10–12.dp` → 内层分组卡 `18–20.dp`）。
@@ -292,7 +294,7 @@ z_layers:
 ### 绝对禁止（Don't — 含 `GlassArchitectureGuardrailTest` 自动守门）
 - **视觉黑名单**：严禁蓝紫/青紫霓虹渐变、无意义发光圆球、装饰同心圆环/背景网格、黑金 VIP、黑底黄字按钮、孤立彩色图标底、低精度 `Canvas` 假拟物、**大框套小框**、**Glass-on-Glass**、MD3 surface tint 灰蒙混色、假专业装饰英文小字、封面常驻叠字、列表逐行重复相同操作按钮、玻璃控件外再画 `.border()`/`Stroke`。
 - **弹窗与物理黑名单**：严禁新增 Material 居中 `AlertDialog` / 裸 `Dialog` / `ModalBottomSheet`、`backdrop = null` 或 `preferOpaqueIosSheet = true` 假灰底抽屉、脱离原位的 `AdjacentVertical` 玻璃菜单、收起落位二次抖动回弹、旧版 `.glassPressable` 灰底或 `isInteractive = true` 旧 `MotionStretch`；**严禁给任何可交互 L2 液态玻璃做「按压下陷缩小」（`scale < 1f`）反向反馈**。
-- **架构隔离黑名单**：`ui/screens/` 与 `ui/reader/` 严禁直接引用 `io.github.itshedimisawi.vitro.*`、`com.kyant.backdrop.*`、玻璃 UI `RuntimeShader`（5 个媒体/氛围白名单文件除外），严禁手写 `dockRubberBand`，严禁重新引入 `LocalPowerSaveMode` 或 `SurfaceMaterialMode`。
+- **架构隔离黑名单**：`ui/screens/` 与 `ui/reader/` 严禁直接引用 `io.github.itshedimisawi.vitro.*`、`com.kyant.backdrop.*`、玻璃 UI `RuntimeShader`（5 个媒体/氛围白名单文件除外）、手写 `dockRubberBand` 与 `androidx.compose.material.icons`（统一走 `SquartorIcons`）；全站源码严禁回流 `LocalPowerSaveMode`、`SurfaceMaterialMode`、`SettingsFastPropertyMorphOverlay` 或 `SettingsNestedChildMorphController`。
 
 ---
 
@@ -349,4 +351,4 @@ z_layers:
 - **实机样张索引**：[docs/design-references/ios26/INDEX.md](docs/design-references/ios26/INDEX.md) — 11 张 Apple iOS 26 原生实机图 + 2 张 Squartor 基准图纯文本解剖。
 - **玻璃光学、预模糊与 HWUI 防坑**：[docs/design-references/patterns/glass-and-hwui.md](docs/design-references/patterns/glass-and-hwui.md) — Glasmio 物理与 `BigGlow`、子页统一预模糊宿主、`Glasmio Grow` 4 条契约、视口阴影裁切、Scroll Edge 与 Android 16 HWUI 避坑。
 - **转场引擎、预测性返回与 10 条零突变工程律**：[docs/design-references/patterns/motion-and-back.md](docs/design-references/patterns/motion-and-back.md) — T1 竖向 Sheet Deck、Hero 飞行池与同步回收、双引擎预测性返回、Today Zoom、以及全站 10 条零突变防回归铁律。
-- **全站页面、设置页方案 B 重构与阅读器/听书契约**：[docs/design-references/patterns/screens-and-reader.md](docs/design-references/patterns/screens-and-reader.md) — 在读 / 书架 / 发现 / 详情 / 统计与标注 / **设置页方案 B 完整重构规范** / 导入 / 小说·漫画·PDF 阅读器 / 听书播放器。
+- **全站页面、设置页（方案 B）与阅读器/听书契约**：[docs/design-references/patterns/screens-and-reader.md](docs/design-references/patterns/screens-and-reader.md) — 在读 / 书架 / 发现 / 详情 / 统计与标注 / **设置页（方案 B）结构契约** / 导入 / 小说·漫画·PDF 阅读器 / 听书播放器。
