@@ -63,7 +63,7 @@
    - **书籍系列展开与滑动掉帧排查**（结合真机 `gfxinfo` / 帧抽图排查系列卡片展开合拢、复杂玻璃叠加与列表快速滑移卡顿）；
    - **长时间阅读发热、内存驻留与掉帧治理**（定位持久重组、离屏缓存/位图内存回收与阅读器翻页持续帧时间抖动）。
 2. **底层 Vitro 纯 `GraphicsLayer` 小范围替换评估**（仅限 `ui/glass/` 内部）与零视觉降级前提下的 GPU 渲染开销削减。
-3. **剩余超大 Kotlin 文件渐进拆分（>1,800 行，按需随改随拆）**：`ReadingNowOnlineComicSearchFace.kt`（2,625）、`OnlineComicDetailPage.kt`（2,427）、`MainAppShell.kt`（2,381）、`LiquidNavigationDock.kt`（2,266）、`FloatingBottomMiniDock.kt`（2,224）、`ShelfScreen.kt`（2,203）、`ShelfMiniDockInkPet.kt`（2,107）、`OnlineComicDetailBodyAndOverlays.kt`（2,027）、`ReaderPaginationAndPrefetchHost.kt`（1,935）、`ShelfAdaptiveHeader.kt`（1,859）、`StatsAnnotationsWall.kt`（1,828）、`StatsScreen.kt`（1,801）。
+3. **剩余超大 Kotlin 文件渐进拆分（>1,800 行，按需随改随拆）**：本轮已完成 5 处高价值等价拆分——`OnlineComicDetailBodyAndOverlays.kt`（2,170 → 1,022，拆出 `OnlineDetailLowerTabController.kt` + `OnlineComicDetailFlightOverlays.kt`）、`ShelfMiniDockInkPet.kt`（2,107 → 933，拆出 `ShelfMiniDockInkPetRenderer.kt`）、`StatsAnnotationsWall.kt`（1,859 → 1,534，拆出 `StatsAnnotationEditSheet.kt`）、`SinglePassAgslLiquidGlass.kt`（1,839 → 1,156，拆出 `SinglePassAgslFusedDockGlass.kt`）、`ShelfAdaptiveHeader.kt`（1,812 → 1,099，拆出 `ShelfAdaptiveHeaderCanvases.kt`）。后续待按需拆分的超大文件：`ReadingNowOnlineComicSearchFace.kt`（2,702）、`OnlineComicDetailPage.kt`（2,452）、`ShelfScreen.kt`（2,413）、`MainAppShell.kt`（2,385）、`LiquidNavigationDock.kt`（2,330）、`FloatingBottomMiniDock.kt`（2,323）、`ReaderPaginationAndPrefetchHost.kt`（2,011）、`ShelfSeriesModal.kt`（1,943）、`StatsScreen.kt`（1,810）。
 4. **后续功能与发版准备（按需）**：后续重做听书播放器时通过 `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED` 解封并顺手修复 `AudiobookPlayerManager` 本地音色去重；待确认下个对外版本节奏时升级 `versionCode` / `versionName` 并打 Tag 触发 GitHub Actions Release。
 
 ## 5. 快速迭代与验签小抄

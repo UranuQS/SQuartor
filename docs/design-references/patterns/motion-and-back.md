@@ -36,7 +36,7 @@
 2. **引擎二（页内 144Hz 跟手右滑）**：在左右各保留 **`SYSTEM_EDGE_RESERVE_DP = 36.dp`** 严禁截胡系统侧滑箭头的前提下，支持页内任意区域跟手右滑返回；提交与取消均应保留松手速度，统一弹簧（进 `0.88/380`、退 `1.0/420`、取消回弹 `0.86/460`，阈值 `<= 0.001f`）。**撤回侧滑取消时（含 `CancellationException`），必须立即平滑回弹归零并清理手势态，严禁页面卡死在松手半空。**
 3. **跨进程 Binder 抖动平滑**：强制经精确解析临界阻尼弹簧（`PredictiveBackSpringTracker`, `ω = 38 rad/s`）平滑 60/80Hz SystemUI `BackEventCompat.progress` 量化抖动，保证 144Hz 0 抽搐、0 过冲。
 4. **进场期强制锁定红线**：页面入场动画未落位前（`progress < 0.985f` 或 `!openSettled`）**必须禁用系统与页内两侧返回感应**，杜绝进场途中侧滑引发画面突跳放大；往复拉动侧滑时严禁触发底层重烘或顶栏/遮罩闪烁。
-5. **层级冲突隔离**：当子页之上打开了详情页或阅读器时，子页自身 `backEnabled` 必须为 `false`，仅最顶层宿主消费返回事件。
+5. **层级冲突隔离与防穿透退应用护栏**：当子页之上打开了详情页或阅读器时，子页自身 `backEnabled` 必须为 `false`，仅最顶层宿主消费返回事件；`PredictiveBackSubpageHost` 在 `PredictiveBackHandler` 之前同步挂载低优先级 `SideEffect` `BackHandler` 安全网，并在 L2 退场可视飞行段（`absorbBackDuringExit = true`）吸收连按/连滑返回，L3 嵌套子页同步通知父级 `hasNestedChild`（严禁以 `retainedChild != null` 制造 350ms 盲区），根治二级页快速侧滑直接退出应用。
 
 ---
 

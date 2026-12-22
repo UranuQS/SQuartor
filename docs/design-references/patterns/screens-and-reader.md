@@ -40,11 +40,11 @@
 
 ## 4. Tab 1：书架、系列弹窗与多选小 Dock
 
-- **书架与少书 Mini-Dock**：外墙 `16.dp`；第二行通宽发丝线 + `2.2.dp` 弹簧主题下划线，下方滚动网格紧贴发丝线 `clipRect(top = hairlineYPx)` 裁切；三列网格封面洁净无常驻 `···`；少书书架与瀑布流间支持根壳 `UnifiedFloatingBottomMiniDock` 双向零闪跨屏飞行与墨水小宠（`ShelfMiniDockInkPet`）连续落位变形。
+- **书架与少书 Mini-Dock**：外墙 `16.dp`；界面保持极简，去除书架列表/头部多余装饰图标；第二行通宽发丝线 + `2.2.dp` 弹簧主题下划线，下方滚动网格紧贴发丝线 `clipRect(top = hairlineYPx)` 裁切；三列网格封面洁净无常驻 `···`；瀑布流头图完全滚出视口后，底部右侧 `+` 动作球平滑过渡为主题色 `↑` 返顶按钮（点击平滑回顶）；少书书架与瀑布流间支持根壳 `UnifiedFloatingBottomMiniDock` 双向零闪跨屏飞行与墨水小宠（`ShelfMiniDockInkPet`）连续落位变形。
 - **批量多选态（书架 & 标注统一规范）**：
   - 顶栏左显示 `已选 N 本 / N 条`（`tnum`）胶囊、右保持 `···` 圆球；中置小 Dock 与墨水小宠保留不消失；
   - 底部主 Dock 连续缩形为与 Mini-Dock **等高 `44.dp` 的纯图标胶囊** + 右侧独立 `44.dp` `[ × ]` 关闭球（去文字、留 `20.dp` 图标，单选/多选上下文图标如编辑笔平滑显隐，删除经二次确认并带统一 `ListReorder` 消失过渡）。
-- **书籍系列弹窗（`ShelfSeriesModal`, `z = 24f`）**：顶栏常态仅留 `···` + `×` 两球，弹窗内全部菜单走系列复合画布 `SharedPreBlurredVitroBackdrop` 实时模糊；每本分卷行尾放无背景纯 `···`（`编辑信息 / 从头阅读 / 移出系列` 3 项），长按直进批量选择；支持 Q 弹开合（关闭阈值收敛至 `<= 0.001f`）与顶栏下拉关闭（`>= 74.dp`）。
+- **书籍系列弹窗（`ShelfSeriesModal`, `z = 24f`）**：方向 A 纯书盒（浅 `#FFFFFF` / 深 `#1C1C1E`、0 顶栏、四边 `16.dp` 留白）+ 底层纯压暗无模糊遮罩；卡外底部左置纯白大标题与 `N 本` 副标题，右置 `LiquidGlassContactGroup` 暗舞台融合双圆球且**右侧球全态常驻 `×`**（常规关闭 / 多选退出 / 调序取消并恢复原序），**左侧球**常态为 `···`（弹窗内全部菜单走系列复合画布 `SharedPreBlurredVitroBackdrop` 实时模糊）、多选态为全选切键、进入拖动调序时由 `···` 弹出菜单无缝液态缩回为 `✓`（未改动 `0.34f` 禁用，拖动产生变更后点亮主题色 `.glassProminent` 保存）；每本分卷在网格进度行右端 / 列表眉标行右端挂载无背景 `···`（`编辑信息 / 从头阅读 / 移出系列` 3 项），长按直进批量选择；支持直线线性缩放开合（关闭阈值 `<= 0.001f`）与下拉关闭。
 
 ---
 
@@ -60,10 +60,10 @@
 
 ## 6. Tab 3：设置页（方案 B）、书源管理与导入
 
-> **设置页唯一准绳（已落地）**：设置主页与全部二级/三级子页 100% 统一为 **原生 Apple iOS 26 Inset Grouped 样式**（浅色 `#F2F2F7` `systemGroupedBackground` 画布 + `#FFFFFF` `26.dp` 连续圆角 0 描边 0 外影分组卡；深色 `#000000` OLED 画布 + `#17181E` 冷调曜石 `26.dp` 0 描边 0 外影分组卡，与标注墙深色卡片 1:1 统一；组内 `0.5.dp` 发丝线对齐正文起点 `52.dp` / `16.dp`；裸 `21.dp` 单色线性 `SquartorIcons`；满幅单元格按压高亮），配合 `SubPageScaffold` 录制层内铺实底 `canvasBg` 保真折射、`LiquidGlassSheet` 确认与长单选、接入 `PredictiveBackSubpageHost`、系统默认字体与自定义本地 UI 字体统一切换，后续新增设置项必须 100% 遵循本节。
+> **设置页唯一准绳（已落地）**：设置主页与全部二级/三级子页 100% 统一为 **纯净画布 + 瓷感轻浮分组卡样式**（浅色纯白 `#FFFFFF` 画布与在读/书架/统计无缝一致 + `#FFFFFF` `26.dp` 连续圆角 0 描边 + 柔和漫射 `PrebakedOuterShadow` 分组卡；深色 `#000000` OLED 画布 + `#17181E` 冷调曜石 `26.dp` 0 描边 0 外影分组卡，与标注墙深色卡片 1:1 统一；组内 `0.5.dp` 发丝线对齐正文起点 `52.dp` / `16.dp`；裸 `21.dp` 单色线性 `SquartorIcons`；满幅单元格按压高亮），配合 `SubPageScaffold` 录制层内铺实底 `canvasBg` 保真折射、`LiquidGlassSheet` 确认与长单选、接入 `PredictiveBackSubpageHost`（含同步 `SideEffect` 防误退兜底）、系统默认字体与自定义本地 UI 字体统一切换，后续新增设置项必须 100% 遵循本节。
 
 ### 6.1 页面结构、画布与导航转场（方案 B）
-- **画布、强调色与外墙**：全部设置主页与二级/深层子页统一使用 **iOS 26 原生分组画布**（浅 `#F2F2F7` / 深 `#000000`，主壳 Tab 3 顶/底滚动边缘消融同步取 `iosSettingsCanvasBackground` 自动衔接）+ **`16.dp` 统一左右外墙**（与主壳 `16.dp` 顶/底栏垂直严丝合缝）；全页及主壳 Tab 3（Dock / 顶栏圆点）严格跟随用户全局主题色（`palette.primary` / `palette.primarySoft`），严禁局部粉色覆写或静态平色预模糊短路。
+- **画布、强调色与外墙**：全部设置主页与二级/深层子页统一使用 **纯净画布**（浅 `#FFFFFF` / 深 `#000000`，主壳 Tab 3 顶/底滚动边缘消融同步取 `iosSettingsCanvasBackground` 自动衔接）+ **`16.dp` 统一左右外墙**（与主壳 `16.dp` 顶/底栏垂直严丝合缝）；全页及主壳 Tab 3（Dock / 顶栏圆点）严格跟随用户全局主题色（`palette.primary` / `palette.primarySoft`），严禁局部粉色覆写或静态平色预模糊短路。
 - **主页滚动与边缘消融**：设置主页取消固定高度锁屏，统一启用垂直滚动与 `shelfTanhVerticalOverscroll`；落稳于 Tab 3 时保持实时双带 `rootBackdrop` 折射，顶部挂载 `StatusBarEdgeVeil(36.dp)`，底部对齐主画布底色做滚动边缘消融（浅色轻遮罩、深色纯黑渐隐无灰带）。
 - **导航转场（方案 B · 标准 iOS 横向 Push）**：
   - **设置主页 → 全部二级设置子页（外观 / 阅读与排版默认 / 字体与图标 / 存储 / WebDAV 同步 / 听书 / 书源与账号 / 渲染实验室 / 关于），以及二级 → 三级子页，全部统一走 `PredictiveBackSubpageHost` 标准 iOS 横向 Push**（底层 `-33%` 视差、左右 `36.dp` 系统边缘保留区、`ω = 38` 平滑、进场 `0.88/380`、退场 `1.0/420`、取消回弹 `0.86/460` 保留松手速度、进场 `progress < 0.985f` 期间严格禁用侧滑）；
@@ -81,8 +81,8 @@
 
 ### 6.3 设置页排版与控件选型矩阵
 - **主页与子页 1:1 原生 iOS 26 分组排版**：
-  - **主页结构**：全页收敛为 **3 组 6 行原生 iOS 26 `SettingsTonalSection` 分组卡**，一屏完整呈现、零花哨仪表组件：`常规`（外观与材质 / 扩展与书源 / 听书与语音）、`数据与云端`（存储空间 / WebDAV 同步）、`应用`（关于 SQuartor，仅此行在 `›` 前尾显 `vX.Y.Z`）；严禁副标题、彩色状态胶囊、进度条或微标堆叠；
-  - **分组卡容器**：主页与全部二级/三级子页统一使用 `SettingsTonalGroupCard`（圆角 `26.dp` = `SquartorRadius.SettingsGroup`，浅 `#FFFFFF` 铺 `#F2F2F7` 画布 / 深 `#17181E` 铺 `#000000` 画布、与标注墙深色卡片 1:1 同色，**绝对 0 外描边、0 外投影**，卡内水平内距 `16.dp`，板块垂直间距 `18.dp`，严禁大框套小框）；二级页仅在有真实功能主角时置顶展示（如外观实时预览窗、存储页 `AppleStorageBreakdownCard`），无天然主角严禁硬造装饰头卡；
+  - **主页结构**：全页收敛为 **3 组 5 行纯净 `SettingsTonalSection` 分组卡**，一屏完整呈现、零花哨仪表组件：`常规`（外观与材质 / 扩展与书源；`听书与语音` 经 `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED = false` 暂封存）、`数据与云端`（存储空间 / WebDAV 同步）、`应用`（关于 SQuartor，仅此行在 `›` 前尾显 `vX.Y.Z`）；严禁副标题、彩色状态胶囊、进度条或微标堆叠；
+  - **分组卡容器**：主页与全部二级/三级子页统一使用 `SettingsTonalGroupCard`（圆角 `26.dp` = `SquartorRadius.SettingsGroup`，浅 `#FFFFFF` 铺 `#FFFFFF` 画布并配 `PrebakedOuterShadow` 漫反射柔影 / 深 `#17181E` 铺 `#000000` 画布 0 外影、与标注墙深色卡片 1:1 同色，**绝对 0 外描边**，卡内水平内距 `16.dp`，板块垂直间距 `18.dp`，严禁大框套小框）；二级页仅在有真实功能主角时置顶展示（如外观实时预览窗、存储页方案 A `AppleStorageBreakdownCard` 且不堆叠零字节书籍长清单），无天然主角严禁硬造装饰头卡；
   - **唯一组头样式**：`Caption (12.sp Medium)` + `settingsSecondaryTextColor` 柔和灰，置于卡外上方（`start = 16.dp, bottom = 8.dp`），统一使用 `SettingsTonalSection`；
   - **行高、字阶与发丝线**：单行 `56.dp`（含副标题 `64.dp`，书源行 `60.dp`）；主标签 `Body (15.sp Medium)`，副标题 `Caption (12.sp)` 与尾值 `Subhead (13.5.sp, tnum)` 统一采用 `settingsSecondaryTextColor`；行间分隔统一 `0.5.dp` 发丝线（浅 `Black 6.5%` / 深 `White 8%`，无图标行缩进 `16.dp`，含 `24.dp` 图标槽时精确对齐文字起点 `startIndent = 52.dp, endIndent = 16.dp`）；
   - **图标与按压**：全部使用 `SquartorIcons`（Framework7 MIT）；主页、书源子页与关于子页 1:1 统一采用 `21.dp` 裸无框单色线性图标（`24.dp` 光学槽 + `settingsMonochromeIconTint`），彻底禁绝多色渐变方标与多余灰底框；分组卡内可点击行统一走原生 iOS 满幅按压高亮（`settingsSolidRowPressFeedback(..., scaleOnPress = false, tintOnPress = true)`，由父卡 `26.dp` 圆角裁切 + `TextHandleMove` 触感），独立胶囊/圆球按钮保留微缩按压。
@@ -92,14 +92,14 @@
 | :--- | :--- | :--- |
 | **短单选（`<= 7` 项）** | `SettingsPickerRow` → `LiquidGlassPopover` | 严格遵循非玻璃锚点模板（传 `anchorContent`、`anchorCornerDp = 16.dp`、`Color.Unspecified`、`onOrbVisibilityChanged`、`unclippedBoundsInRoot()`），尾值开 `tnum` |
 | **长单选（`> 7` 项）/ 表单 / 账号配置 / 字体导入 / 危险确认** | `LiquidGlassSheet`（确认统一走 `SettingsConfirmActionSheet`） | 外层 `ReaderSheet` 玻璃 + 内层 0 描边 L1-Inset 实心卡 + `ScrollEdgeTokens.SheetTop` + `IgnoringVisibility` insets；禁居中 `AlertDialog`/`Dialog`/`InWindowVitroModal` 与 `preferOpaqueIosSheet = true` |
-| **布尔开关** | `LiquidGlassToggle` | iOS 26/27 `63×28.dp` 系统绿（`#34C759`/`#30D158`）+ `37×24.dp` 零描边纯白胶囊，支持拖移实时渐色与零色散水滴 |
-| **连续数值调节** | `LiquidGlassSlider` | iOS 系统蓝（`#007AFF`/`#0A84FF`），标题与数值左对齐同行并排（`标题 · 数值` + `tnum`），支持端点双曲拉伸与点水滴零瞬移 |
+| **布尔开关** | `LiquidGlassToggle` | iOS 26/27 `63×28.dp` 统一 OKLCH 主题强调色（`resolveAppleSolidAccentFill`）+ `37×24.dp` 零描边纯白胶囊，支持拖移实时渐色与零色散水滴 |
+| **连续数值调节** | `LiquidGlassSlider` | 统一 OKLCH 主题强调色（`resolveAppleSolidAccentFill`），标题与数值左对齐同行并排（`标题 · 数值` + `tnum`），支持端点双曲拉伸与点水滴零瞬移 |
 | **步进微调** | `LiquidGlassStepper` | 原生 iOS `[ - | + ]` 融合胶囊（设置 `92×32.dp` / 阅读器紧凑 `84×28.dp`），中缝 `1.dp` 圆头竖线 + 长按加速连发 |
 | **不可逆危险操作（清理缓存 / 仅上传或下载覆盖 / 删书源 / 登出）** | `SquartorSurfaces.danger` 语义红 + `SettingsConfirmActionSheet` | 必须经 `LiquidGlassSheet` 二次确认（如 `清理缓存` → `确认清理`），严禁静默执行 |
 
 ### 6.4 书源管理、网页登录与导入页
-- **已安装书源行（漫画 / 轻小说 1:1 统一）**：单行 `60.dp`，左书源名 + 能力副标题 + 内联登录态（`6.dp` 绿点 `已登录` / `· 未登录`），右 `30.dp` `[···]` 球 + `LiquidGlassToggle`，点击弹 `LiquidGlassPopover`（走预模糊背景）承接登录/设置/移除。
-- **内嵌 WebView 网页登录抽屉**：`LiquidGlassSheet` 启用 `fillHeightSymmetric = true, enableDragToDismiss = false`，上下对称 `14.dp`，`WebView` 占 `weight(1f)`，注入 `dvh/dialog` 视口兜底，严禁 `preferOpaqueIosSheet = true`。
+- **已安装书源管理与书源详情页（`SettingsComicSourcesSubPage` / `SettingsComicSourcesChildPages` / `SettingsSourceDetailChildPage`）**：轻小说与漫画分栏切换，单行 `60.dp`，去除冗余副信息，点击进入独立 `SettingsSourceDetailChildPage` 承接网页登录、清除登录态、配置与移除。
+- **默认沉浸式网页登录（`SafariImmersiveWebLoginOverlay`）**：所有书源默认以支持系统自动填充的网页方式打开，网页占据最大显示视口，底部使用双悬浮液态玻璃球控制关闭与完成同步；清除登录态收口至书源详情页，同步彻底清理 WebView `CookieManager` + `WebStorage` + 内部 CookieStore。
 - **书籍与文件夹导入（`ImportBooksScreen` `z = 28f` / `FolderImportSelectionModal` `z = 45f`）**：外墙统一 `16.dp`；顶栏 `44.dp` 使用 `LiquidGlassOrb` / `LiquidGlassCapsule` + `SharedPreBlurredVitroBackdrop` + `ModulateAlpha`（严禁 `isInteractive = true` 旧 `MotionStretch` 与 `40.dp` 标题胶囊）；复用 L1 分组卡、`48.dp` 主题主行动胶囊与 `AppleEmptyStateView`。
 
 ---
@@ -107,9 +107,8 @@
 ## 7. 阅读器（小说 / 漫画 / PDF / 固定版式）与听书播放器
 
 - **阅读器 HUD（`ReaderChromeTopAndFooter` / `ReaderDockBar`）**：顶栏（`44.dp`）与底栏（`54.dp` 胶囊 + `44.dp` 球）100% 走 `LiquidGlassOrb` / `LiquidGlassCapsule` / `LiquidGlassContactGroup`（含视口裁切防边缘偏移）；搜索态仅搜索图标变主题色不加按钮底色；顶部浮层跳章收起至纯阅读态时冻结顶栏坐标，待浮层落位后再滑出屏幕防上飘。
-- **阅读目录与排版设置**：多卷目录收容在一张连续 **0 描边 L1-Inset 卡片**内（纯实心高度展开，禁透明淡入淡出、禁全宽直角色带拦腰切白卡）；「阅读版式」字号、「版式精调」5 条排版滑块与「文本与交互」阅读环境滑块统一收入无裁切 `drawBehind` `18.dp` L1 实心分组卡（顶行左 `标题 · 数值` + 右紧凑 `LiquidGlassStepper`，下方全宽系统蓝滑块），拖动排版滑块透视预览时实心底卡、分隔线、`stepper` 与 `sheetGhostAlphaProvider` 同步淡出，仅保留正在拖动的滑块与水滴浮于实时正文之上；二级排版页底禁叠 `ScrollEdgeTokens.SheetBottom`。
+- **阅读目录与排版设置**：多卷目录收容在一张连续 **0 描边 L1-Inset 卡片**内（纯实心高度展开，禁透明淡入淡出、禁全宽直角色带拦腰切白卡）；「阅读版式」字号、「版式精调」5 条排版滑块与「文本与交互」阅读环境滑块统一收入无裁切 `drawBehind` `18.dp` L1 实心分组卡（顶行左 `标题 · 数值` + 右紧凑 `LiquidGlassStepper`，下方全宽主题色滑块），拖动排版滑块透视预览时实心底卡、分隔线、`stepper` 与 `sheetGhostAlphaProvider` 同步淡出，仅保留正在拖动的滑块与水滴浮于实时正文之上；二级排版页底禁叠 `ScrollEdgeTokens.SheetBottom`。
 - **阅读器大卡片形变 & 划词标注**：阅读器大卡片（插图 / 搜索 / 书籍信息 / 目录 / 版式）统一走 `largeSheetMode` 单实体同频舒展「1:1 圆球 → `20dp smin` 水滴颈部 → 胶囊」形变（开 `0.364s` / 关 `0.448s`、`44dp/9dp` 原生透镜、`CLAMP` 等比散焦、底漆二次平滑透出玻璃折射）；注释气泡 & 划词标注走 `rememberLiquidGlassPopupDriver(Grow)` 单层真折射 + 2D `tanh` 微拖关闭，**点击空白收起划词菜单时正文高亮必须随菜单退出进度同步淡出**；注释气泡 **0 页面压暗**；划词顶行仅留 `‹` + 3 颗纯图标无字胶囊 + 删除球，底行 5 色珠使用 2 字语义标签（`金句 / 共鸣 / 伏笔 / 喜爱 / 存疑`）。
 - **漫画 / PDF / 固定版式阅读器**：保持全屏洁净视口（不挂多余悬浮退出按钮，漫画页脚不显示冗余百分比）；高清解码优先于模糊缩略图；`MangaLoupeOverlay` 放大镜与 `ReaderImagesGalleryPanel` 插图画廊保持与主 HUD 一致的圆角、手势阻尼与退出连续过渡。
-- **听书播放器（`AudiobookPlayerSheet`, `z = 92f`）& 全局悬浮迷你条（`z = 72f`）**：
-  - 迷你条悬浮于底栏与阅读器之上（`z = 72f`），复用实时液态玻璃采样与封面锚点追踪；
-  - 全屏听书页采用 Apple Music 式实心升起圆角曲线（封面圆角 `8.dp → 14.dp`、面板顶角收敛至 `28.dp`），主控播放按钮 `48.dp`、控制托盘（语速/定时/章节）遵循统一 `0.74/380` 弹簧、ExpandableCurtainMotion 与 Inset Grouped 0 描边卡片原则。
+- **听书播放器（`AudiobookPlayerSheet`, `z = 92f`）& 全局悬浮迷你条（`z = 72f`）〔当前已封存 · `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED = false`〕**：
+  - 所有用户可见入口（设置「听书与语音」、阅读器章节条耳机钮、划词「从此处朗读」、阅读器无 HUD 迷你条及全局悬浮条/全屏播放器）已统一由 `TtsEngineRegistry.kt` 单总开关封存隐藏，底层引擎与 WebDAV 同步模型完整保留，待后续独立重做播放器视觉后解封。

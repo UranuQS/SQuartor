@@ -55,7 +55,7 @@ dimensions_dp:
   sheet_top_bar: 36
   sheet_action_orb: 34
 radii_dp:
-  cover_series_list: 7
+  cover_series_list: 12
   cover_small: 8
   cover_grid: 10
   cover_list: 12
@@ -292,7 +292,7 @@ z_layers:
 
 ### 必须做到（Do）
 - **唯一 5 原语 + 统一预模糊**：所有液态玻璃控件一律复用 `ui/glass/` 5 原语（`LiquidGlassOrb`、`LiquidGlassCapsule` 含 `FusedGlassCapsule`、`LiquidGlassCard`、`LiquidGlassPopover` / `LiquidGlassSheet`、`LiquidGlassSegmentedDock` + `LiquidGlassToggle` / `LiquidGlassSlider` / `LiquidGlassStepper` / `LiquidGlassActivityIndicator`），且所有独立全屏子页必须提供 `SharedPreBlurredVitroBackdrop`（严禁清空 `LocalPreBlurredVitroBackdrops`）。
-  - **小控件 iOS 26/27 统一规范**：开关 `LiquidGlassToggle` 采用 `63×28.dp` 苹果系统绿（`#34C759`/`#30D158`）+ `37×24.dp` 零描边纯白胶囊滑丸（抬起 `58×38.dp` 零色散纯净光学水滴，无父 Backdrop 时垫 `TonalCard` 不透明底色，拖拽实时渐色 + 对称速度形变）；滑块 `LiquidGlassSlider` 默认苹果系统蓝（`#007AFF`/`#0A84FF`），支持 Glasmio `EndpointStretch` 端点双曲拉伸、`grabOffset` 点水滴零瞬移、`Initial` pass 防抢滚动与离散松手惯性投影；步进器统一使用 `LiquidGlassStepper`（`[ - | + ]` 融合胶囊，`92×32.dp` 标准 / `84×28.dp` 紧凑，支持长按加速连发）；全站加载指示器统一使用纯 Canvas 零重组 `LiquidGlassActivityIndicator`（8 瓣 `125ms` 离散步进苹果菊花，零 `Offscreen`/`DstIn`，全面替代 Material `CircularProgressIndicator`）。
+  - **小控件 iOS 26/27 统一规范**：开关 `LiquidGlassToggle` 采用 `63×28.dp` 统一 OKLCH 主题强调色（`resolveAppleSolidAccentFill`，与 §2.2 一屏一强调色铁律 1:1 一致）+ `37×24.dp` 零描边纯白胶囊滑丸（抬起 `58×38.dp` 零色散纯净光学水滴，无父 Backdrop 时垫 `TonalCard` 不透明底色，拖拽实时渐色 + 对称速度形变）；滑块 `LiquidGlassSlider` 默认统一 OKLCH 主题强调色（`resolveAppleSolidAccentFill`），支持 Glasmio `EndpointStretch` 端点双曲拉伸、`grabOffset` 点水滴零瞬移、`Initial` pass 防抢滚动与离散松手惯性投影；步进器统一使用 `LiquidGlassStepper`（`[ - | + ]` 融合胶囊，`92×32.dp` 标准 / `84×28.dp` 紧凑，支持长按加速连发）；全站加载指示器统一使用纯 Canvas 零重组 `LiquidGlassActivityIndicator`（8 瓣 `125ms` 离散步进苹果菊花，零 `Offscreen`/`DstIn`，全面替代 Material `CircularProgressIndicator`）。
 - **代码 Token 驱动**：新建/改造 UI 参数直接引用 `SquartorDesignTokens`（禁止手填魔法字号、边距、分割线与 `zIndex`）。
 - **零突变与可打断**：状态显隐全部走连续动画，骨架屏→内容强制交叉溶出，所有打开/退出转场支持快速重入打断且进场期禁用预测性返回。
 

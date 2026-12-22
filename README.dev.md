@@ -11,7 +11,7 @@
 - **Liquid Glass Rendering**:
   - [Vitro](https://github.com/itshedimisawi/vitro) (`0.1.0`) & [Kyant0 Backdrop](https://github.com/Kyant0/AndroidLiquidGlass) (`2.0.1`) — sealed strictly inside `ui/glass/`
   - Custom single-pass AGSL `RuntimeShader` & shared downsampled hardware `RenderEffect` pre-blur pipeline (`SharedPreBlurredVitroBackdrop`)
-- **Typography & Icons**: Embedded `Inter Variable` + System CJK (with optional Settings custom local `.ttf`/`.otf` UI font import); Framework7 Icons (`SquartorIcons`)
+- **Typography & Icons**: Unified System Default UI typography (with optional Settings custom local `.ttf`/`.otf`/`.ttc` UI font import & OpenType `fvar` variable-axis weight mapping); Framework7 Icons (`SquartorIcons`)
 - **Parsing & Storage**: Streaming EPUB / CBZ / MOBI / PDF / SAF ZIP & TXT engines, Jsoup (`1.18.3`), AndroidX DocumentFile SAF storage
 - **Android Targets**: `minSdk = 33`, `targetSdk = 36`, `compileSdk = 37`, ABI `arm64-v8a`, JDK 17, Gradle `9.3.1`, AGP `9.1.1` (Android 8–12 legacy snapshot archived on `legacy/minsdk-26` / `archive/minsdk-26-v1.1.2`)
 
@@ -101,8 +101,8 @@ cd android
     ├── app/
     │   ├── src/main/
     │   │   ├── kotlin/      # 应用外壳、阅读器、书架、统计、液态玻璃渲染与流式引擎
-    │   │   └── res/         # Inter Variable 字体、自适应图标、启动标与主题配置
-    │   └── src/test/        # 单元测试、Robolectric、Compose UI 与 15 项架构守门测试
+    │   │   └── res/         # 自适应图标、启动标与主题配置
+    │   └── src/test/        # 单元测试、Robolectric、Compose UI 与 16 项架构守门测试
     ├── gradle/wrapper/      # Gradle Wrapper（JAR 与版本配置）
     ├── gradlew              # Unix 构建入口
     ├── gradlew.bat          # Windows 构建入口
