@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
@@ -40,6 +41,7 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -203,7 +205,7 @@ half4 main(float2 coord) {
 
     float cover = clamp(0.5 - sd, 0.0, 1.0);
     float shadowA = 0.0;
-    if (uShadow.z > 0.001 && cover < 0.999) {
+    if (uShadow.z > 0.001 && cover < 0.999 && sd < (uShadow.x * 4.5 + abs(uShadow.y) + 4.0)) {
         float sigma = max(uShadow.x * 0.5, 1.0);
         float below = evalPopoverField(coord - float2(0.0, uShadow.y)).x;
         float g = 1.0 / (1.0 + exp(clamp(1.702 * below / sigma, -12.0, 12.0)));
@@ -309,6 +311,17 @@ half4 main(float2 coord) {
 }
 """
 
+/**
+ * Experimental reversible switch for downsampled thick-glass pre-blur on expanded popovers &
+ * Reader full-screen sheets (e.g. `书内插图`).
+ * - `true`: pre-bakes the extra `12..22.dp` Gaussian blur ONCE into a `0.25x` offscreen texture
+ *   per `(geometry, backdrop bakeVersion, blurLevel)` and crossfades by `thickMix` inside
+ *   `popoverLayer` (0 full-res Gaussian blur passes on open/close animation frames!).
+ * - `false`: instant 1-line rollback to the original per-frame full-res `createChainEffect` path.
+ */
+internal const val USE_DOWNSAMPLED_POPOVER_THICK_GLASS_BLUR: Boolean = true
+private const val POPOVER_THICK_GLASS_DOWNSAMPLE_SCALE: Float = 0.25f
+
 private object SharedPopoverAgslShaderPool {
     private var shader: RuntimeShader? = null
 
@@ -317,6 +330,13 @@ private object SharedPopoverAgslShaderPool {
             .getOrNull()
             ?.also { shader = it }
     }
+}
+
+/** Pre-compiles `TRUE_REFRACTION_POPOVER_AGSL` once on idle so the first sheet open has 0 compile stall. */
+internal fun prewarmPopoverAgslShader() {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+    if ("robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) return
+    SharedPopoverAgslShaderPool.get()
 }
 
 private class PopoverAgslDrawCache {
@@ -333,6 +353,19 @@ private class PopoverAgslDrawCache {
     var lastRelY = Float.NaN
     var lastBakeVersion = -1L
     var lastOutputLayer: GraphicsLayer? = null
+    var lastThickMix = Float.NaN
+    var thickBakedValid = false
+    var thickBakedBoxW = -1
+    var thickBakedBoxH = -1
+    var thickBakedDsW = -1
+    var thickBakedDsH = -1
+    var thickBakedRelX = Float.NaN
+    var thickBakedRelY = Float.NaN
+    var thickBakedVersion = -1L
+    var thickBakedOutputLayer: GraphicsLayer? = null
+    var thickBakedBlurPx = Float.NaN
+    var thickCachedBlurEffect: ComposeRenderEffect? = null
+    var thickCachedBlurRadiusPx = Float.NaN
 
     var cachedEffect: ComposeRenderEffect? = null
 
@@ -371,6 +404,19 @@ private class PopoverAgslDrawCache {
         lastRelY = Float.NaN
         lastBakeVersion = -1L
         lastOutputLayer = null
+        lastThickMix = Float.NaN
+        thickBakedValid = false
+        thickBakedBoxW = -1
+        thickBakedBoxH = -1
+        thickBakedDsW = -1
+        thickBakedDsH = -1
+        thickBakedRelX = Float.NaN
+        thickBakedRelY = Float.NaN
+        thickBakedVersion = -1L
+        thickBakedOutputLayer = null
+        thickBakedBlurPx = Float.NaN
+        thickCachedBlurEffect = null
+        thickCachedBlurRadiusPx = Float.NaN
         cachedEffect = null
         uViewW = Float.NaN; uViewH = Float.NaN
         uF0x = Float.NaN; uF0y = Float.NaN; uF0w = Float.NaN; uF0h = Float.NaN
@@ -442,6 +488,9 @@ internal fun SinglePassAgslPopoverGlassLayer(
     val latestOpenGlowProvider by rememberUpdatedState(openGlowProvider)
 
     val popoverLayer = rememberGraphicsLayer()
+    val thickDsLayer = rememberGraphicsLayer()
+    val thickBakedLayer = rememberGraphicsLayer()
+    val thickMixLayer = rememberGraphicsLayer()
     val drawCache = remember { PopoverAgslDrawCache() }
     val overlayCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val shader = remember { SharedPopoverAgslShaderPool.get() }
@@ -452,6 +501,9 @@ internal fun SinglePassAgslPopoverGlassLayer(
 
     DisposableEffect(popoverLayer) {
         onDispose {
+            thickDsLayer.renderEffect = null
+            thickBakedLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            thickMixLayer.compositingStrategy = LayerCompositingStrategy.Auto
             drawCache.reset()
         }
     }
@@ -693,6 +745,27 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         backdropH = backdropH,
                     )
 
+                    val thickGlassT = when {
+                        snap.useOpposingGradientUnion -> max(tMat, geomShadowFloor * 0.85f).coerceIn(0f, 1f)
+                        isStretchSnap -> popupSmoothStep(0.26f, 0.78f, snap.openProgress)
+                        else -> snap.outFactor.coerceIn(0f, 1f)
+                    }
+                    val extraBlurPx = computePopoverThickGlassExtraBlurDp(
+                        blurLevel = blur,
+                        expandT = thickGlassT,
+                    ).dp.toPx()
+                    val useDownsampledThickBlur = USE_DOWNSAMPLED_POPOVER_THICK_GLASS_BLUR && extraBlurPx > 0.35f
+                    val targetMaxThickBlurPx = if (useDownsampledThickBlur) {
+                        computePopoverThickGlassExtraBlurDp(blurLevel = blur, expandT = 1f).dp.toPx()
+                    } else {
+                        0f
+                    }
+                    val thickMix = if (useDownsampledThickBlur && targetMaxThickBlurPx > 0.35f) {
+                        (extraBlurPx / targetMaxThickBlurPx).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+
                     val geoChanged = boxLeft != drawCache.lastBoxLeft ||
                         boxTop != drawCache.lastBoxTop ||
                         boxW != drawCache.lastBoxW ||
@@ -702,23 +775,168 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         abs(clampedSample.x - drawCache.lastRelX) > 0.25f ||
                         abs(clampedSample.y - drawCache.lastRelY) > 0.25f
                     val bakeChanged = h.bakeVersion != drawCache.lastBakeVersion
+                    val thickMixChanged = USE_DOWNSAMPLED_POPOVER_THICK_GLASS_BLUR && (
+                        drawCache.lastThickMix.isNaN() ||
+                            (thickMix <= 0.005f && drawCache.lastThickMix > 0.005f) ||
+                            (thickMix >= 0.995f && drawCache.lastThickMix < 0.995f) ||
+                            abs(thickMix - drawCache.lastThickMix) > 0.015f
+                        )
+
+                    if (useDownsampledThickBlur) {
+                        val dsScale = POPOVER_THICK_GLASS_DOWNSAMPLE_SCALE
+                        val dsW = (boxW * dsScale).roundToInt().coerceAtLeast(2)
+                        val dsH = (boxH * dsScale).roundToInt().coerceAtLeast(2)
+                        val dsBlurPx = (targetMaxThickBlurPx * dsScale).coerceAtLeast(0.5f)
+                        val needRebakeThick = !drawCache.thickBakedValid ||
+                            drawCache.thickBakedBoxW != boxW ||
+                            drawCache.thickBakedBoxH != boxH ||
+                            drawCache.thickBakedDsW != dsW ||
+                            drawCache.thickBakedDsH != dsH ||
+                            drawCache.thickBakedVersion != h.bakeVersion ||
+                            drawCache.thickBakedOutputLayer !== h.outputLayer ||
+                            drawCache.thickBakedRelX.isNaN() ||
+                            abs(clampedSample.x - drawCache.thickBakedRelX) > 0.25f ||
+                            abs(clampedSample.y - drawCache.thickBakedRelY) > 0.25f ||
+                            drawCache.thickBakedBlurPx.isNaN() ||
+                            abs(dsBlurPx - drawCache.thickBakedBlurPx) > 0.25f
+                        if (needRebakeThick) {
+                            val blurEff = if (drawCache.thickCachedBlurEffect != null &&
+                                !drawCache.thickCachedBlurRadiusPx.isNaN() &&
+                                abs(dsBlurPx - drawCache.thickCachedBlurRadiusPx) <= 0.25f
+                            ) {
+                                drawCache.thickCachedBlurEffect
+                            } else {
+                                AndroidRenderEffect.createBlurEffect(
+                                    dsBlurPx,
+                                    dsBlurPx,
+                                    android.graphics.Shader.TileMode.CLAMP,
+                                ).asComposeRenderEffect().also {
+                                    drawCache.thickCachedBlurEffect = it
+                                    drawCache.thickCachedBlurRadiusPx = dsBlurPx
+                                }
+                            }
+                            val sx = dsW.toFloat() / boxW.toFloat()
+                            val sy = dsH.toFloat() / boxH.toFloat()
+                            thickDsLayer.clip = true
+                            thickDsLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                            thickDsLayer.renderEffect = blurEff
+                            thickDsLayer.record(size = IntSize(dsW, dsH)) {
+                                withTransform({
+                                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero)
+                                    translate(left = -clampedSample.x, top = -clampedSample.y)
+                                }) {
+                                    val directBmp = h.directImageBitmap
+                                    if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
+                                        drawImage(
+                                            image = directBmp,
+                                            dstSize = directSz,
+                                            filterQuality = FilterQuality.Low,
+                                        )
+                                    } else {
+                                        drawLayer(h.outputLayer)
+                                    }
+                                }
+                            }
+                            if (thickBakedLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
+                                thickBakedLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                            }
+                            thickBakedLayer.clip = true
+                            thickBakedLayer.renderEffect = null
+                            thickBakedLayer.alpha = 1f
+                            thickBakedLayer.record(size = IntSize(dsW, dsH)) {
+                                drawLayer(thickDsLayer)
+                            }
+                            drawCache.thickBakedValid = true
+                            drawCache.thickBakedBoxW = boxW
+                            drawCache.thickBakedBoxH = boxH
+                            drawCache.thickBakedDsW = dsW
+                            drawCache.thickBakedDsH = dsH
+                            drawCache.thickBakedRelX = clampedSample.x
+                            drawCache.thickBakedRelY = clampedSample.y
+                            drawCache.thickBakedVersion = h.bakeVersion
+                            drawCache.thickBakedOutputLayer = h.outputLayer
+                            drawCache.thickBakedBlurPx = dsBlurPx
+                        }
+                    }
 
                     if (popoverLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
                         popoverLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     }
-                    if (geoChanged || bakeChanged) {
+                    if (geoChanged || bakeChanged || thickMixChanged) {
+                        val useLowResMix = useDownsampledThickBlur &&
+                            drawCache.thickBakedValid &&
+                            thickMix in 0.005f..0.995f
+                        if (useLowResMix) {
+                            // Crossfade base pre-blur + thick blur at 0.25x resolution (16x fewer
+                            // pixels, zero full-res alpha saveLayer!) before upscaling once into
+                            // native-res `popoverLayer` for crisp SDF refraction & specular rim.
+                            val mixW = drawCache.thickBakedDsW.coerceAtLeast(2)
+                            val mixH = drawCache.thickBakedDsH.coerceAtLeast(2)
+                            val sx = mixW.toFloat() / boxW.toFloat()
+                            val sy = mixH.toFloat() / boxH.toFloat()
+                            if (thickMixLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
+                                thickMixLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                            }
+                            thickMixLayer.clip = true
+                            thickMixLayer.renderEffect = null
+                            thickMixLayer.alpha = 1f
+                            thickMixLayer.record(size = IntSize(mixW, mixH)) {
+                                withTransform({
+                                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero)
+                                    translate(left = -clampedSample.x, top = -clampedSample.y)
+                                }) {
+                                    val directBmp = h.directImageBitmap
+                                    if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
+                                        drawImage(
+                                            image = directBmp,
+                                            dstSize = directSz,
+                                            filterQuality = FilterQuality.Low,
+                                        )
+                                    } else {
+                                        drawLayer(h.outputLayer)
+                                    }
+                                }
+                                thickBakedLayer.alpha = thickMix
+                                drawLayer(thickBakedLayer)
+                            }
+                        } else if (thickMixLayer.compositingStrategy == LayerCompositingStrategy.Offscreen) {
+                            thickMixLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                        }
                         popoverLayer.clip = true
                         popoverLayer.record(size = IntSize(boxW, boxH)) {
-                            translate(left = -clampedSample.x, top = -clampedSample.y) {
-                                val directBmp = h.directImageBitmap
-                                if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
-                                    drawImage(
-                                        image = directBmp,
-                                        dstSize = directSz,
-                                        filterQuality = FilterQuality.Low,
-                                    )
-                                } else {
-                                    drawLayer(h.outputLayer)
+                            when {
+                                useLowResMix -> {
+                                    val invSx = boxW.toFloat() / drawCache.thickBakedDsW.coerceAtLeast(1).toFloat()
+                                    val invSy = boxH.toFloat() / drawCache.thickBakedDsH.coerceAtLeast(1).toFloat()
+                                    withTransform({
+                                        scale(scaleX = invSx, scaleY = invSy, pivot = Offset.Zero)
+                                    }) {
+                                        drawLayer(thickMixLayer)
+                                    }
+                                }
+                                useDownsampledThickBlur && thickMix >= 0.995f && drawCache.thickBakedValid -> {
+                                    val invSx = boxW.toFloat() / drawCache.thickBakedDsW.coerceAtLeast(1).toFloat()
+                                    val invSy = boxH.toFloat() / drawCache.thickBakedDsH.coerceAtLeast(1).toFloat()
+                                    thickBakedLayer.alpha = 1f
+                                    withTransform({
+                                        scale(scaleX = invSx, scaleY = invSy, pivot = Offset.Zero)
+                                    }) {
+                                        drawLayer(thickBakedLayer)
+                                    }
+                                }
+                                else -> {
+                                    translate(left = -clampedSample.x, top = -clampedSample.y) {
+                                        val directBmp = h.directImageBitmap
+                                        if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
+                                            drawImage(
+                                                image = directBmp,
+                                                dstSize = directSz,
+                                                filterQuality = FilterQuality.Low,
+                                            )
+                                        } else {
+                                            drawLayer(h.outputLayer)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -730,6 +948,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         drawCache.lastRelY = clampedSample.y
                         drawCache.lastOutputLayer = h.outputLayer
                         drawCache.lastBakeVersion = h.bakeVersion
+                        drawCache.lastThickMix = thickMix
                     }
 
                     val anchorDarkBright = 0.36f + blur * 0.28f
@@ -841,15 +1060,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         lensA = snap.morphLensAmountPx
                     }
                     val ptrRadSafe = ptrRad.coerceAtLeast(24f)
-                    val thickGlassT = when {
-                        snap.useOpposingGradientUnion -> max(tMat, geomShadowFloor * 0.85f).coerceIn(0f, 1f)
-                        isStretchSnap -> popupSmoothStep(0.26f, 0.78f, snap.openProgress)
-                        else -> snap.outFactor.coerceIn(0f, 1f)
-                    }
-                    val extraBlurPx = computePopoverThickGlassExtraBlurDp(
-                        blurLevel = blur,
-                        expandT = thickGlassT,
-                    ).dp.toPx()
+                    val chainExtraBlurPx = if (USE_DOWNSAMPLED_POPOVER_THICK_GLASS_BLUR) 0f else extraBlurPx
 
                     val uniformsChanged = drawCache.cachedEffect == null ||
                         !popoverNearEq(drawCache.uViewW, viewW, 0.25f) ||
@@ -908,7 +1119,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         !popoverNearEq(drawCache.uGlowGain, glowGain) ||
                         !popoverNearEq(drawCache.uGlowTarget, glowTarget) ||
                         !popoverNearEq(drawCache.uAlpha, alphaNow) ||
-                        !popoverNearEq(drawCache.uExtraBlurPx, extraBlurPx, 0.25f)
+                        !popoverNearEq(drawCache.uExtraBlurPx, chainExtraBlurPx, 0.25f)
 
                     if (uniformsChanged) {
                         shader.setFloatUniform("uViewSize", viewW, viewH)
@@ -941,10 +1152,10 @@ internal fun SinglePassAgslPopoverGlassLayer(
 
                         val shaderEff = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
                         val eff = (
-                            if (extraBlurPx > 0.35f) {
+                            if (chainExtraBlurPx > 0.35f) {
                                 val blurEff = AndroidRenderEffect.createBlurEffect(
-                                    extraBlurPx,
-                                    extraBlurPx,
+                                    chainExtraBlurPx,
+                                    chainExtraBlurPx,
                                     android.graphics.Shader.TileMode.CLAMP,
                                 )
                                 AndroidRenderEffect.createChainEffect(shaderEff, blurEff)
@@ -974,7 +1185,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         drawCache.uGlowCx = glowCx; drawCache.uGlowCy = glowCy; drawCache.uGlowRx = glowRx; drawCache.uGlowRy = glowRy
                         drawCache.uGlowBig = glowBig; drawCache.uGlowLit = glowLit; drawCache.uGlowGain = glowGain; drawCache.uGlowTarget = glowTarget
                         drawCache.uAlpha = alphaNow
-                        drawCache.uExtraBlurPx = extraBlurPx
+                        drawCache.uExtraBlurPx = chainExtraBlurPx
                         drawCache.cachedEffect = eff
                         popoverLayer.renderEffect = eff
                     } else if (popoverLayer.renderEffect !== drawCache.cachedEffect) {

@@ -67,6 +67,12 @@ internal object AmbientWaterfallRenderer {
     private val swScrimPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
     private val hwDstRectF = android.graphics.RectF()
     private val swDstRectF = android.graphics.RectF()
+    private var hwSlotBmpsScratch: Array<Bitmap?> = emptyArray()
+    private var swSlotBmpsScratch: Array<Bitmap?> = emptyArray()
+    private var hwEvenIdxPoolScratch: IntArray = IntArray(0)
+    private var swEvenIdxPoolScratch: IntArray = IntArray(0)
+    private var hwOddIdxPoolScratch: IntArray = IntArray(0)
+    private var swOddIdxPoolScratch: IntArray = IntArray(0)
     private val waterfallScrimStops = floatArrayOf(0.0f, 0.16f, 0.48f, 0.72f, 0.90f, 1.0f)
     private val waterfallWashBackdropStops = floatArrayOf(0.0f, 0.36f, 0.72f, 1.0f)
     private var cachedHwScrimIsLight: Boolean = false
@@ -654,13 +660,29 @@ internal object AmbientWaterfallRenderer {
         // Keep cover-to-slot mapping 100% invariant to transient tile cache misses/loads:
         // index parity pools over the STABLE full `bookIds` list so adding or evicting 1 cover
         // NEVER changes `pool.size` / `stagger` and NEVER reshuffles the other 47 covers on Tab 0!
-        val slotBmps = arrayOfNulls<Bitmap>(bookIds.size)
+        // Reuse per-path scratch arrays to avoid per-frame array allocations at 37fps.
+        val bookCount = bookIds.size
+        val slotBmps: Array<Bitmap?> = if (useCompactTiles) {
+            if (swSlotBmpsScratch.size < bookCount) {
+                arrayOfNulls<Bitmap>(bookCount).also { swSlotBmpsScratch = it }
+            } else {
+                swSlotBmpsScratch
+            }
+        } else {
+            if (hwSlotBmpsScratch.size < bookCount) {
+                arrayOfNulls<Bitmap>(bookCount).also { hwSlotBmpsScratch = it }
+            } else {
+                hwSlotBmpsScratch
+            }
+        }
         var anyLoaded = false
-        for (i in bookIds.indices) {
+        for (i in 0 until bookCount) {
             val loaded = CoverAssetCache.getWaterfallSharpTile(bookIds[i])
             if (loaded != null && !loaded.isRecycled) {
                 slotBmps[i] = loaded
                 anyLoaded = true
+            } else {
+                slotBmps[i] = null
             }
         }
         if (!anyLoaded) {
@@ -668,9 +690,39 @@ internal object AmbientWaterfallRenderer {
             canvas.restoreToCount(saveCount)
             return
         }
-        val useParityPools = bookIds.size >= 4
-        val evenIdxPool = if (useParityPools) IntArray((bookIds.size + 1) / 2) { it * 2 } else IntArray(0)
-        val oddIdxPool = if (useParityPools) IntArray(bookIds.size / 2) { it * 2 + 1 } else IntArray(0)
+        val useParityPools = bookCount >= 4
+        val evenPoolCount = if (useParityPools) (bookCount + 1) / 2 else 0
+        val oddPoolCount = if (useParityPools) bookCount / 2 else 0
+        val evenIdxPool: IntArray = if (!useParityPools) {
+            IntArray(0)
+        } else if (useCompactTiles) {
+            if (swEvenIdxPoolScratch.size < evenPoolCount) {
+                IntArray(evenPoolCount) { it * 2 }.also { swEvenIdxPoolScratch = it }
+            } else {
+                swEvenIdxPoolScratch
+            }
+        } else {
+            if (hwEvenIdxPoolScratch.size < evenPoolCount) {
+                IntArray(evenPoolCount) { it * 2 }.also { hwEvenIdxPoolScratch = it }
+            } else {
+                hwEvenIdxPoolScratch
+            }
+        }
+        val oddIdxPool: IntArray = if (!useParityPools) {
+            IntArray(0)
+        } else if (useCompactTiles) {
+            if (swOddIdxPoolScratch.size < oddPoolCount) {
+                IntArray(oddPoolCount) { it * 2 + 1 }.also { swOddIdxPoolScratch = it }
+            } else {
+                swOddIdxPoolScratch
+            }
+        } else {
+            if (hwOddIdxPoolScratch.size < oddPoolCount) {
+                IntArray(oddPoolCount) { it * 2 + 1 }.also { hwOddIdxPoolScratch = it }
+            } else {
+                hwOddIdxPoolScratch
+            }
+        }
 
         // Include 1 extra left/right column for -20° tilt coverage down to 0.705h without empty corner gaps.
         val colStart = if (useStyledStage) -1 else 0
@@ -719,14 +771,15 @@ internal object AmbientWaterfallRenderer {
                 var resolvedSlot = -1
                 if (useParityPools) {
                     val pool = if (evenCol) evenIdxPool else oddIdxPool
-                    val stagger = (pool.size * parityOrder) / parityTotal
-                    val basePos = Math.floorMod(row + stagger, pool.size)
+                    val poolSize = if (evenCol) evenPoolCount else oddPoolCount
+                    val stagger = (poolSize * parityOrder) / parityTotal
+                    val basePos = Math.floorMod(row + stagger, poolSize)
                     val primarySlot = pool[basePos]
                     if (slotBmps[primarySlot] != null) {
                         resolvedSlot = primarySlot
                     } else {
-                        for (step in 1 until pool.size) {
-                            val cand = pool[(basePos + step) % pool.size]
+                        for (step in 1 until poolSize) {
+                            val cand = pool[(basePos + step) % poolSize]
                             if (slotBmps[cand] != null) {
                                 resolvedSlot = cand
                                 break

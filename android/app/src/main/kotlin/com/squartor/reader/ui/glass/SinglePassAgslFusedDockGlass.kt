@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -34,6 +35,8 @@ import io.github.itshedimisawi.vitro.Glass
 import kotlin.math.abs
 import kotlin.math.ceil
 
+private val FUSED_DOCK_DEFAULT_LIGHT_DIR: Pair<Float, Float> = computeLightDirection(-45f)
+
 private class DockFusedAgslDrawCache {
     var lastBoxLeft: Int = Int.MIN_VALUE
     var lastBoxTop: Int = Int.MIN_VALUE
@@ -43,6 +46,9 @@ private class DockFusedAgslDrawCache {
     var lastRelY: Float = Float.NaN
     var lastOutputLayer: GraphicsLayer? = null
     var lastBakeVersion: Long = -1L
+    var lastDirectBotTop: Float = Float.NaN
+    var lastDirectBotInvSx: Float = Float.NaN
+    var lastDirectBotInvSy: Float = Float.NaN
     var stableFrames: Int = 0
     var geoUniformStableFrames: Int = 0
     var bakedPostValid: Boolean = false
@@ -96,6 +102,9 @@ private class DockFusedAgslDrawCache {
         lastRelY = Float.NaN
         lastOutputLayer = null
         lastBakeVersion = -1L
+        lastDirectBotTop = Float.NaN
+        lastDirectBotInvSx = Float.NaN
+        lastDirectBotInvSy = Float.NaN
         stableFrames = 0
         geoUniformStableFrames = 0
         bakedPostValid = false
@@ -247,10 +256,12 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     val liveDockSlideTick = LocalDockLiveSlideTickProvider.current
 
     val dockLayer = rememberGraphicsLayer()
+    val bakedPostLayer = rememberGraphicsLayer()
     val drawCache = remember { DockFusedAgslDrawCache() }
     val shader = remember { SharedAgslRuntimeShaderPool.fusedDual() }
-    DisposableEffect(dockLayer) {
+    DisposableEffect(dockLayer, bakedPostLayer) {
         onDispose {
+            bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
             drawCache.reset()
         }
     }
@@ -522,11 +533,23 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     )
                 }
 
+                val useDirectTab0Bottom = !liveSlideActive &&
+                    h.canDirectSampleTab0Bottom(clampedSample.y, boxH.toFloat())
+                val activeSourceLayer = if (useDirectTab0Bottom) h.directBottomLayer else h.outputLayer
+                val activeBakeVersion = if (useDirectTab0Bottom) h.bottomBakeVersion else h.bakeVersion
+                val directBotTransformChanged = useDirectTab0Bottom && (
+                    drawCache.lastDirectBotTop.isNaN() ||
+                        abs(h.directBottomTopPx - drawCache.lastDirectBotTop) > 0.25f ||
+                        abs(h.directBottomInvSx - drawCache.lastDirectBotInvSx) > 0.0005f ||
+                        abs(h.directBottomInvSy - drawCache.lastDirectBotInvSy) > 0.0005f
+                    )
+
                 val geoChanged = boxLeft != drawCache.lastBoxLeft ||
                     boxTop != drawCache.lastBoxTop ||
                     boxW != drawCache.lastBoxW ||
                     boxH != drawCache.lastBoxH ||
-                    drawCache.lastOutputLayer !== h.outputLayer ||
+                    drawCache.lastOutputLayer !== activeSourceLayer ||
+                    directBotTransformChanged ||
                     drawCache.lastRelX.isNaN() ||
                     abs(clampedSample.x - drawCache.lastRelX) > 0.25f ||
                     abs(clampedSample.y - drawCache.lastRelY) > 0.25f
@@ -576,7 +599,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     !nearEq(drawCache.uGlowGain, glowGain) ||
                     !nearEq(drawCache.uGlowTarget, glowTarget)
 
-                val bakeChanged = h.bakeVersion != drawCache.lastBakeVersion
+                val bakeChanged = activeBakeVersion != drawCache.lastBakeVersion
                 if (geoChanged || uniformsChanged) {
                     drawCache.geoUniformStableFrames = 0
                 } else {
@@ -587,7 +610,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 } else {
                     drawCache.stableFrames = (drawCache.stableFrames + 1).coerceAtMost(8)
                 }
-                drawCache.lastBakeVersion = h.bakeVersion
+                drawCache.lastBakeVersion = activeBakeVersion
 
                 if (dockLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
                     dockLayer.compositingStrategy = LayerCompositingStrategy.Auto
@@ -599,11 +622,27 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                         if (liveSlideActive) {
                             drawRect(if (darkFrac >= 0.5f) Color.Black else Color.White)
                         }
-                        translate(
-                            left = -clampedSample.x,
-                            top = -clampedSample.y,
-                        ) {
-                            drawLayer(h.outputLayer)
+                        if (useDirectTab0Bottom) {
+                            withTransform({
+                                translate(
+                                    left = -clampedSample.x,
+                                    top = -clampedSample.y + h.directBottomTopPx,
+                                )
+                                scale(
+                                    scaleX = h.directBottomInvSx,
+                                    scaleY = h.directBottomInvSy,
+                                    pivot = Offset.Zero,
+                                )
+                            }) {
+                                drawLayer(h.directBottomLayer)
+                            }
+                        } else {
+                            translate(
+                                left = -clampedSample.x,
+                                top = -clampedSample.y,
+                            ) {
+                                drawLayer(h.outputLayer)
+                            }
                         }
                     }
                     drawCache.lastBoxLeft = boxLeft
@@ -612,11 +651,20 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     drawCache.lastBoxH = boxH
                     drawCache.lastRelX = clampedSample.x
                     drawCache.lastRelY = clampedSample.y
-                    drawCache.lastOutputLayer = h.outputLayer
+                    drawCache.lastOutputLayer = activeSourceLayer
+                    if (useDirectTab0Bottom) {
+                        drawCache.lastDirectBotTop = h.directBottomTopPx
+                        drawCache.lastDirectBotInvSx = h.directBottomInvSx
+                        drawCache.lastDirectBotInvSy = h.directBottomInvSy
+                    } else {
+                        drawCache.lastDirectBotTop = Float.NaN
+                        drawCache.lastDirectBotInvSx = Float.NaN
+                        drawCache.lastDirectBotInvSy = Float.NaN
+                    }
                 }
 
                 if (uniformsChanged) {
-                    val (lx, ly) = computeLightDirection(-45f)
+                    val (lx, ly) = FUSED_DOCK_DEFAULT_LIGHT_DIR
                     shader.setFloatUniform("uViewSize", boxW.toFloat(), boxH.toFloat())
                     shader.setFloatUniform("uFrame0", f0x, f0y, f0w, f0h)
                     shader.setFloatUniform("uRadius0", r0)
@@ -684,8 +732,38 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     dockLayer.renderEffect = eff
                 }
 
+                // Cache settled post-AGSL Dock output into an Offscreen texture once geometry & uniforms
+                // stabilize (0 AGSL shader & 0 scratch input FBO on static-backdrop Home/Shelf idle
+                // frames; releases immediately to Auto on slides, resizes, or press glow).
+                val canBakeDockPost = !liveSlideActive &&
+                    !glowActive &&
+                    drawCache.geoUniformStableFrames >= 2 &&
+                    drawCache.cachedEffect != null
+                val drawnDockLayer = if (canBakeDockPost) {
+                    if (geoChanged || uniformsChanged || bakeChanged || !drawCache.bakedPostValid) {
+                        if (bakedPostLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
+                            bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                        }
+                        bakedPostLayer.clip = true
+                        bakedPostLayer.renderEffect = null
+                        bakedPostLayer.record(size = IntSize(boxW, boxH)) {
+                            drawLayer(dockLayer)
+                        }
+                        drawCache.bakedPostValid = true
+                    }
+                    bakedPostLayer
+                } else {
+                    if (drawCache.bakedPostValid ||
+                        bakedPostLayer.compositingStrategy == LayerCompositingStrategy.Offscreen
+                    ) {
+                        drawCache.bakedPostValid = false
+                        bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    }
+                    dockLayer
+                }
+
                 translate(left = boxLeft.toFloat(), top = boxTop.toFloat()) {
-                    drawLayer(dockLayer)
+                    drawLayer(drawnDockLayer)
                 }
             } else {
                 // Suspended / fallback crisp vector pill + orb

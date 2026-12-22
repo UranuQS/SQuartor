@@ -295,25 +295,33 @@ half4 main(float2 fragCoord) {
     half4 s = img.eval(fragCoord);
     float3 rgb = float3(s.rgb);
     float maxC = max(rgb.r, max(rgb.g, rgb.b));
-    float lum = dot(rgb, float3(0.299, 0.587, 0.114));
-
     float coverPresence = smoothstep(0.014, 0.068, maxC);
-    float t = pow(smoothstep(0.02, 0.96, lum), 1.08);
-    // Matte obsidian dark floor (#060708) -> restrained silver-graphite relief (#303238), 0 horror glare
-    float3 reliefDark = float3(0.026, 0.027, 0.032);
-    float3 reliefLight = float3(0.195, 0.200, 0.218);
-    float3 neutralRelief = mix(reliefDark, reliefLight, t) * coverPresence;
+    float t = 0.0;
+    float3 neutralRelief = float3(0.0);
+    if (maxC > 0.014) {
+        float lum = dot(rgb, float3(0.299, 0.587, 0.114));
+        t = pow(smoothstep(0.02, 0.96, lum), 1.08);
+        // Matte obsidian dark floor (#060708) -> restrained silver-graphite relief (#303238), 0 horror glare
+        float3 reliefDark = float3(0.026, 0.027, 0.032);
+        float3 reliefLight = float3(0.195, 0.200, 0.218);
+        neutralRelief = mix(reliefDark, reliefLight, t) * coverPresence;
+    }
 
     // 2. Silky diffused theme skylight grazing gently down from top edge (center-arched + subtle silk fold)
-    float vSky = exp(-v * v * 14.5) * smoothstep(0.47, 0.0, v);
-    float hArch = 0.72 + 0.28 * exp(-pow((u - 0.50) * 1.65, 2.0));
-    float silkFold = 0.92 + 0.08 * sin((u * 2.8 - v * 2.1) * 3.14159);
-    float sky = clamp(vSky * hArch * silkFold, 0.0, 1.0);
+    float3 lit = neutralRelief;
+    if (v < 0.47) {
+        float vSky = exp(-v * v * 14.5) * smoothstep(0.47, 0.0, v);
+        float hArch = 0.72 + 0.28 * exp(-pow((u - 0.50) * 1.65, 2.0));
+        float silkFold = 0.92 + 0.08 * sin((u * 2.8 - v * 2.1) * 3.14159);
+        float sky = clamp(vSky * hArch * silkFold, 0.0, 1.0);
 
-    // Covers catch luminous theme silk cleanly on raised ridges; tile gaps keep crisp architectural depth
-    float3 coverSkylight = uSkyLight * (0.075 + 0.34 * pow(t, 1.15)) * coverPresence * sky;
-    float3 gapAirVeil = uSkyVeil * (0.145 * sky * sky);
-    float3 lit = neutralRelief + coverSkylight + gapAirVeil * (1.0 - neutralRelief * 1.4);
+        // Covers catch luminous theme silk cleanly on raised ridges; tile gaps keep crisp architectural depth
+        float3 coverSkylight = (maxC > 0.014)
+            ? (uSkyLight * (0.075 + 0.34 * pow(t, 1.15)) * coverPresence * sky)
+            : float3(0.0);
+        float3 gapAirVeil = uSkyVeil * (0.145 * sky * sky);
+        lit = neutralRelief + coverSkylight + gapAirVeil * (1.0 - neutralRelief * 1.4);
+    }
 
     // 3. Soft safety edge only near the 0.675h Layer 1 clip boundary; Layer 2's active
     // transition veil (`auroraWave` / `prismCloud`) owns the animated 0.37h..0.66h dissolve to #000000.
@@ -414,44 +422,57 @@ half4 main(float2 fragCoord) {
     half4 s = img.eval(fc);
     float3 rgb = float3(s.rgb);
     float maxCVal = max(rgb.r, max(rgb.g, rgb.b));
-    float origLum = dot(rgb, float3(0.299, 0.587, 0.114));
     float coverPresence = smoothstep(0.014, 0.068, maxCVal);
 
-    float rDog = max(1.45 * uDensity, 1.8);
-    float localAvg = 0.25 * (
-        sampleLum(fc + float2(rDog, 0.0), maxC) +
-        sampleLum(fc + float2(-rDog, 0.0), maxC) +
-        sampleLum(fc + float2(0.0, rDog), maxC) +
-        sampleLum(fc + float2(0.0, -rDog), maxC)
-    );
-    float baseLuma = clamp((origLum - 0.46) * 1.18 + 0.49, 0.0, 1.0);
-    float dog = clamp((localAvg - origLum - 0.016) * 4.5, 0.0, 1.0);
+    // 100% pixel-identical early-out: when maxCVal <= 0.014 (cover gutters & lower fade zone),
+    // coverPresence == 0.0 so neutralRelief & coverSkylight are identically 0.0; skip all 4 DoG
+    // texture fetches, screentone math, and pow()!
+    float t = 0.0;
+    float3 neutralRelief = float3(0.0);
+    if (maxCVal > 0.014) {
+        float origLum = dot(rgb, float3(0.299, 0.587, 0.114));
+        float rDog = max(1.45 * uDensity, 1.8);
+        float localAvg = 0.25 * (
+            sampleLum(fc + float2(rDog, 0.0), maxC) +
+            sampleLum(fc + float2(-rDog, 0.0), maxC) +
+            sampleLum(fc + float2(0.0, rDog), maxC) +
+            sampleLum(fc + float2(0.0, -rDog), maxC)
+        );
+        float baseLuma = clamp((origLum - 0.46) * 1.18 + 0.49, 0.0, 1.0);
+        float dog = clamp((localAvg - origLum - 0.016) * 4.5, 0.0, 1.0);
 
-    float cellPx = max(2.7 * uDensity, 3.2);
-    float2 rot = float2(fc.x + fc.y, -fc.x + fc.y) * (0.70710678 / cellPx);
-    float2 cellUv = fract(rot) - 0.5;
-    float dist = length(cellUv);
-    float dotR = sqrt(clamp(1.0 - baseLuma, 0.0, 1.0)) * 0.52;
-    float aa = 0.76 / cellPx;
-    float dotCover = 1.0 - smoothstep(dotR - aa, dotR + aa, dist);
+        float cellPx = max(2.7 * uDensity, 3.2);
+        float2 rot = float2(fc.x + fc.y, -fc.x + fc.y) * (0.70710678 / cellPx);
+        float2 cellUv = fract(rot) - 0.5;
+        float dist = length(cellUv);
+        float dotR = sqrt(clamp(1.0 - baseLuma, 0.0, 1.0)) * 0.52;
+        float aa = 0.76 / cellPx;
+        float dotCover = 1.0 - smoothstep(dotR - aa, dotR + aa, dist);
 
-    float grain = (fract(52.9829189 * fract(dot(floor(fc * 0.65), float2(0.06711056, 0.00583715)))) - 0.5) * 0.016;
-    float finalLuma = clamp(baseLuma * 0.56 + (1.0 - dotCover) * 0.44 - dog * 0.18 + grain, 0.0, 1.0);
+        float grain = (fract(52.9829189 * fract(dot(floor(fc * 0.65), float2(0.06711056, 0.00583715)))) - 0.5) * 0.016;
+        float finalLuma = clamp(baseLuma * 0.56 + (1.0 - dotCover) * 0.44 - dog * 0.18 + grain, 0.0, 1.0);
 
-    float t = pow(smoothstep(0.02, 0.96, finalLuma), 1.08);
-    float3 reliefDark = float3(0.024, 0.025, 0.030);
-    float3 reliefLight = float3(0.220, 0.226, 0.248);
-    float3 neutralRelief = mix(reliefDark, reliefLight, t) * coverPresence;
+        t = pow(smoothstep(0.02, 0.96, finalLuma), 1.08);
+        float3 reliefDark = float3(0.024, 0.025, 0.030);
+        float3 reliefLight = float3(0.220, 0.226, 0.248);
+        neutralRelief = mix(reliefDark, reliefLight, t) * coverPresence;
+    }
 
     // 2. Exact `obsidianSkylight` silky diffused theme skylight grazing gently down from top edge
-    float vSky = exp(-v * v * 14.5) * smoothstep(0.47, 0.0, v);
-    float hArch = 0.72 + 0.28 * exp(-pow((u - 0.50) * 1.65, 2.0));
-    float silkFold = 0.92 + 0.08 * sin((u * 2.8 - v * 2.1) * 3.14159);
-    float sky = clamp(vSky * hArch * silkFold, 0.0, 1.0);
+    // (smoothstep(0.47, 0.0, v) == 0.0 for v >= 0.47; guard skips 2x exp/sin/pow on lower 30%)
+    float3 lit = neutralRelief;
+    if (v < 0.47) {
+        float vSky = exp(-v * v * 14.5) * smoothstep(0.47, 0.0, v);
+        float hArch = 0.72 + 0.28 * exp(-pow((u - 0.50) * 1.65, 2.0));
+        float silkFold = 0.92 + 0.08 * sin((u * 2.8 - v * 2.1) * 3.14159);
+        float sky = clamp(vSky * hArch * silkFold, 0.0, 1.0);
 
-    float3 coverSkylight = uSkyLight * (0.075 + 0.36 * pow(t, 1.15)) * coverPresence * sky;
-    float3 gapAirVeil = uSkyVeil * (0.145 * sky * sky);
-    float3 lit = neutralRelief + coverSkylight + gapAirVeil * (1.0 - neutralRelief * 1.4);
+        float3 coverSkylight = (maxCVal > 0.014)
+            ? (uSkyLight * (0.075 + 0.36 * pow(t, 1.15)) * coverPresence * sky)
+            : float3(0.0);
+        float3 gapAirVeil = uSkyVeil * (0.145 * sky * sky);
+        lit = neutralRelief + coverSkylight + gapAirVeil * (1.0 - neutralRelief * 1.4);
+    }
 
     // 3. Soft safety edge near Layer 1 clip boundary (Layer 2 auroraWave/prismCloud owns the main dissolve)
     float edgeGuard = 1.0 - smoothstep(0.585, 0.672, v);
@@ -825,9 +846,13 @@ internal fun ReadingNowTopWaterfallAmbient(
                 .fillMaxHeight(layer1HeightFrac)
                 .graphicsLayer {
                     if (agslStageModeKey == 0) {
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
                         renderEffect = null
                         return@graphicsLayer
                     }
+                    // Keep Auto compositing strategy so non-bake idle frames avoid allocating an extra
+                    // 7MB 1080x1620 Offscreen FBO + 14MB DRAM resolve/blit every 27ms waterfall tick.
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
                     val curW = size.width.roundToInt().coerceAtLeast(1)
                     val curLayerH = size.height.roundToInt().coerceAtLeast(1)
                     val curLogicalH = (logicalHeightPx?.coerceAtLeast(size.height)
@@ -901,11 +926,15 @@ internal fun ReadingNowTopWaterfallAmbient(
             }
 
             if (transitionShader != null) {
-                transitionShader.shader.setFloatUniform(
-                    "iRes",
-                    size.width.coerceAtLeast(1f),
-                    size.height.coerceAtLeast(1f),
-                )
+                val resW = size.width.coerceAtLeast(1f)
+                val resH = size.height.coerceAtLeast(1f)
+                if (abs(transitionShader.lastResW - resW) > 0.25f ||
+                    abs(transitionShader.lastResH - resH) > 0.25f
+                ) {
+                    transitionShader.shader.setFloatUniform("iRes", resW, resH)
+                    transitionShader.lastResW = resW
+                    transitionShader.lastResH = resH
+                }
                 transitionShader.shader.setFloatUniform("uTime", currentFlowSeconds)
                 // Shader math guarantees alpha == 0 for v <= 0.376 and solid cFloor for v >= 0.664.
                 // Restricting AGSL shader fill to [0.37h .. 0.67h] + flat solid floor below cuts fragment

@@ -347,15 +347,27 @@ internal fun aggregateLibraryAnnotations(
     val allPeriodItems = ArrayList<StatsAnnotationWallItem>(64)
     val periodCountByBookId = LinkedHashMap<String, Int>()
     val bookById = LinkedHashMap<String, BookEntry>(books.size)
+    val cleanedTitleByBookId = HashMap<String, String>(16)
 
     for (book in books) {
-        bookById[book.id] = book
-        val cleanedTitle = cleanBookTitle(book.title)
-        val isManga = isLikelyMangaBookEntry(book)
+        val bookAnnotations = annotationsByBook[book.id]
+        if (book.bookmarks.isEmpty() && bookAnnotations.isNullOrEmpty()) continue
+        var cleanedTitle: String? = null
+        var isMangaComputed = false
+        var isManga = false
         var bookPeriodCount = 0
 
         for (bm in book.bookmarks) {
             if (!inPeriod(bm.createdAtMillis)) continue
+            if (cleanedTitle == null) {
+                cleanedTitle = cleanBookTitle(book.title)
+                cleanedTitleByBookId[book.id] = cleanedTitle
+                bookById[book.id] = book
+            }
+            if (!isMangaComputed) {
+                isManga = isLikelyMangaBookEntry(book)
+                isMangaComputed = true
+            }
             val chTitle = book.chapters.getOrNull(bm.chapterIndex)?.title?.takeIf { it.isNotBlank() }
                 ?: "第 ${bm.chapterIndex + 1} 章"
             allPeriodItems.add(
@@ -384,42 +396,52 @@ internal fun aggregateLibraryAnnotations(
             bookPeriodCount++
         }
 
-        val bookAnnotations = annotationsByBook[book.id].orEmpty()
-        for (ann in bookAnnotations) {
-            val ts = if (ann.updatedAtMillis > 0L) maxOf(ann.updatedAtMillis, ann.createdAtMillis) else ann.createdAtMillis
-            if (!inPeriod(ts)) continue
-            val trimmedNote = ann.noteText?.trim()?.takeIf { it.isNotEmpty() }
-            val chTitle = book.chapters.getOrNull(ann.chapterIndex)?.title?.takeIf { it.isNotBlank() }
-                ?: "第 ${ann.chapterIndex + 1} 章"
-            val approxProgress = if (book.chapters.isNotEmpty()) {
-                (ann.chapterIndex.toDouble() / book.chapters.size.toDouble()).coerceIn(0.0, 1.0)
-            } else {
-                book.progress.coerceIn(0.0, 1.0)
+        if (!bookAnnotations.isNullOrEmpty()) {
+            for (ann in bookAnnotations) {
+                val ts = if (ann.updatedAtMillis > 0L) maxOf(ann.updatedAtMillis, ann.createdAtMillis) else ann.createdAtMillis
+                if (!inPeriod(ts)) continue
+                if (cleanedTitle == null) {
+                    cleanedTitle = cleanBookTitle(book.title)
+                    cleanedTitleByBookId[book.id] = cleanedTitle
+                    bookById[book.id] = book
+                }
+                if (!isMangaComputed) {
+                    isManga = isLikelyMangaBookEntry(book)
+                    isMangaComputed = true
+                }
+                val trimmedNote = ann.noteText?.trim()?.takeIf { it.isNotEmpty() }
+                val chTitle = book.chapters.getOrNull(ann.chapterIndex)?.title?.takeIf { it.isNotBlank() }
+                    ?: "第 ${ann.chapterIndex + 1} 章"
+                val approxProgress = if (book.chapters.isNotEmpty()) {
+                    (ann.chapterIndex.toDouble() / book.chapters.size.toDouble()).coerceIn(0.0, 1.0)
+                } else {
+                    book.progress.coerceIn(0.0, 1.0)
+                }
+                allPeriodItems.add(
+                    StatsAnnotationWallItem(
+                        key = "ann_${book.id}_${ann.id}",
+                        id = ann.id,
+                        kind = if (trimmedNote != null) StatsAnnotationItemKind.Note else StatsAnnotationItemKind.Highlight,
+                        book = book,
+                        bookTitle = cleanedTitle,
+                        chapterIndex = ann.chapterIndex,
+                        chapterTitle = chTitle,
+                        pageIndex = 0,
+                        pageCount = 1,
+                        charOffset = ann.startCharOffset.coerceAtLeast(0),
+                        progress = approxProgress,
+                        excerptText = ann.quoteText.trim(),
+                        noteText = trimmedNote,
+                        customTitle = null,
+                        highlightColorArgb = ann.colorArgb,
+                        highlightColorIndex = resolveStatsHighlightColorIndex(ann.colorArgb),
+                        annotationStyle = ann.style,
+                        createdAtMillis = ts,
+                        isMangaBook = isManga,
+                    ),
+                )
+                bookPeriodCount++
             }
-            allPeriodItems.add(
-                StatsAnnotationWallItem(
-                    key = "ann_${book.id}_${ann.id}",
-                    id = ann.id,
-                    kind = if (trimmedNote != null) StatsAnnotationItemKind.Note else StatsAnnotationItemKind.Highlight,
-                    book = book,
-                    bookTitle = cleanedTitle,
-                    chapterIndex = ann.chapterIndex,
-                    chapterTitle = chTitle,
-                    pageIndex = 0,
-                    pageCount = 1,
-                    charOffset = ann.startCharOffset.coerceAtLeast(0),
-                    progress = approxProgress,
-                    excerptText = ann.quoteText.trim(),
-                    noteText = trimmedNote,
-                    customTitle = null,
-                    highlightColorArgb = ann.colorArgb,
-                    highlightColorIndex = resolveStatsHighlightColorIndex(ann.colorArgb),
-                    annotationStyle = ann.style,
-                    createdAtMillis = ts,
-                    isMangaBook = isManga,
-                ),
-            )
-            bookPeriodCount++
         }
 
         if (bookPeriodCount > 0) {
@@ -430,15 +452,39 @@ internal fun aggregateLibraryAnnotations(
     val availableBooks = periodCountByBookId.entries
         .sortedWith(
             compareByDescending<Map.Entry<String, Int>> { it.value }
-                .thenBy { bookById[it.key]?.let { b -> cleanBookTitle(b.title) } ?: "" },
+                .thenBy { cleanedTitleByBookId[it.key] ?: "" },
         )
         .mapNotNull { bookById[it.key] }
 
+    return filterPeriodAnnotationsAggregation(
+        periodAllItems = allPeriodItems,
+        availableBooks = availableBooks,
+        filterKind = filterKind,
+        highlightColorIndex = highlightColorIndex,
+        bookIdFilter = bookIdFilter,
+        sortOrder = sortOrder,
+        searchQuery = searchQuery,
+    )
+}
+
+/**
+ * Filters and sorts an already-collected period item list in O(N_items), avoiding redundant
+ * full-library scans when the caller (e.g. `StatsScreen`) has already aggregated the period.
+ */
+internal fun filterPeriodAnnotationsAggregation(
+    periodAllItems: List<StatsAnnotationWallItem>,
+    availableBooks: List<BookEntry>,
+    filterKind: StatsAnnotationFilterKind = StatsAnnotationFilterKind.All,
+    highlightColorIndex: Int? = null,
+    bookIdFilter: String? = null,
+    sortOrder: StatsAnnotationSortOrder = StatsAnnotationSortOrder.NewestFirst,
+    searchQuery: String = "",
+): StatsAnnotationsAggregation {
     val normalizedBookFilter = bookIdFilter?.trim()?.takeIf { it.isNotEmpty() }
     val bookScopedItems = if (normalizedBookFilter == null) {
-        allPeriodItems
+        periodAllItems
     } else {
-        allPeriodItems.filter { it.book.id == normalizedBookFilter }
+        periodAllItems.filter { it.book.id == normalizedBookFilter }
     }
 
     var bookmarkCount = 0

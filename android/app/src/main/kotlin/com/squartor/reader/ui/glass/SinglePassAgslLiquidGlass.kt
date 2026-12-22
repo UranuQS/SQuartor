@@ -407,6 +407,9 @@ private class SingleAgslGlassDrawCache {
     var lastPadPx: Int = -1
     var lastOutputLayer: GraphicsLayer? = null
     var lastBakeVersion: Long = -1L
+    var lastDirectBotTop: Float = Float.NaN
+    var lastDirectBotInvSx: Float = Float.NaN
+    var lastDirectBotInvSy: Float = Float.NaN
     var stableFrames: Int = 0
     var geoUniformStableFrames: Int = 0
     var bakedPostValid: Boolean = false
@@ -459,6 +462,9 @@ private class SingleAgslGlassDrawCache {
         lastPadPx = -1
         lastOutputLayer = null
         lastBakeVersion = -1L
+        lastDirectBotTop = Float.NaN
+        lastDirectBotInvSx = Float.NaN
+        lastDirectBotInvSy = Float.NaN
         stableFrames = 0
         geoUniformStableFrames = 0
         bakedPostValid = false
@@ -846,10 +852,22 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                         return@drawBehind
                     }
                 }
+                val useDirectTab0Bottom = h != null &&
+                    h.directImageBitmap == null &&
+                    !liveSlideActive &&
+                    h.canDirectSampleTab0Bottom(sampledRel.y, size.height)
+                val effectiveSourceLayer = if (useDirectTab0Bottom) h.directBottomLayer else sourceLayer
+                val directBotTransformChanged = useDirectTab0Bottom && (
+                    drawCache.lastDirectBotTop.isNaN() ||
+                        abs(h.directBottomTopPx - drawCache.lastDirectBotTop) > 0.25f ||
+                        abs(h.directBottomInvSx - drawCache.lastDirectBotInvSx) > 0.0005f ||
+                        abs(h.directBottomInvSy - drawCache.lastDirectBotInvSy) > 0.0005f
+                    )
                 val geoChanged = layerW != drawCache.lastLayerW ||
                     layerH != drawCache.lastLayerH ||
                     padPx != drawCache.lastPadPx ||
-                    drawCache.lastOutputLayer !== sourceLayer ||
+                    drawCache.lastOutputLayer !== effectiveSourceLayer ||
+                    directBotTransformChanged ||
                     drawCache.lastRelX.isNaN() ||
                     abs(sampledRel.x - drawCache.lastRelX) > 0.25f ||
                     abs(sampledRel.y - drawCache.lastRelY) > 0.25f ||
@@ -909,7 +927,11 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     !nearEq(drawCache.uGlowGain, glowGain) ||
                     !nearEq(drawCache.uGlowTarget, glowTarget)
 
-                val curBakeVersion = h?.bakeVersion ?: -1L
+                val curBakeVersion = when {
+                    h == null -> -1L
+                    useDirectTab0Bottom -> h.bottomBakeVersion
+                    else -> h.bakeVersion
+                }
                 val bakeChanged = h != null && curBakeVersion != drawCache.lastBakeVersion
                 if (geoChanged || uniformsChanged) {
                     drawCache.geoUniformStableFrames = 0
@@ -923,14 +945,19 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 }
                 drawCache.lastBakeVersion = curBakeVersion
 
-                // Keep a post-AGSL Offscreen texture cache STRICTLY inside 3D dual-face flip hosts
-                // (`flipCoordCtx != null` — ReadingNow cards, TopBar capsules & secondary bar) so
-                // 3D rotationY blits the exact flat-baked curved-refraction GPU texture with 0 bevel,
-                // shadow, or brightness flash on takeoff and landing. Skip baking only while a
-                // variable-width capsule is actively sliding horizontally (> 1.5px/frame at rest)
-                // so horizontal tab slides incur 0 extra Offscreen FBO allocations, while the final
-                // resting frame AND any rotated 3D flip frame ALWAYS bake the real AGSL texture!
-                val canBakeNow = flipCoordCtx != null && isRotatedNow && !glowActive
+                // Keep a post-AGSL Offscreen texture cache inside 3D dual-face flip hosts
+                // (`flipCoordCtx != null` — ReadingNow cards, TopBar capsules & secondary bar):
+                // 1) During 3D rotationY, blits the exact flat-baked curved-refraction GPU texture
+                //    with 0 bevel, shadow, or brightness flash on takeoff and landing;
+                // 2) At settled Home idle (`geoUniformStableFrames >= 2 && !liveSlideActive`),
+                //    reuses the cached post-AGSL GPU texture on the 2/3 of waterfall ticks where
+                //    `waterfallPreBlur.bakeVersion` did not advance (100% pixel-identical, skips
+                //    ~1.6M px of scratch FBO + AGSL shader per non-bake idle frame!).
+                // Releases immediately to Auto during horizontal tab slides, resizes, or press glow.
+                val canBakeNow = flipCoordCtx != null &&
+                    !glowActive &&
+                    !liveSlideActive &&
+                    (isRotatedNow || (drawCache.geoUniformStableFrames >= 2 && h != null))
                 val activeBakedPost = if (canBakeNow) candidateBakedLayer else null
                 if (activeRefractLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
                     activeRefractLayer.compositingStrategy = LayerCompositingStrategy.Auto
@@ -952,7 +979,16 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                             if (abs(sampledInvSx - 1f) > 0.001f || abs(sampledInvSy - 1f) > 0.001f) {
                                 scale(scaleX = sampledInvSx, scaleY = sampledInvSy, pivot = Offset.Zero)
                             }
-                            translate(left = -sampledRel.x, top = -sampledRel.y)
+                            if (useDirectTab0Bottom) {
+                                translate(left = -sampledRel.x, top = -sampledRel.y + h.directBottomTopPx)
+                                scale(
+                                    scaleX = h.directBottomInvSx,
+                                    scaleY = h.directBottomInvSy,
+                                    pivot = Offset.Zero,
+                                )
+                            } else {
+                                translate(left = -sampledRel.x, top = -sampledRel.y)
+                            }
                         }) {
                             val directBmp = h?.directImageBitmap
                             val directSz = h?.directImageSize ?: IntSize.Zero
@@ -963,7 +999,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                                     filterQuality = FilterQuality.Low,
                                 )
                             } else {
-                                drawLayer(sourceLayer)
+                                drawLayer(effectiveSourceLayer)
                             }
                         }
                     }
@@ -974,7 +1010,16 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     drawCache.lastRelY = sampledRel.y
                     drawCache.lastInvSx = sampledInvSx
                     drawCache.lastInvSy = sampledInvSy
-                    drawCache.lastOutputLayer = sourceLayer
+                    drawCache.lastOutputLayer = effectiveSourceLayer
+                    if (useDirectTab0Bottom) {
+                        drawCache.lastDirectBotTop = h.directBottomTopPx
+                        drawCache.lastDirectBotInvSx = h.directBottomInvSx
+                        drawCache.lastDirectBotInvSy = h.directBottomInvSy
+                    } else {
+                        drawCache.lastDirectBotTop = Float.NaN
+                        drawCache.lastDirectBotInvSx = Float.NaN
+                        drawCache.lastDirectBotInvSy = Float.NaN
+                    }
                 }
 
                 if (uniformsChanged) {

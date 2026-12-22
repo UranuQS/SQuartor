@@ -1508,6 +1508,7 @@ internal fun SQuartorRootApp(
                         }
                         val subpageBottomMiniDockHost =
                             com.squartor.reader.ui.screens.rememberSubpageBottomMiniDockHost()
+                        val frameHeroPatchSigRef = remember { longArrayOf(Long.MIN_VALUE) }
                         val heroBackdropPatchOverlayHost = remember(isHeroBackdropFreezeActive) {
                             com.squartor.reader.ui.glass.HeroBackdropPatchOverlayHost(
                                 isFreezeActive = isHeroBackdropFreezeActive,
@@ -1588,6 +1589,7 @@ internal fun SQuartorRootApp(
                                             val curHeroPatchSig = com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
                                                 collectActiveHeroBackdropPatches(),
                                             )
+                                            frameHeroPatchSigRef[0] = curHeroPatchSig
                                             val heroPatchDirty = curHeroPatchSig != rootPreBlur.bakedHeroPatchSignature
                                             val tab0BottomSig = (commonRootPreBlurSig * 31L +
                                                 stageVisualInteractionTickState.intValue.toLong()) * 31L +
@@ -1611,12 +1613,21 @@ internal fun SQuartorRootApp(
                                             !useSharedPreBlur && isHeroBackdropFreezeActive()
                                         },
                                         freezeDirectBackdropPatchSigProvider = {
-                                            com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
-                                                collectActiveHeroBackdropPatches(),
-                                            )
+                                            val cached = frameHeroPatchSigRef[0]
+                                            if (cached != Long.MIN_VALUE) {
+                                                cached
+                                            } else {
+                                                com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
+                                                    collectActiveHeroBackdropPatches(),
+                                                ).also { frameHeroPatchSigRef[0] = it }
+                                            }
                                         },
                                         onDrawFrozenDirectBackdropOverlay = {
-                                            val patches = collectActiveHeroBackdropPatches()
+                                            val patches = if (frameHeroPatchSigRef[0] != Long.MIN_VALUE) {
+                                                heroPatchScratchList
+                                            } else {
+                                                collectActiveHeroBackdropPatches()
+                                            }
                                             if (patches.isNotEmpty()) {
                                                 drawActiveHeroBackdropPatches(patches, rootBackdropCoordsState.value)
                                             }
@@ -1631,12 +1642,22 @@ internal fun SQuartorRootApp(
                                                 }
                                             }
                                             .drawWithContent {
+                                                frameHeroPatchSigRef[0] = Long.MIN_VALUE
                                                 this@drawWithContent.drawContent()
                                                 val heroFreezeCapturing = isHeroBackdropFreezeActive()
-                                                val activeHeroPatches = collectActiveHeroBackdropPatches()
-                                                val curHeroPatchSig = com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
-                                                    activeHeroPatches,
-                                                )
+                                                val cachedSig = frameHeroPatchSigRef[0]
+                                                val activeHeroPatches = if (cachedSig != Long.MIN_VALUE) {
+                                                    heroPatchScratchList
+                                                } else {
+                                                    collectActiveHeroBackdropPatches()
+                                                }
+                                                val curHeroPatchSig = if (cachedSig != Long.MIN_VALUE) {
+                                                    cachedSig
+                                                } else {
+                                                    com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
+                                                        activeHeroPatches,
+                                                    )
+                                                }
                                                 val heroPatchDirty = curHeroPatchSig != rootPreBlur.bakedHeroPatchSignature
                                                 val fullBlurPx = sharedPreBlurFullResDp.dp.toPx()
                                                 val curFolderImportPresenting = chromeState.folderImportPresentingState.value ||

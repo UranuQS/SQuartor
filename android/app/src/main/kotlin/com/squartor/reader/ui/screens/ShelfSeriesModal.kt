@@ -255,6 +255,7 @@ internal fun ShelfSeriesModalOverlay(
         val lastSeriesDialogCaptureActiveRef = remember { booleanArrayOf(false) }
         val lastSeriesDialogOrbHiddenMaskRef = remember { intArrayOf(-1) }
         val lastSeriesDialogOuterBakeVerRef = remember { longArrayOf(-1L) }
+        val lastSeriesDialogSizeRef = remember { intArrayOf(-1, -1) }
         val (seriesDialogCompositeLayer, seriesDialogCompositeBackdrop) = rememberCompositeVitroBackdrop(
             enabled = activeScreenBackdrop != null,
         )
@@ -956,7 +957,13 @@ internal fun ShelfSeriesModalOverlay(
                             if (captureActive) {
                                 val wPx = size.width.roundToInt()
                                 val hPx = size.height.roundToInt()
-                                if (wPx > 1 && hPx > 1) {
+                                val sizeChanged = lastSeriesDialogSizeRef[0] != wPx || lastSeriesDialogSizeRef[1] != hPx
+                                val needsCompositeRecord = forceFreshBake ||
+                                    sizeChanged ||
+                                    (useSeriesPreBlur && !seriesDialogPreBlur.hasBaked)
+                                if (wPx > 1 && hPx > 1 && needsCompositeRecord) {
+                                    lastSeriesDialogSizeRef[0] = wPx
+                                    lastSeriesDialogSizeRef[1] = hPx
                                     seriesModalCaptureLayer.record(size = IntSize(wPx, hPx)) {
                                         this@drawWithContent.drawContent()
                                     }
@@ -1030,6 +1037,8 @@ internal fun ShelfSeriesModalOverlay(
                                     drawContent()
                                 }
                             } else {
+                                lastSeriesDialogSizeRef[0] = -1
+                                lastSeriesDialogSizeRef[1] = -1
                                 drawContent()
                             }
                         },

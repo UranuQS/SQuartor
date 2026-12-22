@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.LightWaterfallFilter
 import com.squartor.reader.model.LightWaterfallTransitionStyle
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.pow
@@ -566,6 +567,7 @@ class WaterfallCoverBackdropHostState internal constructor(
     internal var bakedBlurPxInt: Int = -1
     internal var cachedBlurEffect: RenderEffect? = null
     internal var cachedBlurEffectPxInt: Int = -1
+    internal var blurBakeVersion: Long = 0L
 
     internal fun releaseOffscreen() {
         hasValidBake = false
@@ -573,12 +575,116 @@ class WaterfallCoverBackdropHostState internal constructor(
         bakedHeight = -1
         bakedDstY = Int.MIN_VALUE
         bakedBmpId = 0
+        blurBakeVersion++
         srcLayer.compositingStrategy = LayerCompositingStrategy.Auto
         srcLayer.renderEffect = null
         blurPassLayer.compositingStrategy = LayerCompositingStrategy.Auto
         blurPassLayer.renderEffect = null
         bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
         bakedBlurLayer.renderEffect = null
+    }
+}
+
+/**
+ * Process-wide pool for Detail Waterfall AGSL `RuntimeShader`s so opening `OnlineComicDetailPage`
+ * never stalls the main thread compiling 3 RuntimeShaders on Frame 0 (Android's
+ * `RenderEffect.createRuntimeShaderEffect` snapshots uniforms immediately at call time).
+ */
+internal object WaterfallCoverAgslShaderPool {
+    private var gradientMapShader: RuntimeShader? = null
+    private var lightHalftoneShader: RuntimeShader? = null
+    private var obsidianShader: RuntimeShader? = null
+    private var darkHalftoneShader: RuntimeShader? = null
+    private var waveCurtainShader: RuntimeShader? = null
+
+    fun getGradientMap(isHalftone: Boolean): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return if (isHalftone) {
+            lightHalftoneShader ?: runCatching { RuntimeShader(WATERFALL_COVER_LIGHT_HALFTONE_AGSL) }
+                .getOrNull()?.also { lightHalftoneShader = it }
+        } else {
+            gradientMapShader ?: runCatching { RuntimeShader(WATERFALL_COVER_GRADIENT_MAP_AGSL) }
+                .getOrNull()?.also { gradientMapShader = it }
+        }
+    }
+
+    fun getObsidian(isHalftone: Boolean): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return if (isHalftone) {
+            darkHalftoneShader ?: runCatching { RuntimeShader(WATERFALL_COVER_DARK_HALFTONE_SKYLIGHT_AGSL) }
+                .getOrNull()?.also { darkHalftoneShader = it }
+        } else {
+            obsidianShader ?: runCatching { RuntimeShader(WATERFALL_COVER_OBSIDIAN_SKYLIGHT_AGSL) }
+                .getOrNull()?.also { obsidianShader = it }
+        }
+    }
+
+    fun getWaveCurtain(): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return waveCurtainShader ?: runCatching { RuntimeShader(WATERFALL_WAVE_VITRO_GLASS_AGSL) }
+            .getOrNull()?.also { waveCurtainShader = it }
+    }
+
+    fun prewarmForStyle(isLight: Boolean, filterMode: LightWaterfallFilter) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) return
+        getWaveCurtain()
+        if (isLight) {
+            if (filterMode == LightWaterfallFilter.halftone) {
+                getGradientMap(isHalftone = true)
+            } else if (filterMode == LightWaterfallFilter.duotone || filterMode == LightWaterfallFilter.tritone) {
+                getGradientMap(isHalftone = false)
+            }
+        } else {
+            if (filterMode == LightWaterfallFilter.halftone) {
+                getObsidian(isHalftone = true)
+            } else if (filterMode == LightWaterfallFilter.obsidianSkylight) {
+                getObsidian(isHalftone = false)
+            }
+        }
+    }
+}
+
+private class WaveCurtainAgslDrawCache {
+    var lastLayerW: Int = -1
+    var lastLayerH: Int = -1
+    var lastScrollOffsetPx: Float = Float.NaN
+    var lastBlurBakeVersion: Long = -1L
+    var lastCanvasBgArgb: Int = 0
+    var cachedEffect: RenderEffect? = null
+    var uW: Float = Float.NaN
+    var uH: Float = Float.NaN
+    var uScroll: Float = Float.NaN
+    var uTime: Float = Float.NaN
+    var uBaseCrestY: Float = Float.NaN
+    var uArchLift: Float = Float.NaN
+    var uDriftAmp: Float = Float.NaN
+    var uMinY: Float = Float.NaN
+    var uMaxY: Float = Float.NaN
+    var uMeltStartY: Float = Float.NaN
+    var uFloorEndY: Float = Float.NaN
+    var uDensity: Float = Float.NaN
+    var uBevel: Float = Float.NaN
+    var uDepth: Float = Float.NaN
+    var uSat: Float = Float.NaN
+    var uBright: Float = Float.NaN
+    var uDark: Float = Float.NaN
+    var uDim: Float = Float.NaN
+    var uHi: Float = Float.NaN
+    var uLx: Float = Float.NaN
+    var uLy: Float = Float.NaN
+    var uTintArgb: Int = 0
+    var uBridgeArgb: Int = 0
+    var uWarmArgb: Int = 0
+    var uFloorArgb: Int = 0
+    var uUseAurora: Float = Float.NaN
+
+    fun reset() {
+        lastLayerW = -1
+        lastLayerH = -1
+        lastScrollOffsetPx = Float.NaN
+        lastBlurBakeVersion = -1L
+        cachedEffect = null
     }
 }
 
@@ -830,11 +936,9 @@ fun WaterfallFixedCoverBackdrop(
                             val rt = if (gradientEffectCache.shader != null && isHalftone == wasHalftone) {
                                 gradientEffectCache.shader!!
                             } else {
-                                RuntimeShader(
-                                    if (isHalftone) WATERFALL_COVER_LIGHT_HALFTONE_AGSL else WATERFALL_COVER_GRADIENT_MAP_AGSL,
-                                ).also {
+                                WaterfallCoverAgslShaderPool.getGradientMap(isHalftone)?.also {
                                     gradientEffectCache.shader = it
-                                }
+                                } ?: return@Canvas
                             }
                             if (isHalftone) {
                                 rt.setFloatUniform("iRes", curW.toFloat(), curH.toFloat())
@@ -897,11 +1001,9 @@ fun WaterfallFixedCoverBackdrop(
                             val rt = if (obsidianEffectCache.shader != null && isHalftone == wasHalftone) {
                                 obsidianEffectCache.shader!!
                             } else {
-                                RuntimeShader(
-                                    if (isHalftone) WATERFALL_COVER_DARK_HALFTONE_SKYLIGHT_AGSL else WATERFALL_COVER_OBSIDIAN_SKYLIGHT_AGSL,
-                                ).also {
+                                WaterfallCoverAgslShaderPool.getObsidian(isHalftone)?.also {
                                     obsidianEffectCache.shader = it
-                                }
+                                } ?: return@Canvas
                             }
                             val cSkyLight = OklabSpace.oklchToColor(
                                 0.80,
@@ -997,6 +1099,7 @@ fun WaterfallFixedCoverBackdrop(
                 }
             }
             hostState.bakedBlurPxInt = blurPxInt
+            hostState.blurBakeVersion++
         }
 
         if (srcChanged) {
@@ -1059,12 +1162,16 @@ fun WaterfallWaveLiquidGlassCurtain(
         if (!supportsAgsl) {
             null
         } else {
-            runCatching { RuntimeShader(WATERFALL_WAVE_VITRO_GLASS_AGSL) }.getOrNull()
+            WaterfallCoverAgslShaderPool.getWaveCurtain()
         }
     }
     val refractLayer = rememberGraphicsLayer()
+    val waveDrawCache = remember { WaveCurtainAgslDrawCache() }
     DisposableEffect(refractLayer) {
-        onDispose { refractLayer.renderEffect = null }
+        onDispose {
+            refractLayer.renderEffect = null
+            waveDrawCache.reset()
+        }
     }
     val waveFillPath = remember { Path() }
     val waveCrestPath = remember { Path() }
@@ -1139,13 +1246,28 @@ fun WaterfallWaveLiquidGlassCurtain(
                 val scrollOffsetPx = scrollOffsetPxProvider().coerceAtLeast(0f)
                 val layerW = w.roundToInt().coerceAtLeast(1)
                 val layerH = h.roundToInt().coerceAtLeast(1)
-                refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                refractLayer.clip = true
-                refractLayer.record(size = IntSize(layerW, layerH)) {
-                    drawRect(canvasBg)
-                    translate(left = 0f, top = scrollOffsetPx) {
-                        drawLayer(hostState.bakedBlurLayer)
+                val canvasBgArgb = canvasBg.toArgb()
+                val curBlurBakeVer = hostState.blurBakeVersion
+                val geoChanged = waveDrawCache.lastLayerW != layerW ||
+                    waveDrawCache.lastLayerH != layerH ||
+                    waveDrawCache.lastBlurBakeVersion != curBlurBakeVer ||
+                    waveDrawCache.lastCanvasBgArgb != canvasBgArgb ||
+                    waveDrawCache.lastScrollOffsetPx.isNaN() ||
+                    abs(scrollOffsetPx - waveDrawCache.lastScrollOffsetPx) > 0.25f
+                if (geoChanged) {
+                    refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    refractLayer.clip = true
+                    refractLayer.record(size = IntSize(layerW, layerH)) {
+                        drawRect(canvasBg)
+                        translate(left = 0f, top = scrollOffsetPx) {
+                            drawLayer(hostState.bakedBlurLayer)
+                        }
                     }
+                    waveDrawCache.lastLayerW = layerW
+                    waveDrawCache.lastLayerH = layerH
+                    waveDrawCache.lastScrollOffsetPx = scrollOffsetPx
+                    waveDrawCache.lastBlurBakeVersion = curBlurBakeVer
+                    waveDrawCache.lastCanvasBgArgb = canvasBgArgb
                 }
 
                 val anchorPx = waveAnchorY.toPx().coerceIn(1f, h)
@@ -1191,34 +1313,85 @@ fun WaterfallWaveLiquidGlassCurtain(
                 }
                 val effectiveSaturation = if (isLight) 1.22f else glass.saturation
 
-                waveShader.setFloatUniform("iRes", w, h)
-                waveShader.setFloatUniform("uContentTopY", scrollOffsetPx)
-                waveShader.setFloatUniform("uTime", tSec)
-                waveShader.setFloatUniform("uBaseCrestY", baseCrestY)
-                waveShader.setFloatUniform("uArchLift", archLiftPx)
-                waveShader.setFloatUniform("uDriftAmp", driftAmpPx)
-                waveShader.setFloatUniform("uMinY", minClampY)
-                waveShader.setFloatUniform("uMaxY", maxClampY)
-                waveShader.setFloatUniform("uMeltStartY", resolvedMeltStartY)
-                waveShader.setFloatUniform("uFloorEndY", resolvedFloorEndY)
-                waveShader.setFloatUniform("uDensity", density)
-                waveShader.setFloatUniform("uBevel", bevelPx)
-                waveShader.setFloatUniform("uDepth", depthPx)
-                waveShader.setFloatUniform("uSaturation", effectiveSaturation)
-                waveShader.setFloatUniform("uBrightness", bright)
-                waveShader.setFloatUniform("uDark", if (isLight) 0f else 1f)
-                waveShader.setFloatUniform("uDimming", glass.dimming.coerceIn(0f, 1f))
-                waveShader.setFloatUniform("uHighlight", highlight)
-                waveShader.setFloatUniform("uLight", lx, ly)
-                waveShader.setFloatUniform("uTint", tintColor.red, tintColor.green, tintColor.blue, tintColor.alpha)
-                waveShader.setFloatUniform("cBridge", bridgeColor.red, bridgeColor.green, bridgeColor.blue)
-                waveShader.setFloatUniform("cWarm", auroraWarm.red, auroraWarm.green, auroraWarm.blue)
-                waveShader.setFloatUniform("cFloor", canvasBg.red, canvasBg.green, canvasBg.blue)
-                waveShader.setFloatUniform("uUseAuroraCurtain", if (useAuroraCurtain) 1f else 0f)
+                val darkF = if (isLight) 0f else 1f
+                val dimF = glass.dimming.coerceIn(0f, 1f)
+                val auroraF = if (useAuroraCurtain) 1f else 0f
+                val tintArgb = tintColor.toArgb()
+                val bridgeArgb = bridgeColor.toArgb()
+                val warmArgb = auroraWarm.toArgb()
+                val floorArgb = canvasBgArgb
+                val uniformsChanged = waveDrawCache.cachedEffect == null ||
+                    abs(waveDrawCache.uW - w) > 0.25f ||
+                    abs(waveDrawCache.uH - h) > 0.25f ||
+                    abs(waveDrawCache.uScroll - scrollOffsetPx) > 0.25f ||
+                    abs(waveDrawCache.uTime - tSec) > 0.002f ||
+                    abs(waveDrawCache.uBaseCrestY - baseCrestY) > 0.25f ||
+                    abs(waveDrawCache.uArchLift - archLiftPx) > 0.25f ||
+                    abs(waveDrawCache.uDriftAmp - driftAmpPx) > 0.1f ||
+                    abs(waveDrawCache.uMinY - minClampY) > 0.25f ||
+                    abs(waveDrawCache.uMaxY - maxClampY) > 0.25f ||
+                    abs(waveDrawCache.uMeltStartY - resolvedMeltStartY) > 0.25f ||
+                    abs(waveDrawCache.uFloorEndY - resolvedFloorEndY) > 0.25f ||
+                    abs(waveDrawCache.uDensity - density) > 0.002f ||
+                    abs(waveDrawCache.uBevel - bevelPx) > 0.1f ||
+                    abs(waveDrawCache.uDepth - depthPx) > 0.1f ||
+                    abs(waveDrawCache.uSat - effectiveSaturation) > 0.002f ||
+                    abs(waveDrawCache.uBright - bright) > 0.002f ||
+                    abs(waveDrawCache.uDark - darkF) > 0.002f ||
+                    abs(waveDrawCache.uDim - dimF) > 0.002f ||
+                    abs(waveDrawCache.uHi - highlight) > 0.002f ||
+                    abs(waveDrawCache.uLx - lx) > 0.002f ||
+                    abs(waveDrawCache.uLy - ly) > 0.002f ||
+                    waveDrawCache.uTintArgb != tintArgb ||
+                    waveDrawCache.uBridgeArgb != bridgeArgb ||
+                    waveDrawCache.uWarmArgb != warmArgb ||
+                    waveDrawCache.uFloorArgb != floorArgb ||
+                    abs(waveDrawCache.uUseAurora - auroraF) > 0.002f
 
-                refractLayer.renderEffect = AndroidRenderEffect
-                    .createRuntimeShaderEffect(waveShader, "backdrop")
-                    .asComposeRenderEffect()
+                if (uniformsChanged) {
+                    waveShader.setFloatUniform("iRes", w, h)
+                    waveShader.setFloatUniform("uContentTopY", scrollOffsetPx)
+                    waveShader.setFloatUniform("uTime", tSec)
+                    waveShader.setFloatUniform("uBaseCrestY", baseCrestY)
+                    waveShader.setFloatUniform("uArchLift", archLiftPx)
+                    waveShader.setFloatUniform("uDriftAmp", driftAmpPx)
+                    waveShader.setFloatUniform("uMinY", minClampY)
+                    waveShader.setFloatUniform("uMaxY", maxClampY)
+                    waveShader.setFloatUniform("uMeltStartY", resolvedMeltStartY)
+                    waveShader.setFloatUniform("uFloorEndY", resolvedFloorEndY)
+                    waveShader.setFloatUniform("uDensity", density)
+                    waveShader.setFloatUniform("uBevel", bevelPx)
+                    waveShader.setFloatUniform("uDepth", depthPx)
+                    waveShader.setFloatUniform("uSaturation", effectiveSaturation)
+                    waveShader.setFloatUniform("uBrightness", bright)
+                    waveShader.setFloatUniform("uDark", darkF)
+                    waveShader.setFloatUniform("uDimming", dimF)
+                    waveShader.setFloatUniform("uHighlight", highlight)
+                    waveShader.setFloatUniform("uLight", lx, ly)
+                    waveShader.setFloatUniform("uTint", tintColor.red, tintColor.green, tintColor.blue, tintColor.alpha)
+                    waveShader.setFloatUniform("cBridge", bridgeColor.red, bridgeColor.green, bridgeColor.blue)
+                    waveShader.setFloatUniform("cWarm", auroraWarm.red, auroraWarm.green, auroraWarm.blue)
+                    waveShader.setFloatUniform("cFloor", canvasBg.red, canvasBg.green, canvasBg.blue)
+                    waveShader.setFloatUniform("uUseAuroraCurtain", auroraF)
+
+                    val eff = AndroidRenderEffect
+                        .createRuntimeShaderEffect(waveShader, "backdrop")
+                        .asComposeRenderEffect()
+                    waveDrawCache.cachedEffect = eff
+                    waveDrawCache.uW = w; waveDrawCache.uH = h; waveDrawCache.uScroll = scrollOffsetPx; waveDrawCache.uTime = tSec
+                    waveDrawCache.uBaseCrestY = baseCrestY; waveDrawCache.uArchLift = archLiftPx; waveDrawCache.uDriftAmp = driftAmpPx
+                    waveDrawCache.uMinY = minClampY; waveDrawCache.uMaxY = maxClampY
+                    waveDrawCache.uMeltStartY = resolvedMeltStartY; waveDrawCache.uFloorEndY = resolvedFloorEndY
+                    waveDrawCache.uDensity = density; waveDrawCache.uBevel = bevelPx; waveDrawCache.uDepth = depthPx
+                    waveDrawCache.uSat = effectiveSaturation; waveDrawCache.uBright = bright; waveDrawCache.uDark = darkF
+                    waveDrawCache.uDim = dimF; waveDrawCache.uHi = highlight; waveDrawCache.uLx = lx; waveDrawCache.uLy = ly
+                    waveDrawCache.uTintArgb = tintArgb; waveDrawCache.uBridgeArgb = bridgeArgb
+                    waveDrawCache.uWarmArgb = warmArgb; waveDrawCache.uFloorArgb = floorArgb
+                    waveDrawCache.uUseAurora = auroraF
+                    refractLayer.renderEffect = eff
+                } else if (refractLayer.renderEffect !== waveDrawCache.cachedEffect) {
+                    refractLayer.renderEffect = waveDrawCache.cachedEffect
+                }
                 drawLayer(refractLayer)
 
                 // `prismCloud` mode: 3 drifting organic seam clouds gliding continuously across CTA -> tabs

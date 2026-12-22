@@ -174,9 +174,9 @@ internal fun MainTabLayerPrewarmEffects(
             delay(950L)
             lastPrewarmedIsLight = isLight
         } else {
-            // Let cold-start Home settle and keep the initial ~1.4s window 100% free on the UI thread
-            // so the user's very first tap NEVER collides with off-screen Tab 3/1/2 initial composition!
-            delay(if (homeCoverBurstGen <= 1) 1_400L else 360L)
+            // Let cold-start Home settle and keep the initial ~2.4s window 100% free on the UI thread
+            // so cold launch & the user's first tap never collide with off-screen Tab 3/1/2 prewarm sweeps!
+            delay(if (homeCoverBurstGen <= 1) 2_400L else 360L)
             if (isThemeRevealingState.value || overlayCoveringRootState.value || isTabPagerTransitioningState.value) {
                 snapshotFlow {
                     !isThemeRevealingState.value &&
@@ -429,20 +429,26 @@ internal fun MainTabsStageContent(
         val canContinue = {
             settledDisplayTabState.intValue == 0 &&
                 selectedTabState.intValue == 0 &&
+                activeReaderBookIdState.value == null &&
                 !isTabPagerTransitioningState.value &&
                 !isThemeRevealingState.value
         }
         try {
+            // Let Home's first two frames settle completely before beginning staggered offscreen prebake.
+            withFrameNanos { }
+            withFrameNanos { }
             // Frame 0: capture active Tab 0 (Home) into pageLayers[0] while already drawing on screen.
             if (canContinue()) {
                 coldSplashPrebakeTabState.intValue = 0
                 coldSplashPrebakePassState.intValue = 1
                 withFrameNanos { }
             }
-            // Stagger offscreen Tabs 1 -> 2 -> 3 across individual frames (Pass 0 composes fresh snapshot
+            // Stagger offscreen Tabs 1 -> 2 -> 3 across spaced frames (Pass 0 composes fresh snapshot
             // + real chrome blur state; Pass 1 records & submits GPU FBO clipped to 1x1 behind Tab 0's
-            // opaque bottom edge, with 1 breathing frame between tabs to avoid vsyncD cascades).
+            // opaque bottom edge, with breathing frames between tabs to avoid vsyncD cascades).
             for (t in listOf(1, 2, 3)) {
+                if (!canContinue()) break
+                withFrameNanos { }
                 if (!canContinue()) break
                 coldSplashPrebakeTabState.intValue = t
                 coldSplashPrebakePassState.intValue = 0
@@ -470,6 +476,7 @@ internal fun MainTabsStageContent(
     val buttonFadeProgress = 1f
     val requireTabDockBackdrop = false
     val lastTab0CaptureFlowSecRef = remember { floatArrayOf(-1f) }
+    val hostHomeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
         // 4-Tab 常驻预热：4-Tab 常驻静止坐标系 (0,0)，切页使用双 Tab 硬件位图 / 离线层平滑平移，零 onGloballyPositioned 与零重组
     val seriesDrawerGridModeState = viewModel.seriesDrawerGridModeFlow.collectAsState()
     val recentTransientBooksForStats by viewModel.recentTransientBooks.collectAsState()
@@ -1079,6 +1086,7 @@ internal fun MainTabsStageContent(
                 val curFlow = sharedFlowSecondsState.floatValue
                 lastTab0CaptureFlowSecRef[0] = curFlow
                 tabLayerCaches[0].recordedFlowSec = curFlow
+                tabLayerCaches[0].recordedComicFace = hostHomeSearchFlipHost?.isSearchFaceState?.value == true
                 tabLayerCaches[0].recordedSignalState.intValue++
             } else if (recordedTab in 1..3) {
                 tabLayerCaches[recordedTab].recordedSignalState.intValue++

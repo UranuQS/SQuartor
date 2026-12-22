@@ -173,16 +173,43 @@ internal fun ShelfMiniDockInkPet(
             .collectLatest { tickActive ->
                 if (!tickActive) return@collectLatest
                 lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                    var lastNanos = 0L
+                    var lastStepNanos = 0L
+                    var lastStepBucket = Long.MIN_VALUE
+                    var lastObservedScrollY = Float.NaN
                     while (isActive) {
                         withFrameNanos { nowNanos ->
-                            val dtSec = if (lastNanos == 0L) {
+                            val scrollNow = scrollYPxProvider?.invoke() ?: 0f
+                            val scrollMoved = !lastObservedScrollY.isNaN() && abs(scrollNow - lastObservedScrollY) > 0.25f
+                            lastObservedScrollY = scrollNow
+                            val quietIdle = lastStepNanos != 0L &&
+                                !scrollMoved &&
+                                gazeState?.isPressed != true &&
+                                !rig.isPressedDirectly &&
+                                !rig.flingLandingArmed &&
+                                rig.timeSinceTouchSec >= 1.5f &&
+                                rig.idleQuietSec >= 1.2f &&
+                                rig.blinkPhaseSec < 0f &&
+                                abs(rig.dockVelDpPerSec) <= 1f &&
+                                abs(rig.slimeDropYSpring.velocity) <= 0.5f &&
+                                abs(rig.squashSpring.velocity) <= 0.05f &&
+                                (rig.mood == InkPetMood.Idle || rig.mood == InkPetMood.Sleepy)
+                            // At quiet idle (gentle breathing/dozing), phase-lock ticks to the same
+                            // 27ms vsync bucket as ShelfAdaptiveHeader's waterfall clock (~36Hz) so
+                            // both fire on the exact same vsync instead of interleaving at 72/144Hz;
+                            // any touch, scroll, blink, poke, or fling wakes to full 144Hz on Frame 0.
+                            val curBucket = nowNanos / 27_000_000L
+                            if (quietIdle &&
+                                (curBucket == lastStepBucket || (nowNanos - lastStepNanos) < 13_500_000L)
+                            ) {
+                                return@withFrameNanos
+                            }
+                            val dtSec = if (lastStepNanos == 0L) {
                                 1f / 60f
                             } else {
-                                ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                                ((nowNanos - lastStepNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                             }
-                            lastNanos = nowNanos
-                            val scrollNow = scrollYPxProvider?.invoke() ?: 0f
+                            lastStepNanos = nowNanos
+                            lastStepBucket = curBucket
                             // Eye position in root px: seated-box center + vertical fling offset + upright/inverted face offset
                             val faceDyDp = -16f * (if (rig.restInverted) -1f else 1f)
                             petEyeCenterRootRef[0] = petBaseCenterRootRef[0] + rig.slimeSwayXDp * densityPxPerDp

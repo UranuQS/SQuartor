@@ -820,6 +820,11 @@ internal fun ReaderMorphingSheetHost(
             var targetOpen = false
         }
     }
+    androidx.compose.runtime.DisposableEffect(sheetContentFreezeLayer) {
+        onDispose {
+            sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        }
+    }
 
     Layout(
         content = {
@@ -1006,6 +1011,12 @@ internal fun ReaderMorphingSheetHost(
                             .fillMaxSize()
                             .drawBehind {
                                 if (!targetOpen && sheetContentFreezeState.recorded) {
+                                    // Promote frozen sheet content to a single-raster Offscreen
+                                    // texture strictly during close flight so full-res illustrations
+                                    // & lists rasterize ONCE instead of replaying every blurred frame.
+                                    if (sheetContentFreezeLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
+                                        sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                    }
                                     drawLayer(sheetContentFreezeLayer)
                                 }
                             },

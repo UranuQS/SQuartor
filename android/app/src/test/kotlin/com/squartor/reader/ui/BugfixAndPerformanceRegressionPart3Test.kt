@@ -3239,7 +3239,7 @@ class BugfixAndPerformanceRegressionPart3Test {
         val shelfSrc = java.io.File(srcRoot, "ui/screens/ShelfScreen.kt").readText()
         assertTrue(
             "ShelfScreen must gate shelfTopPreBlur baking when unused under root shell and releaseOffscreen()",
-            shelfSrc.contains("if (sharedTopChromeHost == null || searchBackdropActive)") &&
+            shelfSrc.contains("(sharedTopChromeHost == null || searchBackdropActive)") &&
                 shelfSrc.contains("shelfTopPreBlur.releaseOffscreen()") &&
                 shelfSrc.contains("liveTintProvider = restingTopIconTintProvider"),
         )
@@ -3601,10 +3601,10 @@ class BugfixAndPerformanceRegressionPart3Test {
         val coverCacheSrc = java.io.File(srcRoot, "ui/glass/AmbientCoverColorCache.kt").readText()
         val waterfallRendererSrc = java.io.File(srcRoot, "ui/glass/AmbientShaderAndAuroraLayers.kt").readText()
         assertTrue(
-            "waterfallSharpTileCache must hold >= 160 tiles and renderer must index stable bookIds pools",
+            "waterfallSharpTileCache must hold >= 160 tiles and renderer must index stable bookIds scratch pools",
             coverCacheSrc.contains("LruCache<String, Bitmap>(160)") &&
-                waterfallRendererSrc.contains("val slotBmps = arrayOfNulls<Bitmap>(bookIds.size)") &&
-                waterfallRendererSrc.contains("val evenIdxPool = if (useParityPools) IntArray((bookIds.size + 1) / 2)"),
+                waterfallRendererSrc.contains("val slotBmps: Array<Bitmap?> =") &&
+                waterfallRendererSrc.contains("val evenPoolCount = if (useParityPools) (bookCount + 1) / 2 else 0"),
         )
     }
 
@@ -3688,6 +3688,231 @@ class BugfixAndPerformanceRegressionPart3Test {
             appShellSrc.contains("flipProgressState.floatValue > 0.0015f") ||
                 appShellSrc.contains("flipT > 0.0015f") ||
                 chromeHostSrc.contains("flipProgressState.floatValue <= 0.0015f"),
+        )
+    }
+
+    @Test
+    fun wave5RenderThreadAndFboGuards_eliminateCascadingDirtyAndRedundantAgsl() {
+        val candidates = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        )
+        val srcRoot = candidates.first { it.isDirectory }
+
+        // 1. SharedPreBlurredBackdrop must split topBakeVersion / bottomBakeVersion & expose directBottomLayer
+        val preBlurSrc = java.io.File(srcRoot, "ui/glass/SharedPreBlurredBackdrop.kt").readText()
+        assertTrue(
+            "SharedPreBlurredBackdrop must split topBakeVersion/bottomBakeVersion and guard Tab0/Top outputLayer records",
+            preBlurSrc.contains("var topBakeVersion: Long = 0L") &&
+                preBlurSrc.contains("var bottomBakeVersion: Long = 0L") &&
+                preBlurSrc.contains("fun canDirectSampleTab0Bottom(") &&
+                preBlurSrc.contains("val tab0OutputLayoutMatches =") &&
+                preBlurSrc.contains("val topOutputLayoutMatches ="),
+        )
+        val fusedDockSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslFusedDockGlass.kt").readText()
+        val singleGlassSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslLiquidGlass.kt").readText()
+        assertTrue(
+            "Bottom glass consumers must directly sample directBottomLayer gated on bottomBakeVersion",
+            fusedDockSrc.contains("h.canDirectSampleTab0Bottom(clampedSample.y, boxH.toFloat())") &&
+                fusedDockSrc.contains("h.bottomBakeVersion") &&
+                singleGlassSrc.contains("h.canDirectSampleTab0Bottom(sampledRel.y, size.height)") &&
+                singleGlassSrc.contains("h.bottomBakeVersion"),
+        )
+
+        // 2. Both ReadingNow and Shelf halftone/obsidian AGSL canvases stay Auto (avoiding extra 7MB
+        //    full-res Offscreen FBOs on every non-bake idle frame & dual-wipe transitions), while
+        //    ReadingNow's halftone/obsidian shaders early-out gutters (`maxCVal > 0.014`) & lower band (`v < 0.47`).
+        val rnBackdropSrc = java.io.File(srcRoot, "ui/screens/ReadingNowBackdrop.kt").readText()
+        val shelfCanvasesSrc = java.io.File(srcRoot, "ui/screens/ShelfAdaptiveHeaderCanvases.kt").readText()
+        assertTrue(
+            "ReadingNow & Shelf AGSL canvases avoid redundant Offscreen FBOs and ReadingNow has exact shader early-outs",
+            !rnBackdropSrc.contains("compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen") &&
+                !shelfCanvasesSrc.contains("compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen") &&
+                rnBackdropSrc.contains("if (maxCVal > 0.014)") &&
+                rnBackdropSrc.contains("if (v < 0.47)"),
+        )
+        val popoverSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslPopoverGlass.kt").readText()
+        val morphHostSrc = java.io.File(srcRoot, "ui/reader/ReaderMorphingSheetHost.kt").readText()
+        val inkPetSrc = java.io.File(srcRoot, "ui/screens/ShelfMiniDockInkPetRenderer.kt").readText()
+        assertTrue(
+            "Round 4 GPU guards: FusedDock settled post-bake, Popover 0.25x thickMix + shadow early-out, Sheet close Offscreen freeze, and InkPet quiet-idle 27ms sync",
+            fusedDockSrc.contains("val canBakeDockPost = !liveSlideActive &&") &&
+                popoverSrc.contains("val useLowResMix = useDownsampledThickBlur &&") &&
+                popoverSrc.contains("sd < (uShadow.x * 4.5 + abs(uShadow.y) + 4.0)") &&
+                morphHostSrc.contains("sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen") &&
+                inkPetSrc.contains("val curBucket = nowNanos / 27_000_000L"),
+        )
+
+        // 3. ShelfScreen must NOT force unthrottled 0ms pre-blur during tab transitions or hidden state
+        val shelfSrc = java.io.File(srcRoot, "ui/screens/ShelfScreen.kt").readText()
+        assertFalse(
+            "ShelfScreen forceImmediate must not fire on shelfRootPagerTransState or hidden Shelf",
+            shelfSrc.contains("val forceImmediate = shelfRootPagerTransState?.value == true"),
+        )
+
+        // 4. FloatingScrollEdgeFade must cache top/bottom band DisplayLists & early-exit < 0.25px radial blur
+        val scrollFadeSrc = java.io.File(srcRoot, "ui/glass/FloatingScrollEdgeFade.kt").readText()
+        assertTrue(
+            "FloatingScrollEdgeFade must cache band DisplayList records and skip <0.25px 13-tap blur",
+            scrollFadeSrc.contains("val bandRecordCache = remember") &&
+                scrollFadeSrc.contains("(blurR < 0.25) ? uContent.eval(fragCoord)"),
+        )
+
+        // 5. TopBar capsules must decouple pure foreground layer recording from live veil/width draws
+        val leftCapSrc = java.io.File(srcRoot, "MainTopLeftCapsule.kt").readText()
+        val rightCapSrc = java.io.File(srcRoot, "MainTopRightCapsule.kt").readText()
+        assertTrue(
+            "MainTopLeftCapsule & MainTopRightCapsule must decouple Child A foreground recorder from Child B veil/blit",
+            leftCapSrc.contains("// Child A: Pure foreground recorder (`leftFgLayer`)") &&
+                rightCapSrc.contains("// Child A: Pure foreground recorder (`rightFgLayer`)"),
+        )
+
+        // 6. ShelfSeriesModal must gate dialog composite capture on forceFreshBake / sizeChanged
+        val seriesModalSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesModal.kt").readText()
+        assertTrue(
+            "ShelfSeriesModal must gate capture/composite records on needsCompositeRecord",
+            seriesModalSrc.contains("val needsCompositeRecord = forceFreshBake ||"),
+        )
+
+        // 7. ShelfBookGridTiles must lazily allocate cardLayer and hoist stack draw metrics
+        val gridTilesSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridTiles.kt").readText()
+        assertTrue(
+            "ShelfBookGridTiles must lazily create GraphicsLayer and hoist stackDrawMetrics",
+            gridTilesSrc.contains("val lazyCardLayerRef = remember") &&
+                gridTilesSrc.contains("val stackDrawMetrics = remember(tileDensity)") &&
+                gridTilesSrc.contains("var everEnteredSelectionMode by remember"),
+        )
+
+        // 8. Micro-alloc & JNI uniform dirty guards
+        val helpersSrc = java.io.File(srcRoot, "ui/glass/SharedPreBlurredBackdropHelpers.kt").readText()
+        val contactSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassContactGroup.kt").readText()
+        val appShellSrc2 = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        assertTrue(
+            "Wave 5 micro-allocation and JNI dirty-checks must be wired",
+            helpersSrc.contains("state.lastBridgeArgb != bridgeArgb") &&
+                rnBackdropSrc.contains("abs(transitionShader.lastResW - resW) > 0.25f") &&
+                contactSrc.contains("if (drawCache.cachedLightAngle != g.lightAngle)") &&
+                appShellSrc2.contains("val frameHeroPatchSigRef = remember"),
+        )
+    }
+
+    @Test
+    fun round1MainThreadStallEliminationGuards_annotationsStatsReaderAndColdLaunch() {
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+
+        // 1. BookMangaDetector must cache chapter-list decisions in O(1) WeakHashMap and compute perPage once
+        val detectorSrc = java.io.File(srcRoot, "data/BookMangaDetector.kt").readText()
+        assertTrue(
+            "BookMangaDetector must cache per-chapter-list classification and avoid duplicate regex pass",
+            detectorSrc.contains("private val perPageTitleCache = WeakHashMap<List<*>, Boolean>()") &&
+                detectorSrc.contains("private val mangaDecisionCache = WeakHashMap<List<*>, HashMap<Long, Boolean>>()") &&
+                detectorSrc.contains("private fun computeIsDefinitelyProseBook(book: BookEntry, hasPerPageTitles: Boolean)"),
+        )
+
+        // 2. Annotations aggregation must skip empty books, deduplicate via filterPeriodAnnotationsAggregation,
+        //    and read animated top/bottom padding via State<Dp> instead of recomposing full wall root
+        val aggSrc = java.io.File(srcRoot, "ui/screens/StatsAnnotationsModelsAndAggregation.kt").readText()
+        val annotWallSrc = java.io.File(srcRoot, "ui/screens/StatsAnnotationsWall.kt").readText()
+        val statsSrc = java.io.File(srcRoot, "ui/screens/StatsScreen.kt").readText()
+        assertTrue(
+            "Annotations must skip 0-item books, reuse precomputedPeriodAggregation, and read padding via State<Dp>",
+            aggSrc.contains("if (book.bookmarks.isEmpty() && bookAnnotations.isNullOrEmpty()) continue") &&
+                aggSrc.contains("internal fun filterPeriodAnnotationsAggregation(") &&
+                annotWallSrc.contains("precomputedPeriodAggregation: StatsAnnotationsAggregation? = null") &&
+                annotWallSrc.contains("topBarPaddingState: State<Dp>? = null") &&
+                statsSrc.contains("precomputedPeriodAggregation = sharedPeriodAgg"),
+        )
+
+        // 3. StatsScreen / PosterWall must pre-warm typographic covers off-thread, binary-search title size,
+        //    and pre-index bookStats by date + cache resolveLibrarySeriesBuckets across period toggles
+        val typoSrc = java.io.File(srcRoot, "ui/screens/StatsTypographicCoverCache.kt").readText()
+        val posterCanvasSrc = java.io.File(srcRoot, "ui/screens/StatsPosterWallCanvas.kt").readText()
+        val posterRenderSrc = java.io.File(srcRoot, "ui/screens/StatsPosterWallRenderer.kt").readText()
+        val statsModelsSrc = java.io.File(srcRoot, "ui/screens/StatsModelsAndData.kt").readText()
+        assertTrue(
+            "Stats PosterWall must use async typographic prewarm, binary-search title sizing, and O(N) date index",
+            typoSrc.contains("fun getCached(") &&
+                typoSrc.contains("fun prewarmBatch(") &&
+                posterCanvasSrc.contains("StatsTypographicCoverCache.getCached(") &&
+                posterCanvasSrc.contains("StatsTypographicCoverCache.prewarmBatch(") &&
+                posterRenderSrc.contains("val mid = (lo + hi) ushr 1") &&
+                statsModelsSrc.contains("val bookEntriesByDate = HashMap<String, ArrayList<Pair<String, Int>>>") &&
+                statsSrc.contains("val librarySeriesResolution = remember(books) { resolveLibrarySeriesBuckets(books) }"),
+        )
+
+        // 4. First Reader Hero open must pre-warm fixed-layout metadata on Dispatchers.IO & bypass File.exists on hit
+        val readerSrc = java.io.File(srcRoot, "ui/reader/ReaderScreen.kt").readText()
+        val startupSrc = java.io.File(srcRoot, "ui/state/AppViewModelOnlineAndStartup.kt").readText()
+        assertTrue(
+            "ReaderScreen & startup must pre-warm EPUB fixedLayoutCache off-thread and skip File.exists on warm hit",
+            readerSrc.contains("val prewarmedLocalFixedLayoutMeta = remember(") &&
+                startupSrc.contains("val fixedLayoutPrewarmTargets = buildList"),
+        )
+
+        // 5. Cold launch delayed tasks must be staggered clear of the 1.0s-1.6s window
+        val tabsHostSrc = java.io.File(srcRoot, "MainTabsHost.kt").readText()
+        val readingNowSrc = java.io.File(srcRoot, "ui/screens/ReadingNowScreen.kt").readText()
+        assertTrue(
+            "Cold launch prewarm and back-face mount delays must be staggered clear of the 1.0s-1.6s collision window",
+            tabsHostSrc.contains("delay(if (homeCoverBurstGen <= 1) 2_400L else 360L)") &&
+                readingNowSrc.contains("kotlinx.coroutines.delay(1_850L)") &&
+                startupSrc.contains("delay(2_800L)"),
+        )
+    }
+
+    @Test
+    fun round2And3DetailTabAndReversibleThickGlassGuards() {
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+
+        // 1. OnlineComicDetail AGSL pool + curtain dirty-check + zero main-thread Thread.sleep
+        val detailEffectSrc = java.io.File(srcRoot, "ui/glass/WaterfallCoverBackdropEffect.kt").readText()
+        val webComicSrc = java.io.File(srcRoot, "comic/WebComicStreamEngine.kt").readText()
+        assertTrue(
+            "Detail waterfall shaders must be pooled and WaveCurtain must cache refractLayer/RenderEffect",
+            detailEffectSrc.contains("internal object WaterfallCoverAgslShaderPool") &&
+                detailEffectSrc.contains("private class WaveCurtainAgslDrawCache") &&
+                detailEffectSrc.contains("if (geoChanged)") &&
+                !webComicSrc.contains("Thread.sleep(350L)"),
+        )
+
+        // 2. TopBar capsules must isolate Child A and Child B on separate RenderNodes
+        val leftCapSrc = java.io.File(srcRoot, "MainTopLeftCapsule.kt").readText()
+        val rightCapSrc = java.io.File(srcRoot, "MainTopRightCapsule.kt").readText()
+        assertTrue(
+            "TopBar capsules must place .graphicsLayer() on Child A to decouple foreground recording from Child B",
+            leftCapSrc.contains("Child A: Pure foreground recorder (`leftFgLayer`) — isolated on its own RenderNode") &&
+                rightCapSrc.contains("Child A: Pure foreground recorder (`rightFgLayer`) — isolated on its own RenderNode"),
+        )
+
+        // 3. Tab 0 Discover exit must reuse recorded Discover snapshot instead of unconditional dirtying
+        val tabsContentSrc = java.io.File(srcRoot, "MainTabsContent.kt").readText()
+        val chromeDockSrc = java.io.File(srcRoot, "MainChromeAndDockHost.kt").readText()
+        assertTrue(
+            "TabPageLayerCache must track recordedComicFace so Discover exits reuse fresh snapshots",
+            tabsContentSrc.contains("var recordedComicFace: Boolean = false") &&
+                chromeDockSrc.contains("val tab0FaceMismatched = tab0Cache.recordedComicFace != isSearchFaceNow || tab0MidFlip"),
+        )
+
+        // 4. Popover thick-glass downsampled pre-blur must remain cleanly toggleable for 1-line rollback,
+        //    ReaderScreen must prewarm popover AGSL on idle, and Gallery must hoist one shared shimmer
+        val popoverAgslSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslPopoverGlass.kt").readText()
+        val readerSrc = java.io.File(srcRoot, "ui/reader/ReaderScreen.kt").readText()
+        val gallerySrc = java.io.File(srcRoot, "ui/reader/ReaderImagesGalleryPanel.kt").readText()
+        assertTrue(
+            "Reversible downsampled thick-glass blur, idle AGSL prewarm, and single shared gallery shimmer must be wired",
+            popoverAgslSrc.contains("internal const val USE_DOWNSAMPLED_POPOVER_THICK_GLASS_BLUR: Boolean =") &&
+                popoverAgslSrc.contains("internal fun prewarmPopoverAgslShader()") &&
+                readerSrc.contains("prewarmPopoverAgslShader()") &&
+                gallerySrc.contains("val pendingThumbLoadCount = remember { mutableIntStateOf(0) }"),
         )
     }
 }

@@ -238,10 +238,34 @@ internal fun AppViewModel.loadInitialStateImpl() {
                 }
             }
             _startupPrewarmReady.value = true
+            // Pre-warm EPUB fixed-layout metadata off-thread for the Hero & top visible recent EPUBs
+            // so the very first Reader Hero tap hits RAM cache in 0ms (no main-thread ZIP/Jsoup parse!).
+            val fixedLayoutPrewarmTargets = buildList {
+                if (heroTarget != null) add(heroTarget)
+                visibleRecentTargets.take(4).forEach { if (it.id != heroTarget?.id) add(it) }
+            }.filter { b ->
+                b.format == BookFormat.epub &&
+                    b.sourcePath.isNotBlank() &&
+                    !b.sourcePath.startsWith("content://")
+            }
+            if (fixedLayoutPrewarmTargets.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    delay(120L)
+                    for (b in fixedLayoutPrewarmTargets) {
+                        if (com.squartor.reader.data.EpubStreamEngine.getCachedFixedLayoutMetadata(b.sourcePath, b.bookDir) == null) {
+                            runCatching {
+                                if (java.io.File(b.sourcePath).exists()) {
+                                    com.squartor.reader.data.EpubStreamEngine.inspectFixedLayout(b.sourcePath, b.bookDir)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             val remainingRecent = recentCovers.drop(12)
             if (remainingRecent.isNotEmpty()) {
                 viewModelScope.launch(Dispatchers.IO) {
-                    delay(1_400L)
+                    delay(2_800L)
                     var waited = 0
                     while (deferredReorderBusy && waited < 1_500) {
                         delay(80L)

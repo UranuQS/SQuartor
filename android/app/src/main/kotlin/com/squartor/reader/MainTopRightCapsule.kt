@@ -870,133 +870,27 @@ internal fun SharedTopRightActionCapsule(
 
         // Layer 3: Isolated Content + Tab-0 Wash Tint + Continuous Tab-2 Frost Veil + Feathered Left-Cap Rim
         Box(
-            contentAlignment = Alignment.CenterEnd,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(1f)
-                // Isolate inner draw invalidations from both outer Vitro GlassNode RenderNodes (0 outline rebuilds!)
-                .graphicsLayer()
-                .drawWithContent {
-                    // Always record pure foreground (icons/labels) into rightFgLayer for zero-seam morph handoff
-                    val recW = ceil(size.width).toInt().coerceAtLeast(1)
-                    val recH = ceil(size.height).toInt().coerceAtLeast(1)
-                    rightFgLayer.record(size = IntSize(recW, recH)) {
-                        this@drawWithContent.drawContent()
-                    }
-                    rightFgPortal.markUpdated()
-                    if (resolveRightPillVis() <= 0.01f) return@drawWithContent
-                    // GPU-only Tab 0 Light Color-Wash crystal glass tint weighted strictly by w0 (so Tab 1 multi-select
-                    // 44dp `⋯` orb stays 100% bright pure Liquid Glass instead of inheriting Tab 0's dark sky wash!)
-                    val maxW = size.width.coerceAtLeast(minPillPx)
-                    val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
-                    val isClipped = maxW - clampedVisibleW > 0.75f && size.height > 2f
-                    val clipLeft = (size.width - clampedVisibleW).coerceAtLeast(0f)
-                    val w0 = resolveRightTabWeight(0)
-                    val w1 = resolveRightTabWeight(1)
-                    val w2 = resolveRightTabWeight(2)
-                    val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
-                        ?: if (isHomeSearchFace) 1f else 0f
-                    val homeFrontWashFactor = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
-                    val w0Wash = w0 * homeFrontWashFactor
-                    val liveTab1WashFrac = if (!useTab0WashInk) {
-                        0f
-                    } else {
-                        (host.tab1WaterfallTopFracProvider?.invoke() ?: tab1FallbackWashFrac).coerceIn(0f, 1f)
-                    }
-                    val w1Wash = w1 * liveTab1WashFrac
-                    val washWeight = (w0Wash + w1Wash).coerceIn(0f, 1f)
-                    if (useTab0WashInk && washWeight > 0.008f && size.height > 2f) {
-                        val r = size.height * 0.5f
-                        val activeFilter = readingStyle.activeWaterfallFilter(isLight)
-                        val washTint0 = tab0Wash.glassTintForBlur(statsBlurLevel, activeFilter)
-                        val washTint1 = tab1Wash.glassTintForBlur(statsBlurLevel, activeFilter)
-                        val tab1Blend = (w1Wash / washWeight).coerceIn(0f, 1f)
-                        val washTint = lerpColor(washTint0, washTint1, tab1Blend)
-                        val veilA = (washTint.alpha * washWeight).coerceIn(0f, 0.36f)
-                        if (veilA > 0.004f) {
-                            drawRoundRect(
-                                color = washTint.copy(alpha = veilA),
-                                topLeft = Offset(clipLeft, 0f),
-                                size = Size(clampedVisibleW, size.height),
-                                cornerRadius = CornerRadius(r, r),
-                            )
-                        }
-                    }
-                    val (lf, photoWallOverlayWeight) = resolveTab2DrawBehindOverlayParams(
-                        statsAdaptiveChrome = statsAdaptiveChrome,
-                        host = host,
-                        isLight = isLight,
-                        hasPosterWallContent = hasPosterWallContent,
-                        w2 = w2,
-                        tab2LightFracAnimValue = tab2LightFracAnim.value,
-                        annotationsWallFracAnimValue = annotationsWallFracAnim.value,
-                    )
-                    val topLum = host.tab2TopLumState.floatValue
-                    if (photoWallOverlayWeight > 0.008f && size.height > 2f) {
-                        val r = size.height * 0.5f
-                        val baseVeil = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
-                            appIsLight = isLight,
-                            blurLevel = statsBlurLevel,
-                            lightFrac = lf,
-                            luminance = topLum,
-                            standaloneNeutralVitro = false,
-                        )
-                        val veilA = (baseVeil.alpha * photoWallOverlayWeight).coerceIn(0f, 0.85f)
-                        if (veilA > 0.005f) {
-                            drawRoundRect(
-                                color = baseVeil.copy(alpha = veilA),
-                                topLeft = Offset(clipLeft, 0f),
-                                size = Size(clampedVisibleW, size.height),
-                                cornerRadius = CornerRadius(r, r),
-                            )
-                        }
-                    }
-                    if (isClipped) {
-                        val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
-                        rightLayer3ClipPath.rewind()
-                        rightLayer3ClipPath.addRoundRect(
-                            RoundRect(
-                                left = clipLeft,
-                                top = 0f,
-                                right = size.width,
-                                bottom = size.height,
-                                cornerRadius = CornerRadius(r, r),
-                            ),
-                        )
-                        clipPath(rightLayer3ClipPath) {
-                            drawLayer(rightFgLayer)
-                        }
-                    } else {
-                        drawLayer(rightFgLayer)
-                    }
-                    // Outer rim is rendered natively by SinglePassAgslLiquidGlass (matching SinglePassAgslPopoverGlassLayer
-                    // bit-for-bit on popover close handoff — never paint a second bright Stroke rim over AGSL glass!).
-                    // Feather ONLY the leftmost 14dp cap on legacy clipped Vitro panes; SinglePassAgslLiquidGlass
-                    // already renders the full 360° rim natively around clampedVisibleW.
-                    val wideAlpha = computeWideShellAlpha(clampedVisibleW)
-                    if (isClipped && !preserveRightOuterAgslShadow && wideAlpha > 0.01f && photoWallOverlayWeight < 0.99f) {
-                        val strokePx = 0.85.dp.toPx()
-                        val half = strokePx * 0.5f
-                        val w = (clampedVisibleW - strokePx).coerceAtLeast(1f)
-                        val h = (size.height - strokePx).coerceAtLeast(1f)
-                        val r = h * 0.5f
-                        val darkFrac = lerp(if (isLight) 0f else 1f, 1f - lf, photoWallOverlayWeight)
-                        val capAlpha = lerp(0.32f, 0.16f, darkFrac) * wideAlpha * (1f - photoWallOverlayWeight)
-                        if (capAlpha > 0.005f) {
-                            translate(left = clipLeft) {
-                                drawRoundRect(
-                                    brush = cachedLeftFeatherBrush,
-                                    topLeft = Offset(half, half),
-                                    size = Size(w, h),
-                                    cornerRadius = CornerRadius(r, r),
-                                    alpha = capAlpha,
-                                    style = Stroke(width = strokePx),
-                                )
-                            }
-                        }
-                    }
-                },
+                .zIndex(1f),
         ) {
+            // Child A: Pure foreground recorder (`rightFgLayer`) — isolated on its own RenderNode
+            // via `.graphicsLayer()` so Child B width morph / wash / luminance draws never re-record
+            // unchanged icon/label DisplayLists.
+            Box(
+                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer()
+                    .drawWithContent {
+                        val recW = ceil(size.width).toInt().coerceAtLeast(1)
+                        val recH = ceil(size.height).toInt().coerceAtLeast(1)
+                        rightFgLayer.record(size = IntSize(recW, recH)) {
+                            this@drawWithContent.drawContent()
+                        }
+                        rightFgPortal.markUpdated()
+                    },
+            ) {
             // 1a. 「设置」(Tab 3) 独立 44.dp 昼夜切换圆球
             Box(
                 contentAlignment = Alignment.Center,
@@ -1498,6 +1392,120 @@ internal fun SharedTopRightActionCapsule(
                 tab2DividerColor = tab2DividerColor,
                 statsToggleTextStyle = statsToggleTextStyle,
                 resolveRightTabWeight = ::resolveRightTabWeight,
+            )
+            } // end Child A (pure foreground recorder)
+            // Child B: Live wash tint + adaptive frost veil + clipped `rightFgLayer` blit
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer()
+                    .drawBehind {
+                        if (resolveRightPillVis() <= 0.01f) return@drawBehind
+                        val maxW = size.width.coerceAtLeast(minPillPx)
+                        val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
+                        val isClipped = maxW - clampedVisibleW > 0.75f && size.height > 2f
+                        val clipLeft = (size.width - clampedVisibleW).coerceAtLeast(0f)
+                        val w0 = resolveRightTabWeight(0)
+                        val w1 = resolveRightTabWeight(1)
+                        val w2 = resolveRightTabWeight(2)
+                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                            ?: if (isHomeSearchFace) 1f else 0f
+                        val homeFrontWashFactor = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
+                        val w0Wash = w0 * homeFrontWashFactor
+                        val liveTab1WashFrac = if (!useTab0WashInk) {
+                            0f
+                        } else {
+                            (host.tab1WaterfallTopFracProvider?.invoke() ?: tab1FallbackWashFrac).coerceIn(0f, 1f)
+                        }
+                        val w1Wash = w1 * liveTab1WashFrac
+                        val washWeight = (w0Wash + w1Wash).coerceIn(0f, 1f)
+                        if (useTab0WashInk && washWeight > 0.008f && size.height > 2f) {
+                            val r = size.height * 0.5f
+                            val activeFilter = readingStyle.activeWaterfallFilter(isLight)
+                            val washTint0 = tab0Wash.glassTintForBlur(statsBlurLevel, activeFilter)
+                            val washTint1 = tab1Wash.glassTintForBlur(statsBlurLevel, activeFilter)
+                            val tab1Blend = (w1Wash / washWeight).coerceIn(0f, 1f)
+                            val washTint = lerpColor(washTint0, washTint1, tab1Blend)
+                            val veilA = (washTint.alpha * washWeight).coerceIn(0f, 0.36f)
+                            if (veilA > 0.004f) {
+                                drawRoundRect(
+                                    color = washTint.copy(alpha = veilA),
+                                    topLeft = Offset(clipLeft, 0f),
+                                    size = Size(clampedVisibleW, size.height),
+                                    cornerRadius = CornerRadius(r, r),
+                                )
+                            }
+                        }
+                        val (lf, photoWallOverlayWeight) = resolveTab2DrawBehindOverlayParams(
+                            statsAdaptiveChrome = statsAdaptiveChrome,
+                            host = host,
+                            isLight = isLight,
+                            hasPosterWallContent = hasPosterWallContent,
+                            w2 = w2,
+                            tab2LightFracAnimValue = tab2LightFracAnim.value,
+                            annotationsWallFracAnimValue = annotationsWallFracAnim.value,
+                        )
+                        val topLum = host.tab2TopLumState.floatValue
+                        if (photoWallOverlayWeight > 0.008f && size.height > 2f) {
+                            val r = size.height * 0.5f
+                            val baseVeil = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+                                appIsLight = isLight,
+                                blurLevel = statsBlurLevel,
+                                lightFrac = lf,
+                                luminance = topLum,
+                                standaloneNeutralVitro = false,
+                            )
+                            val veilA = (baseVeil.alpha * photoWallOverlayWeight).coerceIn(0f, 0.85f)
+                            if (veilA > 0.005f) {
+                                drawRoundRect(
+                                    color = baseVeil.copy(alpha = veilA),
+                                    topLeft = Offset(clipLeft, 0f),
+                                    size = Size(clampedVisibleW, size.height),
+                                    cornerRadius = CornerRadius(r, r),
+                                )
+                            }
+                        }
+                        if (isClipped) {
+                            val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
+                            rightLayer3ClipPath.rewind()
+                            rightLayer3ClipPath.addRoundRect(
+                                RoundRect(
+                                    left = clipLeft,
+                                    top = 0f,
+                                    right = size.width,
+                                    bottom = size.height,
+                                    cornerRadius = CornerRadius(r, r),
+                                ),
+                            )
+                            clipPath(rightLayer3ClipPath) {
+                                drawLayer(rightFgLayer)
+                            }
+                        } else {
+                            drawLayer(rightFgLayer)
+                        }
+                        val wideAlpha = computeWideShellAlpha(clampedVisibleW)
+                        if (isClipped && !preserveRightOuterAgslShadow && wideAlpha > 0.01f && photoWallOverlayWeight < 0.99f) {
+                            val strokePx = 0.85.dp.toPx()
+                            val half = strokePx * 0.5f
+                            val w = (clampedVisibleW - strokePx).coerceAtLeast(1f)
+                            val h = (size.height - strokePx).coerceAtLeast(1f)
+                            val r = h * 0.5f
+                            val darkFrac = lerp(if (isLight) 0f else 1f, 1f - lf, photoWallOverlayWeight)
+                            val capAlpha = lerp(0.32f, 0.16f, darkFrac) * wideAlpha * (1f - photoWallOverlayWeight)
+                            if (capAlpha > 0.005f) {
+                                translate(left = clipLeft) {
+                                    drawRoundRect(
+                                        brush = cachedLeftFeatherBrush,
+                                        topLeft = Offset(half, half),
+                                        size = Size(w, h),
+                                        cornerRadius = CornerRadius(r, r),
+                                        alpha = capAlpha,
+                                        style = Stroke(width = strokePx),
+                                    )
+                                }
+                            }
+                        }
+                    },
             )
         }
     }

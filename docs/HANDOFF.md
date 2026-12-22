@@ -9,8 +9,8 @@
   - `ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。
   - `legacy/minsdk-26` + Tag `archive/minsdk-26-v1.1.2`（基于 `d6c65b6` 冻结的 Android 8–12 兼容版本快照）。
   - 早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
-- 单测与构建基线：**62 套件 / 620 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 16 项 `GlassArchitectureGuardrailTest` + Wave 1–4 性能、防闪退及真机突变防回归守卫）。
-- 正式包验签：`:app:assembleRelease`（全量 R8 + `lintVitalRelease` 通过，仅 `arm64-v8a`），`apksigner` V2 SHA-256 指纹与正式密钥 100% 匹配（`40:29:8F:...:8E:47:CF`）。
+- 单测与构建基线：**62 套件 / 623 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 16 项 `GlassArchitectureGuardrailTest` + Wave 1–5 & Round 1–4 性能、R8 `VerifyError` 防回归及真机突变守卫）。
+- 正式包验签：`:app:assembleRelease`（全量 R8 + `lintVitalRelease` 通过，仅 `arm64-v8a`，`23 MB`），`apksigner` V2 SHA-256 指纹与正式密钥 100% 匹配（`40:29:8F:...:8E:47:CF`），真机 `logcat` 验证 **0 崩溃 / 0 `VerifyError`**。
 - 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 33`，ABI 仅 `arm64-v8a`）。
 - 目标真机：魅族 20（`MEIZU_20`，Android 16 / API 36，144Hz），已静默覆装最新完整 R8 正式签名包（`app-release.apk`）。
 
@@ -60,18 +60,32 @@
    - **瀑布流零瞬移与实时折射回归**：`MainChromeAndDockHost` 滑页缓存改为与 `sharedWaterfallLayer` 精确帧代数锁步（移除 1.8s 容差），`ReadingNowBackdrop` `flowTracker` 恢复重锚定与单帧步长封顶，`AmbientCoverColorCache.waterfallSharpTileCache` 扩容至 160 槽且渲染按全量稳定 `bookIds` 索引杜绝切页封面重排；全链路对齐 `DUAL_FACE_FLIP_REST_LOW` 消除发现页回落提前偷跑；撤回 `MainAppShell` 回退模糊节流与 `ShelfScreen` 切页释放 `waterfallTopPreBlur`。
    - **发现页 / 顶栏 / 小 Dock 与漫画详情主题色对齐**：发现页深色背面同步绘制顶部 `0xFF0C0C11` 冷黑渐变；顶栏双面落位新增 `syncedFaceBackRef` 消除 1 帧宽度膨胀；`MainSharedTopBarComponents` 与 `FloatingBottomMiniDock` 放行活跃双面滑升穿透切页次像素尾段，`DualFaceBackSheetTransitTopBar` 首帧改用 `LocalWindowInfo` 屏高并补 root 坐标兜底，发现页飞行期暂停前景封面预载；漫画详情章节分组芯片与重试按钮统一改用封面提取 `comicPalette.primary`。
    - **系列弹窗双第一卷根治 & 全屏子页顶层浮层驱逐**：`ShelfSeriesModal` 仅在主封面自身归属阅读器 Hero 时隐藏（消除旁卷尾段导致第一卷消失）；`MainReaderHeroCoordinator` 在系列关书尾段已落位（`<= 0.04f`）时直接收尾取消 `doubleBackRetargetAnim`，`MainHeroTransitions` 在系列弹窗仍在渲染时禁用 `doubleBackLeadBook` 杜绝双第一卷叠飞；`VitroPopoverHostState.dismissAndEvictAll()` 在全屏子页推入时即时驱逐 `z = 69f` 残留锚点门户并收紧紧凑菜单不可见尾段。
+11. **Wave 5 + R8 `VerifyError` 根治 + Round 1–4 性能深排与魅族 20 真机实测（2026-12-22）**
+   - **R8 寄存器溢位 `VerifyError` 根治**：定位并解决 `ShelfScreen` 超大 lambda（279 寄存器）经 R8 合并内联导致对象寄存器被 Boolean 覆写的闪退——聚合 `@Stable ShelfChromeUiState` / `ShelfSeriesUiState`，拆出 `ShelfTopBarOverlaySection` 与 `ShelfHeaderMenusHost`，并在 `android/app/proguard-rules.pro` 增加 `-keepclassmembers,allowobfuscation` 防内联规则（`dexdump` 扫描 + R8 真机 `logcat` 验证 **0 `VerifyError`**）。
+   - **Wave 5 & Round 1（主线程卡顿与冷启动消除）**：`SharedPreBlurredBackdrop` 开放 Tab 0 底栏直采（`directBottomLayer` / `bottomBakeVersion`）、`FloatingScrollEdgeFade` 缓存带区 DisplayList 并早退 `<0.25px` 模糊、`MainTopLeftCapsule`/`MainTopRightCapsule` Child A/B 独立 `graphicsLayer()` 解耦、`ShelfSeriesModal` 与 `ShelfBookGridTiles` 惰性录制；`BookMangaDetector` 增 `WeakHashMap` O(1) 缓存；`StatsAnnotations` 跳过 0 条书籍、单趟聚合、动画 padding 延后到 `LazyColumn` 内读；`StatsTypographicCoverCache` 缓存静态 `Typeface`/`Regex` 并后台 `prewarmBatch`；`StatsPosterWallRenderer` 线性测字改精确二分；`StatsModelsAndData` 建按日倒排索引消除 `365×192` 扫描；`EpubStreamEngine.inspectFixedLayout` 后台预热并跳过热缓存 `File.exists()`；冷启动次要预热任务错峰防抢占首屏与开书。
+   - **Round 2（在线漫画详情 `159ms` 与切页尖峰治理）**：`WaterfallCoverBackdropEffect` 建进程级 `WaterfallCoverAgslShaderPool` 并闲时预编译 + 脏检 `refractLayer.record`；`WebComicStreamEngine` 彻底移除阻塞 `Thread.sleep(350L)`；`OnlineComicDetailPage` 首话预取延迟 `500ms -> 80ms`；撤回 `ShelfAdaptiveHeaderCanvases` 强制 `Offscreen`；`TabPageLayerCache` 增 `recordedComicFace` 避免发现页退出误刷。
+   - **Round 3（一键可回退 `0.25x` 弹窗厚玻璃降采样 + 画廊共享微光）**：`SinglePassAgslPopoverGlass.kt` 新增可一键回退总开关 `internal const val USE_DOWNSAMPLED_POPOVER_THICK_GLASS_BLUR: Boolean = true`（`0.25x` 预烘焙 `thickDsLayer -> thickBakedLayer` + `0.25x` `thickMixLayer` 跨淡入，规避飞行期全分辨率 66px `createChainEffect`）与 `prewarmPopoverAgslShader()`；`ReaderImagesGalleryPanel` 将每卡 `rememberInfiniteTransition` 收敛为单共享 `sharedShimmerPhaseState` 并在缩略图载完自动停摆。
+   - **Round 4（真机 `framestats` 定位的 100% 像素等价 GPU 优化）**：`ReadingNowBackdrop` 撤回强制 `Offscreen` 并对暗色网点/黑幕天光 AGSL 增加像素等价早退（`maxCVal > 0.014` 跳过黑缝/底端渐隐 4-tap DoG，`v < 0.47` 跳过下半区天光）；`SinglePassAgslLiquidGlass` 与 `SinglePassAgslFusedDockGlass` 在几何/参数稳定后启用 post-AGSL `Offscreen` 缓存（静止期跳过 AGSL 与输入 FBO，切页/变形/光晕即时退回 `Auto`）；`SinglePassAgslPopoverGlass` 增加阴影 SDF 距离早退；`ReaderMorphingSheetHost` 仅在关闭飞行期将 `sheetContentFreezeLayer` 临时升为 `Offscreen` 单次光栅化；`ShelfMiniDockInkPetRenderer` 与 `AmbientEffects` 统一对齐 `27ms` vsync 桶消除静置 144Hz 空转（交互/眨眼/弹跳 0 延迟回满 144Hz）。
+   - **魅族 20（144Hz · 深色 + 漫画网点）全量 R8 实测前后对比**：冷启动 HUD `138.5ms / 27 FPS -> 27.7ms / 136 FPS`；在线详情页 `159ms -> p50=14ms / p95=30ms / top1=27.8ms (-82%)`；统计 `周->全部` `97.0ms -> 144 FPS · max 7.0ms (p95=36ms)`；标注墙进入 `54.6ms -> p95=16ms / p99=23ms (jank 1.99%)`，切全部 `110.7ms -> p95=15ms (jank 3.25%)`；书架筛选 `34–48ms -> p95=17ms (jank 1.40%)`；发现页翻转 `p50=9ms / p95=27ms / p99=32ms`；`书内插图` 打开 `p50=14ms / p95=32ms`（展开 `145 FPS · max 6.9ms`，全分辨率截屏肉眼 0 色带/残影），关闭最差 GPU `27.1ms -> 19.1–24.0ms`；首页满频待机 GPU `10.4ms -> 7.55ms (-27%)`（0.55s 后 Adreno 740 DVFS 自主降频省电至 `10.3ms`）。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **子页预模糊同源**：所有独立全屏子页必须经 `rememberSubpageGlassPreBlurBundle` 提供 `SharedPreBlurredVitroBackdrop`（严禁写 `LocalPreBlurredVitroBackdrops provides emptyList()`），Hero 目标页（如 `OnlineComicDetailPage`）显式 `useHeroPatchFreeze = false`，含底栏小 Dock 的子页走 `SubpageBottomMiniDockPortal (z=66f)`。
 - **Modifier 与坐标顺序**：`.onGloballyPositioned` 必须在按压缩放 `.graphicsLayer` 之前；Hero/Zoom 坐标一律用 `unclippedBoundsInRoot()`；封面与标注关闭阈值锁死 `<= 0.0005f`；冻结层保持 `1:1` 原生分辨率。
-- **阴影、Popover 与阅读器大卡片**：带外投影的 `Chrome` 玻璃显隐必设 `CompositingStrategy.ModulateAlpha + wrapContentSize(unbounded = true)`；非玻璃触发源复用 `SettingsPickerRow` 且必传 `anchorContent`；弹出列表遵循方案 B 不在列表表面叠大面积手指光斑；阅读器 `largeSheetMode` 高阻尼单实体圆球融胶囊曲线长期保留。
+- **阴影、Popover 与阅读器大卡片**：带外投影的 `Chrome` 玻璃显隐必设 `CompositingStrategy.ModulateAlpha + wrapContentSize(unbounded = true)`；非玻璃触发源复用 `SettingsPickerRow` 且必传 `anchorContent`；弹出列表遵循方案 B 不在列表表面叠大面积手指光斑；阅读器 `largeSheetMode` 高阻尼单实体圆球融胶囊曲线长期保留；`SinglePassAgslPopoverGlass.kt` 的 `USE_DOWNSAMPLED_POPOVER_THICK_GLASS_BLUR` 实验开关需保持一行可回退（待用户最终确认是否常驻）。
+- **R8 `VerifyError` 与测试门禁**：严禁将 `ShelfTopBarOverlaySection` / `ShelfHeaderMenusHost` 合并回 `ShelfScreen` 大 lambda，勿删 `android/app/proguard-rules.pro` 中的防内联 `-keepclassmembers,allowobfuscation`；单测与 R8 打包请**串行执行**（`./gradlew :app:testDebugUnitTest && ./gradlew :app:assembleRelease`），避免 CPU 争抢引发音频单测偶发抖动。
 - **图标、字体与设置页方案 B**：生产代码严禁回流 `androidx.compose.material.icons`（统一走 Framework7 `SquartorIcons`）或旧设置卡片形变控制器；布局边距用 `statusBarsIgnoringVisibility` / `navigationBarsIgnoringVisibility` / `displayCutout`。
 
-## 4. 活跃待办（下一阶段演进）
-1. **【可选 Wave 5】`Slow issue draw commands`（RenderThread 液态玻璃指令提交开销）等价优化**：基于真机实测 `gfxinfo` 定位（占掉帧 98.4%，`GPU p50 = 6ms` / 整体 `p50 = 13–14ms`），评估多块玻璃合并绘制与 `rootPreBlur` 频次优化。
-2. **底层 Vitro 纯 `GraphicsLayer` 小范围替换评估**（仅限 `ui/glass/` 内部）与零视觉降级前提下的进一步 GPU 渲染开销削减。
-3. **剩余超大 Kotlin 文件渐进拆分（>1,800 行，按需随改随拆）**：本轮已完成 5 处高价值等价拆分——`OnlineComicDetailBodyAndOverlays.kt`（2,170 → 1,022，拆出 `OnlineDetailLowerTabController.kt` + `OnlineComicDetailFlightOverlays.kt`）、`ShelfMiniDockInkPet.kt`（2,107 → 933，拆出 `ShelfMiniDockInkPetRenderer.kt`）、`StatsAnnotationsWall.kt`（1,859 → 1,534，拆出 `StatsAnnotationEditSheet.kt`）、`SinglePassAgslLiquidGlass.kt`（1,839 → 1,156，拆出 `SinglePassAgslFusedDockGlass.kt`）、`ShelfAdaptiveHeader.kt`（1,812 → 1,099，拆出 `ShelfAdaptiveHeaderCanvases.kt`）。后续待按需拆分的超大文件：`ReadingNowOnlineComicSearchFace.kt`（2,702）、`OnlineComicDetailPage.kt`（2,452）、`ShelfScreen.kt`（2,413）、`MainAppShell.kt`（2,385）、`LiquidNavigationDock.kt`（2,330）、`FloatingBottomMiniDock.kt`（2,323）、`ReaderPaginationAndPrefetchHost.kt`（2,011）、`ShelfSeriesModal.kt`（1,943）、`StatsScreen.kt`（1,810）。
-4. **后续功能与发版准备（按需）**：后续重做听书播放器时通过 `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED` 解封并顺手修复 `AudiobookPlayerManager` 本地音色去重；待确认下个对外版本节奏时升级 `versionCode` / `versionName` 并打 Tag 触发 GitHub Actions Release。
+## 4. 活跃待办（下一阶段性能与演进优先序）
+1. **【P0 性能】阅读器全屏大卡（`书内插图` / 目录 / 设置）开合剩余尖峰**：
+   - 真机 `framestats` 精确拆解（魅族 20 全量 R8）：① 首次打开 `书内插图` 出现 `iss=41.3ms / ui=38.7ms`（6 张高清 EPUB 彩页首次解码上传 GPU 纹理 + `LazyVerticalStaggeredGrid` 首帧挂载）；② 开合飞行中段最差 GPU `~22–24ms`（`~11–12ms` 为 `ReaderMorphingSheetHost.kt:990-995` 对 `1020×2150` 全屏内容层施加 `0..2.6dp` 全分辨率 `contentBlur` 散焦；另 `~11–12ms` 为 `SinglePassAgslPopoverGlass.kt` 在 `reserveRect` `1080×2250` 区域每帧重跑 AGSL 折射）。
+   - 优化方向（凡改采样链须先征得用户同意，默认保持可回退开关）：评估飞行期 `0.5x` 降采样内容散焦（静止 1.0× 原画）、彩页分帧/缩略图预上传、以及 `SinglePassAgslPopoverGlass` 大卡内部平坦区像素填充优化。
+2. **【P1 性能】首页 & 书架暗色漫画网点 AGSL 瀑布流 GPU 带宽削减**：
+   - `ReadingNowBackdrop.kt:390-466`（`WATERFALL_DARK_HALFTONE_SKYLIGHT_AGSL` / `WATERFALL_LIGHT_HALFTONE_AGSL`）在 `1080×1620`（首页）与 `1080×950`（书架）上逐像素执行 5-tap `±rDog` DoG 边缘检测与 45° 网点计算，满频 GPU 约 `7.55ms`（DVFS 闲置降频至 `10.3ms`）。评估在 100% 视觉等价（或用户批准方案）下以 `half` 精度、低分 DoG 或预烘焙封面网点瓷砖进一步压低 GPU 功耗与发热。
+3. **【P2 性能】零星 UI 线程单帧毛刺排查**：
+   - 阅读器退出单帧 `ui=41.5ms`（`ReaderScreen.kt` / `MainAppShell.kt`）、`在读 -> 书架` 偶发 `p99=53ms`、在线详情页首帧 `ui=18.3ms`，以及书架小煤球眨眼/扫视阶段唤醒 144Hz 的精细节流评估。
+4. **底层 Vitro 纯 `GraphicsLayer` 小范围替换评估**（仅限 `ui/glass/` 内部）与零视觉降级前提下的进一步 GPU/RenderThread 瘦身。
+5. **剩余超大 Kotlin 文件渐进拆分（>1,800 行，按需随改随拆）**：本轮已完成 5 处高价值等价拆分——`OnlineComicDetailBodyAndOverlays.kt`（2,170 → 1,022，拆出 `OnlineDetailLowerTabController.kt` + `OnlineComicDetailFlightOverlays.kt`）、`ShelfMiniDockInkPet.kt`（2,107 → 933，拆出 `ShelfMiniDockInkPetRenderer.kt`）、`StatsAnnotationsWall.kt`（1,859 → 1,534，拆出 `StatsAnnotationEditSheet.kt`）、`SinglePassAgslLiquidGlass.kt`（1,839 → 1,156，拆出 `SinglePassAgslFusedDockGlass.kt`）、`ShelfAdaptiveHeader.kt`（1,812 → 1,099，拆出 `ShelfAdaptiveHeaderCanvases.kt`）。后续待按需拆分的超大文件：`ReadingNowOnlineComicSearchFace.kt`（2,702）、`OnlineComicDetailPage.kt`（2,452）、`ShelfScreen.kt`（2,413）、`MainAppShell.kt`（2,385）、`LiquidNavigationDock.kt`（2,330）、`FloatingBottomMiniDock.kt`（2,323）、`ReaderPaginationAndPrefetchHost.kt`（2,011）、`ShelfSeriesModal.kt`（1,943）、`StatsScreen.kt`（1,810）。
+6. **后续功能与发版准备（按需）**：后续重做听书播放器时通过 `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED` 解封并顺手修复 `AudiobookPlayerManager` 本地音色去重；待确认下个对外版本节奏时升级 `versionCode` / `versionName` 并打 Tag 触发 GitHub Actions Release。
 
 ## 5. 快速迭代与验签小抄
 - **日常真机极速迭代包**（正式签名、跳过 R8/LintVital/ArtProfile、仅 `arm64-v8a`，不改脏 `gradle.properties`）：
@@ -80,10 +94,10 @@
   timeout 180s ./gradlew :app:assembleDevRelease --console=plain
   # 产物：../build/app/outputs/apk/devRelease/app-devRelease.apk
   ```
-- **最终验收 / 发版包**（全量 R8 + 全 ABI）：
+- **最终验收 / 发版包**（全量 R8 + 全 ABI，**串行执行**避免单测 CPU 争抢）：
   ```bash
   cd /home/Uranu_QS/workspace/squartor/android
-  timeout 420s ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain
+  timeout 420s ./gradlew :app:testDebugUnitTest --console=plain && timeout 420s ./gradlew :app:assembleRelease --console=plain
   # 产物：../build/app/outputs/apk/release/app-release.apk
   ```
 - **静默覆装模板（仅定位 MEIZU_20，严禁自动拉起或误触其它设备）**：

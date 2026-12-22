@@ -1247,7 +1247,7 @@ internal fun OnlineComicDetailFullScreenContent(
         if (isLightNovel || !heroOpenSettled || isClosing) return@LaunchedEffect
         coroutineScope {
             val prefetchJob = launch {
-                delay(500L)
+                delay(80L)
                 if (isClosing) return@launch
                 val targetIdx = (effectiveCurrentChapterIndex ?: 0).coerceIn(0, (d.chapters.size - 1).coerceAtLeast(0))
                 val targetEpId = d.chapters.getOrNull(targetIdx)?.id.orEmpty()

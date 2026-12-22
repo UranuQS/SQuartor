@@ -408,18 +408,20 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 if (fromTab == 0 || toTab == 0) {
                     val curFlow = sharedFlowSecondsState.floatValue
                     val tab0Cache = tabLayerCaches[0]
+                    val isSearchFaceNow = chromeState.homeSearchFlipHost.isSearchFaceState.value
+                    val tab0FlipT = chromeState.homeSearchFlipHost.flipProgressState.floatValue
+                    val tab0MidFlip = tab0FlipT in 0.005f..0.995f
                     // Keep Tab 0's frozen glass-card layer (`pageLayers[0]`) tightly synced to live
-                    // waterfall flow (`<= 0.45s`) so the 2 large upper liquid-glass cards never snap
-                    // their refracted backdrop upon returning from Shelf/Stats/Settings!
-                    val tab0FlowDrifted = fromTab == 0 && (
+                    // waterfall flow (`<= 0.45s`) ONLY on the Front waterfall face; on the settled Back
+                    // Discover face reuse the already-recorded Discover snapshot unless face/flip changed!
+                    val tab0FlowDrifted = fromTab == 0 && !isSearchFaceNow && (
                         tab0Cache.recordedFlowSec.isNaN() ||
                             abs(tab0Cache.recordedFlowSec - curFlow) > 0.45f ||
                             (tab0Cache.bitmap != null &&
                                 (tab0Cache.bitmapFlowSec.isNaN() || abs(tab0Cache.bitmapFlowSec - curFlow) > 0.45f))
                         )
-                    val tab0OnComicFace = chromeState.homeSearchFlipHost.isSearchFaceState.value ||
-                        chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.005f
-                    if (!tab0Cache.hasRecorded || tab0FlowDrifted || tab0OnComicFace) {
+                    val tab0FaceMismatched = tab0Cache.recordedComicFace != isSearchFaceNow || tab0MidFlip
+                    if (!tab0Cache.hasRecorded || tab0FlowDrifted || tab0FaceMismatched) {
                         tab0Cache.dirtyRevision++
                         tab0Cache.bitmap = null
                     }

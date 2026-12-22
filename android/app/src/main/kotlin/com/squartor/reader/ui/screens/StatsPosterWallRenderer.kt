@@ -621,29 +621,55 @@ private fun measurePosterTitleWithoutEllipsis(
     maxWidthPx: Int,
     textMeasurer: TextMeasurer,
 ): androidx.compose.ui.text.TextLayoutResult {
+    fun measureAt(sizeSp: Float, maxLines: Int): androidx.compose.ui.text.TextLayoutResult =
+        textMeasurer.measure(
+            text = text,
+            style = TextStyle(
+                color = Color.White.copy(alpha = 0.96f),
+                fontSize = sizeSp.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = (sizeSp * 1.15f).sp,
+                shadow = Shadow(Color.Black.copy(alpha = 0.80f), Offset(0f, 1.4f), 6f),
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+            maxLines = maxLines,
+            overflow = TextOverflow.Clip,
+            softWrap = true,
+            constraints = Constraints(maxWidth = maxWidthPx),
+        )
+
+    val maxSteps = kotlin.math.floor(((preferredSizeSp - minSizeSp) / 0.5f + 0.002f).toDouble())
+        .toInt()
+        .coerceAtLeast(0)
     var fallback: androidx.compose.ui.text.TextLayoutResult? = null
     for (maxLines in maxLinesCandidates) {
-        var sizeSp = preferredSizeSp
-        while (sizeSp >= minSizeSp - 0.001f) {
-            val layout = textMeasurer.measure(
-                text = text,
-                style = TextStyle(
-                    color = Color.White.copy(alpha = 0.96f),
-                    fontSize = sizeSp.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = (sizeSp * 1.15f).sp,
-                    shadow = Shadow(Color.Black.copy(alpha = 0.80f), Offset(0f, 1.4f), 6f),
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-                maxLines = maxLines,
-                overflow = TextOverflow.Clip,
-                softWrap = true,
-                constraints = Constraints(maxWidth = maxWidthPx),
-            )
-            fallback = layout
-            if (!layout.hasVisualOverflow) return layout
-            sizeSp -= 0.5f
+        // Fast path: check preferred size first (1 measure for most titles).
+        val firstLayout = measureAt(preferredSizeSp, maxLines)
+        if (!firstLayout.hasVisualOverflow) return firstLayout
+        if (maxSteps == 0) {
+            fallback = firstLayout
+            continue
         }
+        // Check minimum size before binary-searching so overflowing line budgets exit in 2 measures.
+        val minLayout = measureAt(preferredSizeSp - maxSteps * 0.5f, maxLines)
+        fallback = minLayout
+        if (minLayout.hasVisualOverflow) continue
+
+        // Exact discrete binary search over 0.5sp steps -> bit-for-bit identical to linear scan in 1..4 calls.
+        var lo = 1
+        var hi = maxSteps - 1
+        var best = minLayout
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val lay = measureAt(preferredSizeSp - mid * 0.5f, maxLines)
+            if (!lay.hasVisualOverflow) {
+                best = lay
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        }
+        return best
     }
     return requireNotNull(fallback)
 }

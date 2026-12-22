@@ -36,13 +36,17 @@
 -keep class org.jsoup.** { *; }
 -dontwarn org.jsoup.**
 
-# ── Prevent R8 single-callsite re-inlining that pushes OnlineComicDetailFullScreenContent over ART's 16,384 DEX compiler limit ──
+# ── Prevent R8 single-callsite re-inlining that pushes mega-composables over ART/R8 register spill limits ──
 -keepclassmembers,allowobfuscation class com.squartor.reader.ui.screens.OnlineComicDetailPageKt {
     *** OnlineComicDetailMainBody*(...);
     *** OnlineComicDetailTopHeaderColumn*(...);
     *** OnlineComicDetailSlotAmbientGlowLayer*(...);
     *** OnlineComicDetailFlightOverlays*(...);
     *** OnlineComicDetailShelfSheetHost*(...);
+}
+-keepclassmembers,allowobfuscation class com.squartor.reader.ui.screens.ShelfScreenKt {
+    *** ShelfTopBarOverlaySection*(...);
+    *** ShelfHeaderMenusHost*(...);
 }
 
 # ── OkHttp 4 & Okio optional platform integrations ──

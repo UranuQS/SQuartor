@@ -56,7 +56,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -333,6 +335,22 @@ internal fun ReaderImagesGallerySheet(
                     }
 
                     else -> {
+                        val isSheetRobolectric = remember { isRobolectricRuntime() }
+                        val pendingThumbLoadCount = remember { mutableIntStateOf(0) }
+                        val sharedShimmerPhaseState = if (!isSheetRobolectric && pendingThumbLoadCount.intValue > 0) {
+                            val inf = rememberInfiniteTransition(label = "gallerySharedThumbShimmer")
+                            inf.animateFloat(
+                                initialValue = -0.5f,
+                                targetValue = 1.5f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 1280, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Restart,
+                                ),
+                                label = "gallerySharedThumbShimmerPhase",
+                            )
+                        } else {
+                            null
+                        }
                         LazyVerticalStaggeredGrid(
                             columns = StaggeredGridCells.Fixed(2),
                             state = gridState,
@@ -356,6 +374,11 @@ internal fun ReaderImagesGallerySheet(
                                 GalleryWaterfallCard(
                                     item = item,
                                     glass = glass,
+                                    sharedShimmerPhaseState = sharedShimmerPhaseState,
+                                    onPendingShimmerChanged = { loadingNow ->
+                                        pendingThumbLoadCount.intValue =
+                                            (pendingThumbLoadCount.intValue + if (loadingNow) 1 else -1).coerceAtLeast(0)
+                                    },
                                     onOpen = { rect -> onOpenImage(item, origIndex, rect) },
                                     onJump = { onJumpToImageLocation(item) },
                                     modifier = Modifier.animateItem(
@@ -491,14 +514,26 @@ internal fun ReaderImagesGallerySheet(
 private fun GalleryWaterfallCard(
     item: BookImageItem,
     glass: ReaderGlassColors,
+    sharedShimmerPhaseState: State<Float>?,
+    onPendingShimmerChanged: (Boolean) -> Unit,
     onOpen: (Rect?) -> Unit,
     onJump: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isRobolectric = remember { isRobolectricRuntime() }
     val initialCached = remember(item.imageSrc) { ReaderGalleryThumbCache.get(item.imageSrc) }
     var bitmap by remember(item.imageSrc) { mutableStateOf(initialCached) }
     var loadCompleted by remember(item.imageSrc) { mutableStateOf(initialCached != null) }
+    val needsShimmer = bitmap == null && !loadCompleted
+    DisposableEffect(needsShimmer) {
+        if (needsShimmer) {
+            onPendingShimmerChanged(true)
+        }
+        onDispose {
+            if (needsShimmer) {
+                onPendingShimmerChanged(false)
+            }
+        }
+    }
     var aspect by remember(item.imageSrc) {
         mutableStateOf(ReaderGalleryThumbCache.getAspect(item.imageSrc) ?: 0.72f)
     }
@@ -564,20 +599,7 @@ private fun GalleryWaterfallCard(
         ) {
             val img = bitmap
             if (img == null || revealProgress.value < 0.999f) {
-                val shimmerPhaseState = if (!isRobolectric && img == null && !loadCompleted) {
-                    val inf = rememberInfiniteTransition(label = "galleryThumbShimmer")
-                    inf.animateFloat(
-                        initialValue = -0.5f,
-                        targetValue = 1.5f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1280, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                        label = "galleryThumbShimmerPhase",
-                    )
-                } else {
-                    null
-                }
+                val shimmerPhaseState = if (needsShimmer) sharedShimmerPhaseState else null
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier

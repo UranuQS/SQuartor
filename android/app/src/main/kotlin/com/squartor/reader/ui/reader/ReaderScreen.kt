@@ -271,26 +271,40 @@ fun ReaderScreen(
         }
     }
     val readerBackdrop = rememberGlassSceneBackdrop()
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(350L)
+        com.squartor.reader.ui.glass.prewarmPopoverAgslShader()
+    }
     val readerRootCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var showEditBookMetaSheet by remember(book.id) { mutableStateOf(false) }
 
     // 检测 EPUB 3 固定版式（pre-paginated 图文/课本/画册），保留原书底图+内嵌字体+绝对坐标排版；
-    // 本地文件同步快速检查（<4ms，且带缓存），确保 Frame 0 即进入固定版式层，绝不先挂载流式层再半途跳变！
-    val epubArchiveSource = remember(book.id, book.sourcePath, book.sourceUri, book.bookDir, book.storageMode) {
-        val localSourceExists = book.sourcePath.isNotBlank() &&
-            !book.sourcePath.startsWith("content://") &&
-            java.io.File(book.sourcePath).exists()
+    // 优先命中后台预热的 `fixedLayoutCache`（0 次主线程 File.exists / ZIP / Jsoup），仅未命中时回落同步检查。
+    val prewarmedLocalFixedLayoutMeta = remember(book.id, book.sourcePath, book.bookDir) {
+        if (book.format == BookFormat.epub && book.sourcePath.isNotBlank() && !book.sourcePath.startsWith("content://")) {
+            EpubStreamEngine.getCachedFixedLayoutMetadata(book.sourcePath, book.bookDir)
+        } else {
+            null
+        }
+    }
+    val epubArchiveSource = remember(book.id, book.sourcePath, book.sourceUri, book.bookDir, book.storageMode, prewarmedLocalFixedLayoutMeta) {
+        val localSourceExists = prewarmedLocalFixedLayoutMeta != null || (
+            book.sourcePath.isNotBlank() &&
+                !book.sourcePath.startsWith("content://") &&
+                java.io.File(book.sourcePath).exists()
+            )
         if (localSourceExists) {
             book.sourcePath
         } else {
             book.sourceUri?.takeIf { it.isNotBlank() } ?: book.sourcePath
         }
     }
-    val initialFixedLayoutMeta = remember(book.id, epubArchiveSource, book.bookDir) {
+    val initialFixedLayoutMeta = remember(book.id, epubArchiveSource, book.bookDir, prewarmedLocalFixedLayoutMeta) {
         if (book.format != BookFormat.epub) {
             null
         } else {
-            EpubStreamEngine.getCachedFixedLayoutMetadata(epubArchiveSource, book.bookDir)
+            prewarmedLocalFixedLayoutMeta
+                ?: EpubStreamEngine.getCachedFixedLayoutMetadata(epubArchiveSource, book.bookDir)
                 ?: if (epubArchiveSource.isNotBlank() && !epubArchiveSource.startsWith("content://")) {
                     EpubStreamEngine.inspectFixedLayout(epubArchiveSource, book.bookDir)
                 } else {

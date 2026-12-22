@@ -300,7 +300,8 @@ fun StatsScreen(
     // Keep heavy 165-book period snapshot bucketing & top-level StatsScreen completely decoupled from
     // global `CoverAssetCache.versionTick` so cold-start Home/Shelf thumbnail completions NEVER
     // recompose the 1,700-line StatsScreen or rebuild snapshots on the UI thread!
-    val periodSnapshotCache = remember(today, books, dailyTotals, bookStats, palette) {
+    val librarySeriesResolution = remember(books) { resolveLibrarySeriesBuckets(books) }
+    val periodSnapshotCache = remember(today, books, dailyTotals, bookStats, palette, librarySeriesResolution) {
         HashMap<Long, PosterWallPeriodSnapshot>(8)
     }
     val snapshot = remember(granularity, periodOffset, periodSnapshotCache) {
@@ -314,6 +315,7 @@ fun StatsScreen(
                 dailyTotals = dailyTotals,
                 bookStats = bookStats,
                 palette = palette,
+                precomputedSeriesResolution = librarySeriesResolution,
             )
         }
     }
@@ -1661,12 +1663,12 @@ fun StatsScreen(
                                 } else {
                                     null
                                 }
-                                val annotTopBarPadDp by animateDpAsState(
+                                val annotTopBarPadDpState = animateDpAsState(
                                     targetValue = if (isAnnotationsWall && isPureAllShowcase) topInset + 10.dp else topInset + 58.dp,
                                     animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f),
                                     label = "statsAnnotPureAllTopPad",
                                 )
-                                val annotBottomDockPadDp by animateDpAsState(
+                                val annotBottomDockPadDpState = animateDpAsState(
                                     targetValue = if (isAnnotationsWall && isPureAllShowcase) {
                                         activeMiniDockTopClearanceDp
                                     } else {
@@ -1675,6 +1677,15 @@ fun StatsScreen(
                                     animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f),
                                     label = "statsAnnotPureAllBottomPad",
                                 )
+                                val sharedPeriodAgg = if (isAnnotationsWall &&
+                                    backFaceCache.granularity == granularity &&
+                                    backFaceCache.periodOffset == periodOffset &&
+                                    backFaceCache.nowMillis == annotationsNowMillis
+                                ) {
+                                    periodAnnotationsAgg
+                                } else {
+                                    null
+                                }
                                 StatsAnnotationsWallContent(
                                     books = effectiveBooksForAnnotations,
                                     annotationsByBook = effectiveAnnotationsByBook,
@@ -1685,9 +1696,9 @@ fun StatsScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     periodOffset = backFaceCache.periodOffset,
                                     nowMillis = backFaceCache.nowMillis,
-                                    topBarPadding = annotTopBarPadDp,
+                                    topBarPadding = topInset + 58.dp,
                                     statusBarTopInset = topInset,
-                                    bottomDockPadding = annotBottomDockPadDp,
+                                    bottomDockPadding = miniDockVisibleTopFromBottom + dockGapDp,
                                     isPureAllShowcase = isAnnotationsWall && isPureAllShowcase,
                                     backdrop = annotationsPopoverBackdrop,
                                     colorSemantics = loadedColorSemantics,
@@ -1705,6 +1716,9 @@ fun StatsScreen(
                                     isAnnotationsWallActive = isAnnotationsWall,
                                     externalFilterKind = annotFilterKind,
                                     onExternalFilterKindChange = { annotFilterKind = it },
+                                    precomputedPeriodAggregation = sharedPeriodAgg,
+                                    topBarPaddingState = annotTopBarPadDpState,
+                                    bottomDockPaddingState = annotBottomDockPadDpState,
                                 )
                             }
                             Spacer(

@@ -38,6 +38,17 @@ internal object StatsTypographicCoverCache {
     private const val COVER_HEIGHT_PX = 592
     private const val MAX_ENTRIES = 48
 
+    private val TITLE_EXT_REGEX = Regex("\\.(epub|txt|pdf|mobi|azw3|cbz)$", RegexOption.IGNORE_CASE)
+    private val SERIF_BOLD: Typeface by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Typeface.create(Typeface.SERIF, Typeface.BOLD)
+    }
+    private val SANS_BOLD: Typeface by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
+    private val SANS_NORMAL: Typeface by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+    }
+
     private val lock = Any()
     private val cache = object : LinkedHashMap<String, ImageBitmap>(MAX_ENTRIES + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
@@ -48,14 +59,21 @@ internal object StatsTypographicCoverCache {
         synchronized(lock) { cache.clear() }
     }
 
-    fun getOrCreate(
+    private data class CoverRenderSpec(
+        val key: String,
+        val cleanTitle: String,
+        val cleanAuthor: String,
+        val formatLabel: String,
+    )
+
+    private fun resolveSpec(
         book: BookEntry,
         palette: AppPalette,
-        convertToSimplified: Boolean = false,
-    ): ImageBitmap {
+        convertToSimplified: Boolean,
+    ): CoverRenderSpec {
         val rawTitle = book.title
             .trim()
-            .replace(Regex("\\.(epub|txt|pdf|mobi|azw3|cbz)$", RegexOption.IGNORE_CASE), "")
+            .replace(TITLE_EXT_REGEX, "")
             .ifBlank { "未命名书籍" }
         val cleanTitle = if (convertToSimplified) {
             TraditionalSimplifiedConverter.toSimplified(rawTitle)
@@ -74,20 +92,63 @@ internal object StatsTypographicCoverCache {
         val formatLabel = resolveFormatEyebrow(book)
         val primaryArgb = palette.primary.toArgb()
         val key = "${book.id}|$cleanTitle|$cleanAuthor|$formatLabel|$primaryArgb"
+        return CoverRenderSpec(key, cleanTitle, cleanAuthor, formatLabel)
+    }
 
-        synchronized(lock) {
-            cache[key]?.let { return it }
+    /** Zero-allocation O(1) cache lookup for UI-thread composition; returns null on miss. */
+    fun getCached(
+        book: BookEntry,
+        palette: AppPalette,
+        convertToSimplified: Boolean = false,
+    ): ImageBitmap? {
+        val spec = resolveSpec(book, palette, convertToSimplified)
+        return synchronized(lock) { cache[spec.key] }
+    }
+
+    /** Background batch rasterizer meant for `Dispatchers.Default`; returns true if any entry was newly created. */
+    fun prewarmBatch(
+        books: List<BookEntry>,
+        palette: AppPalette,
+        convertToSimplified: Boolean = false,
+    ): Boolean {
+        var addedAny = false
+        for (book in books) {
+            val spec = resolveSpec(book, palette, convertToSimplified)
+            val hit = synchronized(lock) { cache[spec.key] != null }
+            if (hit) continue
+            val rendered = renderPosterTypographicCover(
+                bookId = book.id,
+                title = spec.cleanTitle,
+                author = spec.cleanAuthor,
+                formatLabel = spec.formatLabel,
+                primaryColor = palette.primary,
+            )
+            synchronized(lock) {
+                cache[spec.key] = rendered
+            }
+            addedAny = true
         }
+        return addedAny
+    }
 
+    fun getOrCreate(
+        book: BookEntry,
+        palette: AppPalette,
+        convertToSimplified: Boolean = false,
+    ): ImageBitmap {
+        val spec = resolveSpec(book, palette, convertToSimplified)
+        synchronized(lock) {
+            cache[spec.key]?.let { return it }
+        }
         val rendered = renderPosterTypographicCover(
             bookId = book.id,
-            title = cleanTitle,
-            author = cleanAuthor,
-            formatLabel = formatLabel,
+            title = spec.cleanTitle,
+            author = spec.cleanAuthor,
+            formatLabel = spec.formatLabel,
             primaryColor = palette.primary,
         )
         synchronized(lock) {
-            cache[key] = rendered
+            cache[spec.key] = rendered
         }
         return rendered
     }
@@ -156,7 +217,7 @@ internal object StatsTypographicCoverCache {
             val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0x12FFFFFF
                 textSize = w * 0.84f
-                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                typeface = SERIF_BOLD
                 textAlign = Paint.Align.RIGHT
             }
             canvas.drawText(watermarkChar, w * 0.99f, h * 0.82f, wmPaint)
@@ -173,7 +234,7 @@ internal object StatsTypographicCoverCache {
         val eyebrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentCol
             textSize = 18f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            typeface = SANS_BOLD
             letterSpacing = 0.08f
         }
         canvas.drawText(formatLabel, padX + 18f, topY + 20f, eyebrowPaint)
@@ -188,7 +249,7 @@ internal object StatsTypographicCoverCache {
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFF3F5FA.toInt()
             textSize = titleSizePx
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            typeface = SERIF_BOLD
         }
         val titleLayout = StaticLayout.Builder.obtain(title, 0, title.length, titlePaint, titleWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
@@ -208,7 +269,7 @@ internal object StatsTypographicCoverCache {
             val authorPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xB8C2CADB.toInt()
                 textSize = 22f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+                typeface = SANS_NORMAL
             }
             val authorEllipsized = TextUtils.ellipsize(
                 author,

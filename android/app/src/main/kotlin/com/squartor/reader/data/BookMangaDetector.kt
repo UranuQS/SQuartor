@@ -4,6 +4,8 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.ui.reader.ReaderBlockItem
 
+import java.util.WeakHashMap
+
 /**
  * Pure-JVM manga vs. prose book classifier shared by Reader, Annotations Wall, and shelf/reader
  * runtime detection. Designed to prevent light-novel EPUBs with cover/frontispiece/color-insert
@@ -41,37 +43,42 @@ object BookMangaDetector {
     private const val RUNTIME_SKIP_FRONT_MATTER_CHAPTERS = 3
     private const val RUNTIME_MIN_LATE_IMAGE_ONLY_CHAPTERS = 3
 
+    // O(1) weak cache keyed by the immutable `book.chapters` list instance so repeated
+    // UI-thread scans (e.g. Annotations period switches) never re-run tens of thousands of
+    // chapter-title regex matches while automatically invalidating on any chapter list update.
+    private val classificationCacheLock = Any()
+    private val perPageTitleCache = WeakHashMap<List<*>, Boolean>()
+    private val mangaDecisionCache = WeakHashMap<List<*>, HashMap<Long, Boolean>>()
+    private val proseDecisionCache = WeakHashMap<List<*>, HashMap<Long, Boolean>>()
+
+    private fun bookMetaSignature(book: BookEntry): Long {
+        val pureBits = (book.pureTextCharCount?.toLong() ?: Long.MIN_VALUE)
+        return (book.format.ordinal.toLong() shl 48) xor pureBits
+    }
+
     private fun hasPerPageMangaTitles(book: BookEntry): Boolean {
         val chapters = book.chapters
         if (chapters.size < PER_PAGE_TITLE_MIN_CHAPTERS) return false
+        synchronized(classificationCacheLock) {
+            perPageTitleCache[chapters]?.let { return it }
+        }
         val pageTitleMatches = chapters.count { ch ->
             val trimmed = ch.title.trim { c -> c.isWhitespace() || c == '\uFEFF' || c == '\u00A0' }
             PER_PAGE_TITLE_REGEX.matches(trimmed)
         }
-        return pageTitleMatches >= (chapters.size * PER_PAGE_TITLE_MIN_RATIO).toInt()
+        val matched = pageTitleMatches >= (chapters.size * PER_PAGE_TITLE_MIN_RATIO).toInt()
+        synchronized(classificationCacheLock) {
+            perPageTitleCache[chapters] = matched
+        }
+        return matched
     }
 
-    /**
-     * Returns true when verified text metadata positively identifies [book] as a prose/text book
-     * (or non-EPUB text format such as TXT), acting as an unconditional veto against Manga Mode.
-     *
-     * Safeguards for real-world Kox.moe / legacy manga DB entries:
-     * - Unverified legacy `book.wordCount` (when `pureTextCharCount == null` and every
-     *   `chapter.wordCount == null`) is never trusted (old imports wrote `fileSizeBytes * 0.38`).
-     * - When [book] exhibits strong per-page manga TOC numbering (`chapters.size >= 15` and `>= 60%`
-     *   match [PER_PAGE_TITLE_REGEX], e.g. 220-page `第 001 頁..第 220 頁`):
-     *   1. Legacy polluted `book.pureTextCharCount` without verified per-chapter `wordCount` cannot veto;
-     *   2. Low per-page header text (`verifiedChapterSum < chapters.size * 60`) cannot veto;
-     *   3. A single >500-word credit/colophon page (`proseChapterCount < 2`) cannot veto.
-     */
-    fun isDefinitelyProseBook(book: BookEntry): Boolean {
-        if (book.format == BookFormat.cbz || book.format == BookFormat.webComic) return false
-        if (book.format != BookFormat.epub) return true
+    private fun computeIsDefinitelyProseBook(book: BookEntry, hasPerPageTitles: Boolean): Boolean {
         val chapters = book.chapters
         val hasVerifiedChapterWordCounts = chapters.any { (it.wordCount ?: 0) > 0 }
         val verifiedChapterSum = chapters.sumOf { (it.wordCount ?: 0).coerceAtLeast(0) }
 
-        if (hasPerPageMangaTitles(book)) {
+        if (hasPerPageTitles) {
             if (!hasVerifiedChapterWordCounts) {
                 // Legacy/polluted book-level wordCount or pureTextCharCount without per-chapter counts
                 // must never override a strong 15+ per-page manga TOC. Runtime prose signals still guard.
@@ -97,6 +104,34 @@ object BookMangaDetector {
     }
 
     /**
+     * Returns true when verified text metadata positively identifies [book] as a prose/text book
+     * (or non-EPUB text format such as TXT), acting as an unconditional veto against Manga Mode.
+     *
+     * Safeguards for real-world Kox.moe / legacy manga DB entries:
+     * - Unverified legacy `book.wordCount` (when `pureTextCharCount == null` and every
+     *   `chapter.wordCount == null`) is never trusted (old imports wrote `fileSizeBytes * 0.38`).
+     * - When [book] exhibits strong per-page manga TOC numbering (`chapters.size >= 15` and `>= 60%`
+     *   match [PER_PAGE_TITLE_REGEX], e.g. 220-page `第 001 頁..第 220 頁`):
+     *   1. Legacy polluted `book.pureTextCharCount` without verified per-chapter `wordCount` cannot veto;
+     *   2. Low per-page header text (`verifiedChapterSum < chapters.size * 60`) cannot veto;
+     *   3. A single >500-word credit/colophon page (`proseChapterCount < 2`) cannot veto.
+     */
+    fun isDefinitelyProseBook(book: BookEntry): Boolean {
+        if (book.format == BookFormat.cbz || book.format == BookFormat.webComic) return false
+        if (book.format != BookFormat.epub) return true
+        val chapters = book.chapters
+        val sig = bookMetaSignature(book)
+        synchronized(classificationCacheLock) {
+            proseDecisionCache[chapters]?.get(sig)?.let { return it }
+        }
+        val res = computeIsDefinitelyProseBook(book, hasPerPageMangaTitles(book))
+        synchronized(classificationCacheLock) {
+            proseDecisionCache.getOrPut(chapters) { HashMap(2) }[sig] = res
+        }
+        return res
+    }
+
+    /**
      * Static Frame-0 metadata detector for manga/comic EPUBs.
      *
      * Rules:
@@ -109,18 +144,26 @@ object BookMangaDetector {
     fun isMangaBook(book: BookEntry): Boolean {
         if (book.format == BookFormat.cbz || book.format == BookFormat.webComic) return true
         if (book.format != BookFormat.epub) return false
-        if (isDefinitelyProseBook(book)) return false
-
-        if (hasPerPageMangaTitles(book)) {
-            return true
+        val chapters = book.chapters
+        val sig = bookMetaSignature(book)
+        synchronized(classificationCacheLock) {
+            mangaDecisionCache[chapters]?.get(sig)?.let { return it }
         }
-
-        val pureChars = book.pureTextCharCount
-        if (pureChars != null && pureChars <= PURE_IMAGE_BOOK_CHAR_MAX && book.chapters.size >= RUNTIME_MIN_MANGA_CHAPTERS) {
-            return true
+        val perPage = hasPerPageMangaTitles(book)
+        val isProse = computeIsDefinitelyProseBook(book, perPage)
+        val res = if (isProse) {
+            false
+        } else if (perPage) {
+            true
+        } else {
+            val pureChars = book.pureTextCharCount
+            pureChars != null && pureChars <= PURE_IMAGE_BOOK_CHAR_MAX && chapters.size >= RUNTIME_MIN_MANGA_CHAPTERS
         }
-
-        return false
+        synchronized(classificationCacheLock) {
+            proseDecisionCache.getOrPut(chapters) { HashMap(2) }[sig] = isProse
+            mangaDecisionCache.getOrPut(chapters) { HashMap(2) }[sig] = res
+        }
+        return res
     }
 
     /**

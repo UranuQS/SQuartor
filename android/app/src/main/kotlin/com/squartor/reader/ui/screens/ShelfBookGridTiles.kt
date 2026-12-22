@@ -29,10 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -124,15 +127,48 @@ internal fun ShelfUnifiedTrayBookCell(
     val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.46f)
 
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
-    val cardLayer: GraphicsLayer = rememberGraphicsLayer()
+    val graphicsContext = androidx.compose.ui.platform.LocalGraphicsContext.current
+    val lazyCardLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
+    DisposableEffect(graphicsContext) {
+        onDispose {
+            lazyCardLayerRef[0]?.let { layer ->
+                graphicsContext.releaseGraphicsLayer(layer)
+                lazyCardLayerRef[0] = null
+            }
+        }
+    }
     val coverCoordsHolder = remember(leadBook.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val itemInteraction = remember { MutableInteractionSource() }
     val isHighlighted = isSelectionMode && (isSelected || isPartial)
-    val selectProgress by animateFloatAsState(
-        targetValue = if (isHighlighted) 1f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "shelfBookGridSelectProgress",
-    )
+    var everEnteredSelectionMode by remember { mutableStateOf(isSelectionMode) }
+    if (isSelectionMode && !everEnteredSelectionMode) {
+        everEnteredSelectionMode = true
+    }
+    val selectProgress = if (everEnteredSelectionMode) {
+        animateFloatAsState(
+            targetValue = if (isHighlighted) 1f else 0f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "shelfBookGridSelectProgress",
+        ).value
+    } else {
+        0f
+    }
+    val tileDensity = androidx.compose.ui.platform.LocalDensity.current
+    val stackDrawMetrics = remember(tileDensity) {
+        with(tileDensity) {
+            object {
+                val stroke = Stroke(width = 0.95.dp.toPx())
+                val rBack = CornerRadius(4.5.dp.toPx(), 4.5.dp.toPx())
+                val rMid = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                val insetBack = 8.dp.toPx()
+                val dyBack = (-6.2).dp.toPx()
+                val hStrip = 13.dp.toPx()
+                val insetMid = 4.dp.toPx()
+                val dyMid = (-3.2).dp.toPx()
+                val coverCornerPx = 10.dp.toPx()
+            }
+        }
+    }
     val coverCorner = 10.dp
     val coverShape = remember { RoundedCornerShape(coverCorner) }
     val baseCoverRimColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.17f)
@@ -188,39 +224,32 @@ internal fun ShelfUnifiedTrayBookCell(
                     if (slotAlpha <= 0.002f) return@drawBehind
                     // 多卷系列顶部物理叠册（在封面上方清晰探出两层内收书脊，无需卷数角标即可直观识别系列）
                     if (volumeCount > 1) {
-                        val strokePx = 0.95.dp.toPx()
-                        val rBack = 4.5.dp.toPx()
-                        val rMid = 5.dp.toPx()
-                        val insetBack = 8.dp.toPx()
-                        val dyBack = (-6.2).dp.toPx()
-                        val hStrip = 13.dp.toPx()
+                        val m = stackDrawMetrics
                         drawRoundRect(
                             color = stackBackFill.copy(alpha = 0.84f * slotAlpha),
-                            topLeft = Offset(insetBack, dyBack),
-                            size = Size((size.width - insetBack * 2f).coerceAtLeast(1f), hStrip),
-                            cornerRadius = CornerRadius(rBack, rBack),
+                            topLeft = Offset(m.insetBack, m.dyBack),
+                            size = Size((size.width - m.insetBack * 2f).coerceAtLeast(1f), m.hStrip),
+                            cornerRadius = m.rBack,
                         )
                         drawRoundRect(
                             color = stackRimColor.copy(alpha = stackRimColor.alpha * 0.78f * slotAlpha),
-                            topLeft = Offset(insetBack, dyBack),
-                            size = Size((size.width - insetBack * 2f).coerceAtLeast(1f), hStrip),
-                            cornerRadius = CornerRadius(rBack, rBack),
-                            style = Stroke(width = strokePx),
+                            topLeft = Offset(m.insetBack, m.dyBack),
+                            size = Size((size.width - m.insetBack * 2f).coerceAtLeast(1f), m.hStrip),
+                            cornerRadius = m.rBack,
+                            style = m.stroke,
                         )
-                        val insetMid = 4.dp.toPx()
-                        val dyMid = (-3.2).dp.toPx()
                         drawRoundRect(
                             color = stackMidFill.copy(alpha = 0.96f * slotAlpha),
-                            topLeft = Offset(insetMid, dyMid),
-                            size = Size((size.width - insetMid * 2f).coerceAtLeast(1f), hStrip),
-                            cornerRadius = CornerRadius(rMid, rMid),
+                            topLeft = Offset(m.insetMid, m.dyMid),
+                            size = Size((size.width - m.insetMid * 2f).coerceAtLeast(1f), m.hStrip),
+                            cornerRadius = m.rMid,
                         )
                         drawRoundRect(
                             color = stackRimColor.copy(alpha = stackRimColor.alpha * slotAlpha),
-                            topLeft = Offset(insetMid, dyMid),
-                            size = Size((size.width - insetMid * 2f).coerceAtLeast(1f), hStrip),
-                            cornerRadius = CornerRadius(rMid, rMid),
-                            style = Stroke(width = strokePx),
+                            topLeft = Offset(m.insetMid, m.dyMid),
+                            size = Size((size.width - m.insetMid * 2f).coerceAtLeast(1f), m.hStrip),
+                            cornerRadius = m.rMid,
+                            style = m.stroke,
                         )
                     }
                     // 3. 主封面预烘焙纯外缘柔影（与 ShelfSeriesModal / Hero [0.8] ShelfGrid3 100% 同源，根治九宫格快速退出阴影突变）
@@ -229,7 +258,7 @@ internal fun ShelfUnifiedTrayBookCell(
                         top = 0f,
                         width = size.width,
                         height = size.height,
-                        cornerRadiusPx = coverCorner.toPx(),
+                        cornerRadiusPx = stackDrawMetrics.coverCornerPx,
                         isCompactList = false,
                         isLight = isLight,
                         alpha = slotAlpha,
@@ -257,6 +286,9 @@ internal fun ShelfUnifiedTrayBookCell(
                         val wPx = size.width.roundToInt()
                         val hPx = size.height.roundToInt()
                         if (wPx <= 0 || hPx <= 0) return@drawWithContent
+                        val cardLayer = lazyCardLayerRef[0] ?: graphicsContext.createGraphicsLayer().also {
+                            lazyCardLayerRef[0] = it
+                        }
                         cardLayer.record(size = IntSize(wPx, hPx)) {
                             this@drawWithContent.drawContent()
                         }
@@ -284,11 +316,15 @@ internal fun ShelfUnifiedTrayBookCell(
                         },
                 )
 
-                val selectionBadgeVis by animateFloatAsState(
-                    targetValue = if (isSelectionMode) 1f else 0f,
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    label = "shelfBookGridSelectionBadgeVis",
-                )
+                val selectionBadgeVis = if (everEnteredSelectionMode) {
+                    animateFloatAsState(
+                        targetValue = if (isSelectionMode) 1f else 0f,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        label = "shelfBookGridSelectionBadgeVis",
+                    ).value
+                } else {
+                    0f
+                }
                 if (selectionBadgeVis > 0.005f) {
                     val badgeFill = if (isLight) palette.primary else palette.accentText
                     val badgeScale = 0.72f + 0.28f * selectionBadgeVis
@@ -366,23 +402,45 @@ internal fun ShelfUnifiedTrayBookCell(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            AnimatedContent(
-                targetState = hasReadingProgress,
-                transitionSpec = {
-                    fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) togetherWith
-                        fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
-                },
-                label = "shelfGridTileProgressMode",
-            ) { showProgress ->
+            val initialHasReadingProgress = remember(block.key) { hasReadingProgress }
+            var progressModeEverToggled by remember(block.key) { mutableStateOf(false) }
+            if (hasReadingProgress != initialHasReadingProgress && !progressModeEverToggled) {
+                progressModeEverToggled = true
+            }
+            if (progressModeEverToggled) {
+                AnimatedContent(
+                    targetState = hasReadingProgress,
+                    transitionSpec = {
+                        fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+                    },
+                    label = "shelfGridTileProgressMode",
+                ) { showProgress ->
+                    Text(
+                        text = if (showProgress) "$progressPct%" else "未开始",
+                        color = mutedText,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
+                            fontFeatureSettings = if (showProgress) "tnum" else null,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
                 Text(
-                    text = if (showProgress) "$progressPct%" else "未开始",
+                    text = if (hasReadingProgress) "$progressPct%" else "未开始",
                     color = mutedText,
                     fontSize = 10.sp,
                     lineHeight = 12.sp,
                     fontWeight = FontWeight.Medium,
                     style = TextStyle(
                         fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
-                        fontFeatureSettings = if (showProgress) "tnum" else null,
+                        fontFeatureSettings = if (hasReadingProgress) "tnum" else null,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                     maxLines = 1,

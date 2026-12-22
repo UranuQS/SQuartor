@@ -274,6 +274,33 @@ internal class SharedPreBlurredVitroBackdrop(
 
     var bakeVersion: Long = 0L
         private set
+    var topBakeVersion: Long = 0L
+        private set
+    var bottomBakeVersion: Long = 0L
+        private set
+    val directBottomLayer: GraphicsLayer
+        get() = bottomBakedLayer
+    val hasTab0DirectBottomBand: Boolean
+        get() = hasBaked && lastCompositeWasTab0 && hasBakedBottom
+    val directBottomTopPx: Float
+        get() = bakedBottomTopPx
+    val directBottomInvSx: Float
+        get() = bakedBottomInvSx
+    val directBottomInvSy: Float
+        get() = bakedBottomInvSy
+
+    fun canDirectSampleTab0Bottom(sampleTopY: Float, sampleHeightPx: Float): Boolean =
+        hasTab0DirectBottomBand &&
+            sampleHeightPx > 1f &&
+            sampleTopY >= bakedBottomTopPx - 0.5f &&
+            bakedBottomInvSx > 0.01f &&
+            bakedBottomInvSy > 0.01f
+
+    private fun bumpAllBakeVersions() {
+        bakeVersion++
+        topBakeVersion++
+        bottomBakeVersion++
+    }
     var bakedHeroPatchSignature: Long = 0L
         private set
     var sourceCoords: LayoutCoordinates? = null
@@ -330,6 +357,17 @@ internal class SharedPreBlurredVitroBackdrop(
     private var lastDualDsTopH: Int = -1
     private var lastDualDsBotH: Int = -1
     private var lastDualGutterPx: Int = -1
+    private var lastTab0OutW: Int = -1
+    private var lastTab0OutH: Int = -1
+    private var lastTab0WfInvSx: Float = -1f
+    private var lastTab0WfInvSy: Float = -1f
+    private var lastTab0BotTop: Float = -1f
+    private var lastTab0BotInvSx: Float = -1f
+    private var lastTab0BotInvSy: Float = -1f
+    private var lastTopOutW: Int = -1
+    private var lastTopOutH: Int = -1
+    private var lastTopInvSx: Float = -1f
+    private var lastTopInvSy: Float = -1f
 
     fun matchesBlurConfig(fullResBlurPx: Float, downsampleScale: Float): Boolean =
         hasBaked &&
@@ -362,9 +400,12 @@ internal class SharedPreBlurredVitroBackdrop(
         lastContentSig = Long.MIN_VALUE
         lastCompositedWaterfallVersion = -1L
         lastCompositeWasTab0 = false
+        lastTab0OutW = -1
+        lastTopOutW = -1
         hasBaked = false
         isFullFrameBaked = false
         hasBakedBottom = false
+        bumpAllBakeVersions()
         directImageBitmap = null
         directImageSize = IntSize.Zero
         needsReadyNotifyOnNextBake = false
@@ -617,11 +658,13 @@ internal class SharedPreBlurredVitroBackdrop(
         cachedBottomBaseSig = Long.MIN_VALUE
         hasBakedBottom = false
         lastCompositeWasTab0 = false
+        lastTab0OutW = -1
+        lastTopOutW = -1
         lastCompositedWaterfallVersion = -1L
         hasBaked = true
         isFullFrameBaked = true
         bakedHeroPatchSignature = 0L
-        bakeVersion++
+        bumpAllBakeVersions()
         updateCoords(null, targetBackdrop, sourceCoords)
         if (notifyReady) {
             readyTickState.intValue++
@@ -684,11 +727,13 @@ internal class SharedPreBlurredVitroBackdrop(
         cachedBottomBaseSig = Long.MIN_VALUE
         hasBakedBottom = false
         lastCompositeWasTab0 = false
+        lastTab0OutW = -1
+        lastTopOutW = -1
         lastCompositedWaterfallVersion = -1L
         hasBaked = true
         isFullFrameBaked = true
         bakedHeroPatchSignature = 0L
-        bakeVersion++
+        bumpAllBakeVersions()
         updateCoords(null, targetBackdrop, sourceCoords)
         if (notifyReady) {
             readyTickState.intValue++
@@ -776,11 +821,13 @@ internal class SharedPreBlurredVitroBackdrop(
         cachedBottomBaseSig = Long.MIN_VALUE
         hasBakedBottom = false
         lastCompositeWasTab0 = false
+        lastTab0OutW = -1
+        lastTopOutW = -1
         lastCompositedWaterfallVersion = -1L
         hasBaked = true
         isFullFrameBaked = true
         bakedHeroPatchSignature = 0L
-        bakeVersion++
+        bumpAllBakeVersions()
         if (notifyReady) {
             readyTickState.intValue++
         }
@@ -857,51 +904,68 @@ internal class SharedPreBlurredVitroBackdrop(
         val invSx = wPx.toFloat() / dsW.toFloat()
         val invSy = regionHPx.toFloat() / dsH.toFloat()
         lastDualOutW = -1
-        outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
-        with(drawScope) {
-            outputLayer.record(size = IntSize(wPx, hPx)) {
-                withTransform({
-                    scale(scaleX = invSx, scaleY = invSy, pivot = Offset.Zero)
-                }) {
-                    drawLayer(bakedLayer)
-                }
-                if (activeTopReuse != null) {
-                    val wfInvSx = activeTopReuse.bakedInvSx
-                    val wfInvSy = activeTopReuse.bakedInvSy
-                    val wfBaked = activeTopReuse.bakedLayer
-                    val solidBottom = topReuseHeightPx.coerceIn(1f, hPx.toFloat())
-                    val featherH = topReuseFeatherPx.coerceIn(0f, (hPx.toFloat() - solidBottom).coerceAtLeast(0f))
-                    clipRect(left = 0f, top = 0f, right = wPx.toFloat(), bottom = solidBottom) {
-                        withTransform({
-                            scale(scaleX = wfInvSx, scaleY = wfInvSy, pivot = Offset.Zero)
-                        }) {
-                            drawLayer(wfBaked)
-                        }
+        val topOutputLayoutMatches = activeTopReuse == null &&
+            hasBaked &&
+            !lastCompositeWasTab0 &&
+            lastTopOutW == wPx &&
+            lastTopOutH == hPx &&
+            kotlin.math.abs(lastTopInvSx - invSx) < 0.0005f &&
+            kotlin.math.abs(lastTopInvSy - invSy) < 0.0005f
+        if (!topOutputLayoutMatches) {
+            outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            with(drawScope) {
+                outputLayer.record(size = IntSize(wPx, hPx)) {
+                    withTransform({
+                        scale(scaleX = invSx, scaleY = invSy, pivot = Offset.Zero)
+                    }) {
+                        drawLayer(bakedLayer)
                     }
-                    if (featherH > 1f) {
-                        val featherRect = Rect(0f, solidBottom, wPx.toFloat(), solidBottom + featherH)
-                        drawContext.canvas.saveLayer(featherRect, topReuseFeatherPaint)
-                        clipRect(left = 0f, top = solidBottom, right = wPx.toFloat(), bottom = solidBottom + featherH) {
+                    if (activeTopReuse != null) {
+                        val wfInvSx = activeTopReuse.bakedInvSx
+                        val wfInvSy = activeTopReuse.bakedInvSy
+                        val wfBaked = activeTopReuse.bakedLayer
+                        val solidBottom = topReuseHeightPx.coerceIn(1f, hPx.toFloat())
+                        val featherH = topReuseFeatherPx.coerceIn(0f, (hPx.toFloat() - solidBottom).coerceAtLeast(0f))
+                        clipRect(left = 0f, top = 0f, right = wPx.toFloat(), bottom = solidBottom) {
                             withTransform({
                                 scale(scaleX = wfInvSx, scaleY = wfInvSy, pivot = Offset.Zero)
                             }) {
                                 drawLayer(wfBaked)
                             }
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to Color.Black,
-                                    1f to Color.Transparent,
-                                    startY = solidBottom,
-                                    endY = solidBottom + featherH,
-                                ),
-                                topLeft = Offset(0f, solidBottom),
-                                size = Size(wPx.toFloat(), featherH),
-                                blendMode = BlendMode.DstIn,
-                            )
                         }
-                        drawContext.canvas.restore()
+                        if (featherH > 1f) {
+                            val featherRect = Rect(0f, solidBottom, wPx.toFloat(), solidBottom + featherH)
+                            drawContext.canvas.saveLayer(featherRect, topReuseFeatherPaint)
+                            clipRect(left = 0f, top = solidBottom, right = wPx.toFloat(), bottom = solidBottom + featherH) {
+                                withTransform({
+                                    scale(scaleX = wfInvSx, scaleY = wfInvSy, pivot = Offset.Zero)
+                                }) {
+                                    drawLayer(wfBaked)
+                                }
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.Black,
+                                        1f to Color.Transparent,
+                                        startY = solidBottom,
+                                        endY = solidBottom + featherH,
+                                    ),
+                                    topLeft = Offset(0f, solidBottom),
+                                    size = Size(wPx.toFloat(), featherH),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                            drawContext.canvas.restore()
+                        }
                     }
                 }
+            }
+            if (activeTopReuse == null) {
+                lastTopOutW = wPx
+                lastTopOutH = hPx
+                lastTopInvSx = invSx
+                lastTopInvSy = invSy
+            } else {
+                lastTopOutW = -1
             }
         }
         val fullFrameNow = regionHPx >= hPx
@@ -923,11 +987,12 @@ internal class SharedPreBlurredVitroBackdrop(
         cachedBottomBaseSig = Long.MIN_VALUE
         hasBakedBottom = false
         lastCompositeWasTab0 = false
+        lastTab0OutW = -1
         lastCompositedWaterfallVersion = activeTopReuse?.bakeVersion ?: -1L
         hasBaked = true
         isFullFrameBaked = fullFrameNow
         bakedHeroPatchSignature = heroPatchSignature
-        bakeVersion++
+        bumpAllBakeVersions()
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
         if (notifyReady) {
             readyTickState.intValue++
@@ -1020,27 +1085,46 @@ internal class SharedPreBlurredVitroBackdrop(
             return
         }
 
+        val prevWasTab0 = lastCompositeWasTab0
         val wfInvSx = waterfallSource.bakedInvSx
         val wfInvSy = waterfallSource.bakedInvSy
         val wfBaked = waterfallSource.bakedLayer
         val botTop = bakedBottomTopPx
         val botInvSx = bakedBottomInvSx
         val botInvSy = bakedBottomInvSy
-        outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
-        with(drawScope) {
-            outputLayer.record(size = IntSize(wPx, hPx)) {
-                withTransform({
-                    scale(scaleX = wfInvSx, scaleY = wfInvSy, pivot = Offset.Zero)
-                }) {
-                    drawLayer(wfBaked)
-                }
-                withTransform({
-                    translate(left = 0f, top = botTop)
-                    scale(scaleX = botInvSx, scaleY = botInvSy, pivot = Offset.Zero)
-                }) {
-                    drawLayer(bottomBakedLayer)
+        val tab0OutputLayoutMatches = hasBaked &&
+            prevWasTab0 &&
+            lastTab0OutW == wPx &&
+            lastTab0OutH == hPx &&
+            kotlin.math.abs(lastTab0WfInvSx - wfInvSx) < 0.0005f &&
+            kotlin.math.abs(lastTab0WfInvSy - wfInvSy) < 0.0005f &&
+            kotlin.math.abs(lastTab0BotTop - botTop) < 0.5f &&
+            kotlin.math.abs(lastTab0BotInvSx - botInvSx) < 0.0005f &&
+            kotlin.math.abs(lastTab0BotInvSy - botInvSy) < 0.0005f
+        if (!tab0OutputLayoutMatches) {
+            outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            with(drawScope) {
+                outputLayer.record(size = IntSize(wPx, hPx)) {
+                    withTransform({
+                        scale(scaleX = wfInvSx, scaleY = wfInvSy, pivot = Offset.Zero)
+                    }) {
+                        drawLayer(wfBaked)
+                    }
+                    withTransform({
+                        translate(left = 0f, top = botTop)
+                        scale(scaleX = botInvSx, scaleY = botInvSy, pivot = Offset.Zero)
+                    }) {
+                        drawLayer(bottomBakedLayer)
+                    }
                 }
             }
+            lastTab0OutW = wPx
+            lastTab0OutH = hPx
+            lastTab0WfInvSx = wfInvSx
+            lastTab0WfInvSy = wfInvSy
+            lastTab0BotTop = botTop
+            lastTab0BotInvSx = botInvSx
+            lastTab0BotInvSy = botInvSy
         }
         bakedFullWidthPx = wPx
         bakedRegionHeightPx = hPx
@@ -1051,11 +1135,16 @@ internal class SharedPreBlurredVitroBackdrop(
         bakedFullResBlurPx = fullResBlurPx
         bakedDownsampleScale = downsampleScale
         lastCompositeWasTab0 = true
+        lastTopOutW = -1
         lastCompositedWaterfallVersion = waterfallSource.bakeVersion
         hasBaked = true
         isFullFrameBaked = false
         bakedHeroPatchSignature = heroPatchSignature
         bakeVersion++
+        topBakeVersion++
+        if (needRebakeBottom || !prevWasTab0) {
+            bottomBakeVersion++
+        }
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
     }
 
@@ -1123,9 +1212,12 @@ internal class SharedPreBlurredVitroBackdrop(
             bakedRegionHeightPx = hPx
             cachedBottomSig = Long.MIN_VALUE
             hasBakedBottom = false
+            lastCompositeWasTab0 = false
+            lastTab0OutW = -1
+            lastTopOutW = -1
             hasBaked = true
             isFullFrameBaked = false
-            bakeVersion++
+            bumpAllBakeVersions()
             updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
             return
         }
@@ -1318,10 +1410,12 @@ internal class SharedPreBlurredVitroBackdrop(
         lastBakeUptimeMs = SystemClock.uptimeMillis()
         lastTopOverrideIdentity = topOverrideId
         lastCompositeWasTab0 = false
+        lastTab0OutW = -1
+        lastTopOutW = -1
         hasBaked = true
         isFullFrameBaked = false
         bakedHeroPatchSignature = heroPatchSignature
-        bakeVersion++
+        bumpAllBakeVersions()
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
         if (needsReadyNotifyOnNextBake) {
             needsReadyNotifyOnNextBake = false
@@ -1428,10 +1522,12 @@ internal class SharedPreBlurredVitroBackdrop(
         cachedBottomBaseSig = Long.MIN_VALUE
         hasBakedBottom = false
         lastCompositeWasTab0 = false
+        lastTab0OutW = -1
+        lastTopOutW = -1
         lastCompositedWaterfallVersion = -1L
         hasBaked = true
         isFullFrameBaked = false
-        bakeVersion++
+        bumpAllBakeVersions()
         updateCoords(null, targetBackdrop, sourceCoords)
         if (notifyReady) {
             readyTickState.intValue++

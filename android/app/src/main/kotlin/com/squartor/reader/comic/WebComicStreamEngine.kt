@@ -138,15 +138,17 @@ object WebComicStreamEngine {
         val epId = chapter.href
         val cacheKey = "${meta.sourceKey}::${meta.comicId}::$epId"
         val urls = episodeUrlsCache[cacheKey]?.takeIf { it.isNotEmpty() } ?: run {
-            var fetched = runCatching {
-                runBlocking { repo.loadEpisodeImages(meta.sourceKey, meta.comicId, epId.ifBlank { null }) }
+            val isMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+            val fetched = runCatching {
+                runBlocking {
+                    var res = repo.loadEpisodeImages(meta.sourceKey, meta.comicId, epId.ifBlank { null })
+                    if (res.isEmpty() && !isMainThread) {
+                        kotlinx.coroutines.delay(120L)
+                        res = repo.loadEpisodeImages(meta.sourceKey, meta.comicId, epId.ifBlank { null })
+                    }
+                    res
+                }
             }.getOrDefault(emptyList())
-            if (fetched.isEmpty()) {
-                runCatching { Thread.sleep(350L) }
-                fetched = runCatching {
-                    runBlocking { repo.loadEpisodeImages(meta.sourceKey, meta.comicId, epId.ifBlank { null }) }
-                }.getOrDefault(emptyList())
-            }
             if (fetched.isNotEmpty()) {
                 if (episodeUrlsCache.size > 64) episodeUrlsCache.clear()
                 episodeUrlsCache[cacheKey] = fetched

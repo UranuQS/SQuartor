@@ -325,11 +325,25 @@ internal fun buildPosterWallSnapshot(
     dailyTotals: Map<String, Int>,
     bookStats: Map<String, Map<String, Int>>,
     palette: AppPalette,
+    precomputedSeriesResolution: LibrarySeriesResolution? = null,
 ): PosterWallPeriodSnapshot {
     val isDark = !palette.isLight
     val booksById = books.associateBy { it.id }
     val periodBookTotals = HashMap<String, Int>()
     val spines = ArrayList<DaySpineItem>(32)
+
+    // Pre-invert `bookStats` into date -> [(bookId, seconds)] ONCE so Year/All 365-day queries
+    // run in O(recorded reading days) instead of O(365 * librarySize) map lookups on UI thread.
+    val bookEntriesByDate = HashMap<String, ArrayList<Pair<String, Int>>>(dailyTotals.size.coerceAtLeast(16))
+    for (b in books) {
+        val dateMap = bookStats[b.id] ?: continue
+        for ((dk, rawSec) in dateMap) {
+            val bs = rawSec.coerceAtLeast(0)
+            if (bs > 0) {
+                bookEntriesByDate.getOrPut(dk) { ArrayList(4) }.add(b.id to bs)
+            }
+        }
+    }
 
     fun collectSegmentsForDates(
         dates: List<LocalDate>,
@@ -342,12 +356,14 @@ internal fun buildPosterWallSnapshot(
             val dk = dateKeyOf(d)
             val daySec = (dailyTotals[dk] ?: 0).coerceAtLeast(0)
             var matchedBookSum = 0
-            for (b in books) {
-                val bs = secondsForBookOnDate(bookStats, b.id, dk).coerceAtLeast(0)
-                if (bs > 0) {
-                    perBook[b.id] = (perBook[b.id] ?: 0) + bs
+            val dayBookEntries = bookEntriesByDate[dk]
+            if (dayBookEntries != null) {
+                for (entry in dayBookEntries) {
+                    val bid = entry.first
+                    val bs = entry.second
+                    perBook[bid] = (perBook[bid] ?: 0) + bs
                     if (accumulateIntoPeriod) {
-                        periodBookTotals[b.id] = (periodBookTotals[b.id] ?: 0) + bs
+                        periodBookTotals[bid] = (periodBookTotals[bid] ?: 0) + bs
                     }
                     matchedBookSum += bs
                 }
@@ -539,7 +555,7 @@ internal fun buildPosterWallSnapshot(
         .sortedWith(compareByDescending<PosterWallBookUnit> { it.seconds }.thenBy { it.id })
 
     // Group all library books by series key so flipping any multi-volume series reveals ALL volumes in that series
-    val seriesResolution = resolveLibrarySeriesBuckets(books)
+    val seriesResolution = precomputedSeriesResolution ?: resolveLibrarySeriesBuckets(books)
     val allLibrarySeriesBuckets = seriesResolution.seriesBooksByKey
     val allLibrarySeriesTitles = seriesResolution.seriesTitleByKey
     val resolvedSeriesKeyByBookId = seriesResolution.seriesKeyByBookId

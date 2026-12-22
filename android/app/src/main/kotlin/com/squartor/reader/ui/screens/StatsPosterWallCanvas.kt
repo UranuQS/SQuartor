@@ -12,6 +12,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -222,11 +223,11 @@ internal fun FullUncroppedPinchCanvas(
     val latestOnCameraFocusedChangedState = rememberUpdatedState(onCameraFocusedChanged)
 
     // Lightweight thumbnail map for 144Hz wall rendering (10x lower GPU bandwidth than full-res raw covers!)
-    // 无封面与 TXT 书籍自动回退到主题统一的 Style B 排版书封缓存，消除死灰占位块；
-    // 有真实封面的书籍若缩略图尚在后台解码中，直接返回 null 走零开销哑光底色占位，绝不在主线程
-    // 为几十本真封面漫画白白合成 420×592 StaticLayout 排版位图！
+    // 无封面与 TXT 书籍走缓存直读 + 后台 Dispatchers.Default 异步批量光栅化，彻底杜绝主线程
+    // 420×592 StaticLayout 合成卡顿；真实封面与排版封面未就绪帧均走零开销哑光底色占位。
     val t2sEnabled = com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified
-    val thumbsByUnitId = remember(wallUnitById, coverTick, palette.primary, t2sEnabled) {
+    var typoCoverTick by remember { mutableIntStateOf(0) }
+    val thumbsByUnitId = remember(wallUnitById, coverTick, typoCoverTick, palette.primary, t2sEnabled) {
         HashMap<String, ImageBitmap?>(wallUnitById.size).apply {
             for ((uid, u) in wallUnitById) {
                 val hasRealCover = u.leadBook.format != BookFormat.txt && !u.leadBook.coverPath.isNullOrBlank()
@@ -235,13 +236,38 @@ internal fun FullUncroppedPinchCanvas(
                 } else {
                     put(
                         uid,
-                        StatsTypographicCoverCache.getOrCreate(
+                        StatsTypographicCoverCache.getCached(
                             book = u.leadBook,
                             palette = palette,
                             convertToSimplified = t2sEnabled,
                         ),
                     )
                 }
+            }
+        }
+    }
+    LaunchedEffect(wallUnitById, palette.primary, t2sEnabled) {
+        val missingTypoBooks = buildList {
+            val seen = HashSet<String>(16)
+            for (u in wallUnitById.values) {
+                val hasRealCover = u.leadBook.format != BookFormat.txt && !u.leadBook.coverPath.isNullOrBlank()
+                if (!hasRealCover && seen.add(u.leadBook.id)) {
+                    if (StatsTypographicCoverCache.getCached(u.leadBook, palette, t2sEnabled) == null) {
+                        add(u.leadBook)
+                    }
+                }
+            }
+        }
+        if (missingTypoBooks.isNotEmpty()) {
+            val added = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                StatsTypographicCoverCache.prewarmBatch(
+                    books = missingTypoBooks,
+                    palette = palette,
+                    convertToSimplified = t2sEnabled,
+                )
+            }
+            if (added) {
+                typoCoverTick++
             }
         }
     }

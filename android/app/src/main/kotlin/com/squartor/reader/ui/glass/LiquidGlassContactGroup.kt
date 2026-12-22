@@ -560,6 +560,9 @@ private class ContactGroupAgslDrawCache {
     var uDark = Float.NaN
     var uDim = Float.NaN
     var uHi = Float.NaN
+    var cachedLightAngle: Float = Float.NaN
+    var cachedLightX: Float = 0f
+    var cachedLightY: Float = 0f
     var uLx = Float.NaN
     var uLy = Float.NaN
     var uT0r = Float.NaN; var uT0g = Float.NaN; var uT0b = Float.NaN; var uT0a = Float.NaN
@@ -1022,9 +1025,14 @@ fun LiquidGlassContactGroup(
                             glowBodyIdx = bestGlowIdx.toFloat()
                         }
 
-                        val rad = Math.toRadians(g.lightAngle.toDouble())
-                        val lx = cos(rad).toFloat()
-                        val ly = sin(rad).toFloat()
+                        if (drawCache.cachedLightAngle != g.lightAngle) {
+                            val rad = Math.toRadians(g.lightAngle.toDouble())
+                            drawCache.cachedLightX = cos(rad).toFloat()
+                            drawCache.cachedLightY = sin(rad).toFloat()
+                            drawCache.cachedLightAngle = g.lightAngle
+                        }
+                        val lx = drawCache.cachedLightX
+                        val ly = drawCache.cachedLightY
                         val bevelPx = g.refractionHeight.toPx().coerceAtLeast(1f)
                         val depthPx = g.refractionAmount.toPx().coerceAtLeast(0f)
                         val sat = g.saturation

@@ -333,7 +333,14 @@ half4 main(float2 coord) {
 class OrganicDissolveShaderState(
     val shader: RuntimeShader,
     val brush: androidx.compose.ui.graphics.ShaderBrush,
-)
+) {
+    internal var lastBridgeArgb: Int = 0
+    internal var lastWarmArgb: Int = 0
+    internal var lastFloorArgb: Int = 0
+    internal var lastIsDark: Int = -1
+    internal var lastResW: Float = -1f
+    internal var lastResH: Float = -1f
+}
 
 /**
  * Zero-FBO hardware AGSL 2D organic dissolve curtain (`auroraWave`) on API 33+ for both Light (#FFFFFF)
@@ -366,10 +373,26 @@ fun rememberWaterfallTransitionShader(
         }.getOrNull()
     }
     if (state != null) {
-        state.shader.setFloatUniform("cBridge", cBridge.red, cBridge.green, cBridge.blue)
-        state.shader.setFloatUniform("cWarm", cWarm.red, cWarm.green, cWarm.blue)
-        state.shader.setFloatUniform("cFloor", cFloor.red, cFloor.green, cFloor.blue)
-        state.shader.setFloatUniform("uIsDark", if (isLight) 0f else 1f)
+        val bridgeArgb = cBridge.toArgb()
+        val warmArgb = cWarm.toArgb()
+        val floorArgb = cFloor.toArgb()
+        val isDarkInt = if (isLight) 0 else 1
+        if (state.lastIsDark != isDarkInt || state.lastBridgeArgb != bridgeArgb) {
+            state.shader.setFloatUniform("cBridge", cBridge.red, cBridge.green, cBridge.blue)
+            state.lastBridgeArgb = bridgeArgb
+        }
+        if (state.lastIsDark != isDarkInt || state.lastWarmArgb != warmArgb) {
+            state.shader.setFloatUniform("cWarm", cWarm.red, cWarm.green, cWarm.blue)
+            state.lastWarmArgb = warmArgb
+        }
+        if (state.lastIsDark != isDarkInt || state.lastFloorArgb != floorArgb) {
+            state.shader.setFloatUniform("cFloor", cFloor.red, cFloor.green, cFloor.blue)
+            state.lastFloorArgb = floorArgb
+        }
+        if (state.lastIsDark != isDarkInt) {
+            state.shader.setFloatUniform("uIsDark", isDarkInt.toFloat())
+            state.lastIsDark = isDarkInt
+        }
     }
     return state
 }

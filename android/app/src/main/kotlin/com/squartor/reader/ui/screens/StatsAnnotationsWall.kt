@@ -41,6 +41,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -146,6 +147,9 @@ internal fun StatsAnnotationsWallContent(
     isAnnotationsWallActive: Boolean = true,
     externalFilterKind: StatsAnnotationFilterKind? = null,
     onExternalFilterKindChange: ((StatsAnnotationFilterKind) -> Unit)? = null,
+    precomputedPeriodAggregation: StatsAnnotationsAggregation? = null,
+    topBarPaddingState: State<Dp>? = null,
+    bottomDockPaddingState: State<Dp>? = null,
 ) {
     val isDark = !palette.isLight
     val sharedTopChromeHost = LocalSharedTopChromeHost.current
@@ -276,6 +280,7 @@ internal fun StatsAnnotationsWallContent(
     }
 
     val aggregation = remember(
+        precomputedPeriodAggregation,
         books,
         annotationsByBook,
         granularity,
@@ -286,18 +291,30 @@ internal fun StatsAnnotationsWallContent(
         sortOrder,
         searchQuery,
     ) {
-        aggregateLibraryAnnotations(
-            books = books,
-            granularity = granularity,
-            nowMillis = nowMillis,
-            filterKind = filterKind,
-            highlightColorIndex = null,
-            bookIdFilter = selectedBookId,
-            annotationsByBook = annotationsByBook,
-            periodOffset = periodOffset,
-            sortOrder = sortOrder,
-            searchQuery = searchQuery,
-        )
+        if (precomputedPeriodAggregation != null) {
+            filterPeriodAnnotationsAggregation(
+                periodAllItems = precomputedPeriodAggregation.items,
+                availableBooks = precomputedPeriodAggregation.availableBooks,
+                filterKind = filterKind,
+                highlightColorIndex = null,
+                bookIdFilter = selectedBookId,
+                sortOrder = sortOrder,
+                searchQuery = searchQuery,
+            )
+        } else {
+            aggregateLibraryAnnotations(
+                books = books,
+                granularity = granularity,
+                nowMillis = nowMillis,
+                filterKind = filterKind,
+                highlightColorIndex = null,
+                bookIdFilter = selectedBookId,
+                annotationsByBook = annotationsByBook,
+                periodOffset = periodOffset,
+                sortOrder = sortOrder,
+                searchQuery = searchQuery,
+            )
+        }
     }
 
     val hasAllTimeAnnotations = remember(books, annotationsByBook) {
@@ -1131,6 +1148,8 @@ internal fun StatsAnnotationsWallContent(
                         }
 
                         CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                            val effectiveTopBarPad = topBarPaddingState?.value ?: topBarPadding
+                            val effectiveBottomDockPad = bottomDockPaddingState?.value ?: bottomDockPadding
                             LazyColumn(
                                 state = wallListState,
                                 flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
@@ -1138,11 +1157,11 @@ internal fun StatsAnnotationsWallContent(
                                     start = 16.dp,
                                     end = 16.dp,
                                     top = if (sharedTopChromeHost != null) {
-                                        topBarPadding + searchSlotOffsetDp + 8.dp
+                                        effectiveTopBarPad + searchSlotOffsetDp + 8.dp
                                     } else {
                                         8.dp
                                     },
-                                    bottom = bottomDockPadding + 36.dp,
+                                    bottom = effectiveBottomDockPad + 36.dp,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier

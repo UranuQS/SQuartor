@@ -92,7 +92,8 @@ half4 main(float2 fragCoord) {
         }
         float t = clamp((localY - uTopStart) / max(uTopEnd - uTopStart, 1.0), 0.0, 1.0);
         float blurFactor = (1.0 - t) * (1.0 - t) * uTopStrength;
-        half4 acc = sampleRadialBlur(fragCoord, blurFactor * uMaxBlurPx);
+        float blurR = blurFactor * uMaxBlurPx;
+        half4 acc = (blurR < 0.25) ? uContent.eval(fragCoord) : sampleRadialBlur(fragCoord, blurR);
         float s = t * t * (3.0 - 2.0 * t);
         float fadeAlpha = mix(1.0, s * mix(0.65, 1.0, s), uTopStrength);
         return acc * half(fadeAlpha);
@@ -106,7 +107,8 @@ half4 main(float2 fragCoord) {
         }
         float t = clamp((uBottomEnd - localY) / max(uBottomEnd - uBottomStart, 1.0), 0.0, 1.0);
         float blurFactor = (1.0 - t) * (1.0 - t) * uBottomStrength;
-        half4 acc = sampleRadialBlur(fragCoord, blurFactor * uMaxBlurPx);
+        float blurR = blurFactor * uMaxBlurPx;
+        half4 acc = (blurR < 0.25) ? uContent.eval(fragCoord) : sampleRadialBlur(fragCoord, blurR);
         float s = t * t * (3.0 - 2.0 * t);
         float fadeAlpha = mix(1.0, s * mix(0.65, 1.0, s), uBottomStrength);
         return acc * half(fadeAlpha);
@@ -236,6 +238,17 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
     val sourceContentLayer = rememberGraphicsLayer()
     val topBandLayer = rememberGraphicsLayer()
     val bottomBandLayer = rememberGraphicsLayer()
+    val bandRecordCache = remember {
+        object {
+            var topW: Int = -1
+            var topH: Int = -1
+            var topSrc: androidx.compose.ui.graphics.layer.GraphicsLayer? = null
+            var botW: Int = -1
+            var botTop: Int = -1
+            var botH: Int = -1
+            var botSrc: androidx.compose.ui.graphics.layer.GraphicsLayer? = null
+        }
+    }
 
     this
         .graphicsLayer {
@@ -392,8 +405,16 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
                         bottomStrengthQuant = 0,
                         quantBottomStrength = 0f,
                     )
-                    topBandLayer.record(size = IntSize(wPx, topRecordH)) {
-                        drawLayer(sourceContentLayer)
+                    if (bandRecordCache.topW != wPx ||
+                        bandRecordCache.topH != topRecordH ||
+                        bandRecordCache.topSrc !== sourceContentLayer
+                    ) {
+                        topBandLayer.record(size = IntSize(wPx, topRecordH)) {
+                            drawLayer(sourceContentLayer)
+                        }
+                        bandRecordCache.topW = wPx
+                        bandRecordCache.topH = topRecordH
+                        bandRecordCache.topSrc = sourceContentLayer
                     }
                     clipRect(
                         left = 0f,
@@ -430,10 +451,20 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
                         bottomStrengthQuant = bottomQuant,
                         quantBottomStrength = bottomQuant / 40f,
                     )
-                    bottomBandLayer.record(size = IntSize(wPx, botRecordH)) {
-                        translate(left = 0f, top = -botRecordTop.toFloat()) {
-                            drawLayer(sourceContentLayer)
+                    if (bandRecordCache.botW != wPx ||
+                        bandRecordCache.botTop != botRecordTop ||
+                        bandRecordCache.botH != botRecordH ||
+                        bandRecordCache.botSrc !== sourceContentLayer
+                    ) {
+                        bottomBandLayer.record(size = IntSize(wPx, botRecordH)) {
+                            translate(left = 0f, top = -botRecordTop.toFloat()) {
+                                drawLayer(sourceContentLayer)
+                            }
                         }
+                        bandRecordCache.botW = wPx
+                        bandRecordCache.botTop = botRecordTop
+                        bandRecordCache.botH = botRecordH
+                        bandRecordCache.botSrc = sourceContentLayer
                     }
                     clipRect(
                         left = 0f,

@@ -133,6 +133,7 @@ import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
+import kotlinx.coroutines.flow.first
 import com.squartor.reader.ui.glass.glassSceneBackdrop
 import com.squartor.reader.ui.glass.glassSceneEffectContainer
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
@@ -639,9 +640,10 @@ fun ReadingNowScreen(
         )
         // Silently pre-mount the Back face container ONLY when at least one online extension is
         // enabled; warm Venera/Legado singletons & browse prefs on Dispatchers.IO BEFORE mounting
-        // so the t=950ms pre-mount incurs 0ms Main-Thread disk I/O jank!
+        // and stagger past the 1.0s-1.6s cold-launch/first-tap window so pre-mount incurs 0ms jank!
         val homeAppContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-        LaunchedEffect(anyOnlineExtEnabled, homeAppContext) {
+        val detailPrewarmFilterMode = LocalReadingStyle.current.activeWaterfallFilter(isLightTheme)
+        LaunchedEffect(anyOnlineExtEnabled, homeAppContext, resolvedIsActiveState) {
             if (!anyOnlineExtEnabled) {
                 if (homeFlipProgressState.floatValue <= DUAL_FACE_FLIP_REST_LOW) {
                     hasEverMountedSearchBackFace = false
@@ -649,7 +651,7 @@ fun ReadingNowScreen(
                 return@LaunchedEffect
             }
             if (!hasEverMountedSearchBackFace) {
-                kotlinx.coroutines.delay(950L)
+                kotlinx.coroutines.delay(1_850L)
                 val warmComic = homeSearchFlipHost.onlineComicEnabledState.value
                 val warmNovel = homeSearchFlipHost.onlineNovelEnabledState.value
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -661,9 +663,18 @@ fun ReadingNowScreen(
                         runCatching { com.squartor.reader.novel.LegadoSourceRepository.getInstance(homeAppContext) }
                     }
                 }
+                if (!resolvedIsActiveState.value) {
+                    snapshotFlow { resolvedIsActiveState.value }.first { it }
+                    kotlinx.coroutines.delay(320L)
+                }
                 if (!hasEverMountedSearchBackFace) {
                     hasEverMountedSearchBackFace = true
                 }
+                // Pre-compile Detail page AGSL shaders once on idle before any comic card is tapped.
+                com.squartor.reader.ui.glass.WaterfallCoverAgslShaderPool.prewarmForStyle(
+                    isLight = isLightTheme,
+                    filterMode = detailPrewarmFilterMode,
+                )
             }
         }
         val flipDensityVal = density.density

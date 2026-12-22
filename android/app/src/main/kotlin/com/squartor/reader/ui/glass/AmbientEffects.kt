@@ -185,6 +185,7 @@ internal fun rememberAmbientFlowSeconds(
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var lastNanos = 0L
                 var lastPublishNanos = 0L
+                var lastPublishBucket = Long.MIN_VALUE
                 var frameIndex = 0
                 var sampleCount = 0
                 var overrunCount = 0
@@ -201,9 +202,13 @@ internal fun rememberAmbientFlowSeconds(
                             val velocityScale = 0.25 + 0.75 * (rampT * rampT * (3.0 - 2.0 * rampT))
                             accSeconds = (accSeconds + rawDtSec * velocityScale) % cycleSec
                             if (minFrameIntervalNanos > 0L) {
-                                if (frameNanos - lastPublishNanos >= minFrameIntervalNanos) {
+                                val curBucket = frameNanos / minFrameIntervalNanos
+                                if (curBucket != lastPublishBucket &&
+                                    frameNanos - lastPublishNanos >= (minFrameIntervalNanos / 2L)
+                                ) {
                                     localState.floatValue = accSeconds.toFloat()
                                     lastPublishNanos = frameNanos
+                                    lastPublishBucket = curBucket
                                     publishedThisTick = true
                                 }
                             } else {

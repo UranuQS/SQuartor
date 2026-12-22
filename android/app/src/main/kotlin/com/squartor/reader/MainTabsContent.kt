@@ -224,6 +224,7 @@ internal class TabPageLayerCache {
     var recordedSize: IntSize = IntSize.Zero
     var recordedEpoch: Int = -1
     var recordedFlowSec: Float = Float.NaN
+    var recordedComicFace: Boolean = false
     val recordedSignalState: MutableIntState = mutableIntStateOf(0)
     var bitmap: ImageBitmap? = null
     var bitmapSize: IntSize = IntSize.Zero
