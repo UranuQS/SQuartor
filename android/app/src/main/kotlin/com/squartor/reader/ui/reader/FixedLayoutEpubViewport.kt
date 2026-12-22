@@ -112,6 +112,29 @@ internal object FixedLayoutPageBitmapCache {
         cache.evictAll()
         sharedAssetCache.evictAll()
     }
+
+    fun cachedPageKb(): Int = cache.size()
+
+    fun cachedSharedAssetKb(): Int = sharedAssetCache.size()
+
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        when {
+            level >= 40 -> clearAll()
+            level >= 20 -> {
+                cache.trimToSize((maxKb / 3).coerceAtLeast(16 * 1024))
+                sharedAssetCache.trimToSize(16 * 1024)
+            }
+            level >= 15 -> {
+                cache.trimToSize((maxKb / 4).coerceAtLeast(12 * 1024))
+                sharedAssetCache.trimToSize(10 * 1024)
+            }
+            else -> {
+                cache.trimToSize(maxKb / 2)
+                sharedAssetCache.trimToSize(20 * 1024)
+            }
+        }
+    }
 }
 
 /**

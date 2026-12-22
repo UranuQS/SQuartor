@@ -257,9 +257,17 @@ internal class SharedTopChromeHost {
     var rightForegroundPortal by mutableStateOf<com.squartor.reader.ui.glass.PopoverAnchorPortal?>(null)
 }
 
-internal fun resolveAppVersionName(context: android.content.Context): String = runCatching {
-    context.packageManager.getPackageInfo(context.packageName, 0).versionName?.takeIf { it.isNotBlank() }
-}.getOrNull() ?: "1.0.1"
+@Volatile
+private var cachedAppVersionName: String? = null
+
+internal fun resolveAppVersionName(context: android.content.Context): String {
+    cachedAppVersionName?.let { return it }
+    val resolved = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName?.takeIf { it.isNotBlank() }
+    }.getOrNull() ?: "1.0.1"
+    cachedAppVersionName = resolved
+    return resolved
+}
 
 internal val LocalSharedTopChromeHost = staticCompositionLocalOf<SharedTopChromeHost?> { null }
 

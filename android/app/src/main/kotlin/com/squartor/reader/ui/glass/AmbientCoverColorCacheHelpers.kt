@@ -563,13 +563,15 @@ internal suspend fun CoverAssetCache.loadInternal(
     includeExtendedAssets: Boolean = true,
     bumpTick: Boolean = true,
     isHomeRelevant: Boolean = true,
+    bakeWaterfallTile: Boolean = includeExtendedAssets,
 ): Boolean {
     val path = book.coverPath ?: return false
     invalidateBookCachesIfPathChanged(book)
     val cKey = colorCacheKey(book)
     val existingThumb = thumbCache.get(book.id)
     val hasThumb = cachedCoverPathByBookId[book.id] == path && existingThumb != null
-    if (!includeExtendedAssets && hasThumb) {
+    val needsTileNow = bakeWaterfallTile && waterfallSharpTileCache.get(book.id) == null
+    if (!includeExtendedAssets && hasThumb && !needsTileNow) {
         return false
     }
     val hasSharpThumb = hasThumb && isThumbSharp(book.id, existingThumb)
@@ -668,6 +670,11 @@ internal suspend fun CoverAssetCache.loadInternal(
             }
 
             if (!includeExtendedAssets) {
+                var storedNewTile = false
+                if (bakeWaterfallTile && waterfallSharpTileCache.get(book.id) == null) {
+                    bakeWaterfallSharpTile(book.id, bmp)
+                    storedNewTile = waterfallSharpTileCache.get(book.id) != null
+                }
                 val lightPair = if (colorCache.containsKey(cKey) && secondaryColorCache.containsKey(cKey)) {
                     colorCache[cKey]!! to secondaryColorCache[cKey]!!
                 } else {
@@ -676,16 +683,16 @@ internal suspend fun CoverAssetCache.loadInternal(
                         secondaryColorCache[cKey] = pair.second
                     }
                 }
-                if (lightPair != null || storedNewThumb) {
+                if (lightPair != null || storedNewThumb || storedNewTile) {
                     publishLoadedBookState(
                         bookId = book.id,
                         bumpTick = bumpTick,
                         includeHomeTick = isHomeRelevant,
-                        includeWaterfallTick = false,
-                        forceTick = storedNewThumb,
+                        includeWaterfallTick = storedNewTile,
+                        forceTick = storedNewThumb || storedNewTile,
                     )
                 }
-                return@withContext storedNewThumb || lightPair != null
+                return@withContext storedNewThumb || storedNewTile || lightPair != null
             }
             rawCoverBitmapCache.put(book.id, bmp)
 

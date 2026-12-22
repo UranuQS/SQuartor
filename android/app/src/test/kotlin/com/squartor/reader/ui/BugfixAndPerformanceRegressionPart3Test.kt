@@ -3152,4 +3152,331 @@ class BugfixAndPerformanceRegressionPart3Test {
             darkGlass.solidSelectedFill,
         )
     }
+
+    @Test
+    fun wave1IdleFrameLoopGuards_preventBackgroundAndOffTabVsyncWaste() {
+        // 1. Ambient flow throttle sleep math eliminates redundant 120/144Hz Choreographer wakeups
+        assertEquals(0L, com.squartor.reader.ui.glass.computeAmbientFlowThrottleSleepMs(0L, 6_944_444L))
+        assertEquals(20L, com.squartor.reader.ui.glass.computeAmbientFlowThrottleSleepMs(27_000_000L, 6_944_444L))
+        assertEquals(10L, com.squartor.reader.ui.glass.computeAmbientFlowThrottleSleepMs(27_000_000L, 16_666_666L))
+        assertEquals(0L, com.squartor.reader.ui.glass.computeAmbientFlowThrottleSleepMs(16_000_000L, 16_666_666L))
+
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+
+        // 2. ShelfMiniDockInkPet frame loop must gate on visibility + RESUMED lifecycle
+        val inkPetSrc = java.io.File(srcRoot, "ui/screens/ShelfMiniDockInkPetRenderer.kt").readText()
+        assertTrue(
+            "ShelfMiniDockInkPet must gate withFrameNanos loop on Lifecycle.State.RESUMED and resolvedTickActiveState",
+            inkPetSrc.contains("repeatOnLifecycle(Lifecycle.State.RESUMED)") &&
+                inkPetSrc.contains("snapshotFlow { resolvedTickActiveState.value }"),
+        )
+
+        // 3. OnlineComicCoverImage must dispose fallback InfiniteTransition once cover fades in
+        val mediaSrc = java.io.File(srcRoot, "ui/screens/OnlineBrowseMediaAndSkeletons.kt").readText()
+        assertTrue(
+            "OnlineComicCoverImage must guard fallback shimmer with mutable fallbackShimmerNeeded, not immutable !initialLoaded",
+            mediaSrc.contains("fallbackShimmerNeeded = false") &&
+                mediaSrc.contains("sharedClock == null && !isRobolectric && fallbackShimmerNeeded") &&
+                mediaSrc.contains("repeatOnLifecycle(Lifecycle.State.RESUMED)"),
+        )
+
+        // 4. Ambient flow loop uses RESUMED (not STARTED) and sleeps between throttled ticks
+        val ambientSrc = java.io.File(srcRoot, "ui/glass/AmbientEffects.kt").readText()
+        assertTrue(
+            "rememberAmbientFlowSeconds must use Lifecycle.State.RESUMED and sleep throttleSleepMs when throttled",
+            ambientSrc.contains("repeatOnLifecycle(Lifecycle.State.RESUMED)") &&
+                !ambientSrc.contains("repeatOnLifecycle(Lifecycle.State.STARTED)") &&
+                ambientSrc.contains("delay(throttleSleepMs)"),
+        )
+
+        // 5. Tab 1 Shelf visibility/active gates must suppress when Reader is fully opaque
+        val tabsHostSrc = java.io.File(srcRoot, "MainTabsHost.kt").readText()
+        val tab1Block = tabsHostSrc.substringAfter("val tab1IsActiveState").substringBefore("val tab1RequireDockBackdropState")
+        assertTrue(
+            "Tab 1 active & visible states must pause when Reader is fully opaque",
+            tab1Block.contains("!readerFullyOpaqueState.value") &&
+                tab1Block.contains("retainedReaderBookIdState.value == null"),
+        )
+    }
+
+    @Test
+    fun wave2GpuAndRecompositionGuards_preventRedundantPreBlurAndPerFrameChurn() {
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+
+        // 1. SinglePassAgslPopoverGlass must guard uniform uploads & RenderEffect rebuilds behind uniformsChanged
+        val popoverAgslSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslPopoverGlass.kt").readText()
+        assertTrue(
+            "SinglePassAgslPopoverGlass must cache uniforms and skip redundant JNI/RenderEffect rebuilds",
+            popoverAgslSrc.contains("val uniformsChanged = drawCache.cachedEffect == null") &&
+                popoverAgslSrc.contains("if (uniformsChanged)") &&
+                popoverAgslSrc.contains("popoverLayer.renderEffect !== drawCache.cachedEffect"),
+        )
+
+        // 2. ShelfScreen must gate shelfTopPreBlur on standalone or active search AND use draw-phase liveTintProvider
+        val shelfSrc = java.io.File(srcRoot, "ui/screens/ShelfScreen.kt").readText()
+        assertTrue(
+            "ShelfScreen must gate shelfTopPreBlur baking when unused under root shell and releaseOffscreen()",
+            shelfSrc.contains("if (sharedTopChromeHost == null || searchBackdropActive)") &&
+                shelfSrc.contains("shelfTopPreBlur.releaseOffscreen()") &&
+                shelfSrc.contains("liveTintProvider = restingTopIconTintProvider"),
+        )
+
+        // 3. GlassBackdropFacade must record drawContent() once via singlePassContentLayer and honor recordAndBakeEnabledProvider
+        val facadeSrc = java.io.File(srcRoot, "ui/glass/GlassBackdropFacade.kt").readText()
+        val readerSheetsSrc = java.io.File(srcRoot, "ui/reader/ReaderSettingsSheets.kt").readText()
+        assertTrue(
+            "GlassBackdropFacade must avoid double drawContent() and ReaderSettingsSheets must gate on sheetHasPopover",
+            facadeSrc.contains("singlePassContentLayer.record(size = IntSize(w, h))") &&
+                facadeSrc.contains("recordAndBakeEnabledProvider: (() -> Boolean)? = null") &&
+                readerSheetsSrc.contains("recordAndBakeEnabledProvider = { sheetHasPopover }"),
+        )
+
+        // 4. ReaderScreen must use bakeDualBands when only top/bottom HUD chrome is active (no middle overlay)
+        val readerSrc = java.io.File(srcRoot, "ui/reader/ReaderScreen.kt").readText()
+        assertTrue(
+            "ReaderScreen must distinguish middle overlays from HUD-only chrome and use bakeDualBands for HUD-only",
+            readerSrc.contains("val hasMiddleReaderGlassOverlay =") &&
+                readerSrc.contains("readerPreBlur.bakeDualBands("),
+        )
+
+        // 5. LiquidGlassContactGroup must reuse scratch slot array (zero per-frame ArrayList/ResolvedSlotGeometry allocations)
+        val contactGroupSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassContactGroup.kt").readText()
+        assertTrue(
+            "LiquidGlassContactGroup must use mutable scratch slot buffer without per-frame ArrayList allocation",
+            contactGroupSrc.contains("val slotScratch = Array(3) { MutableResolvedSlotGeometry() }") &&
+                !contactGroupSrc.contains("ArrayList<ResolvedSlotGeometry>"),
+        )
+    }
+
+    @Test
+    fun wave3ColdStartupGuards_keepMainThreadFreeOfBlockingDiskIoAndReportFullyDrawn() {
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+
+        // 1. AppViewModel constructor must NOT block Main Thread with sync SharedPreferences/JSON loads
+        val vmSrc = java.io.File(srcRoot, "ui/state/AppViewModel.kt").readText()
+        assertFalse(
+            "AppViewModel must not synchronously call loadRecentTransientBooksFromPrefs in property initializer",
+            vmSrc.contains("MutableStateFlow<List<BookEntry>>(loadRecentTransientBooksFromPrefs"),
+        )
+        assertFalse(
+            "AppViewModel must not synchronously call loadCachedStorageStats in property initializer",
+            vmSrc.contains("runCatching { repository.loadCachedStorageStats() }"),
+        )
+
+        // 2. Startup pipeline pre-warms custom UI font off-thread and defers non-Frame-0 loaders off Splash gate
+        val startupSrc = java.io.File(srcRoot, "ui/state/AppViewModelOnlineAndStartup.kt").readText()
+        assertTrue(
+            "loadInitialStateImpl must pre-warm custom UI font on IO before publishing style",
+            startupSrc.contains("buildCustomUiFontFamilyOrNull(customPath)") &&
+                startupSrc.contains("fontPrewarmDef.await()"),
+        )
+
+        // 3. MainActivity uses async all-files prompt evaluation and invokes reportFullyDrawn()
+        val activitySrc = java.io.File(srcRoot, "MainActivity.kt").readText()
+        assertTrue(
+            "MainActivity must call evaluateFirstLaunchAllFilesPromptAsync and reportFullyDrawn()",
+            activitySrc.contains("evaluateFirstLaunchAllFilesPromptAsync(") &&
+                activitySrc.contains("reportFullyDrawn()"),
+        )
+
+        // 4. resolveAppVersionName caches PackageManager Binder IPC & RenderPerfLab hydrates off-main-thread
+        val topBarSrc = java.io.File(srcRoot, "MainSharedTopBar.kt").readText()
+        val mainShellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        assertTrue(
+            "resolveAppVersionName must cache versionName and MainAppShell must call RenderPerfLabState.initOffMainThread",
+            topBarSrc.contains("private var cachedAppVersionName: String? = null") &&
+                mainShellSrc.contains("RenderPerfLabState.initOffMainThread(context)"),
+        )
+
+        // 5. ReadingNowScreen pre-warms Venera/Legado singletons on Dispatchers.IO before t=950ms mount
+        val readingNowSrc = java.io.File(srcRoot, "ui/screens/ReadingNowScreen.kt").readText()
+        assertTrue(
+            "ReadingNowScreen must warm online repositories on Dispatchers.IO before flipping hasEverMountedSearchBackFace",
+            readingNowSrc.contains("VeneraSourceRepository.getInstance(homeAppContext)") &&
+                readingNowSrc.contains("LegadoSourceRepository.getInstance(homeAppContext)"),
+        )
+    }
+
+    @Test
+    fun wave4MemoryGovernance_trimsAllOrphanBitmapCachesAndPreventsDoublePinning() {
+        fun fakeImageBitmap(w: Int, h: Int): androidx.compose.ui.graphics.ImageBitmap =
+            object : androidx.compose.ui.graphics.ImageBitmap {
+                override val width: Int = w
+                override val height: Int = h
+                override val config: androidx.compose.ui.graphics.ImageBitmapConfig =
+                    androidx.compose.ui.graphics.ImageBitmapConfig.Argb8888
+                override val colorSpace: androidx.compose.ui.graphics.colorspace.ColorSpace =
+                    androidx.compose.ui.graphics.colorspace.ColorSpaces.Srgb
+                override val hasAlpha: Boolean = true
+                override fun readPixels(
+                    buffer: IntArray,
+                    startX: Int,
+                    startY: Int,
+                    width: Int,
+                    height: Int,
+                    bufferOffset: Int,
+                    stride: Int,
+                ) = Unit
+                override fun prepareToDraw() = Unit
+            }
+
+        try {
+            // 1. Runtime verification: populate all governed caches and verify graded trimMemory(level)
+            val bmp4Mb = fakeImageBitmap(1024, 1024)
+            com.squartor.reader.ui.reader.ReaderImageCache.putBitmap("wave4_img", bmp4Mb)
+            com.squartor.reader.ui.reader.ReaderImageCache.putBytes("wave4_img", ByteArray(2 * 1024 * 1024))
+            com.squartor.reader.ui.reader.MangaHardwareEnhancer.putForCache("wave4_manga#sharp#1024x1024", bmp4Mb)
+            com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.putPage("wave4_fxl", 1024, 0, bmp4Mb)
+            com.squartor.reader.data.PdfPageBitmapCache.putPage("wave4_pdf", 1024, 0, bmp4Mb)
+            com.squartor.reader.ui.reader.ReaderGalleryThumbCache.put("wave4_gal", bmp4Mb)
+            com.squartor.reader.ui.screens.FolderScanCoverCache.put("wave4_folder", bmp4Mb)
+            com.squartor.reader.ui.screens.CoverBitmapCache.put("/tmp/wave4_cover.jpg", bmp4Mb)
+            for (i in 0 until 10) {
+                com.squartor.reader.ui.glass.CoverAssetCache.putThumbIfAbsent(
+                    bookId = "wave4_book_$i",
+                    coverPath = "/tmp/wave4_book_$i.jpg",
+                    imageBitmap = fakeImageBitmap(1024, 1024),
+                )
+            }
+
+            assertTrue(com.squartor.reader.ui.reader.ReaderImageCache.cachedBitmapKb() >= 4096)
+            assertTrue(com.squartor.reader.ui.reader.ReaderImageCache.cachedBytesKb() >= 2048)
+            assertTrue(com.squartor.reader.ui.reader.MangaHardwareEnhancer.cachedKb() >= 4096)
+            assertTrue(com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.cachedPageKb() >= 4096)
+            assertTrue(com.squartor.reader.data.PdfPageBitmapCache.cachedKb() >= 4096)
+            assertTrue(com.squartor.reader.ui.reader.ReaderGalleryThumbCache.cachedKb() >= 4096)
+            assertTrue(com.squartor.reader.ui.screens.FolderScanCoverCache.cachedKb() >= 4096)
+            assertTrue(com.squartor.reader.ui.screens.CoverBitmapCache.cachedKb() >= 4096)
+            assertTrue(com.squartor.reader.ui.glass.CoverAssetCache.cachedThumbKb() >= 40_960)
+
+            // Mild foreground pressure (level = 5): keep active caches intact
+            com.squartor.reader.ui.reader.ReaderImageCache.trimMemory(5)
+            com.squartor.reader.ui.reader.MangaHardwareEnhancer.trimMemory(5)
+            com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.trimMemory(5)
+            com.squartor.reader.data.PdfPageBitmapCache.trimMemory(5)
+            com.squartor.reader.ui.reader.ReaderGalleryThumbCache.trimMemory(5)
+            com.squartor.reader.ui.screens.FolderScanCoverCache.trimMemory(5)
+            com.squartor.reader.ui.screens.CoverBitmapCache.trimMemory(5)
+            com.squartor.reader.ui.glass.CoverAssetCache.trimMemory(5)
+            assertTrue(com.squartor.reader.ui.reader.ReaderImageCache.cachedBitmapKb() >= 4096)
+            assertTrue(com.squartor.reader.ui.glass.CoverAssetCache.cachedThumbKb() >= 40_960)
+
+            // TRIM_MEMORY_UI_HIDDEN (20): CoverAssetCache.thumbCache stays intact for 0ms Shelf/Home return
+            com.squartor.reader.ui.glass.CoverAssetCache.trimMemory(20)
+            assertTrue(com.squartor.reader.ui.glass.CoverAssetCache.cachedThumbKb() >= 40_960)
+
+            // TRIM_MEMORY_BACKGROUND (40): evict heavy reader/gallery/import/fallback caches and shrink thumbCache <= 24 MB
+            com.squartor.reader.ui.reader.ReaderImageCache.trimMemory(40)
+            com.squartor.reader.ui.reader.MangaHardwareEnhancer.trimMemory(40)
+            com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.trimMemory(40)
+            com.squartor.reader.data.PdfPageBitmapCache.trimMemory(40)
+            com.squartor.reader.ui.reader.ReaderGalleryThumbCache.trimMemory(40)
+            com.squartor.reader.ui.screens.FolderScanCoverCache.trimMemory(40)
+            com.squartor.reader.ui.screens.CoverBitmapCache.trimMemory(40)
+            com.squartor.reader.ui.glass.CoverAssetCache.trimMemory(40)
+            assertEquals(0, com.squartor.reader.ui.reader.ReaderImageCache.cachedBitmapKb())
+            assertEquals(0, com.squartor.reader.ui.reader.ReaderImageCache.cachedBytesKb())
+            assertEquals(0, com.squartor.reader.ui.reader.MangaHardwareEnhancer.cachedKb())
+            assertEquals(0, com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.cachedPageKb())
+            assertEquals(0, com.squartor.reader.data.PdfPageBitmapCache.cachedKb())
+            assertEquals(0, com.squartor.reader.ui.reader.ReaderGalleryThumbCache.cachedKb())
+            assertEquals(0, com.squartor.reader.ui.screens.FolderScanCoverCache.cachedKb())
+            assertEquals(0, com.squartor.reader.ui.screens.CoverBitmapCache.cachedKb())
+            assertTrue(
+                "CoverAssetCache.thumbCache must shrink to <= 24 MB at TRIM_MEMORY_BACKGROUND",
+                com.squartor.reader.ui.glass.CoverAssetCache.cachedThumbKb() in 1..(24 * 1024),
+            )
+
+            // TRIM_MEMORY_MODERATE (60): fully evict CoverAssetCache.thumbCache
+            com.squartor.reader.ui.glass.CoverAssetCache.trimMemory(60)
+            assertEquals(0, com.squartor.reader.ui.glass.CoverAssetCache.cachedThumbKb())
+
+            // 2. Source guards: MainActivity.onTrimMemory wires all caches & ShelfComponents avoids double-pinning
+            val srcRoot = listOf(
+                java.io.File("src/main/kotlin/com/squartor/reader"),
+                java.io.File("app/src/main/kotlin/com/squartor/reader"),
+                java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+            ).first { it.isDirectory }
+            val activitySrc = java.io.File(srcRoot, "MainActivity.kt").readText()
+            val trimBlock = activitySrc.substringAfter("override fun onTrimMemory(level: Int)")
+                .substringBefore("private fun launchBookFilePicker()")
+            listOf(
+                "CoverAssetCache.trimMemory(level)",
+                "trimShelfCoverCache(level)",
+                "ReaderPreloadCache.trimMemory(level)",
+                "ReaderImageCache.trimMemory(level)",
+                "MangaHardwareEnhancer.trimMemory(level)",
+                "FixedLayoutPageBitmapCache.trimMemory(level)",
+                "PdfPageBitmapCache.trimMemory(level)",
+                "ReaderGalleryThumbCache.trimMemory(level)",
+                "StatsMangaHalftoneCache.trimMemory(level)",
+                "FolderScanCoverCache.trimMemory(level)",
+                "OnlineComicBlurredHeaderCache.trimMemory(level)",
+                "VeneraSourceRepository.trimMemoryIfInitialized(level)",
+                "LegadoSourceRepository.trimMemoryIfInitialized(level)",
+                "SafZipReader.evictAll()",
+            ).forEach { call ->
+                assertTrue("MainActivity.onTrimMemory must invoke $call", trimBlock.contains(call))
+            }
+
+            val shelfCompSrc = java.io.File(srcRoot, "ui/screens/ShelfComponents.kt").readText()
+            assertFalse(
+                "AsyncBookCoverContent must not double-pin local shelf covers into CoverBitmapCache",
+                shelfCompSrc.contains("CoverBitmapCache.put(coverPath, it)"),
+            )
+        } finally {
+            com.squartor.reader.ui.reader.ReaderImageCache.trimMemory(60)
+            com.squartor.reader.ui.reader.MangaHardwareEnhancer.trimMemory(60)
+            com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.trimMemory(60)
+            com.squartor.reader.data.PdfPageBitmapCache.trimMemory(60)
+            com.squartor.reader.ui.reader.ReaderGalleryThumbCache.trimMemory(60)
+            com.squartor.reader.ui.screens.FolderScanCoverCache.trimMemory(60)
+            com.squartor.reader.ui.screens.CoverBitmapCache.trimMemory(60)
+            com.squartor.reader.ui.glass.CoverAssetCache.trimMemory(60)
+            for (i in 0 until 10) {
+                com.squartor.reader.ui.glass.CoverAssetCache.cachedCoverPathByBookId.remove("wave4_book_$i")
+                com.squartor.reader.ui.glass.CoverAssetCache.rawCoverAspectByBookId.remove("wave4_book_$i")
+            }
+        }
+    }
+
+    @Test
+    fun popoverClipRadiusCoercion_preventsEmptyRangeCrashWhenMorphPanelShrinksBelow2Px() {
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+        val guardedFiles = listOf(
+            "ui/glass/LiquidGlassPopoverMorphCore.kt",
+            "ui/glass/LiquidGlassPopoverMenuItems.kt",
+            "ui/reader/ReaderFootnotePopup.kt",
+            "ui/reader/ReaderMorphingSheetHost.kt",
+            "ui/reader/ReaderSelectionAndDictOverlay.kt",
+        )
+        guardedFiles.forEach { rel ->
+            val src = java.io.File(srcRoot, rel).readText()
+            assertFalse(
+                "$rel must never coerce panel/anchor corner radius with min=1f against dynamic half-extent",
+                src.contains(".coerceIn(1f, snap.panelRect.") ||
+                    src.contains(".coerceIn(1f, snap.anchorBodyRect."),
+            )
+        }
+        // Regression proof for real-device crash value: height = 1.999939f => half = 0.9999695f < 1f
+        val halfH = (1.999939f * 0.5f).coerceAtLeast(0f)
+        val clamped = 24f.coerceIn(0f, halfH)
+        assertEquals(halfH, clamped, 1e-6f)
+    }
 }

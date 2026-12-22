@@ -9,7 +9,7 @@
   - `ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。
   - `legacy/minsdk-26` + Tag `archive/minsdk-26-v1.1.2`（基于 `d6c65b6` 冻结的 Android 8–12 兼容版本快照）。
   - 早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
-- 单测与构建基线：**62 套件 / 613 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 16 项 `GlassArchitectureGuardrailTest` 自动化设计规范与架构守门）。
+- 单测与构建基线：**62 套件 / 618 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 16 项 `GlassArchitectureGuardrailTest` + Wave 1–4 性能与防闪退守卫）。
 - 正式包验签：`:app:assembleRelease`（全量 R8 + `lintVitalRelease` 通过，仅 `arm64-v8a`），`apksigner` V2 SHA-256 指纹与正式密钥 100% 匹配（`40:29:8F:...:8E:47:CF`）。
 - 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 33`，ABI 仅 `arm64-v8a`）。
 - 目标真机：魅族 20（`MEIZU_20`，Android 16 / API 36，144Hz），已静默覆装最新完整 R8 正式签名包（`app-release.apk`）。
@@ -50,6 +50,12 @@
    - **瀑布流滤镜收敛、书架精简与返顶胶囊**：收敛低对比浅色滤镜，统一落地与统计页同源的高清晰 45° 日式 AM 漫画网点滤镜（`WaterfallCoverBackdropEffect.kt`）；精简书架页冗余装饰图标，并实现在瀑布流完全滑出屏幕后右下角 `+` 球平滑过渡为主题色 `↑` 返顶按钮；清理目录/标注页重复切换与过渡衔接，阅读器底栏全态亮度同步消除突变。
    - **系列弹窗双球直觉重构 & 加入书架过渡动画**：系列展开页右下角右侧圆球全态钉死为 `×`（关闭 / 退出多选 / 取消排序），左侧 `···` 菜单在进入拖动排序时直接沿 Glasmio 曲线缩回为 `✓`（末帧 `0.34f` 透明度无缝交接，改动后点亮主题色 `.glassProminent`）；修复加入/移入书架抽屉（`OnlineComicDetailShelfAndChapters.kt` / `ShelfDialogs.kt`）的「保存↔移出」/勾选/新建书架原地形变过渡，并移除内层重复 `.imePadding()` 根治弹键盘顶飞顶栏问题。
    - **设置二级侧滑防误退护栏 & 听书功能单开关封存**：`PredictiveBackSubpageHost.kt` 增加前置同步 `SideEffect` `BackHandler` 兜底与退场飞行期返回吸收，并消除 L3 `retainedChild` 退场尾帧的 350ms 盲区，彻底根治设置二级页侧滑偶发直接退出应用；在 `TtsEngineRegistry.kt` 引入 `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED = false` 单总开关完整封存设置项、阅读器章节条耳机钮、划词朗读及全局听书浮层（底层引擎与 WebDAV 同步结构 100% 完整保留，未来重做播放器时一行可解封）。
+9. **全链路零视觉降级四波性能优化（Wave 1–4 · 2026-12-22）**
+   - **Wave 1（静置 144Hz 帧循环与发热止血）**：墨水小宠（`ShelfMiniDockInkPetRenderer` / `ShelfStraddlingFilterPill` / `ShelfScreen` / `FloatingBottomMiniDock`）切用 `resolvedTickActiveState` + `RESUMED` 门控；Tab 1 书架在阅读器全不透明 / 弹层期间彻底停帧（`MainTabsHost`）；`OnlineComicCoverImage` 与 `OnlineComicShimmerClock` 堵住封面加载后无限过渡泄漏并门控于发现页可见态；`rememberAmbientFlowSeconds` 切 `RESUMED` 并节流睡眠；阅读器时钟缓存 `DateTimeFormatter` 并按整分对齐休眠；`RenderPerfLab` 按生命周期摘挂 `Choreographer`；画廊解码失败立即停止微光并下沉绘制期读取。
+   - **Wave 2（GPU 冗余预模糊、AGSL JNI 与重组瘦身）**：`ShelfScreen` 门控 `shelfTopPreBlur` 烘焙并在失活时 `releaseOffscreen()`，顶栏图标色切入绘制期 `liveTintProvider` 消除滚动重组；`SinglePassAgslPopoverGlass` 全量 Uniform 脏检查消除冗余 JNI/RenderEffect 重建；`GlassBackdropFacade` 消除 `subpageGlassSceneBackdrop` 二次 `drawContent()` 并在 `ReaderSettingsSheets` 无弹层时停录释放；`ReaderScreen` HUD-only 模式切双带 `bakeDualBands` 替代全屏模糊；`MainAppShell` 节流小 Dock 飞行期 `rootPreBlur`；`SinglePassAgslLiquidGlass` / `LiquidGlassContactGroup` / `ShelfSeriesModal` 消除逐帧 `Pair`、`ArrayList` 与描边对象分配。
+   - **Wave 3（冷启动主线程清零与 Splash 关键路径瘦身）**：`AppViewModel` 构造期 4 处同步磁盘 XML/JSON 加载迁入后台 IO 并在 `_loading = false` 前回填；自定义字体在 `Dispatchers.IO` 并行预热；`loadTtsSettings`（KeyStore2 IPC）与 `loadReadingSessions` 移出 Splash 门控；`MainActivity` 切异步权限弹窗评估并在 `onPreDraw` 放行时上报 `reportFullyDrawn()`；`RenderPerfLabState` 与 `HomeSearchFlipHost` 偏好改后台 IO 水合；`resolveAppVersionName` 缓存 `PackageManager` IPC；`preloadStartupStage1` 复写 `bakeWaterfallTile` 消除 6 次重复 JPEG 解码；`ReadingNowScreen` 在 `t=950ms` 挂载前后台预热 Venera/Legado 单例。
+   - **Wave 4（500+ MB 孤儿位图缓存内存治理与防双份常驻）**：为 `ReaderImageCache`（120 MB）、`MangaHardwareEnhancer`（64 MB）、`FixedLayoutPageBitmapCache`（104–168 MB）、`PdfPageBitmapCache`（64 MB）、`ReaderGalleryThumbCache`（升级 32 MB 字节预算）、`StatsMangaHalftoneCache`（64 MB）、`FolderScanCoverCache`（升级 24 MB 字节预算）、`OnlineComicBlurredHeaderCache`、`VeneraSourceRepository`（48 MB）与 `LegadoSourceRepository`（32 MB）补齐分级 `trimMemory(level)` 并全量接入 `MainActivity.onTrimMemory`；`CoverAssetCache.trimMemory` 纳入 112 MB `thumbCache`（`UI_HIDDEN` 保留、`BACKGROUND` 收缩至 24 MB、`MODERATE` 全清）；`CoverBitmapCache` 升级 24 MB 字节预算并移除 `AsyncBookCoverContent` 重复写入，根除书架本地封面双份常驻。
+   - **真机双验收 & P0 弹窗收起闪退根治**：魅族 20 R8 正式包实测验证 `MainActivity.onCreate = 25ms`、7,255 帧重度多页交互 `Janky = 4.76%`（`GPU p50 = 6ms`）、退后台 5s 内 `TOTAL PSS 677 → 395 MB (-41.7%)` 且静置 `0` 唤醒、逐帧核查 `0` 视觉降级；同时借 R8 `mapping.txt` 抓获并根治 `LiquidGlassPopoverMorphCore.kt` 等 5 处弹窗/形变尾帧 `< 2px` 时 `coerceIn(1f, rect * 0.5f)` 空区间 `IllegalArgumentException` 闪退，以及 4 处同类型动态上界 `coerceIn(1f, dynamicMax)` 隐患。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **子页预模糊同源**：所有独立全屏子页必须经 `rememberSubpageGlassPreBlurBundle` 提供 `SharedPreBlurredVitroBackdrop`（严禁写 `LocalPreBlurredVitroBackdrops provides emptyList()`），Hero 目标页（如 `OnlineComicDetailPage`）显式 `useHeroPatchFreeze = false`，含底栏小 Dock 的子页走 `SubpageBottomMiniDockPortal (z=66f)`。
@@ -57,12 +63,9 @@
 - **阴影、Popover 与阅读器大卡片**：带外投影的 `Chrome` 玻璃显隐必设 `CompositingStrategy.ModulateAlpha + wrapContentSize(unbounded = true)`；非玻璃触发源复用 `SettingsPickerRow` 且必传 `anchorContent`；弹出列表遵循方案 B 不在列表表面叠大面积手指光斑；阅读器 `largeSheetMode` 高阻尼单实体圆球融胶囊曲线长期保留。
 - **图标、字体与设置页方案 B**：生产代码严禁回流 `androidx.compose.material.icons`（统一走 Framework7 `SquartorIcons`）或旧设置卡片形变控制器；布局边距用 `statusBarsIgnoringVisibility` / `navigationBarsIgnoringVisibility` / `displayCutout`。
 
-## 4. 活跃待办（下一阶段演进 · 性能优化主场）
-1. **【下一轮主线】全链路性能深挖与真机数据+画面双验收**：
-   - **冷启动首帧预热与初始化路径瘦身**（排查首帧主线程 IO、主题/字体/书库预热与 Shader 首次编译抖动）；
-   - **书籍系列展开与滑动掉帧排查**（结合真机 `gfxinfo` / 帧抽图排查系列卡片展开合拢、复杂玻璃叠加与列表快速滑移卡顿）；
-   - **长时间阅读发热、内存驻留与掉帧治理**（定位持久重组、离屏缓存/位图内存回收与阅读器翻页持续帧时间抖动）。
-2. **底层 Vitro 纯 `GraphicsLayer` 小范围替换评估**（仅限 `ui/glass/` 内部）与零视觉降级前提下的 GPU 渲染开销削减。
+## 4. 活跃待办（下一阶段演进）
+1. **【可选 Wave 5】`Slow issue draw commands`（RenderThread 液态玻璃指令提交开销）等价优化**：基于真机实测 `gfxinfo` 定位（占掉帧 98.4%，`GPU p50 = 6ms` / 整体 `p50 = 13–14ms`），评估多块玻璃合并绘制与 `rootPreBlur` 频次优化。
+2. **底层 Vitro 纯 `GraphicsLayer` 小范围替换评估**（仅限 `ui/glass/` 内部）与零视觉降级前提下的进一步 GPU 渲染开销削减。
 3. **剩余超大 Kotlin 文件渐进拆分（>1,800 行，按需随改随拆）**：本轮已完成 5 处高价值等价拆分——`OnlineComicDetailBodyAndOverlays.kt`（2,170 → 1,022，拆出 `OnlineDetailLowerTabController.kt` + `OnlineComicDetailFlightOverlays.kt`）、`ShelfMiniDockInkPet.kt`（2,107 → 933，拆出 `ShelfMiniDockInkPetRenderer.kt`）、`StatsAnnotationsWall.kt`（1,859 → 1,534，拆出 `StatsAnnotationEditSheet.kt`）、`SinglePassAgslLiquidGlass.kt`（1,839 → 1,156，拆出 `SinglePassAgslFusedDockGlass.kt`）、`ShelfAdaptiveHeader.kt`（1,812 → 1,099，拆出 `ShelfAdaptiveHeaderCanvases.kt`）。后续待按需拆分的超大文件：`ReadingNowOnlineComicSearchFace.kt`（2,702）、`OnlineComicDetailPage.kt`（2,452）、`ShelfScreen.kt`（2,413）、`MainAppShell.kt`（2,385）、`LiquidNavigationDock.kt`（2,330）、`FloatingBottomMiniDock.kt`（2,323）、`ReaderPaginationAndPrefetchHost.kt`（2,011）、`ShelfSeriesModal.kt`（1,943）、`StatsScreen.kt`（1,810）。
 4. **后续功能与发版准备（按需）**：后续重做听书播放器时通过 `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED` 解封并顺手修复 `AudiobookPlayerManager` 本地音色去重；待确认下个对外版本节奏时升级 `versionCode` / `versionName` 并打 Tag 触发 GitHub Actions Release。
 

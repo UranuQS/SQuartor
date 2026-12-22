@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -454,7 +455,19 @@ internal fun OnlineBrowseFeedStageLayer(
             val layer0ScrimSolidTopPx = with(stageDensity) { (metrics.topInset + 72.dp).toPx() }
             val layer1ScrimFadeTopPx = with(stageDensity) { (metrics.topInset + 102.dp).toPx() }
             val layer1ScrimSolidTopPx = with(stageDensity) { (metrics.topInset + 124.dp).toPx() }
-            val sharedShimmerClock = rememberOnlineComicShimmerClock()
+            val shimmerActiveState = remember(flipHost) {
+                derivedStateOf {
+                    flipHost == null || (
+                        flipHost.isSearchFaceState.value &&
+                            !flipHost.isReaderOpenState.value &&
+                            !flipHost.showRecentReadingPageState.value &&
+                            !flipHost.showComicUpdatesPageState.value &&
+                            flipHost.detailPageOverlayContentState.value == null &&
+                            flipHost.standaloneDetailLaunchState.value == null
+                        )
+                }
+            }
+            val sharedShimmerClock = rememberOnlineComicShimmerClock(isActiveState = shimmerActiveState)
             CompositionLocalProvider(LocalOnlineComicShimmerClock provides sharedShimmerClock) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // ── Layer 0: Persistently Mounted Discover Explore Feed ──

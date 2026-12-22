@@ -61,6 +61,18 @@ internal object PdfPageBitmapCache {
     fun clearAll() {
         cache.evictAll()
     }
+
+    fun cachedKb(): Int = cache.size()
+
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        when {
+            level >= 40 -> clearAll()
+            level >= 20 -> cache.trimToSize(maxKb / 3)
+            level >= 15 -> cache.trimToSize(maxKb / 4)
+            else -> cache.trimToSize(maxKb / 2)
+        }
+    }
 }
 
 /**

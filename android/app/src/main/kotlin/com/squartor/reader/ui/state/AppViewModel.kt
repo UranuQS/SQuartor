@@ -113,9 +113,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val transientOnlineBook: StateFlow<BookEntry?> = _transientOnlineBook.asStateFlow()
 
-    /** Recently-read online comics NOT on the Shelf, persisted lightly for Tab 0 `最近阅读`. */
+    /** Recently-read online comics NOT on the Shelf, persisted lightly for Tab 0 `最近阅读` (hydrated on Dispatchers.IO during cold start). */
 
-    internal val _recentTransientBooks = MutableStateFlow<List<BookEntry>>(loadRecentTransientBooksFromPrefs(application))
+    internal val _recentTransientBooks = MutableStateFlow<List<BookEntry>>(emptyList())
 
     val recentTransientBooks: StateFlow<List<BookEntry>> = _recentTransientBooks.asStateFlow()
 
@@ -124,7 +124,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * 只隐藏记录，阅读进度 / 书架 / 统计一律不动；再次阅读会刷新 `lastReadAtMillis` 从而重新出现。
      */
 
-    internal val _recentHiddenBeforeMillis = MutableStateFlow(loadRecentHiddenBeforeMillis(application))
+    internal val _recentHiddenBeforeMillis = MutableStateFlow(0L)
 
     val recentHiddenBeforeMillis: StateFlow<Long> = _recentHiddenBeforeMillis.asStateFlow()
 
@@ -133,7 +133,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * 只影响「最近阅读」列表，不删除书籍、阅读进度、书架或统计；再次有效阅读后自动解除隐藏。
      */
 
-    internal val _recentHiddenBookIds = MutableStateFlow(loadRecentHiddenBookIds(application))
+    internal val _recentHiddenBookIds = MutableStateFlow<Set<String>>(emptySet())
 
     val recentHiddenBookIds: StateFlow<Set<String>> = _recentHiddenBookIds.asStateFlow()
 
@@ -228,8 +228,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val cloudSyncSettings: StateFlow<CloudSyncSettings> = _cloudSyncSettings.asStateFlow()
 
     internal val _storageStats = MutableStateFlow(
-        runCatching { repository.loadCachedStorageStats() }.getOrNull()
-            ?: StorageStats(booksBytes = 0L, cacheBytes = 0L),
+        StorageStats(booksBytes = 0L, cacheBytes = 0L),
     )
 
     val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
@@ -614,6 +613,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!repository.hasShownAllFilesPrompt()) {
             _showAllFilesOnboardingPrompt.value = true
+        }
+    }
+
+    /** Off-main-thread startup variant used by MainActivity.onCreate to avoid SharedPreferences disk lock on UI thread. */
+    fun evaluateFirstLaunchAllFilesPromptAsync(hasAllFilesAccess: Boolean) {
+        AppViewModel.updateAllFilesAccessState(hasAllFilesAccess)
+        viewModelScope.launch(Dispatchers.IO) {
+            if (hasAllFilesAccess) {
+                if (!repository.hasShownAllFilesPrompt()) {
+                    repository.markAllFilesPromptShown()
+                }
+                _showAllFilesOnboardingPrompt.value = false
+            } else if (!repository.hasShownAllFilesPrompt()) {
+                _showAllFilesOnboardingPrompt.value = true
+            }
         }
     }
 

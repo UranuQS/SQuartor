@@ -929,8 +929,8 @@ internal fun ReaderMorphingSheetHost(
                             clipT = snap.panelRect.top - target.top + dragShiftY
                             clipR = snap.panelRect.right - target.left
                             clipB = snap.panelRect.bottom - target.top + dragShiftY
-                            clipRadX = snap.panelRadiusXPx.coerceIn(1f, snap.panelRect.width * 0.5f)
-                            clipRadY = snap.panelRadiusYPx.coerceIn(1f, snap.panelRect.height * 0.5f)
+                            clipRadX = snap.panelRadiusXPx.coerceIn(0f, (snap.panelRect.width * 0.5f).coerceAtLeast(0f))
+                            clipRadY = snap.panelRadiusYPx.coerceIn(0f, (snap.panelRect.height * 0.5f).coerceAtLeast(0f))
                         } else {
                             clipL = 0f
                             clipT = dragShiftY

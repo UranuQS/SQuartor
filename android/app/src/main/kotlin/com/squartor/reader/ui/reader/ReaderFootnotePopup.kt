@@ -367,8 +367,8 @@ internal fun ReaderFootnoteGlassPopup(
                                 val clipT = snap.panelRect.top - t.top
                                 val clipR = snap.panelRect.right - t.left
                                 val clipB = snap.panelRect.bottom - t.top
-                                val radX = snap.panelRadiusXPx.coerceIn(1f, snap.panelRect.width * 0.5f)
-                                val radY = snap.panelRadiusYPx.coerceIn(1f, snap.panelRect.height * 0.5f)
+                                val radX = snap.panelRadiusXPx.coerceIn(0f, (snap.panelRect.width * 0.5f).coerceAtLeast(0f))
+                                val radY = snap.panelRadiusYPx.coerceIn(0f, (snap.panelRect.height * 0.5f).coerceAtLeast(0f))
                                 if (clipR > clipL + 1f && clipB > clipT + 1f) {
                                     bubbleClipPath.rewind()
                                     bubbleClipPath.addRoundRect(

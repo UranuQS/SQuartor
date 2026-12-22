@@ -307,6 +307,25 @@ internal object MangaHardwareEnhancer {
         failedKeys.removeIf { it.startsWith(prefix) }
     }
 
+    fun cachedKb(): Int = enhancedCache.size()
+
+    internal fun putForCache(cacheKey: String, bmp: ImageBitmap) {
+        enhancedCache.put(cacheKey, bmp)
+    }
+
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        when {
+            level >= 40 -> {
+                enhancedCache.evictAll()
+                failedKeys.clear()
+            }
+            level >= 20 -> enhancedCache.trimToSize((cacheMaxKb / 3).coerceAtLeast(12 * 1024))
+            level >= 15 -> enhancedCache.trimToSize((cacheMaxKb / 4).coerceAtLeast(8 * 1024))
+            else -> enhancedCache.trimToSize(cacheMaxKb / 2)
+        }
+    }
+
     suspend fun prebakeIfEnabled(
         sourceKey: String,
         sourceBitmap: ImageBitmap?,

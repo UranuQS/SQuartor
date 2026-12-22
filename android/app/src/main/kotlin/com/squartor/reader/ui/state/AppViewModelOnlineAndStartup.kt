@@ -33,25 +33,38 @@ internal fun AppViewModel.loadInitialStateImpl() {
         var initialBooks: List<BookEntry> = emptyList()
         var loadSucceeded = false
         var booksPrefValid = false
+        var deferredPrefsSnapshot: Map<String, *>? = null
         try {
             coroutineScope {
+                val app = getApplication<Application>()
                 val prefsSnapshot = repository.prefsSnapshot()
+                deferredPrefsSnapshot = prefsSnapshot
                 val styleDef = async { repository.loadStyle(prefsSnapshot) }
                 val fontsDef = async { repository.loadFonts(prefsSnapshot) }
                 val shelvesDef = async { repository.loadShelves(prefsSnapshot) }
                 val statsDef = async { repository.loadReadingStats(prefsSnapshot) }
-                val sessionsDef = async { repository.loadReadingSessions() }
-                val ttsSettingsDef = async { repository.loadTtsSettings(prefsSnapshot) }
                 val cloudDef = async { repository.loadCloudSyncSettings(prefsSnapshot) }
                 val booksDef = async { repository.loadBooksWithStatus(prefsSnapshot) }
+                val recentTransientDef = async { loadRecentTransientBooksFromPrefs(app) }
+                val recentHiddenBeforeDef = async { loadRecentHiddenBeforeMillis(app) }
+                val recentHiddenIdsDef = async { loadRecentHiddenBookIds(app) }
 
                 val loadedStyle = styleDef.await()
+                // Pre-populate ConcurrentHashMap custom UI font cache on Dispatchers.IO while books/stats
+                // finish decoding so Frame-0 `rememberSquartorUiFontFamily` hits RAM in <0.1ms!
+                val fontPrewarmDef = async {
+                    val customPath = loadedStyle.appFontPath?.trim()?.takeIf { it.isNotEmpty() }
+                    if (customPath != null) {
+                        runCatching { com.squartor.reader.ui.theme.buildCustomUiFontFamilyOrNull(customPath) }
+                    }
+                }
                 val loadedFonts = fontsDef.await()
                 val loadedShelves = shelvesDef.await()
                 var loadedStats = statsDef.await()
-                val loadedSessions = sessionsDef.await()
-                val loadedTtsSettings = ttsSettingsDef.await()
                 val loadedCloud = cloudDef.await()
+                val loadedRecentTransient = recentTransientDef.await()
+                val loadedRecentHiddenBefore = recentHiddenBeforeDef.await()
+                val loadedRecentHiddenIds = recentHiddenIdsDef.await()
                 val (rawBooks, rawPrefValid) = booksDef.await()
                 booksPrefValid = rawPrefValid
                 booksIndexValid = rawPrefValid
@@ -99,6 +112,9 @@ internal fun AppViewModel.loadInitialStateImpl() {
                 initialBooks = normalizedBooks
                 loadSucceeded = true
 
+                // Ensure custom UI font cache finishes warming off-thread before publishing style
+                fontPrewarmDef.await()
+
                 _seriesDrawerGridMode.value = loadedStyle.seriesDrawerGridMode
                 _statsGroupBySeries.value = loadedStyle.statsGroupBySeries
                 _style.value = loadedStyle
@@ -110,10 +126,16 @@ internal fun AppViewModel.loadInitialStateImpl() {
                 _shelves.value = loadedShelves
                 _readingStats.value = loadedStats
                 _dailyReadingTotals.value = computeDailyTotals(loadedStats)
-                _readingSessions.value = loadedSessions
-                _ttsSettings.value = loadedTtsSettings
-                audiobookManager.applySettings(loadedTtsSettings)
                 _cloudSyncSettings.value = loadedCloud
+                if (_recentTransientBooks.value.isEmpty() && loadedRecentTransient.isNotEmpty()) {
+                    _recentTransientBooks.value = loadedRecentTransient
+                }
+                if (_recentHiddenBeforeMillis.value == 0L && loadedRecentHiddenBefore != 0L) {
+                    _recentHiddenBeforeMillis.value = loadedRecentHiddenBefore
+                }
+                if (_recentHiddenBookIds.value.isEmpty() && loadedRecentHiddenIds.isNotEmpty()) {
+                    _recentHiddenBookIds.value = loadedRecentHiddenIds
+                }
                 repository.loadCachedStorageStats(prefsSnapshot)?.let { cachedStorage ->
                     _storageStats.value = cachedStorage
                 }
@@ -233,6 +255,23 @@ internal fun AppViewModel.loadInitialStateImpl() {
                             isHomeRelevant = false,
                         )
                     }
+                }
+            }
+        }
+        // Defer non-Frame-0 loaders (archived TTS KeyStore2 IPC + unused session jsonl scan)
+        // strictly off the Splash critical path for both empty and non-empty libraries.
+        val postStartPrefs = deferredPrefsSnapshot
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(450L)
+            runCatching {
+                val loadedTtsSettings = repository.loadTtsSettings(postStartPrefs)
+                _ttsSettings.value = loadedTtsSettings
+                audiobookManager.applySettings(loadedTtsSettings)
+            }
+            runCatching {
+                val loadedSessions = repository.loadReadingSessions()
+                if (loadedSessions.isNotEmpty()) {
+                    _readingSessions.value = loadedSessions
                 }
             }
         }

@@ -826,7 +826,7 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                     }
                     val hPx = size.height
                     val centerPx = straddleCenterDp.toPx()
-                    val fadeEndPx = (centerPx + 56.dp.toPx()).coerceIn(1f, hPx)
+                    val fadeEndPx = (centerPx + 56.dp.toPx()).coerceIn(1f, hPx.coerceAtLeast(1f))
                     val fadeStartPx = (centerPx - 96.dp.toPx()).coerceIn(0f, fadeEndPx - 1f)
                     val maxBlurPx = maxFeatherBlurDp.toPx()
                     val canvasArgb = canvasBackgroundColor.toArgb()

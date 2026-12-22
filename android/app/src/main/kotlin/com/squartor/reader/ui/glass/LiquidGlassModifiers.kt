@@ -309,7 +309,7 @@ fun Modifier.vitroFingerSpotlight(
                 return@drawWithContent
             }
 
-            val visibleWidthPx = (visibleWidthPxProvider?.invoke() ?: size.width).coerceIn(1f, size.width)
+            val visibleWidthPx = (visibleWidthPxProvider?.invoke() ?: size.width).coerceIn(1f, size.width.coerceAtLeast(1f))
             val leftOffsetPx = if (alignRight) (size.width - visibleWidthPx).coerceAtLeast(0f) else 0f
             val minDim = minOf(visibleWidthPx, size.height)
             val maxR = maxRadiusDp.toPx().coerceAtLeast(12.dp.toPx())

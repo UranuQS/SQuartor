@@ -483,6 +483,12 @@ internal object OnlineComicBlurredHeaderCache {
         cache.get(key)?.takeIf { !it.isRecycled }
     }
 
+    fun trimMemory(level: Int) {
+        if (level >= 40) {
+            synchronized(cache) { cache.evictAll() }
+        }
+    }
+
     fun getOrCreate(key: String, source: Bitmap): Bitmap? {
         if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
         get(key)?.let { return it }

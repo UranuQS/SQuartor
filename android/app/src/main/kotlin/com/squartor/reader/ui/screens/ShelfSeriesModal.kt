@@ -483,8 +483,10 @@ internal fun ShelfSeriesModalOverlay(
                     Color.White.copy(alpha = 0.08f)
                 }
                 val cardHairlineStrokePx = with(density) { 0.5.dp.toPx() }
+                val cardHairlineStroke = remember(cardHairlineStrokePx) { Stroke(width = cardHairlineStrokePx) }
                 val spineCreaseMaxWPx = with(density) { 6.dp.toPx() }
                 val shelfLeadRimWidthPx = with(density) { 0.7.dp.toPx() }
+                val shelfLeadRimStroke = remember(shelfLeadRimWidthPx) { Stroke(width = shelfLeadRimWidthPx) }
                 val shelfLeadRimColor = if (isLightTheme) {
                     Color.Black.copy(alpha = 0.09f)
                 } else {
@@ -1161,8 +1163,8 @@ internal fun ShelfSeriesModalOverlay(
                                         shape = if (isFullPanel) {
                                             settledCardShape
                                         } else {
-                                            val localW = (hullState.width / bScaleX).coerceIn(1f, hullState.panelW)
-                                            val localH = (hullState.height / bScaleY).coerceIn(1f, hullState.panelH)
+                                            val localW = (hullState.width / bScaleX).coerceIn(1f, hullState.panelW.coerceAtLeast(1f))
+                                            val localH = (hullState.height / bScaleY).coerceIn(1f, hullState.panelH.coerceAtLeast(1f))
                                             val localL = (hullState.panelW - localW) * 0.5f
                                             val localT = (hullState.panelH - localH) * 0.5f
                                             HullClipRectShape(
@@ -1199,12 +1201,12 @@ internal fun ShelfSeriesModalOverlay(
                                         val localW = if (isSettledNow) {
                                             size.width
                                         } else {
-                                            (hullState.width / bScaleX).coerceIn(1f, size.width)
+                                            (hullState.width / bScaleX).coerceIn(1f, size.width.coerceAtLeast(1f))
                                         }
                                         val localH = if (isSettledNow) {
                                             size.height
                                         } else {
-                                            (hullState.height / bScaleY).coerceIn(1f, size.height)
+                                            (hullState.height / bScaleY).coerceIn(1f, size.height.coerceAtLeast(1f))
                                         }
                                         val localL = (size.width - localW) * 0.5f
                                         val localT = (size.height - localH) * 0.5f
@@ -1255,7 +1257,7 @@ internal fun ShelfSeriesModalOverlay(
                                                     (localH - cardHairlineStrokePx).coerceAtLeast(1f),
                                                 ),
                                                 cornerRadius = CornerRadius(localCornerPx, localCornerPx),
-                                                style = Stroke(width = cardHairlineStrokePx),
+                                                style = cardHairlineStroke,
                                             )
                                         }
                                     }
@@ -1430,8 +1432,8 @@ internal fun ShelfSeriesModalOverlay(
                                             morphState.ensureHullUpdatedForCurrentFrame()
                                             val bScaleX = hullState.baseScaleX
                                             val bScaleY = hullState.baseScaleY
-                                            val localW = (hullState.width / bScaleX).coerceIn(1f, hullState.panelW)
-                                            val localH = (hullState.height / bScaleY).coerceIn(1f, hullState.panelH)
+                                            val localW = (hullState.width / bScaleX).coerceIn(1f, hullState.panelW.coerceAtLeast(1f))
+                                            val localH = (hullState.height / bScaleY).coerceIn(1f, hullState.panelH.coerceAtLeast(1f))
                                             val localL = (hullState.panelW - localW) * 0.5f
                                             val localT = (hullState.panelH - localH) * 0.5f
                                             val detailScale = (localW / hullState.panelW.coerceAtLeast(1f))
@@ -1603,7 +1605,7 @@ internal fun ShelfSeriesModalOverlay(
                                                 (visH - shelfLeadRimWidthPx).coerceAtLeast(1f),
                                             ),
                                             cornerRadius = CornerRadius(visCorner, visCorner),
-                                            style = Stroke(width = shelfLeadRimWidthPx),
+                                            style = shelfLeadRimStroke,
                                         )
                                         val bottomFadeTop = (size.height - shelfBottomFadeHeightPx).coerceAtLeast(0f)
                                         if (shelfBottomFadeHeightPx > 1f && (visT + visH) > bottomFadeTop) {

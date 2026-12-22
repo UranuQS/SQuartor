@@ -162,7 +162,10 @@ internal fun rememberMainChromeAndDockState(
     val addDockOrbBoundsState = remember { mutableStateOf<Rect?>(null) }
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val statsAdaptiveChromeHost = remember { StatsAdaptiveChromeHost() }
-    val homeSearchFlipHost = remember(appContext) { HomeSearchFlipHost(appContext) }
+    val homeSearchFlipHost = remember(appContext) { HomeSearchFlipHost(appContext, deferDiskPrefsLoad = true) }
+    LaunchedEffect(homeSearchFlipHost) {
+        homeSearchFlipHost.hydrateSavedPrefsFromDisk()
+    }
     val audiobookDockCompactState = remember { AudiobookDockCompactState() }
     SideEffect {
         audiobookDockCompactState.onExpandFromCompactOrb = {

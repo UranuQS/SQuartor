@@ -380,6 +380,7 @@ fun Modifier.subpageGlassSceneBackdrop(
     topOnlyFraction: Float = 0.28f,
     useHeroPatchFreeze: Boolean = false,
     recordBackingColor: Color = Color.Unspecified,
+    recordAndBakeEnabledProvider: (() -> Boolean)? = null,
 ): Modifier {
     val heroPatchHost = if (useHeroPatchFreeze) LocalHeroBackdropPatchOverlayHost.current else null
     val backingRecordLayer = if (recordBackingColor.isSpecified && !useHeroPatchFreeze) {
@@ -389,6 +390,12 @@ fun Modifier.subpageGlassSceneBackdrop(
     } else {
         null
     }
+    val singlePassContentLayer = if (backingRecordLayer != null) {
+        androidx.compose.ui.graphics.rememberGraphicsLayer()
+    } else {
+        null
+    }
+    val wasRecordEnabledRef = remember(bundle) { booleanArrayOf(true) }
     val recordMod = when {
         useHeroPatchFreeze -> Modifier.glassSceneBackdropWithHeroPatchFreeze(bundle.sourceBackdrop)
         backingRecordLayer != null -> Modifier
@@ -405,16 +412,28 @@ fun Modifier.subpageGlassSceneBackdrop(
             }
         }
         .drawWithContent {
+            val recordEnabledNow = recordAndBakeEnabledProvider?.invoke() ?: true
+            val justEnabledRecord = !wasRecordEnabledRef[0] && recordEnabledNow
+            wasRecordEnabledRef[0] = recordEnabledNow
+            if (!recordEnabledNow) {
+                this@drawWithContent.drawContent()
+                return@drawWithContent
+            }
             val curRefreshTick = bundle.refreshTickState.intValue
-            if (backingRecordLayer != null) {
+            if (backingRecordLayer != null && singlePassContentLayer != null) {
                 val w = size.width.toInt().coerceAtLeast(1)
                 val h = size.height.toInt().coerceAtLeast(1)
-                backingRecordLayer.record(size = IntSize(w, h)) {
-                    drawRect(recordBackingColor)
+                singlePassContentLayer.record(size = IntSize(w, h)) {
                     this@drawWithContent.drawContent()
                 }
+                backingRecordLayer.record(size = IntSize(w, h)) {
+                    drawRect(recordBackingColor)
+                    drawLayer(singlePassContentLayer)
+                }
+                drawLayer(singlePassContentLayer)
+            } else {
+                this@drawWithContent.drawContent()
             }
-            this@drawWithContent.drawContent()
             if (bundle.usePreBlur) {
                 val heroFreeze = heroPatchHost != null && heroPatchHost.isFreezeActive()
                 val heroFreezeExited = bundle.wasHeroFrozenRef[0] && !heroFreeze
@@ -428,11 +447,11 @@ fun Modifier.subpageGlassSceneBackdrop(
                 val fullBlurPx = bundle.preBlurDp.dp.toPx()
                 val fullFrameNow = fullFrameBakeProvider()
                 val modeTransitioned = bundle.lastFullFrameBakeRef[0] != fullFrameNow
-                if (modeTransitioned) {
+                if (modeTransitioned || justEnabledRecord) {
                     bundle.lastFullFrameBakeRef[0] = fullFrameNow
                     bundle.preBlur.requestGlassPaneRefresh()
                 }
-                val forceImmediateBake = modeTransitioned || heroPatchDirty || refreshRequested
+                val forceImmediateBake = modeTransitioned || justEnabledRecord || heroPatchDirty || refreshRequested
                 if (!(heroFreeze && bundle.preBlur.hasBaked) || forceImmediateBake) {
                     if (fullFrameNow) {
                         bundle.preBlur.bakeFrom(

@@ -611,8 +611,8 @@ internal fun VitroGlassMorphingPanelCore(
                                 val clipT = snap.panelRect.top - t.top
                                 val clipR = snap.panelRect.right - t.left
                                 val clipB = snap.panelRect.bottom - t.top
-                                val radiusX = snap.panelRadiusXPx.coerceIn(1f, snap.panelRect.width * 0.5f)
-                                val radiusY = snap.panelRadiusYPx.coerceIn(1f, snap.panelRect.height * 0.5f)
+                                val radiusX = snap.panelRadiusXPx.coerceIn(0f, (snap.panelRect.width * 0.5f).coerceAtLeast(0f))
+                                val radiusY = snap.panelRadiusYPx.coerceIn(0f, (snap.panelRect.height * 0.5f).coerceAtLeast(0f))
                                 if (clipR > clipL + 1f && clipB > clipT + 1f) {
                                     panelLiveClipPath.rewind()
                                     panelLiveClipPath.addRoundRect(
@@ -636,8 +636,8 @@ internal fun VitroGlassMorphingPanelCore(
                                                 right = aR,
                                                 bottom = aB,
                                                 cornerRadius = CornerRadius(
-                                                    snap.anchorRadiusXPx.coerceIn(1f, snap.anchorBodyRect.width * 0.5f),
-                                                    snap.anchorRadiusYPx.coerceIn(1f, snap.anchorBodyRect.height * 0.5f),
+                                                    snap.anchorRadiusXPx.coerceIn(0f, (snap.anchorBodyRect.width * 0.5f).coerceAtLeast(0f)),
+                                                    snap.anchorRadiusYPx.coerceIn(0f, (snap.anchorBodyRect.height * 0.5f).coerceAtLeast(0f)),
                                                 ),
                                             ),
                                         )

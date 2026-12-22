@@ -50,6 +50,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -264,22 +268,29 @@ internal class OnlineComicShimmerClock {
 internal val LocalOnlineComicShimmerClock = compositionLocalOf<OnlineComicShimmerClock?> { null }
 
 @Composable
-internal fun rememberOnlineComicShimmerClock(): OnlineComicShimmerClock {
+internal fun rememberOnlineComicShimmerClock(
+    isActiveState: State<Boolean>? = null,
+): OnlineComicShimmerClock {
     val clock = remember { OnlineComicShimmerClock() }
     val isRobolectric = remember { isRobolectricRuntime() }
-    LaunchedEffect(clock, isRobolectric) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(clock, isRobolectric, lifecycleOwner, isActiveState) {
         if (isRobolectric) return@LaunchedEffect
-        snapshotFlow { clock.activeCountState.intValue > 0 }
+        snapshotFlow {
+            (isActiveState?.value ?: true) && clock.activeCountState.intValue > 0
+        }
             .distinctUntilChanged()
             .collectLatest { running ->
                 if (!running) return@collectLatest
-                var startNanos = -1L
-                val periodNanos = 1_280_000_000L
-                while (true) {
-                    withFrameNanos { now ->
-                        if (startNanos < 0L) startNanos = now
-                        val frac = ((now - startNanos) % periodNanos).toFloat() / periodNanos.toFloat()
-                        clock.phaseState.floatValue = -0.6f + 2.2f * frac
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    var startNanos = -1L
+                    val periodNanos = 1_280_000_000L
+                    while (isActive) {
+                        withFrameNanos { now ->
+                            if (startNanos < 0L) startNanos = now
+                            val frac = ((now - startNanos) % periodNanos).toFloat() / periodNanos.toFloat()
+                            clock.phaseState.floatValue = -0.6f + 2.2f * frac
+                        }
                     }
                 }
             }
@@ -330,6 +341,7 @@ internal fun OnlineComicCoverImage(
     val initialLoaded = remember(initiallyCached) {
         initiallyCached && bitmapState.value?.takeIf { !it.isRecycled } != null
     }
+    var fallbackShimmerNeeded by remember(initiallyCached) { mutableStateOf(!initialLoaded && !isRobolectric) }
     val alphaAnim = remember(initiallyCached) { Animatable(if (initialLoaded) 1f else 0f) }
     val localImageBitmapState = remember {
         mutableStateOf(
@@ -368,6 +380,7 @@ internal fun OnlineComicCoverImage(
                 if (initiallyCached) {
                     alphaAnim.snapTo(1f)
                     shimmerToken.release()
+                    fallbackShimmerNeeded = false
                 } else if (alphaAnim.value < 0.995f) {
                     shimmerToken.acquire()
                     try {
@@ -377,14 +390,22 @@ internal fun OnlineComicCoverImage(
                         )
                     } finally {
                         shimmerToken.release()
+                        fallbackShimmerNeeded = false
                     }
                 } else {
                     shimmerToken.release()
+                    fallbackShimmerNeeded = false
                 }
             } else {
                 localImageBitmapState.value = null
                 alphaAnim.snapTo(0f)
-                if (!isRobolectric) shimmerToken.acquire() else shimmerToken.release()
+                if (!isRobolectric) {
+                    shimmerToken.acquire()
+                    fallbackShimmerNeeded = true
+                } else {
+                    shimmerToken.release()
+                    fallbackShimmerNeeded = false
+                }
             }
         }
     }
@@ -392,8 +413,9 @@ internal fun OnlineComicCoverImage(
     val baseColor = if (isDark) Color(0xFF1E222D) else Color(0xFFE8ECF4)
     val highlightColor = if (isDark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.72f)
     val shimmerColors = remember(highlightColor) { listOf(Color.Transparent, highlightColor, Color.Transparent) }
-    // Fallback local clock ONLY when rendered outside ReadingNowOnlineComicSearchFace (e.g. standalone Detail)
-    val fallbackPhaseProvider: (() -> Float)? = if (sharedClock == null && !isRobolectric && !initialLoaded) {
+    // Fallback local clock ONLY while actually loading outside ReadingNowOnlineComicSearchFace
+    // (disposed immediately once cover fades in so Detail/Reader never leaks a 144Hz InfiniteTransition).
+    val fallbackPhaseProvider: (() -> Float)? = if (sharedClock == null && !isRobolectric && fallbackShimmerNeeded) {
         val infinite = rememberInfiniteTransition(label = "comicCoverFallbackShimmer")
         val phase = infinite.animateFloat(
             initialValue = -0.6f,

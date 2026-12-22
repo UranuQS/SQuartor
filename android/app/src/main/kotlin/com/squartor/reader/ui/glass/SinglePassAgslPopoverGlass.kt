@@ -336,6 +336,28 @@ private class PopoverAgslDrawCache {
 
     var cachedEffect: ComposeRenderEffect? = null
 
+    var uViewW = Float.NaN; var uViewH = Float.NaN
+    var uF0x = Float.NaN; var uF0y = Float.NaN; var uF0w = Float.NaN; var uF0h = Float.NaN
+    var uR0x = Float.NaN; var uR0y = Float.NaN
+    var uF1x = Float.NaN; var uF1y = Float.NaN; var uF1w = Float.NaN; var uF1h = Float.NaN
+    var uR1x = Float.NaN; var uR1y = Float.NaN
+    var uHasAnchor = Float.NaN; var uUnionMode = Float.NaN; var uBlend = Float.NaN
+    var uNeckX = Float.NaN; var uNeckW = Float.NaN
+    var uLensH = Float.NaN; var uLensA = Float.NaN
+    var uDensity = Float.NaN; var uBevel = Float.NaN; var uDepth = Float.NaN
+    var uSat = Float.NaN; var uBright = Float.NaN; var uDark = Float.NaN
+    var uDim = Float.NaN; var uHi = Float.NaN
+    var uLx = Float.NaN; var uLy = Float.NaN
+    var uPR = Float.NaN; var uPG = Float.NaN; var uPB = Float.NaN; var uPA = Float.NaN
+    var uAR = Float.NaN; var uAG = Float.NaN; var uAB = Float.NaN; var uAA = Float.NaN
+    var uRimGain = Float.NaN
+    var uShadR = Float.NaN; var uShadO = Float.NaN; var uShadOp = Float.NaN
+    var uPtrX = Float.NaN; var uPtrY = Float.NaN; var uPtrRad = Float.NaN; var uPtrStr = Float.NaN
+    var uGlowCx = Float.NaN; var uGlowCy = Float.NaN; var uGlowRx = Float.NaN; var uGlowRy = Float.NaN
+    var uGlowBig = Float.NaN; var uGlowLit = Float.NaN; var uGlowGain = Float.NaN; var uGlowTarget = Float.NaN
+    var uAlpha = Float.NaN
+    var uExtraBlurPx = Float.NaN
+
     fun reset() {
         heldLeft = Int.MAX_VALUE
         heldTop = Int.MAX_VALUE
@@ -350,8 +372,32 @@ private class PopoverAgslDrawCache {
         lastBakeVersion = -1L
         lastOutputLayer = null
         cachedEffect = null
+        uViewW = Float.NaN; uViewH = Float.NaN
+        uF0x = Float.NaN; uF0y = Float.NaN; uF0w = Float.NaN; uF0h = Float.NaN
+        uR0x = Float.NaN; uR0y = Float.NaN
+        uF1x = Float.NaN; uF1y = Float.NaN; uF1w = Float.NaN; uF1h = Float.NaN
+        uR1x = Float.NaN; uR1y = Float.NaN
+        uHasAnchor = Float.NaN; uUnionMode = Float.NaN; uBlend = Float.NaN
+        uNeckX = Float.NaN; uNeckW = Float.NaN
+        uLensH = Float.NaN; uLensA = Float.NaN
+        uDensity = Float.NaN; uBevel = Float.NaN; uDepth = Float.NaN
+        uSat = Float.NaN; uBright = Float.NaN; uDark = Float.NaN
+        uDim = Float.NaN; uHi = Float.NaN
+        uLx = Float.NaN; uLy = Float.NaN
+        uPR = Float.NaN; uPG = Float.NaN; uPB = Float.NaN; uPA = Float.NaN
+        uAR = Float.NaN; uAG = Float.NaN; uAB = Float.NaN; uAA = Float.NaN
+        uRimGain = Float.NaN
+        uShadR = Float.NaN; uShadO = Float.NaN; uShadOp = Float.NaN
+        uPtrX = Float.NaN; uPtrY = Float.NaN; uPtrRad = Float.NaN; uPtrStr = Float.NaN
+        uGlowCx = Float.NaN; uGlowCy = Float.NaN; uGlowRx = Float.NaN; uGlowRy = Float.NaN
+        uGlowBig = Float.NaN; uGlowLit = Float.NaN; uGlowGain = Float.NaN; uGlowTarget = Float.NaN
+        uAlpha = Float.NaN
+        uExtraBlurPx = Float.NaN
     }
 }
+
+private fun popoverNearEq(a: Float, b: Float, eps: Float = 1e-4f): Boolean =
+    !a.isNaN() && abs(a - b) <= eps
 
 private const val POPOVER_SWEEP_STEP_PX = 32f
 
@@ -749,73 +795,52 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val glowGain = if (glowActive) openGlow.dodgeGain else 1.667f
                     val glowTarget = if (glowActive) openGlow.targetMask else 0f
 
-                    shader.setFloatUniform("uViewSize", boxW.toFloat(), boxH.toFloat())
+                    val viewW = boxW.toFloat()
+                    val viewH = boxH.toFloat()
+                    val f0x: Float
+                    val f0y: Float
+                    val f0w: Float
+                    val f0h: Float
+                    val r0x: Float
+                    val r0y: Float
+                    val f1x = aRect.center.x - boxLeft
+                    val f1y = aRect.center.y - boxTop
+                    val f1w = aRect.width * 0.5f
+                    val f1h = aRect.height * 0.5f
+                    val r1x = snap.anchorRadiusXPx
+                    val r1y = snap.anchorRadiusYPx
+                    val hasAnchorF: Float
+                    val unionModeF: Float
+                    val blendPx: Float
+                    val neckX: Float
+                    val neckW: Float
+                    val lensH: Float
+                    val lensA: Float
                     if (settledOnAnchor) {
                         // Once fully retracted into the anchor capsule (contentAlpha <= 0.045f), evaluate
                         // pure single-lobe sdRoundBox matching SinglePassAgslLiquidGlass bit-for-bit so
                         // no buried inner circle perturbs bevel normals or rim brightness right before handoff.
-                        shader.setFloatUniform(
-                            "uFrame0",
-                            aRect.center.x - boxLeft,
-                            aRect.center.y - boxTop,
-                            aRect.width * 0.5f,
-                            aRect.height * 0.5f,
-                        )
-                        shader.setFloatUniform("uRadius0", snap.anchorRadiusXPx, snap.anchorRadiusYPx)
-                        shader.setFloatUniform(
-                            "uFrame1",
-                            aRect.center.x - boxLeft,
-                            aRect.center.y - boxTop,
-                            aRect.width * 0.5f,
-                            aRect.height * 0.5f,
-                        )
-                        shader.setFloatUniform("uRadius1", snap.anchorRadiusXPx, snap.anchorRadiusYPx)
-                        shader.setFloatUniform("uHasAnchor", 0f)
-                        shader.setFloatUniform("uUnionMode", 0f)
-                        shader.setFloatUniform("uBlend", 0f)
-                        shader.setFloatUniform("uNeck", aRect.center.x - boxLeft, 0f)
-                        shader.setFloatUniform("uMorphLens", 0f, 0f)
+                        f0x = f1x; f0y = f1y; f0w = f1w; f0h = f1h
+                        r0x = r1x; r0y = r1y
+                        hasAnchorF = 0f; unionModeF = 0f; blendPx = 0f
+                        neckX = f1x; neckW = 0f
+                        lensH = 0f; lensA = 0f
                     } else {
-                        shader.setFloatUniform(
-                            "uFrame0",
-                            pRect.center.x - boxLeft,
-                            pRect.center.y - boxTop,
-                            pRect.width * 0.5f,
-                            pRect.height * 0.5f,
-                        )
-                        shader.setFloatUniform("uRadius0", snap.panelRadiusXPx, snap.panelRadiusYPx)
-                        shader.setFloatUniform(
-                            "uFrame1",
-                            aRect.center.x - boxLeft,
-                            aRect.center.y - boxTop,
-                            aRect.width * 0.5f,
-                            aRect.height * 0.5f,
-                        )
-                        shader.setFloatUniform("uRadius1", snap.anchorRadiusXPx, snap.anchorRadiusYPx)
-                        shader.setFloatUniform("uHasAnchor", if (snap.hasAnchorBody) 1f else 0f)
-                        shader.setFloatUniform("uUnionMode", if (snap.useOpposingGradientUnion) 1f else 0f)
-                        shader.setFloatUniform("uBlend", snap.neckBlendPx)
-                        shader.setFloatUniform("uNeck", snap.neckCenterX - boxLeft, snap.neckWidthPx)
-                        shader.setFloatUniform("uMorphLens", snap.morphLensHeightPx, snap.morphLensAmountPx)
+                        f0x = pRect.center.x - boxLeft
+                        f0y = pRect.center.y - boxTop
+                        f0w = pRect.width * 0.5f
+                        f0h = pRect.height * 0.5f
+                        r0x = snap.panelRadiusXPx
+                        r0y = snap.panelRadiusYPx
+                        hasAnchorF = if (snap.hasAnchorBody) 1f else 0f
+                        unionModeF = if (snap.useOpposingGradientUnion) 1f else 0f
+                        blendPx = snap.neckBlendPx
+                        neckX = snap.neckCenterX - boxLeft
+                        neckW = snap.neckWidthPx
+                        lensH = snap.morphLensHeightPx
+                        lensA = snap.morphLensAmountPx
                     }
-                    shader.setFloatUniform("uDensity", density)
-                    shader.setFloatUniform("uBevel", bevelPx)
-                    shader.setFloatUniform("uDepth", depthPx)
-                    shader.setFloatUniform("uSaturation", effSat)
-                    shader.setFloatUniform("uBrightness", effBright)
-                    shader.setFloatUniform("uDark", darkF)
-                    shader.setFloatUniform("uDimming", effDimming)
-                    shader.setFloatUniform("uHighlight", effHighlight)
-                    shader.setFloatUniform("uLight", lightDir.x, lightDir.y)
-                    shader.setFloatUniform("uPanelTint", effectivePanelTint.red, effectivePanelTint.green, effectivePanelTint.blue, effectivePanelTint.alpha)
-                    shader.setFloatUniform("uAnchorTint", effectiveAnchorTint.red, effectiveAnchorTint.green, effectiveAnchorTint.blue, effectiveAnchorTint.alpha)
-                    shader.setFloatUniform("uRimGain", effRimGain)
-                    shader.setFloatUniform("uShadow", shadowSpreadPx, shadowOffYPx, shadowOp)
-                    shader.setFloatUniform("uPointer", ptrX, ptrY, ptrRad.coerceAtLeast(24f), ptrStr)
-                    shader.setFloatUniform("uGlowPosRad", glowCx, glowCy, glowRx, glowRy)
-                    shader.setFloatUniform("uGlowParams", glowBig, glowLit, glowGain, glowTarget)
-                    shader.setFloatUniform("uAlpha", alphaNow)
-
+                    val ptrRadSafe = ptrRad.coerceAtLeast(24f)
                     val thickGlassT = when {
                         snap.useOpposingGradientUnion -> max(tMat, geomShadowFloor * 0.85f).coerceIn(0f, 1f)
                         isStretchSnap -> popupSmoothStep(0.26f, 0.78f, snap.openProgress)
@@ -825,21 +850,136 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         blurLevel = blur,
                         expandT = thickGlassT,
                     ).dp.toPx()
-                    val shaderEff = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
-                    val eff = (
-                        if (extraBlurPx > 0.35f) {
-                            val blurEff = AndroidRenderEffect.createBlurEffect(
-                                extraBlurPx,
-                                extraBlurPx,
-                                android.graphics.Shader.TileMode.CLAMP,
-                            )
-                            AndroidRenderEffect.createChainEffect(shaderEff, blurEff)
-                        } else {
-                            shaderEff
-                        }
-                    ).asComposeRenderEffect()
-                    drawCache.cachedEffect = eff
-                    popoverLayer.renderEffect = eff
+
+                    val uniformsChanged = drawCache.cachedEffect == null ||
+                        !popoverNearEq(drawCache.uViewW, viewW, 0.25f) ||
+                        !popoverNearEq(drawCache.uViewH, viewH, 0.25f) ||
+                        !popoverNearEq(drawCache.uF0x, f0x, 0.25f) ||
+                        !popoverNearEq(drawCache.uF0y, f0y, 0.25f) ||
+                        !popoverNearEq(drawCache.uF0w, f0w, 0.25f) ||
+                        !popoverNearEq(drawCache.uF0h, f0h, 0.25f) ||
+                        !popoverNearEq(drawCache.uR0x, r0x, 0.25f) ||
+                        !popoverNearEq(drawCache.uR0y, r0y, 0.25f) ||
+                        !popoverNearEq(drawCache.uF1x, f1x, 0.25f) ||
+                        !popoverNearEq(drawCache.uF1y, f1y, 0.25f) ||
+                        !popoverNearEq(drawCache.uF1w, f1w, 0.25f) ||
+                        !popoverNearEq(drawCache.uF1h, f1h, 0.25f) ||
+                        !popoverNearEq(drawCache.uR1x, r1x, 0.25f) ||
+                        !popoverNearEq(drawCache.uR1y, r1y, 0.25f) ||
+                        !popoverNearEq(drawCache.uHasAnchor, hasAnchorF) ||
+                        !popoverNearEq(drawCache.uUnionMode, unionModeF) ||
+                        !popoverNearEq(drawCache.uBlend, blendPx, 0.1f) ||
+                        !popoverNearEq(drawCache.uNeckX, neckX, 0.25f) ||
+                        !popoverNearEq(drawCache.uNeckW, neckW, 0.25f) ||
+                        !popoverNearEq(drawCache.uLensH, lensH, 0.25f) ||
+                        !popoverNearEq(drawCache.uLensA, lensA, 0.25f) ||
+                        !popoverNearEq(drawCache.uDensity, density) ||
+                        !popoverNearEq(drawCache.uBevel, bevelPx, 0.1f) ||
+                        !popoverNearEq(drawCache.uDepth, depthPx, 0.1f) ||
+                        !popoverNearEq(drawCache.uSat, effSat) ||
+                        !popoverNearEq(drawCache.uBright, effBright) ||
+                        !popoverNearEq(drawCache.uDark, darkF) ||
+                        !popoverNearEq(drawCache.uDim, effDimming) ||
+                        !popoverNearEq(drawCache.uHi, effHighlight) ||
+                        !popoverNearEq(drawCache.uLx, lightDir.x) ||
+                        !popoverNearEq(drawCache.uLy, lightDir.y) ||
+                        !popoverNearEq(drawCache.uPR, effectivePanelTint.red) ||
+                        !popoverNearEq(drawCache.uPG, effectivePanelTint.green) ||
+                        !popoverNearEq(drawCache.uPB, effectivePanelTint.blue) ||
+                        !popoverNearEq(drawCache.uPA, effectivePanelTint.alpha) ||
+                        !popoverNearEq(drawCache.uAR, effectiveAnchorTint.red) ||
+                        !popoverNearEq(drawCache.uAG, effectiveAnchorTint.green) ||
+                        !popoverNearEq(drawCache.uAB, effectiveAnchorTint.blue) ||
+                        !popoverNearEq(drawCache.uAA, effectiveAnchorTint.alpha) ||
+                        !popoverNearEq(drawCache.uRimGain, effRimGain) ||
+                        !popoverNearEq(drawCache.uShadR, shadowSpreadPx, 0.1f) ||
+                        !popoverNearEq(drawCache.uShadO, shadowOffYPx, 0.1f) ||
+                        !popoverNearEq(drawCache.uShadOp, shadowOp) ||
+                        !popoverNearEq(drawCache.uPtrX, ptrX, 0.25f) ||
+                        !popoverNearEq(drawCache.uPtrY, ptrY, 0.25f) ||
+                        !popoverNearEq(drawCache.uPtrRad, ptrRadSafe, 0.25f) ||
+                        !popoverNearEq(drawCache.uPtrStr, ptrStr) ||
+                        !popoverNearEq(drawCache.uGlowCx, glowCx, 0.25f) ||
+                        !popoverNearEq(drawCache.uGlowCy, glowCy, 0.25f) ||
+                        !popoverNearEq(drawCache.uGlowRx, glowRx, 0.25f) ||
+                        !popoverNearEq(drawCache.uGlowRy, glowRy, 0.25f) ||
+                        !popoverNearEq(drawCache.uGlowBig, glowBig) ||
+                        !popoverNearEq(drawCache.uGlowLit, glowLit) ||
+                        !popoverNearEq(drawCache.uGlowGain, glowGain) ||
+                        !popoverNearEq(drawCache.uGlowTarget, glowTarget) ||
+                        !popoverNearEq(drawCache.uAlpha, alphaNow) ||
+                        !popoverNearEq(drawCache.uExtraBlurPx, extraBlurPx, 0.25f)
+
+                    if (uniformsChanged) {
+                        shader.setFloatUniform("uViewSize", viewW, viewH)
+                        shader.setFloatUniform("uFrame0", f0x, f0y, f0w, f0h)
+                        shader.setFloatUniform("uRadius0", r0x, r0y)
+                        shader.setFloatUniform("uFrame1", f1x, f1y, f1w, f1h)
+                        shader.setFloatUniform("uRadius1", r1x, r1y)
+                        shader.setFloatUniform("uHasAnchor", hasAnchorF)
+                        shader.setFloatUniform("uUnionMode", unionModeF)
+                        shader.setFloatUniform("uBlend", blendPx)
+                        shader.setFloatUniform("uNeck", neckX, neckW)
+                        shader.setFloatUniform("uMorphLens", lensH, lensA)
+                        shader.setFloatUniform("uDensity", density)
+                        shader.setFloatUniform("uBevel", bevelPx)
+                        shader.setFloatUniform("uDepth", depthPx)
+                        shader.setFloatUniform("uSaturation", effSat)
+                        shader.setFloatUniform("uBrightness", effBright)
+                        shader.setFloatUniform("uDark", darkF)
+                        shader.setFloatUniform("uDimming", effDimming)
+                        shader.setFloatUniform("uHighlight", effHighlight)
+                        shader.setFloatUniform("uLight", lightDir.x, lightDir.y)
+                        shader.setFloatUniform("uPanelTint", effectivePanelTint.red, effectivePanelTint.green, effectivePanelTint.blue, effectivePanelTint.alpha)
+                        shader.setFloatUniform("uAnchorTint", effectiveAnchorTint.red, effectiveAnchorTint.green, effectiveAnchorTint.blue, effectiveAnchorTint.alpha)
+                        shader.setFloatUniform("uRimGain", effRimGain)
+                        shader.setFloatUniform("uShadow", shadowSpreadPx, shadowOffYPx, shadowOp)
+                        shader.setFloatUniform("uPointer", ptrX, ptrY, ptrRadSafe, ptrStr)
+                        shader.setFloatUniform("uGlowPosRad", glowCx, glowCy, glowRx, glowRy)
+                        shader.setFloatUniform("uGlowParams", glowBig, glowLit, glowGain, glowTarget)
+                        shader.setFloatUniform("uAlpha", alphaNow)
+
+                        val shaderEff = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
+                        val eff = (
+                            if (extraBlurPx > 0.35f) {
+                                val blurEff = AndroidRenderEffect.createBlurEffect(
+                                    extraBlurPx,
+                                    extraBlurPx,
+                                    android.graphics.Shader.TileMode.CLAMP,
+                                )
+                                AndroidRenderEffect.createChainEffect(shaderEff, blurEff)
+                            } else {
+                                shaderEff
+                            }
+                        ).asComposeRenderEffect()
+                        drawCache.uViewW = viewW; drawCache.uViewH = viewH
+                        drawCache.uF0x = f0x; drawCache.uF0y = f0y; drawCache.uF0w = f0w; drawCache.uF0h = f0h
+                        drawCache.uR0x = r0x; drawCache.uR0y = r0y
+                        drawCache.uF1x = f1x; drawCache.uF1y = f1y; drawCache.uF1w = f1w; drawCache.uF1h = f1h
+                        drawCache.uR1x = r1x; drawCache.uR1y = r1y
+                        drawCache.uHasAnchor = hasAnchorF; drawCache.uUnionMode = unionModeF; drawCache.uBlend = blendPx
+                        drawCache.uNeckX = neckX; drawCache.uNeckW = neckW
+                        drawCache.uLensH = lensH; drawCache.uLensA = lensA
+                        drawCache.uDensity = density; drawCache.uBevel = bevelPx; drawCache.uDepth = depthPx
+                        drawCache.uSat = effSat; drawCache.uBright = effBright; drawCache.uDark = darkF
+                        drawCache.uDim = effDimming; drawCache.uHi = effHighlight
+                        drawCache.uLx = lightDir.x; drawCache.uLy = lightDir.y
+                        drawCache.uPR = effectivePanelTint.red; drawCache.uPG = effectivePanelTint.green
+                        drawCache.uPB = effectivePanelTint.blue; drawCache.uPA = effectivePanelTint.alpha
+                        drawCache.uAR = effectiveAnchorTint.red; drawCache.uAG = effectiveAnchorTint.green
+                        drawCache.uAB = effectiveAnchorTint.blue; drawCache.uAA = effectiveAnchorTint.alpha
+                        drawCache.uRimGain = effRimGain
+                        drawCache.uShadR = shadowSpreadPx; drawCache.uShadO = shadowOffYPx; drawCache.uShadOp = shadowOp
+                        drawCache.uPtrX = ptrX; drawCache.uPtrY = ptrY; drawCache.uPtrRad = ptrRadSafe; drawCache.uPtrStr = ptrStr
+                        drawCache.uGlowCx = glowCx; drawCache.uGlowCy = glowCy; drawCache.uGlowRx = glowRx; drawCache.uGlowRy = glowRy
+                        drawCache.uGlowBig = glowBig; drawCache.uGlowLit = glowLit; drawCache.uGlowGain = glowGain; drawCache.uGlowTarget = glowTarget
+                        drawCache.uAlpha = alphaNow
+                        drawCache.uExtraBlurPx = extraBlurPx
+                        drawCache.cachedEffect = eff
+                        popoverLayer.renderEffect = eff
+                    } else if (popoverLayer.renderEffect !== drawCache.cachedEffect) {
+                        popoverLayer.renderEffect = drawCache.cachedEffect
+                    }
 
                     translate(left = boxLeft.toFloat(), top = boxTop.toFloat()) {
                         drawLayer(popoverLayer)

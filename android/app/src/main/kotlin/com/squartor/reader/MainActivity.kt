@@ -34,11 +34,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.lifecycleScope
+import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.data.AppContentResolverHolder
+import com.squartor.reader.data.PdfPageBitmapCache
 import com.squartor.reader.data.SafZipReader
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache
+import com.squartor.reader.ui.reader.MangaHardwareEnhancer
+import com.squartor.reader.ui.reader.ReaderGalleryThumbCache
+import com.squartor.reader.ui.reader.ReaderImageCache
 import com.squartor.reader.ui.reader.ReaderPreloadCache
+import com.squartor.reader.ui.screens.FolderScanCoverCache
+import com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache
+import com.squartor.reader.ui.screens.StatsMangaHalftoneCache
 import com.squartor.reader.ui.screens.trimShelfCoverCache
 import com.squartor.reader.ui.state.AppViewModel
 import com.squartor.reader.ui.state.FolderScanCandidate
@@ -425,7 +435,7 @@ class MainActivity : ComponentActivity() {
         }
         val isRobolectricBoot = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
         if (!isRobolectricBoot) {
-            viewModel.evaluateFirstLaunchAllFilesPrompt(hasAllFilesAccess())
+            viewModel.evaluateFirstLaunchAllFilesPromptAsync(hasAllFilesAccess())
         } else {
             AppViewModel.updateAllFilesAccessState(hasAllFilesAccess())
         }
@@ -452,6 +462,7 @@ class MainActivity : ComponentActivity() {
             // Android 12+：不注册 setOnExitAnimationListener，避免系统 StartingWindow 移除后再异步
             // 把 SplashScreenView reparent 到 DecorView 引发「闪一下在读页 -> 瞬间回到图标 -> 再进在读页」竞态；
             // 仅通过 onPreDraw 等 Compose 完成真实书目/主题色/封面缓存重组后放行，由 SystemUI 在 SurfaceFlinger 层原子淡出。
+            val reportedFullyDrawn = java.util.concurrent.atomic.AtomicBoolean(false)
             val contentView = findViewById<View>(android.R.id.content)
             if (contentView != null) {
                 contentView.viewTreeObserver.addOnPreDrawListener(
@@ -463,6 +474,9 @@ class MainActivity : ComponentActivity() {
                                 viewModel.startupPrewarmReady.value
                             if (ready || timedOut) {
                                 contentView.viewTreeObserver.removeOnPreDrawListener(this)
+                                if (reportedFullyDrawn.compareAndSet(false, true)) {
+                                    runCatching { reportFullyDrawn() }
+                                }
                                 return true
                             }
                             return false
@@ -541,6 +555,16 @@ class MainActivity : ComponentActivity() {
         CoverAssetCache.trimMemory(level)
         trimShelfCoverCache(level)
         ReaderPreloadCache.trimMemory(level)
+        ReaderImageCache.trimMemory(level)
+        MangaHardwareEnhancer.trimMemory(level)
+        FixedLayoutPageBitmapCache.trimMemory(level)
+        PdfPageBitmapCache.trimMemory(level)
+        ReaderGalleryThumbCache.trimMemory(level)
+        StatsMangaHalftoneCache.trimMemory(level)
+        FolderScanCoverCache.trimMemory(level)
+        OnlineComicBlurredHeaderCache.trimMemory(level)
+        VeneraSourceRepository.trimMemoryIfInitialized(level)
+        LegadoSourceRepository.trimMemoryIfInitialized(level)
         if (level >= TRIM_MEMORY_BACKGROUND) {
             SafZipReader.evictAll()
         }

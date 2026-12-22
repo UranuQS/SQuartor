@@ -740,11 +740,21 @@ internal fun MainTabsStageContent(
             }
         }
     }
-    val tab1IsActiveState = remember {
+    val tab1HomeFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val tab1IsActiveState = remember(tab1HomeFlipHost) {
         derivedStateOf {
             selectedTabState.intValue == 1 &&
+                !readerFullyOpaqueState.value &&
+                retainedReaderBookIdState.value == null &&
                 !showStatsDetailState.value &&
-                !showImportPageState.value
+                !showImportPageState.value &&
+                !isThemeRevealingState.value &&
+                !isTabPagerTransitioningState.value &&
+                !showAddBookMenuState.value &&
+                !addPopoverPresentingState.value &&
+                !showCreateShelfFromDockState.value &&
+                tab1HomeFlipHost?.detailPageOverlayContentState?.value == null &&
+                tab1HomeFlipHost?.standaloneDetailLaunchState?.value == null
         }
     }
     val tab1AccelerateSeriesCloseState = remember {
@@ -770,6 +780,7 @@ internal fun MainTabsStageContent(
             (selectedTabState.intValue == 1 ||
                 activeTransitionToTabState.intValue == 1 ||
                 activeTransitionFromTabState.intValue == 1) &&
+                !readerFullyOpaqueState.value &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value
         }

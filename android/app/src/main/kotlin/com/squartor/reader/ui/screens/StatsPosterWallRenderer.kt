@@ -198,6 +198,17 @@ internal object StatsMangaHalftoneCache {
         }
     }
 
+    fun cachedKb(): Int = cache.size()
+
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        when {
+            level >= 40 -> cache.evictAll()
+            level >= 15 -> cache.trimToSize(16 * 1024)
+            else -> cache.trimToSize(32 * 1024)
+        }
+    }
+
     private fun scheduleTickBump() {
         if (tickPending.compareAndSet(false, true)) {
             bakeScope.launch {

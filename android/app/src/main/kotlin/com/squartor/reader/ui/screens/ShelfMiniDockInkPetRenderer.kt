@@ -9,12 +9,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -88,6 +97,7 @@ internal fun ShelfMiniDockInkPet(
     consumedRelocationEpochRef: IntArray? = null,
     relocationMovingDown: Boolean = true,
     dockTopDpProvider: (() -> Float)? = null,
+    isTickActiveState: State<Boolean>? = null,
     modifier: Modifier = Modifier,
 ) {
     val isRobolectric = remember { Build.FINGERPRINT.contains("robolectric", ignoreCase = true) }
@@ -149,38 +159,52 @@ internal fun ShelfMiniDockInkPet(
         }
     }
 
-    LaunchedEffect(isVisible, isRobolectric, gazeState) {
-        if (!isVisible || isRobolectric) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { nowNanos ->
-                val dtSec = if (lastNanos == 0L) {
-                    1f / 60f
-                } else {
-                    ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestIsVisibleState = rememberUpdatedState(isVisible)
+    val resolvedTickActiveState = remember(isTickActiveState) {
+        isTickActiveState ?: latestIsVisibleState
+    }
+    val latestActiveTabFraction = rememberUpdatedState(activeTabFraction)
+
+    LaunchedEffect(lifecycleOwner, resolvedTickActiveState, isRobolectric, gazeState) {
+        if (isRobolectric) return@LaunchedEffect
+        snapshotFlow { resolvedTickActiveState.value }
+            .distinctUntilChanged()
+            .collectLatest { tickActive ->
+                if (!tickActive) return@collectLatest
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    var lastNanos = 0L
+                    while (isActive) {
+                        withFrameNanos { nowNanos ->
+                            val dtSec = if (lastNanos == 0L) {
+                                1f / 60f
+                            } else {
+                                ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                            }
+                            lastNanos = nowNanos
+                            val scrollNow = scrollYPxProvider?.invoke() ?: 0f
+                            // Eye position in root px: seated-box center + vertical fling offset + upright/inverted face offset
+                            val faceDyDp = -16f * (if (rig.restInverted) -1f else 1f)
+                            petEyeCenterRootRef[0] = petBaseCenterRootRef[0] + rig.slimeSwayXDp * densityPxPerDp
+                            petEyeCenterRootRef[1] = petBaseCenterRootRef[1] +
+                                (INK_PET_SEAT_FRAC * INK_PET_HEIGHT_DP.value - INK_PET_HEIGHT_DP.value * 0.5f + faceDyDp + rig.slimeDropYSpring.value) *
+                                densityPxPerDp
+                            rig.step(
+                                dtSec = dtSec,
+                                gazeState = gazeState,
+                                eyeCenterRootX = petEyeCenterRootRef[0],
+                                eyeCenterRootY = petEyeCenterRootRef[1],
+                                softRadiusPx = softRadiusPx,
+                                activeTabFraction = latestActiveTabFraction.value,
+                                scrollYPx = scrollNow,
+                                densityPxPerDp = densityPxPerDp,
+                                dockTopDp = dockTopDpProvider?.invoke() ?: Float.NaN,
+                            )
+                            frameTick.longValue = nowNanos
+                        }
+                    }
                 }
-                lastNanos = nowNanos
-                val scrollNow = scrollYPxProvider?.invoke() ?: 0f
-                // Eye position in root px: seated-box center + vertical fling offset + upright/inverted face offset
-                val faceDyDp = -16f * (if (rig.restInverted) -1f else 1f)
-                petEyeCenterRootRef[0] = petBaseCenterRootRef[0] + rig.slimeSwayXDp * densityPxPerDp
-                petEyeCenterRootRef[1] = petBaseCenterRootRef[1] +
-                    (INK_PET_SEAT_FRAC * INK_PET_HEIGHT_DP.value - INK_PET_HEIGHT_DP.value * 0.5f + faceDyDp + rig.slimeDropYSpring.value) *
-                    densityPxPerDp
-                rig.step(
-                    dtSec = dtSec,
-                    gazeState = gazeState,
-                    eyeCenterRootX = petEyeCenterRootRef[0],
-                    eyeCenterRootY = petEyeCenterRootRef[1],
-                    softRadiusPx = softRadiusPx,
-                    activeTabFraction = activeTabFraction,
-                    scrollYPx = scrollNow,
-                    densityPxPerDp = densityPxPerDp,
-                    dockTopDp = dockTopDpProvider?.invoke() ?: Float.NaN,
-                )
-                frameTick.longValue = nowNanos
             }
-        }
     }
 
     Box(

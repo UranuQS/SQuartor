@@ -1440,6 +1440,36 @@ class VeneraSourceRepository internal constructor(
         }.getOrDefault(false)
     }
 
+    fun cachedCoverBitmapBytes(): Long = synchronized(coverBitmapCacheLock) { coverBitmapCacheBytes }
+
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        if (level >= 15) {
+            synchronized(unscrambledHandoffLock) {
+                unscrambledHandoff.clear()
+            }
+        }
+        val targetBytes = when {
+            level >= 40 -> 0L
+            level >= 20 -> 16L * 1024L * 1024L
+            level >= 15 -> 12L * 1024L * 1024L
+            else -> 24L * 1024L * 1024L
+        }
+        synchronized(coverBitmapCacheLock) {
+            if (targetBytes <= 0L) {
+                coverBitmapCache.clear()
+                coverBitmapCacheBytes = 0L
+            } else {
+                val it = coverBitmapCache.entries.iterator()
+                while (coverBitmapCacheBytes > targetBytes && it.hasNext()) {
+                    val eldest = it.next()
+                    coverBitmapCacheBytes = (coverBitmapCacheBytes - estimateBitmapBytes(eldest.value)).coerceAtLeast(0L)
+                    it.remove()
+                }
+            }
+        }
+    }
+
     fun close() {
         runtime.close()
         synchronized(coverBitmapCacheLock) {
@@ -1454,6 +1484,10 @@ class VeneraSourceRepository internal constructor(
     companion object {
         @Volatile
         private var instance: VeneraSourceRepository? = null
+
+        fun trimMemoryIfInitialized(level: Int) {
+            instance?.trimMemory(level)
+        }
 
         fun getInstance(context: Context): VeneraSourceRepository {
             instance?.let { return it }

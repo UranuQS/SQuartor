@@ -429,6 +429,9 @@ private class SingleAgslGlassDrawCache {
     var uHi: Float = Float.NaN
     var uLx: Float = Float.NaN
     var uLy: Float = Float.NaN
+    var cachedLightAngle: Float = Float.NaN
+    var cachedLightX: Float = 0f
+    var cachedLightY: Float = 0f
     var uTintR: Float = Float.NaN
     var uTintG: Float = Float.NaN
     var uTintB: Float = Float.NaN
@@ -854,7 +857,14 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     abs(sampledInvSx - drawCache.lastInvSx) > 0.001f ||
                     abs(sampledInvSy - drawCache.lastInvSy) > 0.001f
 
-                val (lx, ly) = computeLightDirection(g.lightAngle)
+                if (drawCache.cachedLightAngle != g.lightAngle) {
+                    val rad = Math.toRadians(g.lightAngle.toDouble())
+                    drawCache.cachedLightX = cos(rad).toFloat()
+                    drawCache.cachedLightY = sin(rad).toFloat()
+                    drawCache.cachedLightAngle = g.lightAngle
+                }
+                val lx = drawCache.cachedLightX
+                val ly = drawCache.cachedLightY
                 val bevelPx = g.refractionHeight.toPx().coerceAtLeast(1f)
                 val depthPx = g.refractionAmount.toPx().coerceAtLeast(0f)
                 val sat = g.saturation

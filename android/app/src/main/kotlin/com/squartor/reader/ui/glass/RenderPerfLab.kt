@@ -27,6 +27,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.roundToInt
 
 /**
@@ -90,6 +93,34 @@ object RenderPerfLabState {
         heroCardMode = LabHeroCardRenderMode.entries.getOrElse(
             prefs.getInt("hero_card_mode", LabHeroCardRenderMode.FullLiquidRefraction.ordinal),
         ) { LabHeroCardRenderMode.FullLiquidRefraction }
+    }
+
+    /** Off-main-thread startup initializer: reads SharedPreferences on Dispatchers.IO, updates Compose states on Main. */
+    suspend fun initOffMainThread(context: Context) {
+        if (initialized) return
+        val appCtx = context.applicationContext
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val fps = prefs.getBoolean("show_fps_hud", false)
+            val res = LabPreBlurResolution.entries.getOrElse(
+                prefs.getInt("pre_blur_resolution", LabPreBlurResolution.Third.ordinal),
+            ) { LabPreBlurResolution.Third }
+            val tap = prefs.getBoolean("tap_lifts_dock_droplet_v2", true)
+            val wf = LabWaterfallMode.entries.getOrElse(
+                prefs.getInt("waterfall_mode", LabWaterfallMode.Dynamic.ordinal),
+            ) { LabWaterfallMode.Dynamic }
+            val hc = LabHeroCardRenderMode.entries.getOrElse(
+                prefs.getInt("hero_card_mode", LabHeroCardRenderMode.FullLiquidRefraction.ordinal),
+            ) { LabHeroCardRenderMode.FullLiquidRefraction }
+            arrayOf<Any>(fps, res, tap, wf, hc)
+        }
+        if (initialized) return
+        initialized = true
+        showFpsHud = loaded[0] as Boolean
+        preBlurResolution = loaded[1] as LabPreBlurResolution
+        tapLiftsDockDroplet = loaded[2] as Boolean
+        waterfallMode = loaded[3] as LabWaterfallMode
+        heroCardMode = loaded[4] as LabHeroCardRenderMode
     }
 
     private fun save(context: Context) {
@@ -158,13 +189,14 @@ fun RenderPerfFpsHudOverlay(
     var displayFps by remember { mutableIntStateOf(0) }
     var displayMaxMs by remember { mutableDoubleStateOf(0.0) }
 
-    DisposableEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
         val choreographer = Choreographer.getInstance()
         var lastFrameNs = 0L
         var windowStartNs = 0L
         var frameCount = 0
         var maxDeltaNs = 0L
-        var active = true
+        var active = false
         val callback = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 if (!active) return
@@ -190,10 +222,34 @@ fun RenderPerfFpsHudOverlay(
                 choreographer.postFrameCallback(this)
             }
         }
-        choreographer.postFrameCallback(callback)
-        onDispose {
+        fun startLoop() {
+            if (active) return
+            active = true
+            lastFrameNs = 0L
+            windowStartNs = 0L
+            frameCount = 0
+            maxDeltaNs = 0L
+            choreographer.postFrameCallback(callback)
+        }
+        fun stopLoop() {
+            if (!active) return
             active = false
             choreographer.removeFrameCallback(callback)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> startLoop()
+                Lifecycle.Event.ON_PAUSE -> stopLoop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            startLoop()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stopLoop()
         }
     }
 

@@ -611,8 +611,10 @@ fun ReadingNowScreen(
             onVisualStateChanged = onVisualStateChanged,
         )
         // Silently pre-mount the Back face container ONLY when at least one online extension is
-        // enabled; when all online extensions are OFF, keep pure local Home zero-overhead!
-        LaunchedEffect(anyOnlineExtEnabled) {
+        // enabled; warm Venera/Legado singletons & browse prefs on Dispatchers.IO BEFORE mounting
+        // so the t=950ms pre-mount incurs 0ms Main-Thread disk I/O jank!
+        val homeAppContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+        LaunchedEffect(anyOnlineExtEnabled, homeAppContext) {
             if (!anyOnlineExtEnabled) {
                 if (homeFlipProgressState.floatValue <= 0.0015f) {
                     hasEverMountedSearchBackFace = false
@@ -621,6 +623,17 @@ fun ReadingNowScreen(
             }
             if (!hasEverMountedSearchBackFace) {
                 kotlinx.coroutines.delay(950L)
+                val warmComic = homeSearchFlipHost.onlineComicEnabledState.value
+                val warmNovel = homeSearchFlipHost.onlineNovelEnabledState.value
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { homeSearchFlipHost.hydrateSavedPrefsFromDisk() }
+                    if (warmComic) {
+                        runCatching { com.squartor.reader.comic.VeneraSourceRepository.getInstance(homeAppContext) }
+                    }
+                    if (warmNovel) {
+                        runCatching { com.squartor.reader.novel.LegadoSourceRepository.getInstance(homeAppContext) }
+                    }
+                }
                 if (!hasEverMountedSearchBackFace) {
                     hasEverMountedSearchBackFace = true
                 }

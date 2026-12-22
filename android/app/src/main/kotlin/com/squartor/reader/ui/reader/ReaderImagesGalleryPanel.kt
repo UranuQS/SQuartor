@@ -122,11 +122,32 @@ private enum class GalleryFilterTab(val label: String) {
 }
 
 internal object ReaderGalleryThumbCache {
-    private val cache = object : LruCache<String, ImageBitmap>(96) {}
+    // Byte-budgeted 32 MB LRU (replaces unbounded 96-entry count cap that could pin full-res
+    // bitmaps inherited from ReaderImageCache).
+    private const val MAX_CACHE_KB = 32 * 1024
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
+    }
     private val aspectCache = object : LruCache<String, Float>(256) {}
 
     fun get(src: String): ImageBitmap? = cache.get(src)
     fun getAspect(src: String): Float? = aspectCache.get(src)
+    fun cachedKb(): Int = cache.size()
+
+    internal fun put(src: String, bmp: ImageBitmap) {
+        cache.put(src, bmp)
+    }
+
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        when {
+            level >= 40 -> cache.evictAll()
+            level >= 20 -> cache.trimToSize(8 * 1024)
+            level >= 15 -> cache.trimToSize(8 * 1024)
+            else -> cache.trimToSize(16 * 1024)
+        }
+    }
 
     suspend fun load(src: String): ImageBitmap? {
         cache.get(src)?.let { return it }
@@ -477,6 +498,7 @@ private fun GalleryWaterfallCard(
     val isRobolectric = remember { isRobolectricRuntime() }
     val initialCached = remember(item.imageSrc) { ReaderGalleryThumbCache.get(item.imageSrc) }
     var bitmap by remember(item.imageSrc) { mutableStateOf(initialCached) }
+    var loadCompleted by remember(item.imageSrc) { mutableStateOf(initialCached != null) }
     var aspect by remember(item.imageSrc) {
         mutableStateOf(ReaderGalleryThumbCache.getAspect(item.imageSrc) ?: 0.72f)
     }
@@ -485,12 +507,16 @@ private fun GalleryWaterfallCard(
 
     LaunchedEffect(item.imageSrc) {
         if (bitmap == null) {
-            val loaded = ReaderGalleryThumbCache.load(item.imageSrc)
-            if (loaded != null) {
-                bitmap = loaded
-                if (loaded.width > 0 && loaded.height > 0) {
-                    aspect = (loaded.width.toFloat() / loaded.height.toFloat()).coerceIn(0.45f, 1.85f)
+            try {
+                val loaded = ReaderGalleryThumbCache.load(item.imageSrc)
+                if (loaded != null) {
+                    bitmap = loaded
+                    if (loaded.width > 0 && loaded.height > 0) {
+                        aspect = (loaded.width.toFloat() / loaded.height.toFloat()).coerceIn(0.45f, 1.85f)
+                    }
                 }
+            } finally {
+                loadCompleted = true
             }
         }
     }
@@ -538,7 +564,7 @@ private fun GalleryWaterfallCard(
         ) {
             val img = bitmap
             if (img == null || revealProgress.value < 0.999f) {
-                val shimmerPhase = if (!isRobolectric && img == null) {
+                val shimmerPhaseState = if (!isRobolectric && img == null && !loadCompleted) {
                     val inf = rememberInfiniteTransition(label = "galleryThumbShimmer")
                     inf.animateFloat(
                         initialValue = -0.5f,
@@ -548,15 +574,16 @@ private fun GalleryWaterfallCard(
                             repeatMode = RepeatMode.Restart,
                         ),
                         label = "galleryThumbShimmerPhase",
-                    ).value
+                    )
                 } else {
-                    Float.NaN
+                    null
                 }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
+                            val shimmerPhase = shimmerPhaseState?.value ?: Float.NaN
                             if (!shimmerPhase.isNaN()) {
                                 val w = size.width.coerceAtLeast(1f)
                                 val sx = w * shimmerPhase - w * 0.5f

@@ -319,14 +319,30 @@ object CoverAssetCache {
 
     internal const val COLOR_ALGO_VERSION = "v4_oklab_saliency"
 
+    fun cachedThumbKb(): Int = thumbCache.size()
+
     fun trimMemory(level: Int) {
         if (level < 20) return
         AmbientWaterfallRenderer.evictWaterfallGradientCaches()
-        if (level >= 40) {
-            rawCoverBitmapCache.trimToSize(20)
-            waterfallSharpTileCache.trimToSize(40)
-        } else {
-            rawCoverBitmapCache.trimToSize(40)
+        when {
+            level >= 60 -> {
+                thumbCache.evictAll()
+                thumbIsExtendedByBookId.clear()
+                rawCoverBitmapCache.evictAll()
+                waterfallSharpTileCache.evictAll()
+            }
+            level >= 40 -> {
+                // Reclaim up to ~88 MB of thumbCache under TRIM_MEMORY_BACKGROUND while keeping
+                // the ~24 MB most-recently-seen shelf/home covers warm for instant resume.
+                thumbCache.trimToSize(24 * 1024)
+                thumbIsExtendedByBookId.keys.retainAll(thumbCache.snapshot().keys)
+                rawCoverBitmapCache.trimToSize(20)
+                waterfallSharpTileCache.trimToSize(40)
+            }
+            else -> {
+                // TRIM_MEMORY_UI_HIDDEN (20): keep thumbCache intact for 0ms return to Shelf/Home.
+                rawCoverBitmapCache.trimToSize(40)
+            }
         }
     }
 
@@ -605,6 +621,7 @@ object CoverAssetCache {
 
         val gate = Semaphore(6)
         val recentSet = visibleRecentBooks.asSequence().map { it.id }.toSet()
+        val waterfallIdSet = waterfallBooks.asSequence().map { it.id }.toHashSet()
         val waterfallOnly = waterfallBooks.filter {
             !it.coverPath.isNullOrBlank() &&
                 it.id != heroBook?.id &&
@@ -617,16 +634,22 @@ object CoverAssetCache {
                 visibleRecentBooks.forEachIndexed { index, book ->
                     if (!book.coverPath.isNullOrBlank() && book.id != heroBook?.id) {
                         val loadExtended = index < 6
+                        val needsWaterfallTile = book.id in waterfallIdSet
                         add(
                             async(Dispatchers.IO) {
                                 gate.withPermit {
+                                    val hadTileBefore = waterfallSharpTileCache.get(book.id) != null
                                     val thumbChanged = loadInternal(
                                         book = book,
                                         includeExtendedAssets = loadExtended,
                                         bumpTick = false,
                                         isHomeRelevant = true,
+                                        bakeWaterfallTile = loadExtended || needsWaterfallTile,
                                     )
-                                    val tileChanged = if (waterfallSharpTileCache.get(book.id) == null) {
+                                    val tileChangedFromDecode = !hadTileBefore && waterfallSharpTileCache.get(book.id) != null
+                                    val tileChanged = if (tileChangedFromDecode) {
+                                        true
+                                    } else if (needsWaterfallTile && waterfallSharpTileCache.get(book.id) == null) {
                                         loadWaterfallTileOnly(book)
                                     } else {
                                         false

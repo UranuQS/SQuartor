@@ -122,6 +122,32 @@ internal object ReaderImageCache {
         bytesCache.remove(src)
     }
 
+    fun cachedBitmapKb(): Int = bitmapCache.size()
+
+    fun cachedBytesKb(): Int = bytesCache.size()
+
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        when {
+            level >= 40 -> {
+                bitmapCache.evictAll()
+                bytesCache.evictAll()
+            }
+            level >= 20 -> {
+                bitmapCache.trimToSize((bitmapCacheMaxKb / 3).coerceAtLeast(16 * 1024))
+                bytesCache.trimToSize(8 * 1024)
+            }
+            level >= 15 -> {
+                bitmapCache.trimToSize((bitmapCacheMaxKb / 4).coerceAtLeast(12 * 1024))
+                bytesCache.trimToSize(6 * 1024)
+            }
+            else -> {
+                bitmapCache.trimToSize(bitmapCacheMaxKb / 2)
+                bytesCache.trimToSize(12 * 1024)
+            }
+        }
+    }
+
     fun getOrRegisterInFlight(
         src: String,
         candidate: CompletableDeferred<ImageBitmap?>,

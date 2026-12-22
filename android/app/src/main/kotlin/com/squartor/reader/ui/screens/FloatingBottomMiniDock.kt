@@ -2264,10 +2264,30 @@ internal fun UnifiedFloatingBottomMiniDock(
                     lastShelfPetReactionKeyRef[0] = shelfPetReactionKey
                 }
                 val stablePetReactionKey = lastShelfPetReactionKeyRef[0] ?: shelfIdx
+                val bottomPetTickActiveState = remember(
+                    globallySuppressedState,
+                    settledModeState,
+                    isTabPagerTransitioningState,
+                    homeSearchFlipHost,
+                ) {
+                    derivedStateOf {
+                        !globallySuppressedState.value &&
+                            settledModeState.value == UnifiedMiniDockMode.Shelf &&
+                            !isTabPagerTransitioningState.value &&
+                            homeSearchFlipHost?.detailPageOverlayContentState?.value == null &&
+                            homeSearchFlipHost?.standaloneDetailLaunchState?.value == null &&
+                            evalLiveRise() > 0.35f
+                    }
+                }
+                val bottomPetTouchableState = remember(bottomPetTickActiveState) {
+                    derivedStateOf {
+                        bottomPetTickActiveState.value && evalLiveRise() >= 0.5f
+                    }
+                }
                 ShelfMiniDockInkPet(
                     isLight = appPalette.isLight,
-                    isVisible = isShelfPrimary && evalLiveRise() > 0.35f,
-                    touchEnabled = isShelfPrimary && evalLiveRise() >= 0.5f,
+                    isVisible = bottomPetTickActiveState.value,
+                    touchEnabled = bottomPetTouchableState.value,
                     reactionKey = stablePetReactionKey,
                     selectedTabIndex = shelfIdx,
                     tabCount = SHELF_MINI_LABELS.size,
@@ -2276,6 +2296,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                     relocationEpoch = shelfPetRelocationEpoch,
                     consumedRelocationEpochRef = consumedShelfRelocationEpochRef,
                     relocationMovingDown = shelfFlightToBottom,
+                    isTickActiveState = bottomPetTickActiveState,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .offset(x = petOffsetXDp, y = 3.12.dp)

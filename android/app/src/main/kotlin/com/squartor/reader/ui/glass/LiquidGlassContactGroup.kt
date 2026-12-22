@@ -570,6 +570,8 @@ private class ContactGroupAgslDrawCache {
     var uGlowBig = Float.NaN; var uGlowLit = Float.NaN; var uGlowGain = Float.NaN; var uGlowBodyIdx = Float.NaN
 
     var cachedEffect: ComposeRenderEffect? = null
+    val slotScratch = Array(3) { MutableResolvedSlotGeometry() }
+    val slotOrder = IntArray(3)
 
     fun reset() {
         lastBoxLeft = Int.MIN_VALUE
@@ -613,18 +615,18 @@ private class ContactGroupAgslDrawCache {
 private fun contactGroupNearEq(a: Float, b: Float, eps: Float = 0.002f): Boolean =
     !a.isNaN() && abs(a - b) <= eps
 
-private data class ResolvedSlotGeometry(
-    val slot: LiquidGlassContactBodySlot,
-    val restCenterX: Float,
-    val liveCx: Float,
-    val liveCy: Float,
-    val liveHalfW: Float,
-    val liveHalfH: Float,
-    val liveScaleX: Float,
-    val liveScaleY: Float,
-    val alpha: Float,
-    val shadowScale: Float,
-)
+private class MutableResolvedSlotGeometry {
+    var slot: LiquidGlassContactBodySlot? = null
+    var restCenterX: Float = 0f
+    var liveCx: Float = 0f
+    var liveCy: Float = 0f
+    var liveHalfW: Float = 1f
+    var liveHalfH: Float = 1f
+    var liveScaleX: Float = 1f
+    var liveScaleY: Float = 1f
+    var alpha: Float = 0f
+    var shadowScale: Float = 0f
+}
 
 /**
  * Single-pass AGSL Liquid Glass contact-fusion host for up to 3 adjacent `LiquidGlassOrb` /
@@ -800,7 +802,9 @@ fun LiquidGlassContactGroup(
                     val gCoords = groupCoordsRef[0]?.takeIf { it.isAttached } ?: return@drawBehind
                     if (host.slots.isEmpty()) return@drawBehind
 
-                    val resolved = ArrayList<ResolvedSlotGeometry>(host.slots.size)
+                    var count = 0
+                    val scratch = drawCache.slotScratch
+                    val order = drawCache.slotOrder
                     for (i in host.slots.indices) {
                         val slot = host.slots[i]
                         val sCoords = slot.coordsProvider()?.takeIf { it.isAttached } ?: continue
@@ -818,24 +822,39 @@ fun LiquidGlassContactGroup(
                         val sy = slot.liveScaleYProvider(restW, restH, density).coerceIn(0.5f, 1.6f)
                         val alpha = slot.alphaProvider().coerceIn(0f, 1f)
                         val sScale = slot.shadowScaleProvider().coerceAtLeast(0f)
-                        resolved.add(
-                            ResolvedSlotGeometry(
-                                slot = slot,
-                                restCenterX = restCx,
-                                liveCx = liveCx,
-                                liveCy = liveCy,
-                                liveHalfW = (restW * 0.5f * sx).coerceAtLeast(1f),
-                                liveHalfH = (restH * 0.5f * sy).coerceAtLeast(1f),
-                                liveScaleX = sx,
-                                liveScaleY = sy,
-                                alpha = alpha,
-                                shadowScale = sScale,
-                            ),
-                        )
+                        // Insert directly into the 3-slot scratch buffer sorted ascending by `restCenterX`
+                        val targetIdx: Int
+                        if (count < 3) {
+                            targetIdx = count
+                            order[count] = count
+                            count++
+                        } else {
+                            // Keep the 3 leftmost slots if >3 were ever registered (matches sortBy + take(3))
+                            val rightmostOrderIdx = order[2]
+                            if (restCx >= scratch[rightmostOrderIdx].restCenterX) continue
+                            targetIdx = rightmostOrderIdx
+                        }
+                        val dst = scratch[targetIdx]
+                        dst.slot = slot
+                        dst.restCenterX = restCx
+                        dst.liveCx = liveCx
+                        dst.liveCy = liveCy
+                        dst.liveHalfW = (restW * 0.5f * sx).coerceAtLeast(1f)
+                        dst.liveHalfH = (restH * 0.5f * sy).coerceAtLeast(1f)
+                        dst.liveScaleX = sx
+                        dst.liveScaleY = sy
+                        dst.alpha = alpha
+                        dst.shadowScale = sScale
+                        // Maintain sorted `order[0 until count]` by `restCenterX` (<= 2 swaps)
+                        var k = count - 1
+                        while (k > 0 && scratch[order[k]].restCenterX < scratch[order[k - 1]].restCenterX) {
+                            val tmp = order[k]
+                            order[k] = order[k - 1]
+                            order[k - 1] = tmp
+                            k--
+                        }
                     }
-                    if (resolved.isEmpty()) return@drawBehind
-                    resolved.sortBy { it.restCenterX }
-                    val count = min(resolved.size, 3)
+                    if (count == 0) return@drawBehind
 
                     var anyVisible = false
                     var maxSlotShadowScale = 0f
@@ -844,7 +863,7 @@ fun LiquidGlassContactGroup(
                     var maxX = Float.NEGATIVE_INFINITY
                     var maxY = Float.NEGATIVE_INFINITY
                     for (i in 0 until count) {
-                        val b = resolved[i]
+                        val b = scratch[order[i]]
                         if (b.alpha > 0.005f) {
                             anyVisible = true
                             if (b.shadowScale > maxSlotShadowScale) maxSlotShadowScale = b.shadowScale
@@ -920,21 +939,21 @@ fun LiquidGlassContactGroup(
                             backdropH = backdropH,
                         )
 
-                        val b0 = resolved[0]
+                        val b0 = scratch[order[0]]
                         val f0x = b0.liveCx - boxLeft.toFloat()
                         val f0y = b0.liveCy - boxTop.toFloat()
                         val f0w = b0.liveHalfW
                         val f0h = b0.liveHalfH
                         val a0 = b0.alpha
 
-                        val b1 = if (count >= 2) resolved[1] else null
+                        val b1 = if (count >= 2) scratch[order[1]] else null
                         val f1x = if (b1 != null) b1.liveCx - boxLeft.toFloat() else 0f
                         val f1y = if (b1 != null) b1.liveCy - boxTop.toFloat() else 0f
                         val f1w = b1?.liveHalfW ?: 1f
                         val f1h = b1?.liveHalfH ?: 1f
                         val a1 = b1?.alpha ?: 0f
 
-                        val b2 = if (count >= 3) resolved[2] else null
+                        val b2 = if (count >= 3) scratch[order[2]] else null
                         val f2x = if (b2 != null) b2.liveCx - boxLeft.toFloat() else 0f
                         val f2y = if (b2 != null) b2.liveCy - boxTop.toFloat() else 0f
                         val f2w = b2?.liveHalfW ?: 1f
@@ -947,9 +966,10 @@ fun LiquidGlassContactGroup(
                         var bestGlowIdx = -1
                         var bestGlowVal = 0.002f
                         for (i in 0 until count) {
-                            val item = resolved[i]
-                            if (item.alpha > 0.005f && item.slot.showSpotlightProvider()) {
-                                val gv = item.slot.glowDriver.glowAnim.value.coerceIn(0f, 1f)
+                            val item = scratch[order[i]]
+                            val itemSlot = item.slot ?: continue
+                            if (item.alpha > 0.005f && itemSlot.showSpotlightProvider()) {
+                                val gv = itemSlot.glowDriver.glowAnim.value.coerceIn(0f, 1f)
                                 if (gv > bestGlowVal) {
                                     bestGlowVal = gv
                                     bestGlowIdx = i
@@ -966,8 +986,8 @@ fun LiquidGlassContactGroup(
                         var glowGain = 1.667f
                         var glowBodyIdx = 0f
                         if (bestGlowIdx >= 0) {
-                            val pressedItem = resolved[bestGlowIdx]
-                            val driver = pressedItem.slot.glowDriver
+                            val pressedItem = scratch[order[bestGlowIdx]]
+                            val driver = pressedItem.slot!!.glowDriver
                             val liveW = pressedItem.liveHalfW * 2f
                             val liveH = pressedItem.liveHalfH * 2f
                             val gp = computeGlasmioPressGlowParams(
@@ -1013,7 +1033,7 @@ fun LiquidGlassContactGroup(
                         val dimF = g.dimming.coerceIn(0f, 1f)
                         val hiF = g.highlightIntensity
                         val tintColor = g.tint
-                        val t0Col = b0.slot.tintOverrideProvider().takeIf { it.isSpecified } ?: tintColor
+                        val t0Col = b0.slot?.tintOverrideProvider?.invoke()?.takeIf { it.isSpecified } ?: tintColor
                         val t1Col = b1?.slot?.tintOverrideProvider?.invoke()?.takeIf { it.isSpecified } ?: tintColor
                         val t2Col = b2?.slot?.tintOverrideProvider?.invoke()?.takeIf { it.isSpecified } ?: tintColor
                         val t0a = if (t0Col != Color.Unspecified) (t0Col.alpha * 0.85f).coerceIn(0f, 1f) else 0f
@@ -1232,9 +1252,9 @@ fun LiquidGlassContactGroup(
                             .copy(alpha = if (latestIsDark) 0.14f else 0.08f)
                         val stroke = Stroke(width = 0.55.dp.toPx())
                         for (i in 0 until count) {
-                            val b = resolved[i]
+                            val b = scratch[order[i]]
                             if (b.alpha <= 0.005f) continue
-                            val slotFill = b.slot.tintOverrideProvider().takeIf { it.isSpecified } ?: fb
+                            val slotFill = b.slot?.tintOverrideProvider?.invoke()?.takeIf { it.isSpecified } ?: fb
                             val r = min(b.liveHalfW, b.liveHalfH)
                             val cr = CornerRadius(r, r)
                             val tl = Offset(b.liveCx - b.liveHalfW, b.liveCy - b.liveHalfH)

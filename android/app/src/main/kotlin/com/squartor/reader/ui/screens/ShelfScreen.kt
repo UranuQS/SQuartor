@@ -114,6 +114,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1536,6 +1537,28 @@ fun ShelfScreen(
                 enabled = useShelfTopPreBlur,
             )
             val waterfallStageCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+            LaunchedEffect(useShelfTopPreBlur, sharedTopChromeHost, targetSearchVisible, resolvedIsVisibleState) {
+                if (!useShelfTopPreBlur) {
+                    shelfTopPreBlur.releaseOffscreen()
+                    waterfallTopPreBlur.releaseOffscreen()
+                    return@LaunchedEffect
+                }
+                snapshotFlow {
+                    val visible = resolvedIsVisibleState.value
+                    val needShelfTop = visible && (sharedTopChromeHost == null || targetSearchVisible || searchExpandAnim.value > 0.004f)
+                    val needWaterfallTop = visible && (hasWaterfallHeader || effectiveStraddleFlightFromBottomActive)
+                    needShelfTop to needWaterfallTop
+                }.distinctUntilChanged().collectLatest { (needShelfTop, needWaterfallTop) ->
+                    if (!needShelfTop) shelfTopPreBlur.releaseOffscreen()
+                    if (!needWaterfallTop) waterfallTopPreBlur.releaseOffscreen()
+                }
+            }
+            DisposableEffect(shelfTopPreBlur, waterfallTopPreBlur) {
+                onDispose {
+                    shelfTopPreBlur.releaseOffscreen()
+                    waterfallTopPreBlur.releaseOffscreen()
+                }
+            }
             val waterfallChromeVitroBackdrop = if (useShelfTopPreBlur && waterfallTopPreBlur.backdrop != null) {
                 waterfallTopPreBlur.backdrop
             } else {
@@ -1625,46 +1648,52 @@ fun ShelfScreen(
                         if (useShelfTopPreBlur) {
                             val searchOpenFrac = searchExpandAnim.value.coerceIn(0f, 1f)
                             val searchBackdropActive = targetSearchVisible || searchOpenFrac > 0.004f
-                            val topRegionFraction = if (searchBackdropActive) 0.34f else 0.24f
-                            val scrollTick = headerScrollState.scrollBakeTickPx.floatValue.roundToInt().toLong()
-                            val scrollPxNow = headerScrollState.readScrollYPx(collapseDistancePx)
-                            val waterfallVisibleNow = hasWaterfallHeader &&
-                                scrollPxNow < collapseDistancePx * 0.96f
-                            val flowBakeBucket = if (waterfallVisibleNow) {
-                                shelfWaterfallFlowBakeBucketState.intValue.toLong() and 0xFFFFL
-                            } else {
-                                0L
+                            // Under the root shell (`sharedTopChromeHost != null`), `shelfTopPreBlur` is
+                            // consumed strictly by `ShelfSearchFilterSlot`; skip 16ms/84ms Gaussian bakes
+                            // completely whenever Shelf search is closed.
+                            if (sharedTopChromeHost == null || searchBackdropActive) {
+                                val topRegionFraction = if (searchBackdropActive) 0.34f else 0.24f
+                                val scrollTick = headerScrollState.scrollBakeTickPx.floatValue.roundToInt().toLong()
+                                val scrollPxNow = headerScrollState.readScrollYPx(collapseDistancePx)
+                                val waterfallVisibleNow = hasWaterfallHeader &&
+                                    scrollPxNow < collapseDistancePx * 0.96f
+                                val flowBakeBucket = if (waterfallVisibleNow) {
+                                    shelfWaterfallFlowBakeBucketState.intValue.toLong() and 0xFFFFL
+                                } else {
+                                    0L
+                                }
+                                val filterKey = shelfReadingStyle.activeWaterfallFilter(palette.isLight).ordinal.toLong()
+                                val topSig = ((((((((if (palette.isLight) 1L else 0L) * 31L +
+                                    (if (hasWaterfallHeader) 1L else 0L)) * 31L +
+                                    palette.primary.toArgb().toLong()) * 31L +
+                                    shelfWaterfallSeedColor.toArgb().toLong()) * 31L +
+                                    (shelfPreBlurDp * 100f).roundToInt().toLong()) * 31L +
+                                    (topRegionFraction * 100f).roundToInt().toLong()) * 31L +
+                                    (if (searchBackdropActive) 1L else 0L)) * 31L +
+                                    filterKey) * 31L +
+                                    ((scrollTick and 0xFFFFL) xor (flowBakeBucket shl 16))
+                                val forceImmediate = shelfRootPagerTransState?.value == true ||
+                                    !resolvedIsVisibleState.value ||
+                                    searchOpenFrac in 0.005f..0.995f ||
+                                    effectiveStraddleFlightFromBottomActive ||
+                                    !shelfTopPreBlur.hasBaked
+                                val isScrollingNow = scrollPxNow > 1f
+                                shelfTopPreBlur.bakeTopRegion(
+                                    drawScope = this,
+                                    sourceBackdrop = shelfStageVitroBackdrop,
+                                    fullResBlurPx = shelfPreBlurDp.dp.toPx(),
+                                    downsampleScale = shelfPreBlurScale,
+                                    heightFraction = topRegionFraction,
+                                    sourceCoords = shelfStageCoordsRef[0],
+                                    minBakeIntervalMs = when {
+                                        forceImmediate -> 0L
+                                        isScrollingNow -> 16L
+                                        shelfFilterSlidingRef[0] -> 32L
+                                        else -> 84L
+                                    },
+                                    contentSignature = topSig,
+                                )
                             }
-                            val filterKey = shelfReadingStyle.activeWaterfallFilter(palette.isLight).ordinal.toLong()
-                            val topSig = ((((((((if (palette.isLight) 1L else 0L) * 31L +
-                                (if (hasWaterfallHeader) 1L else 0L)) * 31L +
-                                palette.primary.toArgb().toLong()) * 31L +
-                                shelfWaterfallSeedColor.toArgb().toLong()) * 31L +
-                                (shelfPreBlurDp * 100f).roundToInt().toLong()) * 31L +
-                                (topRegionFraction * 100f).roundToInt().toLong()) * 31L +
-                                (if (searchBackdropActive) 1L else 0L)) * 31L +
-                                filterKey) * 31L +
-                                ((scrollTick and 0xFFFFL) xor (flowBakeBucket shl 16))
-                            val forceImmediate = shelfRootPagerTransState?.value == true ||
-                                !resolvedIsVisibleState.value ||
-                                searchOpenFrac in 0.005f..0.995f ||
-                                effectiveStraddleFlightFromBottomActive
-                            val isScrollingNow = scrollPxNow > 1f
-                            shelfTopPreBlur.bakeTopRegion(
-                                drawScope = this,
-                                sourceBackdrop = shelfStageVitroBackdrop,
-                                fullResBlurPx = shelfPreBlurDp.dp.toPx(),
-                                downsampleScale = shelfPreBlurScale,
-                                heightFraction = topRegionFraction,
-                                sourceCoords = shelfStageCoordsRef[0],
-                                minBakeIntervalMs = when {
-                                    forceImmediate -> 0L
-                                    isScrollingNow -> 16L
-                                    shelfFilterSlidingRef[0] -> 32L
-                                    else -> 84L
-                                },
-                                contentSignature = topSig,
-                            )
                         }
                     },
                 renderAmbientBackground = false,
@@ -1977,6 +2006,11 @@ fun ShelfScreen(
                         com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides waterfallPreBlurredHolders,
                         com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides waterfallPreBlurredLayers,
                     ) {
+                        val straddlePetTickActiveState = remember(isAmbientAnimatingState, resolvedIsVisibleState) {
+                            derivedStateOf {
+                                resolvedIsVisibleState.value && isAmbientAnimatingState.value
+                            }
+                        }
                         ShelfStraddlingStickyFilterPill(
                             tabs = tabs,
                             selectedTab = selectedTab,
@@ -2015,6 +2049,7 @@ fun ShelfScreen(
                                     measuredStraddleTopInRootPx = topPx
                                 }
                             },
+                            petTickActiveState = straddlePetTickActiveState,
                             modifier = Modifier.align(Alignment.TopCenter),
                         )
                     }
@@ -2163,20 +2198,37 @@ fun ShelfScreen(
                     val shelfWashPalette = remember(shelfWaterfallSeedColor) {
                         com.squartor.reader.ui.glass.computeLightColorWashPalette(shelfWaterfallSeedColor)
                     }
-                    val topBarWashBlend = if (palette.isLight &&
-                        lightWaterfallUsesWash &&
-                        com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
-                        com.squartor.reader.ui.glass.LabWaterfallMode.Off
-                    ) {
-                        readShelfWaterfallTopFrac().coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    val restingTopIconTint = if (palette.isLight) {
-                        androidx.compose.ui.graphics.lerp(palette.text, shelfWashPalette.inkPrimary, topBarWashBlend)
+                    // Defer waterfall top-frac icon tint resolution strictly to the draw phase via
+                    // `liveTintProvider` so scrolling the Bookshelf triggers ZERO Shelf/TopBar recompositions.
+                    val restingTopIconFallbackTint = if (palette.isLight) {
+                        palette.text
                     } else {
                         palette.text.copy(alpha = 0.72f)
                     }
+                    val latestReadShelfWaterfallTopFrac = rememberUpdatedState(readShelfWaterfallTopFrac)
+                    val restingTopIconTintProvider = remember(
+                        palette.isLight,
+                        lightWaterfallUsesWash,
+                        palette.text,
+                        shelfWashPalette.inkPrimary,
+                    ) {
+                        {
+                            if (palette.isLight) {
+                                val topBarWashBlend = if (lightWaterfallUsesWash &&
+                                    com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                                    com.squartor.reader.ui.glass.LabWaterfallMode.Off
+                                ) {
+                                    latestReadShelfWaterfallTopFrac.value().coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                androidx.compose.ui.graphics.lerp(palette.text, shelfWashPalette.inkPrimary, topBarWashBlend)
+                            } else {
+                                palette.text.copy(alpha = 0.72f)
+                            }
+                        }
+                    }
+                    val searchIconAccentActive = searchExpanded || searchQuery.isNotBlank()
                     val actionPillItems = buildList {
                         if (!isSelectionMode) {
                             add(
@@ -2184,7 +2236,8 @@ fun ShelfScreen(
                                     key = "search",
                                     icon = if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search,
                                     contentDescription = if (searchExpanded) "收起搜索" else "搜索书架",
-                                    tint = if (searchExpanded || searchQuery.isNotBlank()) shelfAccentOnGlass else restingTopIconTint,
+                                    tint = if (searchIconAccentActive) shelfAccentOnGlass else restingTopIconFallbackTint,
+                                    liveTintProvider = if (searchIconAccentActive) null else restingTopIconTintProvider,
                                     animateIconChange = true,
                                     onClick = onSearchButtonClick,
                                 ),
@@ -2194,7 +2247,8 @@ fun ShelfScreen(
                                     key = "sort",
                                     icon = SquartorIcons.Sort,
                                     contentDescription = "排序方式",
-                                    tint = restingTopIconTint,
+                                    tint = restingTopIconFallbackTint,
+                                    liveTintProvider = restingTopIconTintProvider,
                                     onClick = onSortButtonClick,
                                 ),
                             )
@@ -2204,7 +2258,8 @@ fun ShelfScreen(
                                 key = "more",
                                 icon = SquartorIcons.MoreHoriz,
                                 contentDescription = "更多操作",
-                                tint = restingTopIconTint,
+                                tint = restingTopIconFallbackTint,
+                                liveTintProvider = restingTopIconTintProvider,
                                 onClick = onMoreButtonClick,
                             ),
                         )

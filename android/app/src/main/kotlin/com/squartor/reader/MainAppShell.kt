@@ -390,7 +390,7 @@ internal fun SQuartorRootApp(
     val settingsTabBackdrop = rememberGlassBackdrop()
 
     LaunchedEffect(context) {
-        com.squartor.reader.ui.glass.RenderPerfLabState.init(context)
+        com.squartor.reader.ui.glass.RenderPerfLabState.initOffMainThread(context)
     }
     val labPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
     val sharedPreBlurDownsampleScale = resolvePreBlurDownsampleScale(
@@ -1932,6 +1932,7 @@ internal fun SQuartorRootApp(
                                                                 fullResBlurPx = fullBlurPx,
                                                                 downsampleScale = sharedPreBlurDownsampleScale,
                                                                 sourceCoords = rootCoords,
+                                                                minBakeIntervalMs = if (heroPatchDirty || !rootPreBlur.isFullFrameBaked) 0L else 28L,
                                                                 heroPatchSignature = curHeroPatchSig,
                                                                 bottomBandOverlay = heroPatchOverlay,
                                                             )

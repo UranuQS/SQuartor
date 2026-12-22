@@ -63,6 +63,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive as coroutineIsActive
 
@@ -177,7 +178,11 @@ internal fun rememberAmbientFlowSeconds(
             }
             val displayPeriodNanos = (1_000_000_000.0 / refreshHz).toLong()
             val overrunThresholdNanos = (displayPeriodNanos * 1.40).toLong()
-            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val throttleSleepMs = computeAmbientFlowThrottleSleepMs(
+                minFrameIntervalNanos = minFrameIntervalNanos,
+                displayPeriodNanos = displayPeriodNanos,
+            )
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var lastNanos = 0L
                 var lastPublishNanos = 0L
                 var frameIndex = 0
@@ -186,6 +191,7 @@ internal fun rememberAmbientFlowSeconds(
                 var activeElapsedSec = 0.0
                 var accSeconds = localState.floatValue.toDouble()
                 while (coroutineIsActive) {
+                    var publishedThisTick = false
                     withFrameNanos { frameNanos ->
                         if (lastNanos != 0L) {
                             val stepNanos = frameNanos - lastNanos
@@ -198,6 +204,7 @@ internal fun rememberAmbientFlowSeconds(
                                 if (frameNanos - lastPublishNanos >= minFrameIntervalNanos) {
                                     localState.floatValue = accSeconds.toFloat()
                                     lastPublishNanos = frameNanos
+                                    publishedThisTick = true
                                 }
                             } else {
                                 if (strideState.stride == 1 && sampleCount < 10) {
@@ -221,11 +228,25 @@ internal fun rememberAmbientFlowSeconds(
                         }
                         lastNanos = frameNanos
                     }
+                    // Avoid 120-144Hz Choreographer wakeups on frames that would be discarded by
+                    // `minFrameIntervalNanos`: sleep until ~1 VSync period before the next due publish.
+                    if (publishedThisTick && throttleSleepMs >= 2L) {
+                        delay(throttleSleepMs)
+                    }
                 }
             }
         }
     }
     return shared ?: localState
+}
+
+internal fun computeAmbientFlowThrottleSleepMs(
+    minFrameIntervalNanos: Long,
+    displayPeriodNanos: Long,
+): Long {
+    if (minFrameIntervalNanos <= 0L) return 0L
+    val safeDisplayPeriod = displayPeriodNanos.coerceAtLeast(1_000_000L)
+    return ((minFrameIntervalNanos - safeDisplayPeriod).coerceAtLeast(0L)) / 1_000_000L
 }
 
 private const val GEMINI_GAUSSIAN_MASK_PX = 160

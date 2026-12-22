@@ -219,6 +219,31 @@ class LegadoSourceRepository internal constructor(
         loadPersistedState()
     }
 
+    internal fun cachedCoverBitmapBytes(): Long = synchronized(coverBitmapCacheLock) { coverBitmapCacheBytes }
+
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        val targetBytes = when {
+            level >= 40 -> 0L
+            level >= 20 -> 12L * 1024L * 1024L
+            level >= 15 -> 8L * 1024L * 1024L
+            else -> 16L * 1024L * 1024L
+        }
+        synchronized(coverBitmapCacheLock) {
+            if (targetBytes <= 0L) {
+                coverBitmapCache.clear()
+                coverBitmapCacheBytes = 0L
+            } else {
+                val it = coverBitmapCache.entries.iterator()
+                while (coverBitmapCacheBytes > targetBytes && it.hasNext()) {
+                    val eldest = it.next()
+                    coverBitmapCacheBytes = (coverBitmapCacheBytes - estimateBitmapBytes(eldest.value)).coerceAtLeast(0L)
+                    it.remove()
+                }
+            }
+        }
+    }
+
     internal fun putCoverBitmapLru(key: String, bmp: Bitmap) {
         val bytes = estimateBitmapBytes(bmp)
         synchronized(coverBitmapCacheLock) {
@@ -1098,6 +1123,10 @@ class LegadoSourceRepository internal constructor(
 
         fun clearCachesIfInitialized() {
             instance?.clearMemoryCaches()
+        }
+
+        fun trimMemoryIfInitialized(level: Int) {
+            instance?.trimMemory(level)
         }
 
         fun getInstance(context: Context): LegadoSourceRepository {

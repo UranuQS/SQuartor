@@ -58,6 +58,7 @@ enum class OnlineFeedBrowseFlow(val label: String) {
 @Stable
 class HomeSearchFlipHost(
     private val appContext: Context? = null,
+    deferDiskPrefsLoad: Boolean = false,
 ) {
     val isSearchFaceState = mutableStateOf(false)
     val flipProgressState = mutableFloatStateOf(0f)
@@ -69,13 +70,40 @@ class HomeSearchFlipHost(
         get() = onlineComicEnabledState.value || onlineNovelEnabledState.value
 
     /** Active online browse category (`漫画` / `轻小说`), persisted across cold starts. */
-    val browseModeState = mutableStateOf(loadSavedOnlineBrowseMode(appContext))
+    val browseModeState = mutableStateOf(
+        if (deferDiskPrefsLoad) OnlineBrowseMode.Comic else loadSavedOnlineBrowseMode(appContext),
+    )
 
     /** Display mode (`三列网格` / `列表视图`) toggled from top-right Slot 3 (`···`) popover, persisted across cold starts. */
-    val viewModeState = mutableStateOf(loadSavedOnlineViewMode(appContext))
+    val viewModeState = mutableStateOf(
+        if (deferDiskPrefsLoad) OnlineComicViewMode.Grid3 else loadSavedOnlineViewMode(appContext),
+    )
 
     /** Feed browsing flow (`分页切换` / `连续滚动`) toggled from top-right Slot 3 (`···`) popover. */
-    val feedBrowseFlowState = mutableStateOf(loadSavedOnlineFeedBrowseFlow(appContext))
+    val feedBrowseFlowState = mutableStateOf(
+        if (deferDiskPrefsLoad) OnlineFeedBrowseFlow.Paged else loadSavedOnlineFeedBrowseFlow(appContext),
+    )
+
+    @Volatile
+    private var diskPrefsHydrated: Boolean = !deferDiskPrefsLoad
+
+    /** Off-main-thread startup hydration when constructed with `deferDiskPrefsLoad = true`. */
+    suspend fun hydrateSavedPrefsFromDisk() {
+        val ctx = appContext ?: return
+        if (diskPrefsHydrated) return
+        val (mode, viewMode, flow) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            Triple(
+                loadSavedOnlineBrowseMode(ctx),
+                loadSavedOnlineViewMode(ctx),
+                loadSavedOnlineFeedBrowseFlow(ctx),
+            )
+        }
+        if (diskPrefsHydrated) return
+        diskPrefsHydrated = true
+        browseModeState.value = mode
+        viewModeState.value = viewMode
+        feedBrowseFlowState.value = flow
+    }
 
     /** Shelf-style expandable search bar state toggled from top-right Slot 1 (`🔍` / `×`). */
     val searchExpandedState = mutableStateOf(false)

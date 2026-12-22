@@ -419,8 +419,8 @@ internal fun VitroPopoverParentMenuContent(
                     clipT = snap.panelRect.top - target.top
                     clipR = snap.panelRect.right - target.left
                     clipB = snap.panelRect.bottom - target.top
-                    clipRadX = snap.panelRadiusXPx.coerceIn(1f, snap.panelRect.width * 0.5f)
-                    clipRadY = snap.panelRadiusYPx.coerceIn(1f, snap.panelRect.height * 0.5f)
+                    clipRadX = snap.panelRadiusXPx.coerceIn(0f, (snap.panelRect.width * 0.5f).coerceAtLeast(0f))
+                    clipRadY = snap.panelRadiusYPx.coerceIn(0f, (snap.panelRect.height * 0.5f).coerceAtLeast(0f))
                 } else {
                     clipL = 0f
                     clipT = 0f
@@ -455,8 +455,8 @@ internal fun VitroPopoverParentMenuContent(
                             right = aR,
                             bottom = aB,
                             cornerRadius = CornerRadius(
-                                snap.anchorRadiusXPx.coerceIn(1f, snap.anchorBodyRect.width * 0.5f),
-                                snap.anchorRadiusYPx.coerceIn(1f, snap.anchorBodyRect.height * 0.5f),
+                                snap.anchorRadiusXPx.coerceIn(0f, (snap.anchorBodyRect.width * 0.5f).coerceAtLeast(0f)),
+                                snap.anchorRadiusYPx.coerceIn(0f, (snap.anchorBodyRect.height * 0.5f).coerceAtLeast(0f)),
                             ),
                         ),
                     )

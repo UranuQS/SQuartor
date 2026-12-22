@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -75,6 +77,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.squartor.reader.ui.glass.displayAppZh
@@ -200,9 +203,17 @@ internal val SERIES_TILE_COVER_SHAPE = RoundedCornerShape(12.dp)
 internal val SERIES_VOLUME_ROW_SHAPE = RoundedCornerShape(14.dp)
 
 internal object CoverBitmapCache {
-    private val cache = object : LruCache<String, ImageBitmap>(192) {}
+    // Byte-budgeted 24 MB fallback LRU for path-keyed transient/online covers (local library
+    // covers are owned solely by canonical `CoverAssetCache.thumbCache` to prevent double-pinning).
+    private const val MAX_CACHE_KB = 24 * 1024
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
+    }
 
     fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
+
+    fun cachedKb(): Int = synchronized(cache) { cache.size() }
 
     fun put(key: String, bitmap: ImageBitmap) {
         synchronized(cache) {
@@ -220,12 +231,12 @@ internal object CoverBitmapCache {
     }
 
     fun trimMemory(level: Int) {
-        if (level < 15) return
+        if (level < 10) return
         synchronized(cache) {
             when {
                 level >= 40 -> cache.evictAll()
-                level >= 20 -> cache.trimToSize(48)
-                else -> cache.trimToSize(96)
+                level >= 20 -> cache.trimToSize(8 * 1024)
+                else -> cache.trimToSize(12 * 1024)
             }
         }
     }
@@ -437,7 +448,6 @@ internal fun AsyncBookCoverContent(
                 }
                 val finalThumb = boundedBmp.toHardwareBitmapOrSelf(recycleOriginal = true)
                 finalThumb.asImageBitmap().also {
-                    CoverBitmapCache.put(coverPath, it)
                     CoverAssetCache.putThumbIfAbsent(book.id, coverPath, it)
                 }
             }.getOrNull()
@@ -812,6 +822,7 @@ internal data class ShelfActionPillItem(
     val icon: ImageVector,
     val contentDescription: String,
     val tint: Color,
+    val liveTintProvider: (() -> Color)? = null,
     val hidden: Boolean = false,
     val orbVisibility: () -> Float = AlwaysOneFloatProvider,
     val animateIconChange: Boolean = false,
@@ -902,6 +913,7 @@ internal fun ShelfUnifiedActionPillBar(
                             icon = item.icon,
                             contentDescription = item.contentDescription,
                             tint = item.tint,
+                            liveTintProvider = item.liveTintProvider,
                             isLight = isLight,
                             hidden = item.hidden,
                             orbVisibility = item.orbVisibility,
@@ -924,6 +936,7 @@ internal fun ShelfUnifiedActionPillButton(
     icon: ImageVector,
     contentDescription: String,
     tint: Color,
+    liveTintProvider: (() -> Color)? = null,
     isLight: Boolean,
     hidden: Boolean = false,
     orbVisibility: () -> Float = AlwaysOneFloatProvider,
@@ -936,11 +949,20 @@ internal fun ShelfUnifiedActionPillButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val animatedTint by animateColorAsState(
+    val animatedTintState = animateColorAsState(
         targetValue = tint,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "unifiedPillBtnTint",
     )
+    val useStaticTintFracState = animateFloatAsState(
+        targetValue = if (liveTintProvider == null) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "unifiedPillBtnStaticTintFrac",
+    )
+    val lastLiveTintProviderRef = remember { arrayOfNulls<(() -> Color)?>(1) }
+    if (liveTintProvider != null) {
+        lastLiveTintProviderRef[0] = liveTintProvider
+    }
     val pressScale by animateFloatAsState(
         targetValue = when {
             isScrubHighlighted -> 1.08f
@@ -950,6 +972,40 @@ internal fun ShelfUnifiedActionPillButton(
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
         label = "unifiedPillBtnScale",
     )
+
+    @Composable
+    fun DrawTintedPillIcon(targetIcon: ImageVector) {
+        val activeLiveProvider = liveTintProvider ?: lastLiveTintProviderRef[0]
+        if (activeLiveProvider == null) {
+            Icon(
+                imageVector = targetIcon,
+                contentDescription = contentDescription,
+                tint = animatedTintState.value,
+                modifier = Modifier.size(20.dp),
+            )
+        } else {
+            val painter = rememberVectorPainter(image = targetIcon)
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .semantics {
+                        this.contentDescription = contentDescription
+                        this.role = Role.Image
+                    }
+                    .drawBehind {
+                        val staticFrac = useStaticTintFracState.value.coerceIn(0f, 1f)
+                        val resolvedTint = when {
+                            staticFrac >= 0.999f -> animatedTintState.value
+                            staticFrac <= 0.001f -> activeLiveProvider()
+                            else -> lerpColor(activeLiveProvider(), animatedTintState.value, staticFrac)
+                        }
+                        with(painter) {
+                            draw(size = size, colorFilter = ColorFilter.tint(resolvedTint))
+                        }
+                    },
+            )
+        }
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -990,20 +1046,10 @@ internal fun ShelfUnifiedActionPillButton(
                 },
                 label = "unifiedPillIconAnim",
             ) { targetIcon ->
-                Icon(
-                    imageVector = targetIcon,
-                    contentDescription = contentDescription,
-                    tint = animatedTint,
-                    modifier = Modifier.size(20.dp),
-                )
+                DrawTintedPillIcon(targetIcon)
             }
         } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = animatedTint,
-                modifier = Modifier.size(20.dp),
-            )
+            DrawTintedPillIcon(icon)
         }
     }
 }

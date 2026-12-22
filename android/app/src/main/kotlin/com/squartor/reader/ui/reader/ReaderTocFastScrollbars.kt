@@ -139,7 +139,7 @@ internal fun ReaderPanelGridFastScrollbar(
                 1f
             }
             val viewportH = (info.viewportEndOffset - info.viewportStartOffset).toFloat().coerceAtLeast(1f)
-            val visibleRowsEst = (viewportH / avgRowH).coerceIn(1f, totalRows.toFloat())
+            val visibleRowsEst = (viewportH / avgRowH).coerceIn(1f, totalRows.toFloat().coerceAtLeast(1f))
             val maxFirstRow = (totalRows.toFloat() - visibleRowsEst).coerceAtLeast(1f)
             val firstVisibleRow = gridState.firstVisibleItemIndex / safeCols
             val firstRowFrac = (gridState.firstVisibleItemScrollOffset / avgRowH).coerceIn(0f, 1f)

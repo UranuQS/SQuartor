@@ -142,6 +142,7 @@ internal fun ShelfStraddlingStickyFilterPill(
     flightFromBottomStartOffsetYPx: Float = 0f,
     onFlightFromBottomActiveChanged: ((Boolean) -> Unit)? = null,
     onStraddleCapsuleTopInRoot: ((Float) -> Unit)? = null,
+    petTickActiveState: State<Boolean>? = null,
     modifier: Modifier = Modifier,
 ) {
     @Suppress("UNUSED_VARIABLE")
@@ -380,6 +381,12 @@ internal fun ShelfStraddlingStickyFilterPill(
                             }
                         },
                 )
+                val latestHideGlassNow = rememberUpdatedState(hideGlassNow)
+                val resolvedPetTickActiveState = remember(petTickActiveState) {
+                    derivedStateOf {
+                        !latestHideGlassNow.value && (petTickActiveState?.value ?: true)
+                    }
+                }
                 ShelfMiniDockInkPet(
                     isLight = palette.isLight,
                     isVisible = !hideGlassNow,
@@ -392,6 +399,7 @@ internal fun ShelfStraddlingStickyFilterPill(
                     relocationEpoch = petRelocationEpoch,
                     relocationMovingDown = false,
                     dockTopDpProvider = { (expandedTopDpProvider?.invoke() ?: expandedTopDp).value },
+                    isTickActiveState = resolvedPetTickActiveState,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .offset(

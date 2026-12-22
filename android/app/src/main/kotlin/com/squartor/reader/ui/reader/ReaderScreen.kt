@@ -46,6 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.squartor.reader.data.BookSearchAndGalleryEngine
 import com.squartor.reader.data.EpubFixedLayoutMetadata
 import com.squartor.reader.data.EpubStreamEngine
@@ -395,14 +398,21 @@ fun ReaderScreen(
         globalAudiobookState?.toTtsPlaybackStateFor(book.id) ?: localTtsState ?: TtsPlaybackState()
     }
 
-    // Bottom status bar clock (HH:mm)
+    // Bottom status bar clock (HH:mm) — lifecycle-aware and sleeps to exact minute boundary (0 background wakeups)
+    val readerClockFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    val readerClockLifecycleOwner = LocalLifecycleOwner.current
     var clockText by remember {
-        mutableStateOf(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))
+        mutableStateOf(LocalTime.now().format(readerClockFormatter))
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            clockText = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
-            delay(15_000L)
+    LaunchedEffect(readerClockLifecycleOwner, readerClockFormatter) {
+        readerClockLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val now = LocalTime.now()
+                clockText = now.format(readerClockFormatter)
+                val millisToNextMinute = ((60 - now.second) * 1000L - now.nano / 1_000_000L + 50L)
+                    .coerceIn(1_000L, 61_000L)
+                delay(millisToNextMinute)
+            }
         }
     }
 
@@ -1072,8 +1082,7 @@ fun ReaderScreen(
             !audiobookMorphing &&
             !showRecapCard &&
             interaction.activeQuoteCardText == null
-        val hasActiveReaderGlassOverlay = (interaction.overlayState != ReaderOverlayState.None ||
-            interaction.chromeVisualVisible ||
+        val hasMiddleReaderGlassOverlay = interaction.overlayState != ReaderOverlayState.None ||
             interaction.activeFootnote != null ||
             interaction.footnoteMorphPresenting ||
             interaction.activeSelectionRange != null ||
@@ -1081,7 +1090,9 @@ fun ReaderScreen(
             ttsState.active ||
             audiobookMorphing ||
             showRecapCard ||
-            interaction.activeQuoteCardText != null) && !pauseReaderBackdropForAaDrag
+            interaction.activeQuoteCardText != null
+        val hasActiveReaderGlassOverlay = (hasMiddleReaderGlassOverlay ||
+            interaction.chromeVisualVisible) && !pauseReaderBackdropForAaDrag
         // Keep .glassBackdrop(readerBackdrop) permanently mounted after first HUD/overlay activation
         // while realtime backdrop is enabled; hiding HUD only switches compositingStrategy back to Auto
         // to release FBO VRAM, eliminating Vitro coordinate/shader desync on 2nd/Nth HUD re-open.
@@ -1268,22 +1279,36 @@ fun ReaderScreen(
                     readerRootCoordsHolder = readerRootCoordsHolder,
                     onFirstContentReady = onFirstContentReady,
                     onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
-                        val readerPageStatic = !pdfReaderState.pagerState.isScrollInProgress &&
-                            !pdfReaderState.scrollListState.isScrollInProgress &&
-                            pdfReaderState.zoomScale <= 1.02f &&
-                            immersiveReady &&
-                            !isClosing
                         { scope ->
                             with(scope) {
-                                readerPreBlur.bakeFrom(
-                                    drawScope = this,
-                                    sourceBackdrop = persistentReaderBackdrop,
-                                    fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
-                                    downsampleScale = readerPreBlurScale,
-                                    sourceCoords = readerRootCoordsHolder[0],
-                                    minBakeIntervalMs = 60_000L,
-                                    contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
-                                )
+                                val readerPageStatic = !pdfReaderState.pagerState.isScrollInProgress &&
+                                    !pdfReaderState.scrollListState.isScrollInProgress &&
+                                    pdfReaderState.zoomScale <= 1.02f &&
+                                    immersiveReady &&
+                                    !isClosing
+                                if (hasMiddleReaderGlassOverlay) {
+                                    readerPreBlur.bakeFrom(
+                                        drawScope = this,
+                                        sourceBackdrop = persistentReaderBackdrop,
+                                        fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                        downsampleScale = readerPreBlurScale,
+                                        sourceCoords = readerRootCoordsHolder[0],
+                                        minBakeIntervalMs = 60_000L,
+                                        contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
+                                    )
+                                } else {
+                                    readerPreBlur.bakeDualBands(
+                                        drawScope = this,
+                                        sourceBackdrop = persistentReaderBackdrop,
+                                        fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                        downsampleScale = readerPreBlurScale,
+                                        topBandPx = 148.dp.toPx(),
+                                        bottomBandPx = 196.dp.toPx(),
+                                        sourceCoords = readerRootCoordsHolder[0],
+                                        minBakeIntervalMs = if (readerPageStatic) 60_000L else 28L,
+                                        heroPatchSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -1315,19 +1340,33 @@ fun ReaderScreen(
                     fxlState = fixedLayoutState,
                     onFirstContentReady = onFirstContentReady,
                     onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
-                        val readerPageStatic = !fixedLayoutState.pagerState.isScrollInProgress &&
-                            !fixedLayoutState.scrollListState.isScrollInProgress
                         { scope ->
                             with(scope) {
-                                readerPreBlur.bakeFrom(
-                                    drawScope = this,
-                                    sourceBackdrop = persistentReaderBackdrop,
-                                    fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
-                                    downsampleScale = readerPreBlurScale,
-                                    sourceCoords = readerRootCoordsHolder[0],
-                                    minBakeIntervalMs = 60_000L,
-                                    contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
-                                )
+                                val readerPageStatic = !fixedLayoutState.pagerState.isScrollInProgress &&
+                                    !fixedLayoutState.scrollListState.isScrollInProgress
+                                if (hasMiddleReaderGlassOverlay) {
+                                    readerPreBlur.bakeFrom(
+                                        drawScope = this,
+                                        sourceBackdrop = persistentReaderBackdrop,
+                                        fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                        downsampleScale = readerPreBlurScale,
+                                        sourceCoords = readerRootCoordsHolder[0],
+                                        minBakeIntervalMs = 60_000L,
+                                        contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
+                                    )
+                                } else {
+                                    readerPreBlur.bakeDualBands(
+                                        drawScope = this,
+                                        sourceBackdrop = persistentReaderBackdrop,
+                                        fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                        downsampleScale = readerPreBlurScale,
+                                        topBandPx = 148.dp.toPx(),
+                                        bottomBandPx = 196.dp.toPx(),
+                                        sourceCoords = readerRootCoordsHolder[0],
+                                        minBakeIntervalMs = if (readerPageStatic) 60_000L else 28L,
+                                        heroPatchSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -1373,19 +1412,33 @@ fun ReaderScreen(
                     view = view,
                     loadImageBytes = loadImageBytes,
                     onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
-                        val readerPageStatic = !pagination.pagerState.isScrollInProgress &&
-                            !pagination.scrollListState.isScrollInProgress
                         { scope ->
                             with(scope) {
-                                readerPreBlur.bakeFrom(
-                                    drawScope = this,
-                                    sourceBackdrop = persistentReaderBackdrop,
-                                    fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
-                                    downsampleScale = readerPreBlurScale,
-                                    sourceCoords = readerRootCoordsHolder[0],
-                                    minBakeIntervalMs = 60_000L,
-                                    contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
-                                )
+                                val readerPageStatic = !pagination.pagerState.isScrollInProgress &&
+                                    !pagination.scrollListState.isScrollInProgress
+                                if (hasMiddleReaderGlassOverlay) {
+                                    readerPreBlur.bakeFrom(
+                                        drawScope = this,
+                                        sourceBackdrop = persistentReaderBackdrop,
+                                        fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                        downsampleScale = readerPreBlurScale,
+                                        sourceCoords = readerRootCoordsHolder[0],
+                                        minBakeIntervalMs = 60_000L,
+                                        contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
+                                    )
+                                } else {
+                                    readerPreBlur.bakeDualBands(
+                                        drawScope = this,
+                                        sourceBackdrop = persistentReaderBackdrop,
+                                        fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                        downsampleScale = readerPreBlurScale,
+                                        topBandPx = 148.dp.toPx(),
+                                        bottomBandPx = 196.dp.toPx(),
+                                        sourceCoords = readerRootCoordsHolder[0],
+                                        minBakeIntervalMs = if (readerPageStatic) 60_000L else 28L,
+                                        heroPatchSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
+                                    )
+                                }
                             }
                         }
                     } else {

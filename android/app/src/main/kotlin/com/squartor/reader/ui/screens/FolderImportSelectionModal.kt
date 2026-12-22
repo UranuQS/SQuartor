@@ -150,7 +150,12 @@ internal fun resolveFolderCoverVisualState(
  * makes revisiting the same folder or scrolling tiles back into view instantaneous (zero flicker).
  */
 internal object FolderScanCoverCache {
-    private val bitmapCache = LruCache<String, ImageBitmap>(120)
+    // Byte-budgeted 24 MB LRU (replaces unbounded 120-entry count cap) with graded trimMemory.
+    private const val MAX_CACHE_KB = 24 * 1024
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
+    }
     private val missingCoverIds = HashSet<String>()
     val decodeSemaphore: Semaphore = Semaphore(permits = 3)
 
@@ -161,12 +166,29 @@ internal object FolderScanCoverCache {
     fun isKnownMissing(id: String): Boolean = missingCoverIds.contains(id)
 
     @Synchronized
+    fun cachedKb(): Int = bitmapCache.size()
+
+    @Synchronized
     fun put(id: String, bitmap: ImageBitmap?) {
         if (bitmap != null) {
             missingCoverIds.remove(id)
             bitmapCache.put(id, bitmap)
         } else {
             missingCoverIds.add(id)
+        }
+    }
+
+    @Synchronized
+    fun trimMemory(level: Int) {
+        if (level < 10) return
+        when {
+            level >= 40 -> {
+                bitmapCache.evictAll()
+                missingCoverIds.clear()
+            }
+            level >= 20 -> bitmapCache.trimToSize(8 * 1024)
+            level >= 15 -> bitmapCache.trimToSize(6 * 1024)
+            else -> bitmapCache.trimToSize(12 * 1024)
         }
     }
 }

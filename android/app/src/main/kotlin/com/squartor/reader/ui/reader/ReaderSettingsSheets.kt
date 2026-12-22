@@ -418,6 +418,11 @@ internal fun ReaderSettingsFloatingPanel(
         isLight = !glass.dark,
         enabled = useSheetPopoverBackdrop,
     )
+    LaunchedEffect(useSheetPopoverBackdrop, sheetHasPopover) {
+        if (!useSheetPopoverBackdrop || !sheetHasPopover) {
+            sheetBackdropBundle.preBlur.releaseOffscreen()
+        }
+    }
     val sheetRecordBackingColor = if (glass.dark) Color(0xFF151519) else Color(0xFFF3F3F7)
 
     Box(
@@ -435,6 +440,7 @@ internal fun ReaderSettingsFloatingPanel(
                             fullFrameBakeProvider = { sheetHasPopover },
                             topOnly = false,
                             recordBackingColor = sheetRecordBackingColor,
+                            recordAndBakeEnabledProvider = { sheetHasPopover },
                         )
                     } else {
                         Modifier
