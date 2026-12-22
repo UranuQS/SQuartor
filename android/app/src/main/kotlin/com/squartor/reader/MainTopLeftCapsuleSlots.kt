@@ -196,7 +196,13 @@ internal fun SharedTopLeftTab01BadgeSlot(
                         .drawBehind {
                             val w0 = resolveLeftTabWeight(0)
                             if (isOnlineMultiSearchMode && w0 > 0.5f) return@drawBehind
-                            val tab0Div = if (isHomeSearchFace) tab01DividerColor else tab0DividerColor
+                            val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                                ?: if (isHomeSearchFace) 1f else 0f
+                            val tab0Div = if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) {
+                                tab01DividerColor
+                            } else {
+                                tab0DividerColor
+                            }
                             val divColor = if (isLight) {
                                 lerpColor(tab1DividerColor, tab0Div, w0)
                             } else {
@@ -242,7 +248,17 @@ internal fun SharedTopLeftTab01BadgeSlot(
                             modifier = Modifier
                                 .width(1.dp)
                                 .height(11.dp)
-                                .background(if (isHomeSearchFace) tab01DividerColor else tab0DividerColor),
+                                .drawBehind {
+                                    val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                                        ?: if (isHomeSearchFace) 1f else 0f
+                                    drawRect(
+                                        color = if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) {
+                                            tab01DividerColor
+                                        } else {
+                                            tab0DividerColor
+                                        },
+                                    )
+                                },
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     }

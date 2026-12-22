@@ -248,12 +248,20 @@ internal fun BoxScope.SharedTopChromeBar(
     val topBarRootHeightPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
 
     fun resolveActiveDualFaceFlipProgress(): Float {
-        if (isTabPagerTransitioningState.value) return 0f
-        return when (activeChromeTabState.value) {
+        val raw = when (activeChromeTabState.value) {
             0 -> (homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f).coerceIn(0f, 1f)
             2 -> (statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f).coerceIn(0f, 1f)
             else -> 0f
         }
+        // Allow an active dual-face sheet flight (`0.0015..0.9985`) to drive the top bar immediately
+        // even while an incoming tab-slide finishes its invisible <3px settle tail (prevents Front bar
+        // freeze and delayed Back capsule pop-in when opening Discover right after `1 -> 0`).
+        if (isTabPagerTransitioningState.value &&
+            raw !in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+        ) {
+            return 0f
+        }
+        return raw
     }
 
     val isTopBar3DFlipState = remember(
@@ -700,6 +708,9 @@ internal fun BoxScope.SharedTopChromeBar(
             subtitle = transitSubtitle,
             isStatsBack = !isTab0Transit,
             rightIcons = transitRightIcons,
+            fallbackRootCoordsProvider = {
+                topBarFlipCoordCtx.flatTargetCoords?.takeIf { it.isAttached }?.findRootCoordinates()
+            },
         )
     }
 }
@@ -726,6 +737,7 @@ internal fun DualFaceBackSheetTransitTopBar(
     subtitle: String?,
     isStatsBack: Boolean,
     rightIcons: List<Pair<androidx.compose.ui.graphics.vector.ImageVector, androidx.compose.ui.graphics.Color>>,
+    fallbackRootCoordsProvider: () -> androidx.compose.ui.layout.LayoutCoordinates? = { null },
     modifier: Modifier = Modifier,
 ) {
     val isLight = palette.isLight
@@ -782,6 +794,8 @@ internal fun DualFaceBackSheetTransitTopBar(
     }
     val windowWidthPx = LocalWindowInfo.current.containerSize.width.toFloat()
         .takeIf { it > 0f } ?: with(density) { 390.dp.toPx() }
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat()
+        .takeIf { it > 1f } ?: with(density) { 800.dp.toPx() }
     val pillHeightPx = with(density) { 44.dp.toPx() }
     val horizontalPadPx = with(density) { 16.dp.toPx() }
     val topBarRestYPx = with(density) { (topInset + 10.dp).toPx() }
@@ -901,13 +915,15 @@ internal fun DualFaceBackSheetTransitTopBar(
                             val rev = backFaceSnapshotRevisionProvider().toLong()
                             val sig = (((if (isLight) 1L else 0L) * 31L + palette.primary.toArgb().toLong()) * 31L +
                                 (if (isStatsBack) 2L else 0L)) * 31L + rev
+                            val effectiveRootCoords = hostCoordsRef[0]?.takeIf { it.isAttached }
+                                ?: fallbackRootCoordsProvider()?.takeIf { it.isAttached }
                             backTopPreBlur.bakeTopBandFromLayer(
                                 drawScope = this,
                                 sourceLayer = backLayer,
                                 fullResBlurPx = blurFullResDp.dp.toPx(),
                                 downsampleScale = blurDownsampleScale,
                                 topBandPx = if (isStatsBack) 156.dp.toPx() else 224.dp.toPx(),
-                                sourceCoords = hostCoordsRef[0],
+                                sourceCoords = effectiveRootCoords,
                                 contentSignature = sig,
                             )
                         }
@@ -942,7 +958,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                     .graphicsLayer {
                         val t = progressProvider().coerceIn(0f, 1f)
                         val rootH = hostCoordsRef[0]?.size?.height?.toFloat()?.takeIf { it > 1f }
-                            ?: size.height
+                            ?: windowHeightPx
                         translationY = com.squartor.reader.ui.glass.computeDualFaceRisingSheetClipTopPx(t, rootH)
                     }
                     .padding(top = topInset + 10.dp, start = 16.dp, end = 16.dp)

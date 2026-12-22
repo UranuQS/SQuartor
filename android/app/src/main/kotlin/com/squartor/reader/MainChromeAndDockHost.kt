@@ -253,6 +253,8 @@ internal class MainWaterfallSlideCache {
     var tick = -1
     var flowSec = Float.NaN
     var frozenTickForTransition = -1
+    var slideFrameGen = -1
+    var sharedFrameGen = 0
     var sharedRecorded = false
     var sharedW = 0
     var sharedH = 0
@@ -318,7 +320,8 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 selectedTabState.intValue == 0 &&
                 tabTransitionCoordinator.settledTabState.intValue == 0 &&
                 !chromeState.homeSearchFlipHost.isSearchFaceState.value &&
-                chromeState.homeSearchFlipHost.flipProgressState.floatValue <= 0.0015f &&
+                chromeState.homeSearchFlipHost.flipProgressState.floatValue <=
+                    com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW &&
                 waterfallFlowCoolDownReadyState.value &&
                 !chromeState.showStatsDetailState.value &&
                 !chromeState.showImportPageState.value &&
@@ -348,8 +351,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
     fun isWaterfallSlideFresh(
         expectedLight: Boolean,
         expectedTick: Int,
-        curFlow: Float,
-        isLeavingHome: Boolean,
     ): Boolean {
         val expectedWash = latestWashSeedArgbState.value
         val expectedFilter = latestFilterOrdState.value
@@ -364,20 +365,18 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
         ) {
             return false
         }
-        // Reuse cached waterfall slide GPU texture across rapid tab switches (tolerance 1.8s drift)
-        // instead of invalidating after 15ms and triggering a 20-32ms 24-cover Frame-0 re-record!
-        return !isLeavingHome || abs(waterfallSlideCache.flowSec - curFlow) <= 1.8f
+        // Require exact frame-generation lockstep with `sharedWaterfallLayer` (0.00px drift on BOTH
+        // exit and return — eliminates the old 1.8s stale-snapshot jump across Tab 0 <-> 1/2/3!).
+        return waterfallSlideCache.slideFrameGen == waterfallSlideCache.sharedFrameGen
     }
 
     fun canFastCopySharedWaterfall(
-        fromTab: Int,
         expectedLight: Boolean,
         expectedTick: Int,
     ): Boolean {
         val expectedWash = latestWashSeedArgbState.value
         val expectedFilter = latestFilterOrdState.value
-        return fromTab == 0 &&
-            sharedWaterfallLayer != null &&
+        return sharedWaterfallLayer != null &&
             waterfallSlideCache.sharedRecorded &&
             waterfallSlideCache.sharedW > 0 &&
             waterfallSlideCache.sharedH > 0 &&
@@ -409,13 +408,14 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 if (fromTab == 0 || toTab == 0) {
                     val curFlow = sharedFlowSecondsState.floatValue
                     val tab0Cache = tabLayerCaches[0]
-                    // 与上方 isWaterfallSlideFresh 的 1.8s 容差保持严格对齐：静置短停或高频连切期间
-                    // 复用已录制好的 pageLayer0 与 waterfallSlideLayer，杜绝点击离场 Frame 0 同步重录全屏造成 16ms+ 尖峰。
+                    // Keep Tab 0's frozen glass-card layer (`pageLayers[0]`) tightly synced to live
+                    // waterfall flow (`<= 0.45s`) so the 2 large upper liquid-glass cards never snap
+                    // their refracted backdrop upon returning from Shelf/Stats/Settings!
                     val tab0FlowDrifted = fromTab == 0 && (
                         tab0Cache.recordedFlowSec.isNaN() ||
-                            abs(tab0Cache.recordedFlowSec - curFlow) > 1.8f ||
+                            abs(tab0Cache.recordedFlowSec - curFlow) > 0.45f ||
                             (tab0Cache.bitmap != null &&
-                                (tab0Cache.bitmapFlowSec.isNaN() || abs(tab0Cache.bitmapFlowSec - curFlow) > 1.8f))
+                                (tab0Cache.bitmapFlowSec.isNaN() || abs(tab0Cache.bitmapFlowSec - curFlow) > 0.45f))
                         )
                     val tab0OnComicFace = chromeState.homeSearchFlipHost.isSearchFaceState.value ||
                         chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.005f
@@ -423,13 +423,12 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                         tab0Cache.dirtyRevision++
                         tab0Cache.bitmap = null
                     }
-                    // Leaving Tab 0 after quiet-dwell drift (>1.8s): mark slide FBO stale while keeping
-                    // sharedRecorded = true so canFastCopySharedWaterfall skips prepare & copies
-                    // sharedWaterfallLayer in 0.05ms on Frame 0 (0.00px cover jump on return!).
-                    if (fromTab == 0 &&
-                        waterfallSlideCache.recorded &&
-                        (waterfallSlideCache.flowSec.isNaN() ||
-                            abs(waterfallSlideCache.flowSec - curFlow) > 1.8f)
+                    // Exact frame-gen sync: whenever live Tab 0 rendered any newer waterfall frame
+                    // (`slideFrameGen != sharedFrameGen`), mark slide FBO stale while keeping
+                    // `sharedRecorded = true` so `canFastCopySharedWaterfall` blits `sharedWaterfallLayer`
+                    // in 0.05ms on Frame 0 (0.00px cover jump on BOTH exit and return!).
+                    if (waterfallSlideCache.recorded &&
+                        waterfallSlideCache.slideFrameGen != waterfallSlideCache.sharedFrameGen
                     ) {
                         waterfallSlideCache.recorded = false
                     }
@@ -466,15 +465,13 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                     )
                 val expectedTick = waterfallSlideCache.frozenTickForTransition
                     .takeIf { it >= 0 }
-                    ?: (CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick)
+                    ?: CoverAssetCache.waterfallVersionTick
                 val curLight = latestIsLightForTabTransState.value
                 val needWaterfall = (fromTab == 0 || targetTab == 0) &&
-                    !canFastCopySharedWaterfall(fromTab, curLight, expectedTick) &&
+                    !canFastCopySharedWaterfall(curLight, expectedTick) &&
                     !isWaterfallSlideFresh(
                         expectedLight = curLight,
                         expectedTick = expectedTick,
-                        curFlow = sharedFlowSecondsState.floatValue,
-                        isLeavingHome = fromTab == 0,
                     )
                 needRecordFrom || needRecordTo || needWaterfall
             },
@@ -491,15 +488,13 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                     toCache.bitmapRevision == toCache.dirtyRevision
                 val expectedTick = waterfallSlideCache.frozenTickForTransition
                     .takeIf { it >= 0 }
-                    ?: (CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick)
+                    ?: CoverAssetCache.waterfallVersionTick
                 val curLight = latestIsLightForTabTransState.value
                 val needWaterfall = (fromTab == 0 || targetTab == 0) &&
-                    !canFastCopySharedWaterfall(fromTab, curLight, expectedTick) &&
+                    !canFastCopySharedWaterfall(curLight, expectedTick) &&
                     !isWaterfallSlideFresh(
                         expectedLight = curLight,
                         expectedTick = expectedTick,
-                        curFlow = sharedFlowSecondsState.floatValue,
-                        isLeavingHome = fromTab == 0,
                     )
                 needWaterfall ||
                     (fromTab in 0..3 && !fromValidBitmap && (!fromCache.hasRecorded || fromCache.recordedEpoch != fromEpoch || fromCache.recordedRevision != fromCache.dirtyRevision)) ||
@@ -964,6 +959,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                             style.activeWaterfallTransitionStyle(palette.isLight).ordinal
                         if (isSliding &&
                             waterfallSlideCache.recorded &&
+                            waterfallSlideCache.slideFrameGen == waterfallSlideCache.sharedFrameGen &&
                             waterfallSlideCache.w == wPx &&
                             waterfallSlideCache.h == hPx &&
                             waterfallSlideCache.light == palette.isLight &&
@@ -978,16 +974,16 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         val curFlow = sharedFlowSecondsState.floatValue
                         val isLeavingHome = tabCoord.fromTabState.value == 0
                         val canReuse = waterfallSlideCache.recorded &&
+                            waterfallSlideCache.slideFrameGen == waterfallSlideCache.sharedFrameGen &&
                             waterfallSlideCache.w == wPx &&
                             waterfallSlideCache.h == hPx &&
                             waterfallSlideCache.light == palette.isLight &&
                             waterfallSlideCache.washSeedArgb == curWashArgb &&
                             waterfallSlideCache.filterOrd == curFilterOrd &&
                             waterfallSlideCache.tick == expectedTick &&
-                            !waterfallSlideCache.flowSec.isNaN() &&
-                            (!isLeavingHome || abs(waterfallSlideCache.flowSec - curFlow) <= 1.8f)
+                            !waterfallSlideCache.flowSec.isNaN()
                         if (!canReuse) {
-                            val copyLayer = if (isLeavingHome &&
+                            val copyLayer = if (sharedWaterfallLayer != null &&
                                 waterfallSlideCache.sharedRecorded &&
                                 waterfallSlideCache.sharedW == wPx &&
                                 waterfallSlideCache.sharedH == hPx &&
@@ -1008,6 +1004,17 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                                     this@drawWithContent.drawContent()
                                 }
                             }
+                            if (copyLayer == null) {
+                                waterfallSlideCache.sharedRecorded = true
+                                waterfallSlideCache.sharedW = wPx
+                                waterfallSlideCache.sharedH = hPx
+                                waterfallSlideCache.sharedLight = palette.isLight
+                                waterfallSlideCache.sharedWashSeedArgb = curWashArgb
+                                waterfallSlideCache.sharedFilterOrd = curFilterOrd
+                                waterfallSlideCache.sharedTick = expectedTick
+                                waterfallSlideCache.sharedFlowSec = curFlow
+                                waterfallSlideCache.sharedFrameGen++
+                            }
                             waterfallSlideCache.recorded = true
                             waterfallSlideCache.w = wPx
                             waterfallSlideCache.h = hPx
@@ -1015,6 +1022,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                             waterfallSlideCache.washSeedArgb = curWashArgb
                             waterfallSlideCache.filterOrd = curFilterOrd
                             waterfallSlideCache.tick = expectedTick
+                            waterfallSlideCache.slideFrameGen = waterfallSlideCache.sharedFrameGen
                             waterfallSlideCache.flowSec = if (copyLayer != null) {
                                 waterfallSlideCache.sharedFlowSec
                             } else {
@@ -1070,6 +1078,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         waterfallSlideCache.sharedWashSeedArgb = nextWash
                         waterfallSlideCache.sharedFilterOrd = nextFilter
                         waterfallSlideCache.sharedTick = CoverAssetCache.waterfallVersionTick
+                        waterfallSlideCache.sharedFrameGen++
                         if (!prevRecorded || prevLight != palette.isLight || prevWash != nextWash || prevFilter != nextFilter) {
                             waterfallSlideCache.sharedRecordTick.intValue++
                         }

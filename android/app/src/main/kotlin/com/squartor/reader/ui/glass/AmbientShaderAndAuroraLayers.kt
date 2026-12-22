@@ -651,29 +651,26 @@ internal object AmbientWaterfallRenderer {
         } else {
             0.92f
         }
-        // Filter to decoded sharp tiles upfront so missing tiles NEVER collapse a column onto 1 repeated cover!
-        val readyIds = ArrayList<String>(bookIds.size)
-        val readyBmps = ArrayList<Bitmap>(bookIds.size)
+        // Keep cover-to-slot mapping 100% invariant to transient tile cache misses/loads:
+        // index parity pools over the STABLE full `bookIds` list so adding or evicting 1 cover
+        // NEVER changes `pool.size` / `stagger` and NEVER reshuffles the other 47 covers on Tab 0!
+        val slotBmps = arrayOfNulls<Bitmap>(bookIds.size)
+        var anyLoaded = false
         for (i in bookIds.indices) {
-            val id = bookIds[i]
-            val loaded = CoverAssetCache.getWaterfallSharpTile(id)
+            val loaded = CoverAssetCache.getWaterfallSharpTile(bookIds[i])
             if (loaded != null && !loaded.isRecycled) {
-                readyIds.add(id)
-                readyBmps.add(loaded)
+                slotBmps[i] = loaded
+                anyLoaded = true
             }
         }
-        if (readyIds.isEmpty()) {
+        if (!anyLoaded) {
             bitmapPaint.colorFilter = null
             canvas.restoreToCount(saveCount)
             return
         }
-        // Split decoded covers into 2 strictly disjoint Even/Odd parity pools:
-        // - Adjacent columns ALWAYS have opposite parity -> Even ∩ Odd = ∅ -> mathematically ZERO adjacent-column duplicates!
-        // - Same-parity columns move in exact velocity lockstep -> staggering by poolSize / parityColCount keeps
-        //   every cover 6~8 rows apart vertically and 2 columns apart horizontally -> ZERO visible repeats on screen!
-        val useParityPools = readyIds.size >= 4
-        val evenIdxPool = if (useParityPools) IntArray((readyIds.size + 1) / 2) { it * 2 } else IntArray(0)
-        val oddIdxPool = if (useParityPools) IntArray(readyIds.size / 2) { it * 2 + 1 } else IntArray(0)
+        val useParityPools = bookIds.size >= 4
+        val evenIdxPool = if (useParityPools) IntArray((bookIds.size + 1) / 2) { it * 2 } else IntArray(0)
+        val oddIdxPool = if (useParityPools) IntArray(bookIds.size / 2) { it * 2 + 1 } else IntArray(0)
 
         // Include 1 extra left/right column for -20° tilt coverage down to 0.705h without empty corner gaps.
         val colStart = if (useStyledStage) -1 else 0
@@ -719,15 +716,37 @@ internal object AmbientWaterfallRenderer {
                 val tileAlpha = (smoothFade * maxTileAlpha * 255f).roundToInt().coerceIn(0, 255)
                 if (tileAlpha <= 2) continue
 
-                val readyIndex = if (useParityPools) {
+                var resolvedSlot = -1
+                if (useParityPools) {
                     val pool = if (evenCol) evenIdxPool else oddIdxPool
                     val stagger = (pool.size * parityOrder) / parityTotal
-                    pool[Math.floorMod(row + stagger, pool.size)]
-                } else {
-                    Math.floorMod(col * 2 + row, readyIds.size)
+                    val basePos = Math.floorMod(row + stagger, pool.size)
+                    val primarySlot = pool[basePos]
+                    if (slotBmps[primarySlot] != null) {
+                        resolvedSlot = primarySlot
+                    } else {
+                        for (step in 1 until pool.size) {
+                            val cand = pool[(basePos + step) % pool.size]
+                            if (slotBmps[cand] != null) {
+                                resolvedSlot = cand
+                                break
+                            }
+                        }
+                    }
                 }
-                val resolvedBookId = readyIds[readyIndex]
-                val bmp = readyBmps[readyIndex]
+                if (resolvedSlot < 0) {
+                    val baseIdx = Math.floorMod(col * 2 + row, bookIds.size)
+                    for (step in bookIds.indices) {
+                        val cand = (baseIdx + step) % bookIds.size
+                        if (slotBmps[cand] != null) {
+                            resolvedSlot = cand
+                            break
+                        }
+                    }
+                }
+                if (resolvedSlot < 0) continue
+                val resolvedBookId = bookIds[resolvedSlot]
+                val bmp = slotBmps[resolvedSlot] ?: continue
                 val drawBmp = if (gradientLutEntry != null) {
                     getOrBakeWaterfallGradientTile(resolvedBookId, bmp, gradientLutEntry)
                 } else {

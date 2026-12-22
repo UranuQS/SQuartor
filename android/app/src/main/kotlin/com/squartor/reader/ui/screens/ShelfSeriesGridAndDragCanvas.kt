@@ -127,14 +127,14 @@ internal fun SeriesHullRimAndFlyingCoversLayer(
                 val hullState = morphState.hullState
                 morphState.ensureHullUpdatedForCurrentFrame()
 
-                val hideForDoubleBack = dismissedDuringReaderCloseState.value &&
-                    resolvedIsReaderOverlayActiveState.value
+                // Only suppress the stack/lead cover when `leadBook` ITSELF is owned by the
+                // closing Reader Hero (`leadOwnedByHero`). Never hide Vol 1 blindly when a
+                // sibling volume (e.g. Vol 4) is finishing its Reader Hero settle tail!
                 val srcAlpha = hullState.sourceAlpha.coerceIn(0f, 1f)
                 val checkHeroOwned = dismissedDuringReaderCloseState.value ||
                     resolvedIsReaderOverlayActiveState.value
                 val leadOwnedByHero = checkHeroOwned && leadBook != null && heroSlotAlpha(leadBook.id) <= 0.01f
-                if (!hideForDoubleBack &&
-                    !morphState.settledOpenState.value &&
+                if (!morphState.settledOpenState.value &&
                     !leadOwnedByHero &&
                     srcAlpha > 0.003f &&
                     leadBook != null

@@ -85,6 +85,34 @@ class VitroPopoverHostState internal constructor() {
         return evicted
     }
 
+    /**
+     * Immediately dismisses any open popover/panel and evicts all closing anchor portals.
+     * Invoked when a root full-screen subpage (`z = 28f`, e.g. Recent Reading / Stats Detail /
+     * Comic Updates / Import) pushes in so a closing `z = 69f` anchor portal can never stay
+     * floating over the incoming subpage's top bar during its spring settle tail.
+     */
+    internal fun dismissAndEvictAll() {
+        if (entries.isEmpty() && panelEntries.isEmpty()) return
+        val entrySnapshot = entries.toList()
+        entries.clear()
+        entrySnapshot.forEach { entry ->
+            if (entry.visible) {
+                entry.onDismiss()
+            }
+            entry.onOrbVisibilityChanged?.invoke(1f)
+            entry.onPresentingChanged?.invoke(false)
+        }
+        val panelSnapshot = panelEntries.toList()
+        panelEntries.clear()
+        panelSnapshot.forEach { panel ->
+            if (panel.visible) {
+                panel.onDismiss()
+            }
+            panel.onOrbVisibilityChanged?.invoke(1f)
+            panel.onPresentingChanged?.invoke(false)
+        }
+    }
+
     private fun rectsOverlap(a: Rect?, b: Rect?): Boolean {
         if (a == null || b == null || a.isEmpty || b.isEmpty) return false
         return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top

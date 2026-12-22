@@ -770,21 +770,29 @@ internal fun ReadingNowTopWaterfallAmbient(
         }
     }
     val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat().coerceAtLeast(1f)
-    // Non-state monotonic flow accumulator (index 0 = accumulated flow seconds, index 1 = last source seconds):
-    // avoids mutating Compose MutableState inside Canvas.onDraw (which caused double draw invalidation every tick).
+    // Non-state monotonic flow accumulator (index 0 = accumulated flow seconds,
+    // index 1 = last source seconds, index 2 = 1f when paused on previous draw):
+    // avoids mutating Compose MutableState inside Canvas.onDraw and guarantees 0.00px
+    // leap on rapid Tab 0 <-> 1/2/3 round-trips (< 250ms) by re-anchoring on resume.
     val flowTracker = remember {
         val init = flowTimeProvider()
-        floatArrayOf(init, init)
+        floatArrayOf(init, init, 0f)
     }
     fun resolveWaterfallFlowSeconds(): Float {
         if (pauseFlowProvider()) {
+            flowTracker[2] = 1f
             return flowTracker[0]
         }
         val srcFlow = flowTimeProvider()
+        if (flowTracker[2] != 0f) {
+            flowTracker[1] = srcFlow
+            flowTracker[2] = 0f
+            return flowTracker[0]
+        }
         val rawDelta = srcFlow - flowTracker[1]
         if (rawDelta != 0f) {
             flowTracker[1] = srcFlow
-            if (rawDelta in 0f..0.25f) {
+            if (rawDelta in 0f..0.06f) {
                 flowTracker[0] += rawDelta
             }
         }

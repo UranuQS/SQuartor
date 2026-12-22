@@ -1545,12 +1545,9 @@ fun ShelfScreen(
                 }
                 snapshotFlow {
                     val visible = resolvedIsVisibleState.value
-                    val needShelfTop = visible && (sharedTopChromeHost == null || targetSearchVisible || searchExpandAnim.value > 0.004f)
-                    val needWaterfallTop = visible && (hasWaterfallHeader || effectiveStraddleFlightFromBottomActive)
-                    needShelfTop to needWaterfallTop
-                }.distinctUntilChanged().collectLatest { (needShelfTop, needWaterfallTop) ->
+                    visible && (sharedTopChromeHost == null || targetSearchVisible || searchExpandAnim.value > 0.004f)
+                }.distinctUntilChanged().collectLatest { needShelfTop ->
                     if (!needShelfTop) shelfTopPreBlur.releaseOffscreen()
-                    if (!needWaterfallTop) waterfallTopPreBlur.releaseOffscreen()
                 }
             }
             DisposableEffect(shelfTopPreBlur, waterfallTopPreBlur) {
@@ -2006,9 +2003,15 @@ fun ShelfScreen(
                         com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides waterfallPreBlurredHolders,
                         com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides waterfallPreBlurredLayers,
                     ) {
-                        val straddlePetTickActiveState = remember(isAmbientAnimatingState, resolvedIsVisibleState) {
+                        val straddlePetTickActiveState = remember(
+                            isAmbientAnimatingState,
+                            resolvedIsVisibleState,
+                            resolvedIsReaderOverlayActiveState,
+                        ) {
                             derivedStateOf {
-                                resolvedIsVisibleState.value && isAmbientAnimatingState.value
+                                resolvedIsVisibleState.value &&
+                                    isAmbientAnimatingState.value &&
+                                    !resolvedIsReaderOverlayActiveState.value
                             }
                         }
                         ShelfStraddlingStickyFilterPill(

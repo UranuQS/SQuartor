@@ -968,6 +968,7 @@ internal fun MainReaderHeroOverlayHost(
         showStatsDetailState = chromeState.showStatsDetailState,
         showImportPageState = chromeState.showImportPageState,
         shelfSeriesSheetOpenState = chromeState.shelfSeriesSheetOpenState,
+        shelfSeriesSheetRenderedState = chromeState.shelfSeriesSheetRenderedState,
         shelfDismissSeriesRef = chromeState.shelfDismissSeriesRef,
         shelfBookBoundsResolverState = heroState.shelfBookBoundsResolverState,
         shelfClosingAlphaResolverState = heroState.shelfClosingAlphaResolverState,

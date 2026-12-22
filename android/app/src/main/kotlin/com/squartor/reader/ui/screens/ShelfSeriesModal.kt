@@ -1218,8 +1218,6 @@ internal fun ShelfSeriesModalOverlay(
                                         }
 
                                         // Coverless fallback only (books with covers fly 100% solid one-shot in [child 3])
-                                        val hideForDoubleBack = dismissedDuringReaderCloseState.value &&
-                                            resolvedIsReaderOverlayActiveState.value
                                         val srcAlpha = hullState.sourceAlpha.coerceIn(0f, 1f)
                                         val checkHeroOwned = dismissedDuringReaderCloseState.value ||
                                             resolvedIsReaderOverlayActiveState.value
@@ -1227,7 +1225,6 @@ internal fun ShelfSeriesModalOverlay(
                                             leadBook != null &&
                                             heroSlotAlpha(leadBook.id) <= 0.01f
                                         if (!hullState.oneShotLeadActive &&
-                                            !hideForDoubleBack &&
                                             !isSettledNow &&
                                             !leadOwnedByHero &&
                                             srcAlpha > 0.003f &&
@@ -1488,8 +1485,10 @@ internal fun ShelfSeriesModalOverlay(
                                     .drawBehind {
                                         val hullState = morphState.hullState
                                         morphState.ensureHullUpdatedForCurrentFrame()
-                                        val hideForDoubleBack = dismissedDuringReaderCloseState.value &&
-                                            resolvedIsReaderOverlayActiveState.value
+                                        // Only suppress [child 3] when `leadBook` itself is owned by a
+                                        // closing Reader Hero (`leadOwnedByHero`); closing the SeriesModal
+                                        // while a sibling volume (e.g. Vol 4) finishes its Reader settle
+                                        // tail must NEVER hide Vol 1 for 10 frames!
                                         val checkHeroOwned = dismissedDuringReaderCloseState.value ||
                                             resolvedIsReaderOverlayActiveState.value
                                         val leadOwnedByHero = checkHeroOwned &&
@@ -1498,7 +1497,6 @@ internal fun ShelfSeriesModalOverlay(
                                         val thumb = leadThumb
                                         val leadAlpha = hullState.leadAlpha.coerceIn(0f, 1f)
                                         if (!hullState.oneShotLeadActive ||
-                                            hideForDoubleBack ||
                                             leadOwnedByHero ||
                                             leadAlpha <= 0.003f ||
                                             thumb == null ||

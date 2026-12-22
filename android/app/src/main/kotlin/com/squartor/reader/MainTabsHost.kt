@@ -740,21 +740,15 @@ internal fun MainTabsStageContent(
             }
         }
     }
-    val tab1HomeFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
-    val tab1IsActiveState = remember(tab1HomeFlipHost) {
+    // Keep Tab 1 active/visible gates free of transient overlays (Reader, Add-Book menu, tab
+    // transitions, theme reveal): ShelfScreen resets activeSeriesBlockKeyState / search / menus
+    // when `!isActive`, so toggling isActive on Reader launch would tear down ShelfSeriesModal on
+    // Frame 0. Ink-Pet ticks are paused separately via `resolvedIsReaderOverlayActiveState`.
+    val tab1IsActiveState = remember {
         derivedStateOf {
             selectedTabState.intValue == 1 &&
-                !readerFullyOpaqueState.value &&
-                retainedReaderBookIdState.value == null &&
                 !showStatsDetailState.value &&
-                !showImportPageState.value &&
-                !isThemeRevealingState.value &&
-                !isTabPagerTransitioningState.value &&
-                !showAddBookMenuState.value &&
-                !addPopoverPresentingState.value &&
-                !showCreateShelfFromDockState.value &&
-                tab1HomeFlipHost?.detailPageOverlayContentState?.value == null &&
-                tab1HomeFlipHost?.standaloneDetailLaunchState?.value == null
+                !showImportPageState.value
         }
     }
     val tab1AccelerateSeriesCloseState = remember {
@@ -780,7 +774,6 @@ internal fun MainTabsStageContent(
             (selectedTabState.intValue == 1 ||
                 activeTransitionToTabState.intValue == 1 ||
                 activeTransitionFromTabState.intValue == 1) &&
-                !readerFullyOpaqueState.value &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value
         }

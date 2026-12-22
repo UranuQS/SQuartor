@@ -3193,13 +3193,28 @@ class BugfixAndPerformanceRegressionPart3Test {
                 ambientSrc.contains("delay(throttleSleepMs)"),
         )
 
-        // 5. Tab 1 Shelf visibility/active gates must suppress when Reader is fully opaque
+        // 5. Tab 1 active state must NOT tear down ShelfSeriesModal when Reader launches;
+        // instead, Ink-Pet tick clock pauses safely via resolvedIsReaderOverlayActiveState
+        // and bottomPetTickActiveState without flipping ShelfSeriesModal or Ink-Pet visibility!
         val tabsHostSrc = java.io.File(srcRoot, "MainTabsHost.kt").readText()
         val tab1Block = tabsHostSrc.substringAfter("val tab1IsActiveState").substringBefore("val tab1RequireDockBackdropState")
+        assertFalse(
+            "tab1IsActiveState must not tear down ShelfSeriesModal on Reader launch",
+            tab1Block.contains("retainedReaderBookIdState.value == null") ||
+                tab1Block.contains("!readerFullyOpaqueState.value"),
+        )
+        val shelfSrc = java.io.File(srcRoot, "ui/screens/ShelfScreen.kt").readText()
         assertTrue(
-            "Tab 1 active & visible states must pause when Reader is fully opaque",
-            tab1Block.contains("!readerFullyOpaqueState.value") &&
-                tab1Block.contains("retainedReaderBookIdState.value == null"),
+            "ShelfScreen must pause Ink-Pet tick clock when Reader overlay is active without hiding SeriesModal",
+            shelfSrc.contains("val straddlePetTickActiveState = remember(") &&
+                shelfSrc.contains("!resolvedIsReaderOverlayActiveState.value"),
+        )
+        val miniDockSrc = java.io.File(srcRoot, "ui/screens/FloatingBottomMiniDock.kt").readText()
+        assertTrue(
+            "FloatingBottomMiniDock must gate Ink-Pet tick clock on bottomPetTickActiveState without hiding Ink-Pet on tab slide Frame 0",
+            miniDockSrc.contains("val bottomPetTickActiveState = remember(") &&
+                miniDockSrc.contains("isTickActiveState = bottomPetTickActiveState") &&
+                miniDockSrc.contains("isVisible = isShelfPrimary && evalLiveRise() > 0.35f,"),
         )
     }
 
@@ -3478,5 +3493,201 @@ class BugfixAndPerformanceRegressionPart3Test {
         val halfH = (1.999939f * 0.5f).coerceAtLeast(0f)
         val clamped = 24f.coerceIn(0f, halfH)
         assertEquals(halfH, clamped, 1e-6f)
+    }
+
+    @Test
+    fun postWaveVisualRegressionGuards_lockCapsuleWidthWaterfallSyncDarkSkylightAndDetailAccent() {
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+
+        // 1. Top-left & top-right capsules must lock Tab 0/2 width to live flip threshold (isTab0BackVisualActive / isDualFaceBackChromeActive)
+        val topLeftSrc = java.io.File(srcRoot, "MainTopLeftCapsule.kt").readText()
+        assertTrue(
+            "MainTopLeftCapsule must lock Tab 0 width & badge to isTab0BackVisualActive",
+            topLeftSrc.contains("val isTab0BackVisualActive by remember(homeSearchFlipHost, isHomeSearchFace)") &&
+                topLeftSrc.contains("val tab0W = if (isTab0BackVisualActive) tab0SearchW else tab0FrontW"),
+        )
+        val topRightSrc = java.io.File(srcRoot, "MainTopRightCapsule.kt").readText()
+        assertTrue(
+            "MainTopRightCapsule must lock Tab 0 width to isTab0BackVisualActive",
+            topRightSrc.contains("val isTab0BackVisualActive by remember(homeSearchFlipHost, isHomeSearchFace)") &&
+                topRightSrc.contains("val tab0RightWidthPx = if (isTab0BackVisualActive) tab0SearchRightWidthPx else tab0FrontRightWidthPx"),
+        )
+
+        // 2. Discover dark-mode back-face sheet must paint matching 0xFF0C0C11 top cool-black gradient during glide
+        val overlaysSrc = java.io.File(srcRoot, "ui/screens/ReadingNowScreenOverlaysAndHelpers.kt").readText()
+        assertTrue(
+            "ReadingNowSearchBackFaceLayer must paint darkTopCoolBlackBrush (0xFF0C0C11) to avoid landing flash",
+            overlaysSrc.contains("val darkTopCoolBlackBrush = remember(isLightTheme, darkTopCoolBlackHeightPx)") &&
+                overlaysSrc.contains("val coolBlack = Color(0xFF0C0C11)"),
+        )
+
+        // 3. Waterfall slide cache must require exact slideFrameGen == sharedFrameGen lockstep (zero 1.8s jump)
+        val chromeHostSrc = java.io.File(srcRoot, "MainChromeAndDockHost.kt").readText()
+        val freshBlock = chromeHostSrc.substringAfter("fun isWaterfallSlideFresh(").substringBefore("fun canFastCopySharedWaterfall(")
+        assertTrue(
+            "isWaterfallSlideFresh must require exact slideFrameGen == sharedFrameGen without 1.8s stale tolerance",
+            freshBlock.contains("waterfallSlideCache.slideFrameGen == waterfallSlideCache.sharedFrameGen") &&
+                !freshBlock.contains("1.8f"),
+        )
+        val backdropSrc = java.io.File(srcRoot, "ui/screens/ReadingNowBackdrop.kt").readText()
+        assertTrue(
+            "ReadingNowBackdrop flowTracker must re-anchor on resume and cap single-frame step to <= 0.06f",
+            backdropSrc.contains("if (flowTracker[2] != 0f)") &&
+                backdropSrc.contains("if (rawDelta in 0f..0.06f)"),
+        )
+
+        // 4. Online comic detail chapter group chips & retry buttons must use cover-derived comicPalette.primary (never global app palette)
+        val dirSrc = java.io.File(srcRoot, "ui/screens/OnlineDetailDirectorySections.kt").readText()
+        val groupRowBlock = dirSrc.substringAfter("private fun OnlineDetailChapterGroupRow(")
+            .substringBefore("internal fun OnlineDetailIncomingCommentsPreview(")
+        assertTrue(
+            "OnlineDetailChapterGroupRow must use palette.primary (comicPalette.primary == primarySolidBg)",
+            groupRowBlock.contains("val solidAccentFill = palette.primary") &&
+                !groupRowBlock.contains("resolveAppleSolidAccentFill"),
+        )
+        assertTrue(
+            "onlineDetailBodyLowerItems must pass comicPalette to OnlineDetailChapterFilterControls",
+            dirSrc.contains("palette = comicPalette,\n                    canvasBg = canvasBg,"),
+        )
+        val lowerCtrlSrc = java.io.File(srcRoot, "ui/screens/OnlineDetailLowerTabController.kt").readText()
+        assertTrue(
+            "OnlineDetailIncomingChaptersPreview must receive theme.comicPalette",
+            lowerCtrlSrc.contains("palette = theme.comicPalette,"),
+        )
+
+        // 5. Real-time refraction redline: MainAppShell fallback bakeFrom must not throttle to 28ms,
+        // and ShelfScreen tab-hide LaunchedEffect must keep waterfallTopPreBlur warm across tab switches.
+        val shellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val fallbackBakeBlock = shellSrc.substringAfter("rootPreBlur.bakeDualBands(")
+            .substringAfter("else -> {")
+            .substringBefore("ambientBackground = {")
+        assertFalse(
+            "MainAppShell fallback rootPreBlur.bakeFrom must not throttle refraction with minBakeIntervalMs",
+            fallbackBakeBlock.contains("minBakeIntervalMs"),
+        )
+        val shelfSrc = java.io.File(srcRoot, "ui/screens/ShelfScreen.kt").readText()
+        val shelfHideEffect = shelfSrc
+            .substringAfter("LaunchedEffect(useShelfTopPreBlur, sharedTopChromeHost")
+            .substringAfter("snapshotFlow {")
+            .substringBefore("DisposableEffect(shelfTopPreBlur, waterfallTopPreBlur)")
+        assertFalse(
+            "ShelfScreen tab-hide LaunchedEffect must not release waterfallTopPreBlur on every tab hide",
+            shelfHideEffect.contains("waterfallTopPreBlur.releaseOffscreen()"),
+        )
+
+        // 6. ShelfSeriesModal must only hide lead cover when leadBook itself is owned by Reader Hero
+        // (never hide Vol 1 via unguarded hideForDoubleBack when a sibling volume is settling in Reader!)
+        val seriesModalSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesModal.kt").readText()
+        val seriesDragSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesGridAndDragCanvas.kt").readText()
+        assertFalse(
+            "ShelfSeriesModal & ShelfSeriesGridAndDragCanvas must not suppress lead cover via unguarded hideForDoubleBack",
+            seriesModalSrc.contains("hideForDoubleBack") || seriesDragSrc.contains("hideForDoubleBack"),
+        )
+
+        // 7. Top-left & top-right capsules must hold syncedFaceBackRef to eliminate 1-frame settle width bloat
+        assertTrue(
+            "MainTopLeftCapsule & MainTopRightCapsule must guard dual-face settle with syncedFaceBackRef",
+            topLeftSrc.contains("val syncedFaceBackRef = remember {") &&
+                topLeftSrc.contains("syncedFaceBackRef[0] != backActive") &&
+                topRightSrc.contains("val syncedFaceBackRef = remember {") &&
+                topRightSrc.contains("syncedFaceBackRef[0] != backActive"),
+        )
+
+        // 8. Waterfall cover-to-slot mapping must index stable full bookIds (zero reshuffle on tile miss/load)
+        val coverCacheSrc = java.io.File(srcRoot, "ui/glass/AmbientCoverColorCache.kt").readText()
+        val waterfallRendererSrc = java.io.File(srcRoot, "ui/glass/AmbientShaderAndAuroraLayers.kt").readText()
+        assertTrue(
+            "waterfallSharpTileCache must hold >= 160 tiles and renderer must index stable bookIds pools",
+            coverCacheSrc.contains("LruCache<String, Bitmap>(160)") &&
+                waterfallRendererSrc.contains("val slotBmps = arrayOfNulls<Bitmap>(bookIds.size)") &&
+                waterfallRendererSrc.contains("val evenIdxPool = if (useParityPools) IntArray((bookIds.size + 1) / 2)"),
+        )
+    }
+
+    @Test
+    fun realDeviceVideoRegressionGuards_seriesDoubleBack_discoverArrival_andSubpagePopoverEviction() {
+        val candidates = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        )
+        val srcRoot = candidates.first { it.isDirectory }
+
+        // 1. Video 1: Series double-back must never fire retarget on already-landed Reader settle tails
+        //    and must never crossfade a sibling volume into a duplicate Vol 1 while SeriesModal is still rendered.
+        val heroCoordSrc = java.io.File(srcRoot, "MainReaderHeroCoordinator.kt").readText()
+        assertTrue(
+            "MainReaderHeroCoordinator must skip Series double-back retarget and cancel tail when Reader Hero already visually landed",
+            heroCoordSrc.contains("heroExpandX.value <= 0.04f") &&
+                heroCoordSrc.contains("heroExpandY.value <= 0.04f") &&
+                heroCoordSrc.contains("heroBackdropDepth.value <= 0.08f") &&
+                heroCoordSrc.contains("cancelledSettledSeriesTail = true") &&
+                heroCoordSrc.contains("springsJob?.cancel()"),
+        )
+        val heroTransSrc = java.io.File(srcRoot, "MainHeroTransitions.kt").readText()
+        assertTrue(
+            "MainHeroTransitions must suppress doubleBackLeadBook while shelfSeriesSheetRenderedState is still true",
+            heroTransSrc.contains("if (isDoubleBackSeriesClosing && !shelfSeriesSheetRenderedState.value)") &&
+                heroTransSrc.contains("val siblingDoubleBackWhileSeriesRendered ="),
+        )
+
+        // 2. Video 2: Active Discover flip must never be suppressed by an incoming tab-slide's sub-pixel tail;
+        //    DualFaceBackSheetTransitTopBar Frame-0 fallback must use windowHeightPx (never Row.size.height);
+        //    Front-face ReadingNow preload must pause while Discover is flipping/active.
+        val topBarCompSrc = java.io.File(srcRoot, "MainSharedTopBarComponents.kt").readText()
+        assertTrue(
+            "resolveActiveDualFaceFlipProgress must allow active flip progress through tab-slide settle tail",
+            topBarCompSrc.contains("raw !in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH"),
+        )
+        assertTrue(
+            "DualFaceBackSheetTransitTopBar must fall back to windowHeightPx (not Row size.height) on Frame 0",
+            topBarCompSrc.contains("val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat()") &&
+                topBarCompSrc.contains("?: windowHeightPx"),
+        )
+        val miniDockSrc = java.io.File(srcRoot, "ui/screens/FloatingBottomMiniDock.kt").readText()
+        assertTrue(
+            "FloatingBottomMiniDock must let active target-tab dual-face flip override incoming tab-slide settle tail",
+            miniDockSrc.contains("fun isTargetTabDualFaceFlippingNow(): Boolean") &&
+                miniDockSrc.contains("isTabPagerTransitioningState.value && !isTargetTabDualFaceFlippingNow()"),
+        )
+        val readingNowSrc = java.io.File(srcRoot, "ui/screens/ReadingNowScreen.kt").readText()
+        assertTrue(
+            "ReadingNowScreen preload must pause while Discover flip is active",
+            readingNowSrc.contains("preloadFlipHost.flipProgressState.floatValue > DUAL_FACE_FLIP_REST_LOW"),
+        )
+
+        // 3. Video 3: Root full-screen subpages (Recent Reading, etc.) must immediately dismiss & evict
+        //    all z=69f popovers/closing anchor portals so Tab 0 top-right capsules never float over subpages.
+        val popoverSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassPopover.kt").readText()
+        assertTrue(
+            "VitroPopoverHostState must expose dismissAndEvictAll()",
+            popoverSrc.contains("internal fun dismissAndEvictAll()"),
+        )
+        val modalsSrc = java.io.File(srcRoot, "MainModalsAndHelpers.kt").readText()
+        assertTrue(
+            "MainModalsAndHelpers must call popoverHostState.dismissAndEvictAll() when root subpage covers root",
+            modalsSrc.contains("popoverHostState.dismissAndEvictAll()") &&
+                modalsSrc.contains("popoverSubpageFlipHost?.showRecentReadingPageState?.value == true"),
+        )
+        val topRightSrc = java.io.File(srcRoot, "MainTopRightCapsule.kt").readText()
+        assertTrue(
+            "MainTopRightCapsule must auto-dismiss WebDAV menu when Recent Reading or Comic Updates opens",
+            topRightSrc.contains("homeSearchFlipHost?.showRecentReadingPageState?.value != true"),
+        )
+
+        // 4. DualFace waterfall pause/visibility gates must align strictly on DUAL_FACE_FLIP_REST_LOW
+        //    (never 0.0015f ahead of ReadingNowScreen exiting drawDualFaceFlipCachedFace).
+        val appShellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val chromeHostSrc = java.io.File(srcRoot, "MainChromeAndDockHost.kt").readText()
+        assertFalse(
+            "MainAppShell & MainChromeAndDockHost must not hardcode 0.0015f ahead of DUAL_FACE_FLIP_REST_LOW",
+            appShellSrc.contains("flipProgressState.floatValue > 0.0015f") ||
+                appShellSrc.contains("flipT > 0.0015f") ||
+                chromeHostSrc.contains("flipProgressState.floatValue <= 0.0015f"),
+        )
     }
 }

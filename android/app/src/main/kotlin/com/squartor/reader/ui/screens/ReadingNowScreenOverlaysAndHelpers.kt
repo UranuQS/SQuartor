@@ -209,6 +209,22 @@ internal fun ReadingNowSearchBackFaceLayer(
     stableSearchFaceOpenBook: (BookEntry, Rect?) -> Unit,
 ) {
     val transitFlipHost = LocalHomeSearchFlipHost.current
+    val darkTopCoolBlackHeightPx = (flipVisuals.topSkylightHeightPx - 18f * flipDensityVal).coerceAtLeast(1f)
+    val darkTopCoolBlackBrush = remember(isLightTheme, darkTopCoolBlackHeightPx) {
+        if (isLightTheme || darkTopCoolBlackHeightPx <= 1f) {
+            null
+        } else {
+            val coolBlack = Color(0xFF0C0C11)
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                0.00f to coolBlack,
+                0.42f to coolBlack.copy(alpha = 0.94f),
+                0.72f to coolBlack.copy(alpha = 0.42f),
+                1.00f to Color.Transparent,
+                startY = 0f,
+                endY = darkTopCoolBlackHeightPx,
+            )
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -252,6 +268,14 @@ internal fun ReadingNowSearchBackFaceLayer(
                             visuals = flipVisuals,
                         ) {
                             drawRect(palette.unifiedCanvasBackground)
+                            if (darkTopCoolBlackBrush != null) {
+                                // Match MainSharedTopWaterfallAmbientProducer's top 148dp cool-black (#0C0C11)
+                                // gradient so entering Discover glides smoothly with 0 landing luminance flash.
+                                drawRect(
+                                    brush = darkTopCoolBlackBrush,
+                                    size = androidx.compose.ui.geometry.Size(size.width, darkTopCoolBlackHeightPx),
+                                )
+                            }
                             drawDualFaceFlipTopSkylight(flipVisuals)
                             drawDualFaceFlipBottomGlow(flipVisuals)
                         }

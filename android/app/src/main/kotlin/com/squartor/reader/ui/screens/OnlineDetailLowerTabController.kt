@@ -587,7 +587,7 @@ internal fun OnlineDetailDualLowerPanesOverlay(
                 chapterIndexLookup = derived.chapterIndexLookup,
                 effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
                 errorMsg = errorMsg,
-                palette = theme.palette,
+                palette = theme.comicPalette,
                 canvasBg = theme.canvasBg,
                 accent = theme.accent,
                 accentOnGlass = theme.accentOnGlass,

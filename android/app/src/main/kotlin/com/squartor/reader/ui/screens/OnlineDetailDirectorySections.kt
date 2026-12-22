@@ -478,7 +478,10 @@ private fun OnlineDetailChapterGroupRow(
     interactive: Boolean,
     onSelectGroup: (Int) -> Unit,
 ) {
-    val solidAccentFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark)
+    // Use cover-derived `comicPalette.primary` (`primarySolidBg`, contrast-verified against
+    // Color.White by deriveHeroActionPalette) so selected `单行本` / `连载话` pills match the
+    // `继续阅读` CTA button 1:1 instead of falling back to global app theme pink/rose.
+    val solidAccentFill = palette.primary
     Column(modifier = Modifier.fillMaxWidth()) {
         Spacer(modifier = Modifier.height(11.dp))
         Row(
@@ -1021,7 +1024,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                     totalRanges = totalRanges,
                     safeRangeIdx = safeRangeIdx,
                     rangeLabels = rangeLabels,
-                    palette = palette,
+                    palette = comicPalette,
                     canvasBg = canvasBg,
                     accent = accent,
                     accentOnGlass = accentOnGlass,
@@ -1092,7 +1095,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                                         isDarkSurface = true,
                                     )
                                     .clip(CircleShape)
-                                    .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark))
+                                    .background(comicPalette.primary)
                                     .padding(horizontal = 18.dp),
                             ) {
                                 Text(

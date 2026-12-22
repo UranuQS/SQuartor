@@ -9,7 +9,7 @@
   - `ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。
   - `legacy/minsdk-26` + Tag `archive/minsdk-26-v1.1.2`（基于 `d6c65b6` 冻结的 Android 8–12 兼容版本快照）。
   - 早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
-- 单测与构建基线：**62 套件 / 618 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 16 项 `GlassArchitectureGuardrailTest` + Wave 1–4 性能与防闪退守卫）。
+- 单测与构建基线：**62 套件 / 620 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 16 项 `GlassArchitectureGuardrailTest` + Wave 1–4 性能、防闪退及真机突变防回归守卫）。
 - 正式包验签：`:app:assembleRelease`（全量 R8 + `lintVitalRelease` 通过，仅 `arm64-v8a`），`apksigner` V2 SHA-256 指纹与正式密钥 100% 匹配（`40:29:8F:...:8E:47:CF`）。
 - 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 33`，ABI 仅 `arm64-v8a`）。
 - 目标真机：魅族 20（`MEIZU_20`，Android 16 / API 36，144Hz），已静默覆装最新完整 R8 正式签名包（`app-release.apk`）。
@@ -56,6 +56,10 @@
    - **Wave 3（冷启动主线程清零与 Splash 关键路径瘦身）**：`AppViewModel` 构造期 4 处同步磁盘 XML/JSON 加载迁入后台 IO 并在 `_loading = false` 前回填；自定义字体在 `Dispatchers.IO` 并行预热；`loadTtsSettings`（KeyStore2 IPC）与 `loadReadingSessions` 移出 Splash 门控；`MainActivity` 切异步权限弹窗评估并在 `onPreDraw` 放行时上报 `reportFullyDrawn()`；`RenderPerfLabState` 与 `HomeSearchFlipHost` 偏好改后台 IO 水合；`resolveAppVersionName` 缓存 `PackageManager` IPC；`preloadStartupStage1` 复写 `bakeWaterfallTile` 消除 6 次重复 JPEG 解码；`ReadingNowScreen` 在 `t=950ms` 挂载前后台预热 Venera/Legado 单例。
    - **Wave 4（500+ MB 孤儿位图缓存内存治理与防双份常驻）**：为 `ReaderImageCache`（120 MB）、`MangaHardwareEnhancer`（64 MB）、`FixedLayoutPageBitmapCache`（104–168 MB）、`PdfPageBitmapCache`（64 MB）、`ReaderGalleryThumbCache`（升级 32 MB 字节预算）、`StatsMangaHalftoneCache`（64 MB）、`FolderScanCoverCache`（升级 24 MB 字节预算）、`OnlineComicBlurredHeaderCache`、`VeneraSourceRepository`（48 MB）与 `LegadoSourceRepository`（32 MB）补齐分级 `trimMemory(level)` 并全量接入 `MainActivity.onTrimMemory`；`CoverAssetCache.trimMemory` 纳入 112 MB `thumbCache`（`UI_HIDDEN` 保留、`BACKGROUND` 收缩至 24 MB、`MODERATE` 全清）；`CoverBitmapCache` 升级 24 MB 字节预算并移除 `AsyncBookCoverContent` 重复写入，根除书架本地封面双份常驻。
    - **真机双验收 & P0 弹窗收起闪退根治**：魅族 20 R8 正式包实测验证 `MainActivity.onCreate = 25ms`、7,255 帧重度多页交互 `Janky = 4.76%`（`GPU p50 = 6ms`）、退后台 5s 内 `TOTAL PSS 677 → 395 MB (-41.7%)` 且静置 `0` 唤醒、逐帧核查 `0` 视觉降级；同时借 R8 `mapping.txt` 抓获并根治 `LiquidGlassPopoverMorphCore.kt` 等 5 处弹窗/形变尾帧 `< 2px` 时 `coerceIn(1f, rect * 0.5f)` 空区间 `IllegalArgumentException` 闪退，以及 4 处同类型动态上界 `coerceIn(1f, dynamicMax)` 隐患。
+10. **真机录屏逐帧视觉突变全清零（2026-12-22）**
+   - **瀑布流零瞬移与实时折射回归**：`MainChromeAndDockHost` 滑页缓存改为与 `sharedWaterfallLayer` 精确帧代数锁步（移除 1.8s 容差），`ReadingNowBackdrop` `flowTracker` 恢复重锚定与单帧步长封顶，`AmbientCoverColorCache.waterfallSharpTileCache` 扩容至 160 槽且渲染按全量稳定 `bookIds` 索引杜绝切页封面重排；全链路对齐 `DUAL_FACE_FLIP_REST_LOW` 消除发现页回落提前偷跑；撤回 `MainAppShell` 回退模糊节流与 `ShelfScreen` 切页释放 `waterfallTopPreBlur`。
+   - **发现页 / 顶栏 / 小 Dock 与漫画详情主题色对齐**：发现页深色背面同步绘制顶部 `0xFF0C0C11` 冷黑渐变；顶栏双面落位新增 `syncedFaceBackRef` 消除 1 帧宽度膨胀；`MainSharedTopBarComponents` 与 `FloatingBottomMiniDock` 放行活跃双面滑升穿透切页次像素尾段，`DualFaceBackSheetTransitTopBar` 首帧改用 `LocalWindowInfo` 屏高并补 root 坐标兜底，发现页飞行期暂停前景封面预载；漫画详情章节分组芯片与重试按钮统一改用封面提取 `comicPalette.primary`。
+   - **系列弹窗双第一卷根治 & 全屏子页顶层浮层驱逐**：`ShelfSeriesModal` 仅在主封面自身归属阅读器 Hero 时隐藏（消除旁卷尾段导致第一卷消失）；`MainReaderHeroCoordinator` 在系列关书尾段已落位（`<= 0.04f`）时直接收尾取消 `doubleBackRetargetAnim`，`MainHeroTransitions` 在系列弹窗仍在渲染时禁用 `doubleBackLeadBook` 杜绝双第一卷叠飞；`VitroPopoverHostState.dismissAndEvictAll()` 在全屏子页推入时即时驱逐 `z = 69f` 残留锚点门户并收紧紧凑菜单不可见尾段。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **子页预模糊同源**：所有独立全屏子页必须经 `rememberSubpageGlassPreBlurBundle` 提供 `SharedPreBlurredVitroBackdrop`（严禁写 `LocalPreBlurredVitroBackdrops provides emptyList()`），Hero 目标页（如 `OnlineComicDetailPage`）显式 `useHeroPatchFreeze = false`，含底栏小 Dock 的子页走 `SubpageBottomMiniDockPortal (z=66f)`。

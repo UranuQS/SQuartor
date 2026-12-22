@@ -595,10 +595,25 @@ internal fun rememberMainReaderHeroCoordinator(
                     heroExpandY.snapTo(0f)
                     isFadeClosingToDetailState.value = false
                 } else if (hasHeroCover) {
+                    var cancelledSettledSeriesTail = false
                     coroutineScope {
                         var retargetTriggered = false
+                        var springsJob: Job? = null
                         val retargetJob = launch {
                             doubleBackFlow.first { it }
+                            // Skip Series double-back retargeting AND immediately finish landing when
+                            // the closing Reader Hero has already visually landed inside its Bento tile
+                            // (sub-pixel settle tail <= 0.04f) so closing ShelfSeriesModal never yanks
+                            // a settled sibling volume across the screen or morphs it into a duplicate Vol 1.
+                            if (!launchedFromAnnotationZoomState.value &&
+                                heroExpandX.value <= 0.04f &&
+                                heroExpandY.value <= 0.04f &&
+                                heroBackdropDepth.value <= 0.08f
+                            ) {
+                                cancelledSettledSeriesTail = true
+                                springsJob?.cancel()
+                                return@launch
+                            }
                             retargetTriggered = true
                             val retargetSpec = if (launchedFromAnnotationZoomState.value) {
                                 com.squartor.reader.ui.screens.Ios26ZoomSpec.popCloseSpringSpec()
@@ -614,7 +629,7 @@ internal fun rememberMainReaderHeroCoordinator(
                                 animationSpec = retargetSpec,
                             )
                         }
-                        coroutineScope {
+                        springsJob = launch {
                             launch {
                                 if (readerContentReveal.value > 0.01f) {
                                     if (!acceleratedSeriesClose && HeroMotionSpec.CLOSE_REVEAL_DELAY_MS > 0L) {
@@ -659,9 +674,16 @@ internal fun rememberMainReaderHeroCoordinator(
                                 )
                             }
                         }
+                        springsJob.join()
                         if (!retargetTriggered) {
                             retargetJob.cancel()
                         }
+                    }
+                    if (cancelledSettledSeriesTail) {
+                        readerContentReveal.snapTo(0f)
+                        heroExpandX.snapTo(0f)
+                        heroExpandY.snapTo(0f)
+                        heroBackdropDepth.snapTo(0f)
                     }
                 } else {
                     if (!isOnlineComicDetailOpen) {

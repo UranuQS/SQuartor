@@ -51,7 +51,9 @@ object CoverAssetCache {
 
     internal val rawCoverBitmapCache = LruCache<String, Bitmap>(60)
 
-    internal val waterfallSharpTileCache = LruCache<String, Bitmap>(80)
+    // Pin enough 224x320 RGB_565 tiles (~140 KB each) for Tab 0 (48) + Tab 1 (36) + Tab 2 (32)
+    // simultaneously so switching across Shelf/Stats never silently evicts ReadingNow's waterfall tiles!
+    internal val waterfallSharpTileCache = LruCache<String, Bitmap>(160)
 
     internal val colorCache = ConcurrentHashMap<String, Color>()
 
@@ -337,7 +339,7 @@ object CoverAssetCache {
                 thumbCache.trimToSize(24 * 1024)
                 thumbIsExtendedByBookId.keys.retainAll(thumbCache.snapshot().keys)
                 rawCoverBitmapCache.trimToSize(20)
-                waterfallSharpTileCache.trimToSize(40)
+                waterfallSharpTileCache.trimToSize(64)
             }
             else -> {
                 // TRIM_MEMORY_UI_HIDDEN (20): keep thumbCache intact for 0ms return to Shelf/Home.

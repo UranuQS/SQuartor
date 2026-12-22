@@ -295,7 +295,8 @@ internal fun SQuartorRootApp(
                 chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null ||
                 chromeState.homeSearchFlipHost.pendingOpenDetailSummaryState.value != null ||
                 chromeState.homeSearchFlipHost.retiringDetailFlights.isNotEmpty() ||
-                chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.0015f ||
+                chromeState.homeSearchFlipHost.flipProgressState.floatValue >
+                    com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW ||
                 (selectedTabState.intValue == 1 &&
                     (chromeState.shelfSeriesSheetOpenState.value || chromeState.shelfSeriesSheetRenderedState.value))
         }
@@ -506,7 +507,8 @@ internal fun SQuartorRootApp(
         liveTabEpochProviderRef = liveTabEpochProviderRef,
         isTabInternalTransitionRunning = { tab ->
             when (tab) {
-                0 -> chromeState.homeSearchFlipHost.flipProgressState.floatValue in 0.0015f..0.9985f
+                0 -> chromeState.homeSearchFlipHost.flipProgressState.floatValue in
+                    com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
                 1 -> shelfTransitionRunningState.value
                 2 -> statsTransitionRunningState.value
                 3 -> settingsTransitionRunningState.value
@@ -1154,25 +1156,28 @@ internal fun SQuartorRootApp(
                                 val isEnteringHome = isTrans &&
                                     tabCoord.toTabState.value == 0 &&
                                     (tabCoord.preparingState.value || tabCoord.isSlidingState.value)
-                                // Once t > 0.0015f, ReadingNowScreen covers the stage with an opaque
+                                // Once t > DUAL_FACE_FLIP_REST_LOW, ReadingNowScreen covers the stage with an opaque
                                 // stageBackdropBaseColor rect and draws sharedWaterfallLayer inside the
                                 // T1 receding Front card, so skipping the occluded root waterfall eliminates
                                 // wasted 1080x1620 waterfall + preBlur work AND the t=0.50f toggle spike!
-                                // Exception: while flipping BACK from Online Browse (`!isSearchFace && flipT > 0.0015f`),
+                                // Exception: while flipping BACK from Online Browse (`!isSearchFace && flipT > DUAL_FACE_FLIP_REST_LOW`),
                                 // if the active reading book/theme changed while on the Back face, allow 1 hidden frame
                                 // to refresh `sharedWaterfallLayer` BEFORE Front swings past t=0.50f (zero color snap!).
                                 val flipT = chromeState.homeSearchFlipHost.flipProgressState.floatValue
                                 @Suppress("UNUSED_EXPRESSION")
                                 waterfallSlideCache.sharedRecordTick.intValue
                                 val isReturningFromOnlineFlip =
-                                    !chromeState.homeSearchFlipHost.isSearchFaceState.value && flipT > 0.0015f
+                                    !chromeState.homeSearchFlipHost.isSearchFaceState.value &&
+                                        flipT > com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
                                 val sharedWaterfallStaleForFlipReturn = isReturningFromOnlineFlip && (
                                     !waterfallSlideCache.sharedRecorded ||
                                         waterfallSlideCache.sharedLight != latestWaterfallLightState.value ||
                                         waterfallSlideCache.sharedWashSeedArgb != latestWaterfallWashArgbState.value ||
                                         waterfallSlideCache.sharedFilterOrd != latestWaterfallFilterOrdState.value
                                     )
-                                val homeSearchActiveOrFlipping = flipT > 0.0015f && !sharedWaterfallStaleForFlipReturn
+                                val homeSearchActiveOrFlipping =
+                                    flipT > com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW &&
+                                        !sharedWaterfallStaleForFlipReturn
                                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                                     com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
                                     !homeSearchActiveOrFlipping &&
@@ -1241,7 +1246,8 @@ internal fun SQuartorRootApp(
                             addPopoverPresentingState = chromeState.addPopoverPresentingState,
                             isTabInternalTransitionRunning = { tab ->
                                 when (tab) {
-                                    0 -> chromeState.homeSearchFlipHost.flipProgressState.floatValue in 0.0015f..0.9985f
+                                    0 -> chromeState.homeSearchFlipHost.flipProgressState.floatValue in
+                    com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
                                     1 -> shelfTransitionRunningState.value
                                     2 -> statsTransitionRunningState.value
                                     3 -> settingsTransitionRunningState.value
@@ -1932,7 +1938,6 @@ internal fun SQuartorRootApp(
                                                                 fullResBlurPx = fullBlurPx,
                                                                 downsampleScale = sharedPreBlurDownsampleScale,
                                                                 sourceCoords = rootCoords,
-                                                                minBakeIntervalMs = if (heroPatchDirty || !rootPreBlur.isFullFrameBaked) 0L else 28L,
                                                                 heroPatchSignature = curHeroPatchSig,
                                                                 bottomBandOverlay = heroPatchOverlay,
                                                             )

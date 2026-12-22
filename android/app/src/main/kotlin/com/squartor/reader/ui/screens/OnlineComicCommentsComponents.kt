@@ -203,7 +203,7 @@ internal fun OnlineComicCommentsNonListState(
                                 isDarkSurface = true,
                             )
                             .clip(CircleShape)
-                            .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark))
+                            .background(palette.primary)
                             .padding(horizontal = 16.dp),
                     ) {
                         Text(

@@ -266,6 +266,7 @@ internal fun MainReaderHeroOverlay(
     showStatsDetailState: State<Boolean>,
     showImportPageState: State<Boolean>,
     shelfSeriesSheetOpenState: State<Boolean>,
+    shelfSeriesSheetRenderedState: State<Boolean> = remember { mutableStateOf(false) },
     shelfDismissSeriesRef: Array<(() -> Unit)?>,
     shelfBookBoundsResolverState: State<((String) -> Rect?)?>,
     shelfClosingAlphaResolverState: State<((String) -> Float)?>,
@@ -918,7 +919,19 @@ internal fun MainReaderHeroOverlay(
                 }
             }
             val resolveHeroCoverCompositeAlpha: () -> Float = {
-                resolveHeroCoverAlpha() * resolveCloseSeriesStackFade()
+                val baseAlpha = resolveHeroCoverAlpha() * resolveCloseSeriesStackFade()
+                val siblingDoubleBackWhileSeriesRendered = activeReaderBookIdState.value == null &&
+                    launchedFromSeriesSheetState.value &&
+                    !shelfSeriesSheetOpenState.value &&
+                    shelfSeriesSheetRenderedState.value &&
+                    shelfSeriesLeadBookResolverState.value?.invoke(readerBook.id)?.id
+                        ?.let { leadId -> leadId != readerBook.id } == true
+                if (siblingDoubleBackWhileSeriesRendered) {
+                    val tuckFade = 1f - heroFlightSmoothstep01((doubleBackRetargetAnim.value - 0.35f) / 0.50f)
+                    baseAlpha * tuckFade
+                } else {
+                    baseAlpha
+                }
             }
 
             val seriesClipCornerPx = with(rootDensity) { 28.dp.toPx() }
@@ -968,7 +981,11 @@ internal fun MainReaderHeroOverlay(
             } else {
                 launchSlotKindState.value
             }
-            val doubleBackLeadBook = if (isDoubleBackSeriesClosing) {
+            // Only crossfade a sibling volume into `doubleBackLeadBook` (Vol 1) when the Series modal
+            // has already unmounted (`!shelfSeriesSheetRenderedState.value`). While `ShelfSeriesModal`
+            // is still rendered, its `[child 3]` one-shot layer already flies the real Vol 1 continuously
+            // into the Shelf stack — crossfading a sibling volume into a second Vol 1 on z=70f creates a duplicate cover!
+            val doubleBackLeadBook = if (isDoubleBackSeriesClosing && !shelfSeriesSheetRenderedState.value) {
                 shelfSeriesLeadBookResolverState.value?.invoke(readerBook.id)
             } else {
                 null

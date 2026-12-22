@@ -273,18 +273,45 @@ fun ReadingNowScreen(
     val waterfallBookIds = homeDataCache.waterfallBookIds
     val pagerTransitioningState = LocalPagerTransitioningState.current
     val staticPagerTransitioning = LocalPagerTransitioning.current
-    LaunchedEffect(resolvedIsVisibleState, heroBook?.id, heroBook?.coverPath, pagerTransitioningState, staticPagerTransitioning) {
+    val preloadFlipHost = LocalHomeSearchFlipHost.current
+    LaunchedEffect(
+        resolvedIsVisibleState,
+        heroBook?.id,
+        heroBook?.coverPath,
+        pagerTransitioningState,
+        staticPagerTransitioning,
+        preloadFlipHost,
+    ) {
         snapshotFlow {
-            resolvedIsVisibleState.value && !(pagerTransitioningState?.value ?: staticPagerTransitioning)
+            val flipBusy = preloadFlipHost != null && (
+                preloadFlipHost.isSearchFaceState.value ||
+                    preloadFlipHost.flipProgressState.floatValue > DUAL_FACE_FLIP_REST_LOW
+                )
+            resolvedIsVisibleState.value &&
+                !(pagerTransitioningState?.value ?: staticPagerTransitioning) &&
+                !flipBusy
         }.collect { visibleAndSettled ->
             if (visibleAndSettled) {
                 heroBook?.let { CoverAssetCache.ensureLoaded(it) }
             }
         }
     }
-    LaunchedEffect(resolvedIsVisibleState, recentBooks, heroBook?.id, pagerTransitioningState, staticPagerTransitioning) {
+    LaunchedEffect(
+        resolvedIsVisibleState,
+        recentBooks,
+        heroBook?.id,
+        pagerTransitioningState,
+        staticPagerTransitioning,
+        preloadFlipHost,
+    ) {
         snapshotFlow {
-            resolvedIsVisibleState.value && !(pagerTransitioningState?.value ?: staticPagerTransitioning)
+            val flipBusy = preloadFlipHost != null && (
+                preloadFlipHost.isSearchFaceState.value ||
+                    preloadFlipHost.flipProgressState.floatValue > DUAL_FACE_FLIP_REST_LOW
+                )
+            resolvedIsVisibleState.value &&
+                !(pagerTransitioningState?.value ?: staticPagerTransitioning) &&
+                !flipBusy
         }.collect { visibleAndSettled ->
             if (!visibleAndSettled) return@collect
             val toPreload = buildList {
@@ -616,7 +643,7 @@ fun ReadingNowScreen(
         val homeAppContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
         LaunchedEffect(anyOnlineExtEnabled, homeAppContext) {
             if (!anyOnlineExtEnabled) {
-                if (homeFlipProgressState.floatValue <= 0.0015f) {
+                if (homeFlipProgressState.floatValue <= DUAL_FACE_FLIP_REST_LOW) {
                     hasEverMountedSearchBackFace = false
                 }
                 return@LaunchedEffect

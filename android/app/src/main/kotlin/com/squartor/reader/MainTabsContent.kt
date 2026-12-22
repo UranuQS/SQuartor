@@ -897,7 +897,7 @@ internal class TabTransitionCoordinator(initialTab: Int) {
         val slideSpring = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = 620f,
-            visibilityThreshold = 0.0012f,
+            visibilityThreshold = 0.0025f,
         )
         suspend fun runSlideToCompletion(from: Int, to: Int) {
             var completed = false

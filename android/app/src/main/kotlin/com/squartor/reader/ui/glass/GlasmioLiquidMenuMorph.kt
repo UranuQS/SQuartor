@@ -627,32 +627,32 @@ internal class GlasmioLiquidMenuMorphMotion {
     }
 
     private fun visuallyCollapsed(frame: GlasmioLiquidMenuMorphFrame): Boolean {
-        val scaleEps = if (largeSheetMode) 0.018f else 0.0015f
-        val scaleVelEps = if (largeSheetMode) 0.22f else 0.03f
-        val posVelEps = if (largeSheetMode) 48f else 8f
+        val scaleEps = if (largeSheetMode) 0.018f else 0.005f
+        val scaleVelEps = if (largeSheetMode) 0.22f else 0.07f
+        val posVelEps = if (largeSheetMode) 48f else 18f
         if (abs(sourceScale.value - 1f) > scaleEps || abs(sourceScale.velocity) > scaleVelEps) return false
         if (abs(sourceX.velocity) > posVelEps || abs(sourceY.velocity) > posVelEps ||
             abs(sourceWidth.velocity) > posVelEps || abs(sourceHeight.velocity) > posVelEps
         ) return false
-        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > (if (largeSheetMode) 60f else 18f))) {
+        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > (if (largeSheetMode) 60f else 24f))) {
             return false
         }
         val shell = frame.sourceLobe ?: return false
-        val shellEps = if (largeSheetMode) 1.6f else 0.12f
+        val shellEps = if (largeSheetMode) 1.6f else 0.50f
         val target = closingBounds
         if (abs(shell.left - target.left) > shellEps || abs(shell.top - target.top) > shellEps ||
             abs(shell.right - target.right) > shellEps || abs(shell.bottom - target.bottom) > shellEps
         ) return false
         val incoming = frame.bounds
-        val inEps = if (largeSheetMode) 2.6f else 0.35f
+        val inEps = if (largeSheetMode) 2.6f else 0.90f
         val sourceOpacitySettled = if (closingPoint != null) {
             frame.sourceOpacity < 0.035f
         } else {
-            frame.sourceOpacity > (if (largeSheetMode) 0.985f else 0.996f)
+            frame.sourceOpacity > (if (largeSheetMode) 0.985f else 0.990f)
         }
-        val kickEps = if (largeSheetMode) 2.8f else 0.8f
-        val sourceKickEps = if (largeSheetMode) 2.8f else 0.15f
-        val smoothingEps = if (largeSheetMode) 9.5f else 2.5f
+        val kickEps = if (largeSheetMode) 2.8f else 1.2f
+        val sourceKickEps = if (largeSheetMode) 2.8f else 0.65f
+        val smoothingEps = if (largeSheetMode) 9.5f else 3.5f
         // Once incoming is tucked inside shell, opposing-gradient smoothing contributes 0px on the outer
         // boundary; tight sub-pixel tolerances for compact menus prevent icon/orb snap on landing handoff.
         return incoming.left >= target.left - inEps && incoming.top >= target.top - inEps &&

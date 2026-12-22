@@ -102,6 +102,7 @@ import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlin.math.max
 import androidx.compose.foundation.layout.BoxScope
@@ -642,6 +643,29 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         ) {
             showAddBookMenuState.value = false
         }
+    }
+    val popoverSubpageFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    LaunchedEffect(
+        popoverHostState,
+        showStatsDetailState,
+        showImportPageState,
+        popoverSubpageFlipHost,
+        rootSubpageParallaxState,
+    ) {
+        snapshotFlow {
+            showStatsDetailState.value ||
+                showImportPageState.value ||
+                popoverSubpageFlipHost?.showRecentReadingPageState?.value == true ||
+                popoverSubpageFlipHost?.showComicUpdatesPageState?.value == true ||
+                rootSubpageParallaxState.floatValue > 0.005f
+        }
+            .distinctUntilChanged()
+            .collect { subpageCoveringRoot ->
+                if (subpageCoveringRoot) {
+                    showAddBookMenuState.value = false
+                    popoverHostState.dismissAndEvictAll()
+                }
+            }
     }
     val dockContextualAction = remember {
         DockContextualAction(

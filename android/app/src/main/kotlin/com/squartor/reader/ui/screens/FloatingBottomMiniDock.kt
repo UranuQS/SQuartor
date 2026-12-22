@@ -632,10 +632,33 @@ internal fun UnifiedFloatingBottomMiniDock(
     // Discovery popovers now use Stretch liquid-neck choreography: the Mini-Dock stays intact in place,
     // sags/recoils physically with the liquid bridge, and hands back atomically without an artificial bounce.
 
+    fun isTargetTabDualFaceFlippingNow(): Boolean {
+        val tab = selectedTabState.value
+        val isTrans = isTabPagerTransitioningState.value
+        val arrivedOnTarget = !isTrans || transitionToTabState.value == tab
+        if (!arrivedOnTarget) return false
+        if (tab == 0 && homeSearchFlipHost != null) {
+            val fp = homeSearchFlipHost.flipProgressState.floatValue.coerceIn(0f, 1f)
+            if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                return true
+            }
+            if (isTrans && homeSearchFlipHost.isSearchFaceState.value && transitionProgressState.value >= 0.90f) {
+                return true
+            }
+        }
+        if (tab == 2 && statsAdaptiveChrome != null) {
+            val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
+            if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                return true
+            }
+        }
+        return false
+    }
+
     // Continuous morph math evaluated in draw/graphicsLayer phase (0 per-frame recompositions!)
     fun evalLiveRise(): Float {
         if (globallySuppressedState.value) return internalRevealAnim.value.coerceIn(0f, 1f)
-        val isTrans = isTabPagerTransitioningState.value
+        val isTrans = isTabPagerTransitioningState.value && !isTargetTabDualFaceFlippingNow()
         val fromTab = transitionFromTabState.value
         val toTab = transitionToTabState.value
         if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
@@ -714,7 +737,7 @@ internal fun UnifiedFloatingBottomMiniDock(
 
     fun evalLiveWidthDp(): Float {
         if (!globallySuppressedState.value) {
-            val isTrans = isTabPagerTransitioningState.value
+            val isTrans = isTabPagerTransitioningState.value && !isTargetTabDualFaceFlippingNow()
             val fromTab = transitionFromTabState.value
             val toTab = transitionToTabState.value
             if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
@@ -748,7 +771,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     fun evalPhotoWallWeight(): Float {
         val posterPres = posterPresenceAnim.value.coerceIn(0f, 1f)
         if (!globallySuppressedState.value) {
-            val isTrans = isTabPagerTransitioningState.value
+            val isTrans = isTabPagerTransitioningState.value && !isTargetTabDualFaceFlippingNow()
             val fromTab = transitionFromTabState.value
             val toTab = transitionToTabState.value
             if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
@@ -776,7 +799,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     fun evalModeVisual(mode: UnifiedMiniDockMode): Pair<Float, Float> {
         // Returns (alpha [0..1], slideOffsetDp)
         if (!globallySuppressedState.value) {
-            val isTrans = isTabPagerTransitioningState.value
+            val isTrans = isTabPagerTransitioningState.value && !isTargetTabDualFaceFlippingNow()
             val fromTab = transitionFromTabState.value
             val toTab = transitionToTabState.value
             if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
@@ -823,7 +846,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     ) {
         derivedStateOf {
             val active = HashSet<UnifiedMiniDockMode>(2)
-            if (isTabPagerTransitioningState.value) {
+            if (isTabPagerTransitioningState.value && !isTargetTabDualFaceFlippingNow()) {
                 val (fm, tm) = resolveFrozenTabTransModes(transitionFromTabState.value, transitionToTabState.value)
                 if (fm != UnifiedMiniDockMode.None) active.add(fm)
                 if (tm != UnifiedMiniDockMode.None) active.add(tm)
@@ -2279,15 +2302,10 @@ internal fun UnifiedFloatingBottomMiniDock(
                             evalLiveRise() > 0.35f
                     }
                 }
-                val bottomPetTouchableState = remember(bottomPetTickActiveState) {
-                    derivedStateOf {
-                        bottomPetTickActiveState.value && evalLiveRise() >= 0.5f
-                    }
-                }
                 ShelfMiniDockInkPet(
                     isLight = appPalette.isLight,
-                    isVisible = bottomPetTickActiveState.value,
-                    touchEnabled = bottomPetTouchableState.value,
+                    isVisible = isShelfPrimary && evalLiveRise() > 0.35f,
+                    touchEnabled = isShelfPrimary && evalLiveRise() >= 0.5f,
                     reactionKey = stablePetReactionKey,
                     selectedTabIndex = shelfIdx,
                     tabCount = SHELF_MINI_LABELS.size,

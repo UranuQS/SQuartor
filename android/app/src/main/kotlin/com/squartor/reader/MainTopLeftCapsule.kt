@@ -260,6 +260,12 @@ internal fun SharedTopLeftTitlePill(
     )
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+    val isTab0BackVisualActive by remember(homeSearchFlipHost, isHomeSearchFace) {
+        derivedStateOf {
+            val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isHomeSearchFace) 1f else 0f
+            com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)
+        }
+    }
     val isOnlineMultiSearchMode = isHomeSearchFace &&
         homeSearchFlipHost.searchExpandedState.value &&
         !isComicDrillMode
@@ -336,7 +342,7 @@ internal fun SharedTopLeftTitlePill(
     } else {
         null
     }
-    val tab0Badge = if (isHomeSearchFace) {
+    val tab0Badge = if (isTab0BackVisualActive) {
         homeSearchSubtitle
     } else {
         tab0FrontBadge
@@ -496,8 +502,8 @@ internal fun SharedTopLeftTitlePill(
         selectionTitle,
         tab2PosterLabelState,
         tab2AnnotLabelState,
-        isStatsAnnotationsWall,
-        isHomeSearchFace,
+        isStatsBackVisualActive,
+        isTab0BackVisualActive,
         isOnlineMultiSearchMode,
         homeSearchTitle,
         homeSearchSubtitle,
@@ -577,7 +583,7 @@ internal fun SharedTopLeftTitlePill(
             (if (hasAnnotBadge) dividerClusterPx + annotBadgeW + chevronClusterPx else 0f) +
             endPadChevronPx + 2f)
             .coerceIn(minPillPx, maxTab2LeftWidthPx)
-        val tab2NormalW = if (isStatsAnnotationsWall) tab2AnnotW else tab2PosterW
+        val tab2NormalW = if (isStatsBackVisualActive) tab2AnnotW else tab2PosterW
 
         val tab2SeriesW = if (displayTab2SeriesTitle.isNotEmpty()) {
             val sTitleW = textMeasurer.measure(displayTab2SeriesTitle, style = seriesTitleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
@@ -619,7 +625,7 @@ internal fun SharedTopLeftTitlePill(
             (tab0SearchFixedPx + badge0SearchW)
                 .coerceIn(minPillPx, maxTab0SearchLeftWidthPx)
         }
-        val tab0W = if (isHomeSearchFace) tab0SearchW else tab0FrontW
+        val tab0W = if (isTab0BackVisualActive) tab0SearchW else tab0FrontW
         val badge1W = textMeasurer.measure(
             text = tab1Badge,
             style = badgeStyle,
@@ -726,11 +732,32 @@ internal fun SharedTopLeftTitlePill(
         )
     }
 
+    val latestTab0FrontWidthPx = rememberUpdatedState(tab0FrontWidthPx)
+    val latestTab0SearchWidthPx = rememberUpdatedState(tab0SearchWidthPx)
+    val latestTab2PosterWidthPx = rememberUpdatedState(tab2PosterWidthPx)
+    val latestTab2AnnotWidthPx = rememberUpdatedState(tab2AnnotWidthPx)
+
     fun leftNormalWidthForTab(tab: Int): Float = when (tab) {
         3 -> latestTab3WidthPx.value
-        2 -> latestTab2NormalWidthPx.value
+        2 -> {
+            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                ?: if (isStatsAnnotationsWall) 1f else 0f
+            if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) {
+                latestTab2AnnotWidthPx.value
+            } else {
+                latestTab2PosterWidthPx.value
+            }
+        }
         1 -> latestTab1WidthPx.value
-        else -> latestTab0WidthPx.value
+        else -> {
+            val t = homeSearchFlipHost?.flipProgressState?.floatValue
+                ?: if (isHomeSearchFace) 1f else 0f
+            if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) {
+                latestTab0SearchWidthPx.value
+            } else {
+                latestTab0FrontWidthPx.value
+            }
+        }
     }
 
     fun isLeftPagerChromeMorph(): Boolean {
@@ -742,10 +769,9 @@ internal fun SharedTopLeftTitlePill(
 
     fun isLeftEnteringChromeFromSettings(): Boolean = false
 
-    val latestTab0FrontWidthPx = rememberUpdatedState(tab0FrontWidthPx)
-    val latestTab0SearchWidthPx = rememberUpdatedState(tab0SearchWidthPx)
-    val latestTab2PosterWidthPx = rememberUpdatedState(tab2PosterWidthPx)
-    val latestTab2AnnotWidthPx = rememberUpdatedState(tab2AnnotWidthPx)
+    val syncedFaceBackRef = remember {
+        booleanArrayOf(isTab0BackVisualActive, isStatsBackVisualActive)
+    }
 
     fun resolveLeftWidthPx(): Float {
         if (isLeftPagerChromeMorph()) {
@@ -763,7 +789,8 @@ internal fun SharedTopLeftTitlePill(
             val backActive = com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)
             val isFlipPendingOrActive = t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
                 (isSearchFaceNow && !backActive) ||
-                (!isSearchFaceNow && backActive)
+                (!isSearchFaceNow && backActive) ||
+                syncedFaceBackRef[0] != backActive
             if (isFlipPendingOrActive) {
                 return if (!backActive) latestTab0FrontWidthPx.value else latestTab0SearchWidthPx.value
             }
@@ -775,7 +802,8 @@ internal fun SharedTopLeftTitlePill(
             val backActive = com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)
             val isFlipPendingOrActive = t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
                 (isAnnotFaceNow && !backActive) ||
-                (!isAnnotFaceNow && backActive)
+                (!isAnnotFaceNow && backActive) ||
+                syncedFaceBackRef[1] != backActive
             if (isFlipPendingOrActive) {
                 return if (!backActive) latestTab2PosterWidthPx.value else latestTab2AnnotWidthPx.value
             }
@@ -839,7 +867,9 @@ internal fun SharedTopLeftTitlePill(
         var lastHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
         var lastStatsAnnotFace = statsAdaptiveChrome?.wallFaceState?.value ==
             com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-        snapshotFlow { leftTargetWidthPxState.value }.collect { targetW ->
+        snapshotFlow {
+            Triple(leftTargetWidthPxState.value, isTab0BackVisualActive, isStatsBackVisualActive)
+        }.collect { (targetW, tab0BackNow, tab2BackNow) ->
             val neededW = maxOf(springDriver.leftWidthPx.value, targetW, measuredLayout[6])
             if (neededW > lockedCapsuleWidthPx + 0.5f) {
                 lockedCapsuleWidthPx = neededW
@@ -851,8 +881,8 @@ internal fun SharedTopLeftTitlePill(
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
             val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isHomeSearchNow) 1f else 0f
             val wallFlipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: if (isStatsAnnotNow) 1f else 0f
-            val homeFaceChanged = isHomeSearchNow != lastHomeSearchFace
-            val statsFaceChanged = isStatsAnnotNow != lastStatsAnnotFace
+            val homeFaceChanged = isHomeSearchNow != lastHomeSearchFace || tab0BackNow != syncedFaceBackRef[0]
+            val statsFaceChanged = isStatsAnnotNow != lastStatsAnnotFace || tab2BackNow != syncedFaceBackRef[1]
             lastHomeSearchFace = isHomeSearchNow
             lastStatsAnnotFace = isStatsAnnotNow
             val isDualFaceFlipActive = !isTabPagerTransitioningState.value && (
@@ -861,7 +891,11 @@ internal fun SharedTopLeftTitlePill(
                 )
             if (isDualFaceFlipActive || isLeftPagerChromeMorph() || isLeftEnteringChromeFromSettings() || abs(startW - targetW) <= 1.5f) {
                 springDriver.leftWidthPx.snapTo(targetW)
+                syncedFaceBackRef[0] = tab0BackNow
+                syncedFaceBackRef[1] = tab2BackNow
             } else {
+                syncedFaceBackRef[0] = tab0BackNow
+                syncedFaceBackRef[1] = tab2BackNow
                 springDriver.leftWidthPx.animateTo(
                     newTarget = targetW,
                     stiffness = 560f,
@@ -1458,14 +1492,8 @@ internal fun SharedTopLeftTitlePill(
                 )
                 Spacer(modifier = Modifier.width(7.5.dp))
 
-                // Under T1 vertical Sheet Deck, live SharedTopChromeBar displays Back face capsules across
-                // the entire sheet glide (`t > DUAL_FACE_FLIP_REST_LOW`), while Front keeps its own snapshot.
-                val isTab0BackVisualActive by remember(homeSearchFlipHost, isHomeSearchFace) {
-                    derivedStateOf {
-                        val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isHomeSearchFace) 1f else 0f
-                        com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)
-                    }
-                }
+                // Under T1 vertical Sheet Deck, live SharedTopChromeBar displays Back face capsules strictly
+                // once `isTab0BackVisualActive` flips (`isDualFaceBackChromeActive(t)`), matching capsule width 1:1.
                 val activeTitleSlotDp = if (isTab0BackVisualActive && activeChromeTabState.value == 0) {
                     tab0SearchTitleSlotDp
                 } else {
