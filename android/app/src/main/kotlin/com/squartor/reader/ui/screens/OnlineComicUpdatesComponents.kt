@@ -42,7 +42,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -608,7 +608,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 fontWeight = if (sourceAnchorActive) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 modifier = Modifier.widthIn(max = 88.dp),
             )
             Icon(
@@ -920,6 +920,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             CompositionLocalProvider(LocalOverscrollFactory provides null) {
                                 LazyColumn(
                                     state = listState,
+                                    flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                                     contentPadding = PaddingValues(
                                         top = topInset + 10.dp + 44.dp + 16.dp,
                                         bottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) + 44.dp + 24.dp,
@@ -1068,17 +1069,17 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 visible = collectedBooks.isNotEmpty(),
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+            // Layer 1: Unified Top Soft Edge Veil inside backdrop (1:1 RecentReadingFullScreenPage & MainAppShell)
+            StatusBarEdgeVeil(
+                topInset = topInset,
+                palette = palette,
+                extraFadeDp = if (isLight) com.squartor.reader.ui.glass.VITRO_LIGHT_TOP_BAR_EXTRA_DP.dp else 36.dp,
+                surfaceColor = if (isLight) canvasBg else DarkCoolEdgeBlack,
+                peakAlphaOverride = if (isLight) com.squartor.reader.ui.glass.VITRO_LIGHT_SCROLL_EDGE_STRENGTH else 0.38f,
+                useVitroLightEase = isLight,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
         }
-
-        // Layer 1: Unified Status Bar Soft Edge Veil (1:1 RecentReadingFullScreenPage)
-        StatusBarEdgeVeil(
-            topInset = topInset,
-            palette = palette,
-            extraFadeDp = 36.dp,
-            surfaceColor = if (isLight) canvasBg else DarkCoolEdgeBlack,
-            peakAlphaOverride = if (isLight) 0.42f else 0.38f,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
 
         // Layer 2: Floating Pure Liquid Glass Top Bar (`[ ← 追更更新 ]` + `[ ↻ 检查 ]`)
         Row(
@@ -1159,9 +1160,8 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     label = "updatesCheckActionContent",
                 ) { checking ->
                     if (checking) {
-                        CircularProgressIndicator(
+                        LiquidGlassActivityIndicator(
                             color = accentText,
-                            strokeWidth = 2.dp,
                             modifier = Modifier.size(16.dp),
                         )
                     } else {
@@ -1400,8 +1400,9 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 }
             }
         }
-        val sourceMenuAnchorTint = ios27DockMilkyTintColor(palette = palette, style = readingStyle)
-            .let { c -> c.copy(alpha = (c.alpha * 0.85f).coerceIn(0f, 1f)) }
+        val sourceMenuAnchorTint = com.squartor.reader.ui.glass.resolveGlassOrbAnchorTint(
+            ios27DockMilkyTintColor(palette = palette, style = readingStyle),
+        )
         CompositionLocalProvider(LocalVitroPopoverHost provides effectivePopoverHost) {
             VitroGlassPopoverMenu(
                 visible = showSourceMenu && sourceMenuItems.isNotEmpty(),

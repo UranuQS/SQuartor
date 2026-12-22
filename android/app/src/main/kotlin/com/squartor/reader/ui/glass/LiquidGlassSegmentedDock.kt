@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,7 +58,6 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
@@ -113,8 +111,8 @@ internal val MINI_DOCK_HEIGHT = 44.dp
 internal val MINI_DOCK_PAD = 4.dp
 internal val MINI_DOCK_OVERFLOW_PAD = 18.dp
 internal val MINI_DOCK_LENS_GROWTH_DP = 8.0.dp
-internal val MINI_DOCK_LIGHT_INACTIVE_INK = Color(0xFF4A4D57)
-internal val MINI_DOCK_DARK_INACTIVE_INK = Color(0xFF8C909E)
+internal val MINI_DOCK_LIGHT_INACTIVE_INK = Color(0xFF14151A)
+internal val MINI_DOCK_DARK_INACTIVE_INK = Color(0xFFF2F2F7)
 
 internal class MiniDockBubblePhysics(
     val liftSpring: DockSpring = DockSpring(0f),
@@ -304,8 +302,6 @@ internal class MiniDockDropletScratch(
     val activeLabelsLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
     val activeLabelsCoordsState: MutableState<LayoutCoordinates?>,
     val activeLabelsBackdrop: DockActiveIconsBackdrop,
-    val bridgeLayerPaint: Paint,
-    val dropletClipPath: Path,
 ) {
     var recorded: Boolean = false
     var recordedSize: IntSize = IntSize.Zero
@@ -326,8 +322,6 @@ internal fun rememberMiniDockDropletScratch(): MiniDockDropletScratch {
             activeLabelsLayer = activeLabelsLayer,
             activeLabelsCoordsState = activeLabelsCoordsState,
             activeLabelsBackdrop = activeLabelsBackdrop,
-            bridgeLayerPaint = Paint(),
-            dropletClipPath = Path(),
         )
     }
 }
@@ -346,6 +340,7 @@ internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
     isLightApp: Boolean,
     darkFracProvider: () -> Float,
     recordKeyProvider: () -> Long,
+    restPillColorProvider: () -> Color = { Color.Transparent },
     dotIndices: Set<Int> = emptySet(),
     dotColor: Color = Color.Transparent,
     shadowSpreadDp: Dp = 11.dp,
@@ -365,6 +360,7 @@ internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
         (baseInnerH + growthPx * 2f).roundToInt().coerceAtLeast(1)
     }
     val latestIsLight by rememberUpdatedState(isLightApp)
+    val latestRestPillColorProvider = rememberUpdatedState(restPillColorProvider)
     val activeRowWidthPx = with(density) { activeRowWidthDp.toPx() }
     val miniPressScaleProvider: () -> Float = {
         computeGlasmioPressScale(
@@ -414,37 +410,6 @@ internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
                         scratch.recorded = true
                         scratch.recordedSize = sz
                         scratch.recordedKey = recKey
-                    }
-                    // Seamless in-place unrefracted bridge while droplet alpha ramps 0->1 / 1->0 (0..0.25 fast handoff)
-                    if (t < 0.25f) {
-                        val bridgeAlpha = (1f - t / 0.25f).coerceIn(0f, 1f)
-                        if (bridgeAlpha > 0.005f) {
-                            val curW = (slotWidthPx + growthPx * 2f * t) * physics.dropletFlex.scaleX
-                            val curH = (baseInnerH + growthPx * 2f * t) * physics.dropletFlex.scaleY
-                            val driftPx = physics.dropletFlex.driftDp.dp.toPx()
-                            val cx = padPx + (lensSpring.value + 0.5f) * slotWidthPx + driftPx
-                            val cy = barHeightPx * 0.5f
-                            val bridgeRect = Rect(
-                                left = cx - curW * 0.5f,
-                                top = cy - curH * 0.5f,
-                                right = cx + curW * 0.5f,
-                                bottom = cy + curH * 0.5f,
-                            )
-                            scratch.dropletClipPath.rewind()
-                            scratch.dropletClipPath.addRoundRect(
-                                RoundRect(bridgeRect, CornerRadius(curH * 0.5f, curH * 0.5f)),
-                            )
-                            clipPath(scratch.dropletClipPath, clipOp = ClipOp.Intersect) {
-                                if (bridgeAlpha >= 0.99f) {
-                                    drawLayer(scratch.activeLabelsLayer)
-                                } else {
-                                    scratch.bridgeLayerPaint.alpha = bridgeAlpha
-                                    drawContext.canvas.saveLayer(bridgeRect, scratch.bridgeLayerPaint)
-                                    drawLayer(scratch.activeLabelsLayer)
-                                    drawContext.canvas.restore()
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -560,47 +525,49 @@ internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
             }
         }
     }
-    val barLensEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(latestIsLight, darkFracProvider) {
+    val barLensEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(latestIsLight, darkFracProvider, physics) {
         {
+            // Read reactive snapshot states BEFORE the `size` guard so Kyant0 `onAttach()`
+            // `observeReads` registers observers while `size == Size.Unspecified`.
+            val t = physics.liftSpring.value.coerceIn(0f, 1f)
+            val darkFrac = darkFracProvider().coerceIn(0f, 1f)
+            val lightFrac = 1f - darkFrac
+            val restColor = latestRestPillColorProvider.value()
             if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
-                val padMargin = 4.5.dp.toPx()
+                val padMargin = (8.0.dp.toPx() + size.height / 19f).coerceAtLeast(11.dp.toPx())
                 if (padding < padMargin) {
                     padding = padMargin
                 }
-                val darkFrac = darkFracProvider().coerceIn(0f, 1f)
-                val lightFrac = 1f - darkFrac
                 runtimeShaderEffect(
-                    key = "SQuartorMiniDockBarRaisedLensV4",
+                    key = "SQuartorMiniDockBarRaisedLensV7",
                     shaderString = AGSL_DOCK_BAR_RAISED_LENS_SHADER,
                     uniformShaderName = "content",
                 ) {
                     setFloatUniform("size", size.width, size.height)
                     setFloatUniform("offset", -padding, -padding)
                     setFloatUniform("density", 1.dp.toPx())
-                    setFloatUniform("bevelPx", 4.0.dp.toPx())
-                    setFloatUniform("refractionPx", 3.0.dp.toPx())
-                    setFloatUniform("dispersionPx", (2.6f * lightFrac + 3.0f * darkFrac).dp.toPx())
-                    setFloatUniform("rimBlurPx", 1.25.dp.toPx())
-                    setFloatUniform("rimHighlight", 0.54f * lightFrac + 0.34f * darkFrac)
-                    setFloatUniform("hairlineStrength", 0.32f * lightFrac + 0.40f * darkFrac)
-                    setFloatUniform("endShade", 0.04f)
-                    setFloatUniform("brightness", 1.00f * lightFrac + 1.22f * darkFrac)
-                    setFloatUniform("chromaBoost", 1.25f * lightFrac + 1.15f * darkFrac)
-                    setFloatUniform("maxDisp", 0.12f * lightFrac + 0.15f * darkFrac)
+                    setFloatUniform("brightness", 1.00f * lightFrac + 1.16f * darkFrac)
+                    setFloatUniform("chromaBoost", 1.35f * lightFrac + 1.25f * darkFrac)
+                    setFloatUniform("maxDisp", 0.16f * lightFrac + 0.18f * darkFrac)
+                    setFloatUniform("lightMode", lightFrac)
+                    setFloatUniform("liftProgress", t)
+                    setFloatUniform("restPillColor", restColor.red, restColor.green, restColor.blue, restColor.alpha)
                 }
             }
         }
     }
     val labelLensEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(latestIsLight, darkFracProvider, physics) {
         {
+            // Read reactive snapshot states BEFORE the `size` guard so `onAttach()` registers
+            // `observeReads` observers and `zoomFactor` updates on every frame of `liftSpring`.
+            val t = physics.liftSpring.value.coerceIn(0f, 1f)
+            val darkFrac = darkFracProvider().coerceIn(0f, 1f)
+            val lightFrac = 1f - darkFrac
             if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
                 val padMargin = 5.5.dp.toPx()
                 if (padding < padMargin) {
                     padding = padMargin
                 }
-                val t = physics.liftSpring.value.coerceIn(0f, 1f)
-                val darkFrac = darkFracProvider().coerceIn(0f, 1f)
-                val lightFrac = 1f - darkFrac
                 val gR = 0.955f * lightFrac + 0.145f * darkFrac
                 val gG = 0.960f * lightFrac + 0.150f * darkFrac
                 val gB = 0.975f * lightFrac + 0.185f * darkFrac
@@ -613,18 +580,20 @@ internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
                     setFloatUniform("offset", -padding, -padding)
                     setFloatUniform("density", 1.dp.toPx())
                     setFloatUniform("bevelPx", 7.0.dp.toPx())
-                    setFloatUniform("refractionPx", 7.5.dp.toPx())
-                    setFloatUniform("dispersionPx", 1.8.dp.toPx())
-                    setFloatUniform("rimBlurPx", 1.4.dp.toPx())
+                    setFloatUniform("refractionPx", (7.5f * t).dp.toPx())
+                    setFloatUniform("dispersionPx", 0f)
+                    setFloatUniform("rimBlurPx", (0.45f * t).dp.toPx())
                     setFloatUniform("zoomFactor", 1.0f + 0.20f * t)
-                    setFloatUniform("brightness", 1.00f * lightFrac + 1.20f * darkFrac)
+                    setFloatUniform("brightness", 1.0f)
                     setFloatUniform("groundColor", gR, gG, gB)
                 }
             }
         }
     }
-    val miniDropletLayerBlock: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
-        val t = physics.liftSpring.value.coerceIn(0f, 1f)
+    // Match Main Dock (`LiquidDockExtras.kt`) 1:1: Pass 1 (bar glass) ramps alpha 0 -> 1 over t in [0..0.06]
+    // to hand off seamlessly from the resting pill, while Pass 2 (active labels) stays strictly alpha = 1f
+    // for all t > 0.008 so labels never suffer a 3-layer SrcOver brightness dip or flash on tap/switch.
+    fun androidx.compose.ui.graphics.GraphicsLayerScope.applyMiniDropletGeometry(t: Float, fadeIn: Boolean) {
         clip = true
         shape = CircleShape
         if (t <= 0.008f) {
@@ -647,8 +616,14 @@ internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
             translationY = cy - curH * 0.5f
             scaleX = (curW / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.45f)
             scaleY = (curH / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.45f)
-            alpha = (t / 0.22f).coerceIn(0f, 1f)
+            alpha = if (fadeIn) (t / 0.06f).coerceIn(0f, 1f) else 1f
         }
+    }
+    val miniBarDropletLayerBlock: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
+        applyMiniDropletGeometry(t = physics.liftSpring.value.coerceIn(0f, 1f), fadeIn = true)
+    }
+    val miniLabelDropletLayerBlock: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
+        applyMiniDropletGeometry(t = physics.liftSpring.value.coerceIn(0f, 1f), fadeIn = false)
     }
     // Pass 1: Clear water lens refracting page + Mini-Dock bar
     Box(
@@ -670,7 +645,7 @@ internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
                 highlight = null,
                 shadow = null,
                 innerShadow = null,
-                layerBlock = miniDropletLayerBlock,
+                layerBlock = miniBarDropletLayerBlock,
                 onDrawBackdrop = { drawBg -> drawBg() },
                 onDrawSurface = {},
             ),
@@ -695,7 +670,7 @@ internal fun BoxScope.MiniDockLiftedPrismDropletOverlay(
                 highlight = null,
                 shadow = null,
                 innerShadow = null,
-                layerBlock = miniDropletLayerBlock,
+                layerBlock = miniLabelDropletLayerBlock,
                 onDrawBackdrop = { drawBg -> drawBg() },
                 onDrawSurface = {},
             ),
@@ -997,7 +972,7 @@ internal fun MiniDockSegmentedInnerTrack(
                     scaleX = sx
                     scaleY = sy
                     alpha = if (useKyantDroplet) {
-                        (1f - (t / 0.26f).coerceIn(0f, 1f)).let { it * it }
+                        1f - ((t - 0.06f) / 0.08f).coerceIn(0f, 1f)
                     } else {
                         1f
                     }
@@ -1136,7 +1111,7 @@ internal fun DiscoveryMiniDockInnerRow(
     modifier: Modifier = Modifier,
 ) {
     val pillWidth = leftWidth + rightWidth + 1.dp
-    val accentTint = if (appPalette.isLight) appPalette.accentText else lerpColor(appPalette.primarySoft, Color.White, 0.22f)
+    val accentTint = resolveAppleCrispAccentInk(appPalette, !appPalette.isLight)
     // Match Main Dock's calm slate-grey ink (`#4A4D57` Light / `#E8EBF4` Dark) so Light Mini-Dock stays crisp & clean!
     val restingInk = if (appPalette.isLight) MINI_DOCK_LIGHT_INACTIVE_INK else Color(0xFFE8EBF4)
     val disabledInk = restingInk.copy(alpha = if (appPalette.isLight) 0.34f else 0.30f)
@@ -1296,9 +1271,8 @@ internal fun DiscoveryMiniDockInnerRow(
                 }
                 val spinnerAlpha = ((m - 0.28f) / 0.72f).coerceIn(0f, 1f)
                 if (spinnerAlpha > 0.01f) {
-                    CircularProgressIndicator(
+                    LiquidGlassActivityIndicator(
                         color = accentTint,
-                        strokeWidth = 1.7.dp,
                         modifier = Modifier
                             .size(13.dp)
                             .graphicsLayer {
@@ -1338,6 +1312,7 @@ fun LiquidGlassSegmentedDock(
     selectedInkOverride: Color = Color.Unspecified,
     inactiveInkOverride: Color = Color.Unspecified,
     glassTintOverride: Color = Color.Unspecified,
+    brightnessOverride: Float = Float.NaN,
     restPillFillOverride: Color = Color.Unspecified,
     dividerColorOverride: Color = Color.Unspecified,
     textShadow: Shadow? = null,
@@ -1396,9 +1371,9 @@ fun LiquidGlassSegmentedDock(
         if (selectedInkOverride != Color.Unspecified) {
             selectedInkOverride
         } else if (isLight) {
-            palette.accentText
+            resolveVibrantDockActiveInk(palette.primary, isDark = false)
         } else {
-            lerpColor(palette.primarySoft, Color.White, 0.26f)
+            resolveVibrantDockActiveInk(palette.primary, isDark = true)
         }
     }
     val inactiveInk = if (inactiveInkOverride != Color.Unspecified) {
@@ -1421,24 +1396,28 @@ fun LiquidGlassSegmentedDock(
     } else {
         ios27DockMilkyTintColor(palette = palette, style = style)
     }
-    val selectedLabelStyle = remember(textShadow) {
+    val activeUiFontFamily = androidx.compose.material3.LocalTextStyle.current.fontFamily
+    val selectedLabelStyle = remember(textShadow, selectedInkOverride, activeUiFontFamily) {
         TextStyle(
+            fontFamily = activeUiFontFamily,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            shadow = textShadow,
+            shadow = if (selectedInkOverride != Color.Unspecified) textShadow else null,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
     }
-    val unselectedLabelStyle = remember(textShadow) {
+    val unselectedLabelStyle = remember(textShadow, activeUiFontFamily) {
         TextStyle(
+            fontFamily = activeUiFontFamily,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             shadow = textShadow,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
     }
-    val trailingLabelStyle = remember(textShadow) {
+    val trailingLabelStyle = remember(textShadow, activeUiFontFamily) {
         TextStyle(
+            fontFamily = activeUiFontFamily,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
             fontFeatureSettings = "tnum",
@@ -1481,7 +1460,9 @@ fun LiquidGlassSegmentedDock(
             .width(outerW)
             .height(outerH),
     ) {
-        // Layer A: Liquid Glass capsule + resting pill + base labels (captured into kyantBackdrop)
+        // Layer A: Pure Liquid Glass capsule shell ONLY inside `kyantBackdrop` (1:1 Main Dock):
+        // keeps resting pill & base labels outside `kyantBackdrop` to eliminate double-stacked
+        // `restPillColor` flash and ghost-text refraction inside Pass 1.
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -1489,6 +1470,10 @@ fun LiquidGlassSegmentedDock(
                 .drawBehind {
                     if (physics.liftSpring.value > 0.008f) {
                         lensSpring.value
+                        physics.glowSpring.value
+                        physics.glowSpreadSpring.value
+                        physics.buoyancySpring.value
+                        physics.stretchSpring.value
                     }
                 }
                 .layerBackdrop(dropletScratch.kyantBackdrop),
@@ -1514,6 +1499,7 @@ fun LiquidGlassSegmentedDock(
                         variant = Ios27GlassVariant.Chrome,
                         backdrop = backdrop,
                         tintOverride = glassTint,
+                        brightnessOverride = brightnessOverride,
                         showContrastBorder = false,
                         isHidden = isHidden,
                         suspendVitroBlur = suspendVitroBlur,
@@ -1547,55 +1533,72 @@ fun LiquidGlassSegmentedDock(
                                 )
                             }
                         },
+                    ),
+            )
+        }
+
+        // Layer A2: Resting selection pill + base labels strictly OUTSIDE `kyantBackdrop`.
+        Box(
+            modifier = Modifier
+                .width(pillWidthDp)
+                .height(MINI_DOCK_HEIGHT)
+                .graphicsLayer {
+                    val zScale = computeGlasmioPressScale(
+                        widthDp = pillWidthDp.value,
+                        heightDp = MINI_DOCK_HEIGHT.value,
+                        puff = physics.buoyancySpring.value,
                     )
-                    .padding(MINI_DOCK_PAD),
+                    scaleX = zScale
+                    scaleY = zScale
+                    translationX = physics.stretchSpring.value
+                }
+                .padding(MINI_DOCK_PAD),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxSize(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    MiniDockSegmentedInnerTrack(
-                        labels = labels,
-                        selectedIndex = safeSelectedIdx,
-                        slotWidth = slotWidth,
-                        lensSpring = lensSpring,
-                        liftSpring = physics.liftSpring,
-                        jellySpring = physics.jellySpring,
-                        dropletFlex = physics.dropletFlex,
-                        useKyantDroplet = true,
-                        growthPx = growthPx,
-                        barHeightPx = barHeightPx,
-                        padPx = padPx,
-                        selectedLabelStyle = selectedLabelStyle,
-                        unselectedLabelStyle = unselectedLabelStyle,
-                        restPillFillProvider = { restPillFill },
-                        selectedInkProvider = { selectedInk },
-                        inactiveInkProvider = { inactiveInk },
-                        dotIndices = dotIndices,
-                        dotColor = dotColor,
-                        includeOuterPadding = false,
-                        externalProgressProvider = externalProgressProvider,
+                MiniDockSegmentedInnerTrack(
+                    labels = labels,
+                    selectedIndex = safeSelectedIdx,
+                    slotWidth = slotWidth,
+                    lensSpring = lensSpring,
+                    liftSpring = physics.liftSpring,
+                    jellySpring = physics.jellySpring,
+                    dropletFlex = physics.dropletFlex,
+                    useKyantDroplet = true,
+                    growthPx = growthPx,
+                    barHeightPx = barHeightPx,
+                    padPx = padPx,
+                    selectedLabelStyle = selectedLabelStyle,
+                    unselectedLabelStyle = unselectedLabelStyle,
+                    restPillFillProvider = { restPillFill },
+                    selectedInkProvider = { selectedInk },
+                    inactiveInkProvider = { inactiveInk },
+                    dotIndices = dotIndices,
+                    dotColor = dotColor,
+                    includeOuterPadding = false,
+                    externalProgressProvider = externalProgressProvider,
+                )
+                if (hasTrailing) {
+                    Spacer(modifier = Modifier.width(trailingGapDp))
+                    Box(
+                        modifier = Modifier
+                            .width(trailingDividerDp)
+                            .height(14.dp)
+                            .background(dividerColor),
                     )
-                    if (hasTrailing) {
-                        Spacer(modifier = Modifier.width(trailingGapDp))
-                        Box(
-                            modifier = Modifier
-                                .width(trailingDividerDp)
-                                .height(14.dp)
-                                .background(dividerColor),
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .width(trailingSlotWidth)
+                            .fillMaxHeight(),
+                    ) {
+                        ShelfCountTransitionText(
+                            text = trailingLabel.orEmpty(),
+                            style = trailingLabelStyle,
+                            colorProvider = { trailingInk },
                         )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(trailingSlotWidth)
-                                .fillMaxHeight(),
-                        ) {
-                            ShelfCountTransitionText(
-                                text = trailingLabel.orEmpty(),
-                                style = trailingLabelStyle,
-                                colorProvider = { trailingInk },
-                            )
-                        }
                     }
                 }
             }
@@ -1619,6 +1622,7 @@ fun LiquidGlassSegmentedDock(
                     (selectedInk.toArgb().toLong() and 0xFFFF_FFFFL)
                 h1 * 31L + (dotColor.toArgb().toLong() and 0xFFFF_FFFFL) * 2L + (if (isLight) 1L else 0L)
             },
+            restPillColorProvider = { restPillFill },
             dotIndices = dotIndices,
             dotColor = dotColor,
             sceneBackdrop = backdrop,

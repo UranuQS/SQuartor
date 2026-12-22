@@ -5,14 +5,12 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -37,7 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,9 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -71,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.runtime.produceState
 import com.squartor.reader.model.AnnotationStyle
 import com.squartor.reader.model.AppPalette
@@ -78,7 +78,6 @@ import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -102,127 +101,101 @@ internal fun formatRelativeBookmarkTime(createdAtMillis: Long, nowMillis: Long =
 }
 
 @Composable
-internal fun TocAnnotationFilterSegmentedPill(
+internal fun TocAnnotationFilterTextTabs(
     selectedFilter: TocAnnotationFilter,
     onSelectFilter: (TocAnnotationFilter) -> Unit,
-    selectedAccent: Color,
-    palette: AppPalette,
     glass: ReaderGlassColors,
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
     val options = TocAnnotationFilter.entries
-    val count = options.size.coerceAtLeast(1)
-    val selectedIndex = options.indexOf(selectedFilter).coerceAtLeast(0)
-    val trackBg = glass.solidTrack
-    val activePillFill = glass.solidActiveThumb
+    val selectedLabelColor = if (glass.dark) Color.White else Color(0xFF111114)
     val unselectedLabelColor = if (glass.dark) {
-        Color(0xFFE6E8F2).copy(alpha = 0.86f)
+        Color.White.copy(alpha = 0.54f)
     } else {
-        Color(0xFF44424A)
+        Color(0xFF111114).copy(alpha = 0.52f)
+    }
+    val indicatorColor = if (glass.dark) {
+        Color.White.copy(alpha = 0.88f)
+    } else {
+        Color(0xFF111114).copy(alpha = 0.84f)
     }
 
-    val stretchAnim = remember { Animatable(0f) }
-    var lastSelectedIdx by remember { mutableIntStateOf(selectedIndex) }
-    LaunchedEffect(selectedIndex) {
-        if (selectedIndex != lastSelectedIdx) {
-            stretchAnim.snapTo(0.14f)
-            stretchAnim.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+    val tabCenterXs = remember { mutableStateMapOf<TocAnnotationFilter, Float>() }
+    val indicatorCenterX = remember { Animatable(Float.NaN) }
+    val targetCenterX = tabCenterXs[selectedFilter]
+    LaunchedEffect(selectedFilter, targetCenterX) {
+        val target = targetCenterX ?: return@LaunchedEffect
+        if (indicatorCenterX.value.isNaN()) {
+            indicatorCenterX.snapTo(target)
+        } else {
+            indicatorCenterX.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
             )
         }
-        lastSelectedIdx = selectedIndex
     }
 
-    BoxWithConstraints(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier
-            .height(30.dp)
-            .clip(CircleShape)
-            .background(trackBg)
-            .padding(2.5.dp),
-    ) {
-        val segmentWidth = maxWidth / count
-        val indicatorOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
-            label = "tocAnnotationFilterOffset",
-        )
-
-        Box(
-            modifier = Modifier
-                .offset(x = indicatorOffset)
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .graphicsLayer {
-                    val s = stretchAnim.value
-                    scaleX = 1f + s
-                    scaleY = 1f - s * 0.38f
-                }
-                .then(
-                    if (!glass.dark) {
-                        Modifier.shadow(
-                            elevation = 1.5.dp,
-                            shape = CircleShape,
-                            ambientColor = Color.Black.copy(alpha = 0.08f),
-                            spotColor = Color.Black.copy(alpha = 0.12f),
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
-                .clip(CircleShape)
-                .background(activePillFill),
-        )
-
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            options.forEach { filter ->
-                val isSelected = filter == selectedFilter
-                val labelColor by animateColorAsState(
-                    targetValue = if (isSelected) selectedAccent else unselectedLabelColor,
-                    animationSpec = tween(durationMillis = 140),
-                    label = "tocAnnotationFilterLabelColor",
-                )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .glassPressable(
-                            onClick = {
-                                if (!isSelected) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onSelectFilter(filter)
-                                }
-                            },
-                            shape = CircleShape,
-                            tier = GlassPressTier.CapsuleItem,
-                            enabled = enabled,
-                            haptic = null,
-                            isDarkSurface = glass.dark,
-                            contentDescription = filter.label,
-                        )
-                        .vitroFingerSpotlight(
-                            shape = CircleShape,
-                            accentColor = palette.accentText,
-                            isDarkSurface = glass.dark,
-                            maxRadiusDp = 44.dp,
-                            intensity = 0.85f,
-                        ),
-                ) {
-                    Text(
-                        text = filter.label,
-                        color = labelColor,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
+            .height(32.dp)
+            .drawBehind {
+                val cx = indicatorCenterX.value
+                if (!cx.isNaN()) {
+                    val barW = 18.dp.toPx()
+                    val barH = 2.2.dp.toPx()
+                    val radius = barH * 0.5f
+                    drawRoundRect(
+                        color = indicatorColor,
+                        topLeft = Offset(x = cx - barW * 0.5f, y = size.height - barH),
+                        size = Size(width = barW, height = barH),
+                        cornerRadius = CornerRadius(radius, radius),
                     )
                 }
+            },
+    ) {
+        options.forEach { filter ->
+            val isSelected = filter == selectedFilter
+            val labelColor by animateColorAsState(
+                targetValue = if (isSelected) selectedLabelColor else unselectedLabelColor,
+                animationSpec = tween(durationMillis = 150),
+                label = "tocAnnotationFilterLabelColor",
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .onGloballyPositioned { coords ->
+                        tabCenterXs[filter] = coords.positionInParent().x + coords.size.width * 0.5f
+                    }
+                    .glassPressable(
+                        onClick = {
+                            if (!isSelected) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSelectFilter(filter)
+                            }
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        tier = GlassPressTier.CapsuleItem,
+                        enabled = enabled,
+                        haptic = null,
+                        isDarkSurface = glass.dark,
+                        haloColor = Color.Transparent,
+                        contentDescription = filter.label,
+                    )
+                    .padding(bottom = 4.dp),
+            ) {
+                Text(
+                    text = filter.label,
+                    color = labelColor,
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
@@ -547,7 +520,7 @@ internal fun SwipeableBookmarkRow(
                                 color = glass.subtle,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                             )
                         }
                     }
@@ -584,7 +557,7 @@ internal fun SwipeableBookmarkRow(
                                     color = glass.muted,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                     maxLines = 1,
                                 )
                             }
@@ -598,7 +571,7 @@ internal fun SwipeableBookmarkRow(
                                 color = selectedAccent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                             )
                             Text(
@@ -606,7 +579,7 @@ internal fun SwipeableBookmarkRow(
                                 color = glass.muted,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                             )
                         }
@@ -634,7 +607,7 @@ internal fun SwipeableBookmarkRow(
                                 color = glass.muted,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                             )
                         }
@@ -689,6 +662,7 @@ internal fun SwipeableBookmarkRow(
                             onValueChange = { draftTitle = it },
                             singleLine = true,
                             textStyle = TextStyle(
+                                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                 color = glass.text,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -715,7 +689,7 @@ internal fun SwipeableBookmarkRow(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(glass.solidAccentCard(selectedAccent))
+                            .background(glass.solidSelectedFill)
                             .glassPressable(
                                 onClick = { onCommitRename(draftTitle.trim().ifBlank { null }) },
                                 shape = CircleShape,
@@ -728,7 +702,7 @@ internal fun SwipeableBookmarkRow(
                         Icon(
                             imageVector = SquartorIcons.Check,
                             contentDescription = null,
-                            tint = selectedAccent,
+                            tint = glass.solidSelectedInk,
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -824,7 +798,7 @@ internal fun SwipeableAnnotationRow(
                             color = glass.muted,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                             maxLines = 1,
                         )
                     }

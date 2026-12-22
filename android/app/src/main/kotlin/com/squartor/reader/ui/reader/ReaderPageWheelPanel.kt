@@ -185,10 +185,8 @@ internal fun ReaderChapterPageWheelPanel(
             }
     }
 
-    val selectedAccentColor = if (glass.dark) {
-        lerpColor(palette.primarySoft, Color.White, 0.24f)
-    } else {
-        palette.accentText
+    val selectedAccentColor = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
     val lensBg = if (glass.dark) {
         Color(0xFFF0F2FA).copy(alpha = 0.16f)
@@ -242,7 +240,7 @@ internal fun ReaderChapterPageWheelPanel(
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 modifier = Modifier.weight(1f, fill = false),
             )
             Text(
@@ -252,6 +250,7 @@ internal fun ReaderChapterPageWheelPanel(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 style = TextStyle(
+                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                     fontFeatureSettings = "tnum",
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
@@ -433,7 +432,7 @@ internal fun ReaderChapterPageWheelPanel(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(selectedAccentColor.copy(alpha = if (glass.dark) 0.18f else 0.11f))
+                    .background(glass.solidOrb)
                     .glassPressable(
                         onClick = onReturnToPreviousPosition,
                         shape = CircleShape,
@@ -447,16 +446,17 @@ internal fun ReaderChapterPageWheelPanel(
                 Icon(
                     imageVector = SquartorIcons.Undo,
                     contentDescription = null,
-                    tint = selectedAccentColor,
+                    tint = glass.text,
                     modifier = Modifier.size(13.dp),
                 )
                 Text(
                     text = returnToPositionLabel,
-                    color = selectedAccentColor,
+                    color = glass.text,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     style = TextStyle(
+                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                         fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),

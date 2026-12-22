@@ -565,12 +565,15 @@ internal object NativeLayoutPaintAndCache {
 
         val loaded: Typeface = try {
             if (cleanCustomPath != null) {
-                val file = File(cleanCustomPath)
-                if (file.exists() && file.canRead() && file.length() > 0L) {
-                    Typeface.Builder(file)
+                val resolvedFile = com.squartor.reader.ui.theme.resolveFontFileForWeight(
+                    path = cleanCustomPath,
+                    targetWeight = clampedWeight,
+                )
+                if (resolvedFile != null && resolvedFile.exists() && resolvedFile.canRead() && resolvedFile.length() > 0L) {
+                    Typeface.Builder(resolvedFile)
                         .setFontVariationSettings("'wght' $clampedWeight")
                         .build()
-                        ?: Typeface.createFromFile(file)
+                        ?: Typeface.createFromFile(resolvedFile)
                 } else {
                     buildAssetVariableTypeface(context, clampedWeight)
                 }

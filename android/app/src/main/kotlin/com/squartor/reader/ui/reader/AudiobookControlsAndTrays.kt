@@ -35,10 +35,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
+import com.squartor.reader.ui.glass.LiquidGlassToggle
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -513,9 +512,8 @@ internal fun AudiobookFramelessTransportRow(
                 ),
         ) {
             if (state.isLoading) {
-                CircularProgressIndicator(
+                LiquidGlassActivityIndicator(
                     color = colors.inkPrimary,
-                    strokeWidth = 3.dp,
                     modifier = Modifier.size(34.dp),
                 )
             } else {
@@ -848,15 +846,11 @@ private fun VoiceLiquidGlassPopover(
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Medium,
                 )
-                Switch(
+                LiquidGlassToggle(
                     checked = state.followHighlight,
                     onCheckedChange = onSetFollowHighlight,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.activeSquareIconTint,
-                        checkedTrackColor = colors.activeChipBg,
-                        uncheckedThumbColor = Color.White.copy(alpha = 0.80f),
-                        uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
-                    ),
+                    palette = palette,
+                    isDarkOverride = true,
                 )
             }
             LazyColumn(

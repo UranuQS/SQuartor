@@ -46,16 +46,12 @@ uniform shader content;
 uniform float2 size;
 uniform float2 offset;
 uniform float density;
-uniform float bevelPx;
-uniform float refractionPx;
-uniform float dispersionPx;
-uniform float rimBlurPx;
-uniform float rimHighlight;
-uniform float hairlineStrength;
-uniform float endShade;
 uniform float brightness;
 uniform float chromaBoost;
 uniform float maxDisp;
+uniform float lightMode;
+uniform float liftProgress;
+uniform float4 restPillColor;
 
 float sdStadium(float2 p, float2 halfSize, float radius) {
     float2 q = abs(p) - (halfSize - float2(radius));
@@ -70,104 +66,191 @@ float2 normalStadium(float2 p, float2 halfSize, float radius) {
     return float2(p.x < 0.0 ? -n.x : n.x, p.y < 0.0 ? -n.y : n.y);
 }
 
-half4 sampleBevelSoft(float2 pos, float frostPx) {
-    if (frostPx <= 0.35) {
-        return content.eval(pos);
+float glasmioGaussianTail(float value) {
+    float x = clamp(value, -2.0, 2.0);
+    float q = x * x;
+    return (((0.00295448 * q - 0.03445430) * q + 0.168213) * q - 0.560546) * x + 0.5;
+}
+
+float glasmioGlassDisp(float sd, float invHeight, float signedAmount) {
+    float u = clamp(-sd * invHeight, 0.0, 1.0);
+    return signedAmount * (1.0 - clamp(sqrt(max(u * (2.0 - u), 0.0)), 0.0, 1.0));
+}
+
+float2 glasmioControlMap(float sd, float2 n, float height) {
+    float u = clamp(-sd / max(height, 0.0001), 0.0, 1.0);
+    float rounded = sqrt(max(1.0 - (1.0 - u) * (1.0 - u), 0.0));
+    float edge = clamp((sd + height) + 0.5, 0.0, 1.0);
+    return n * ((1.0 - rounded) * edge);
+}
+
+float glasmioHighlightStrip(float depth, float height, float curvature, float aa) {
+    float u = clamp(depth / max(height, 0.0001), 0.0, 1.0);
+    float profile = mix(u < 1.0 ? 1.0 : 0.0, 1.0 - u, curvature);
+    return profile * clamp(depth / aa + 0.5, 0.0, 1.0)
+        * clamp((height - depth) / aa + 0.5, 0.0, 1.0);
+}
+
+float glasmioHighlightAngular(float alignment, float threshold) {
+    return clamp((alignment - threshold) / max(1.0 - threshold, 0.0001), 0.0, 1.0);
+}
+
+float glasmioHighlightBias(float coverage, float bias) {
+    return coverage / max(1.0 + bias * (1.0 - coverage), 0.0001);
+}
+
+float3 evalGlasmioScene(float2 pt, float2 centerPx, float2 halfSize, float radius, float t, float lightM, float darkM) {
+    float sd0 = sdStadium(pt, halfSize, radius);
+    float2 n0 = normalStadium(pt, halfSize, radius);
+
+    // 1. Two-ray physical refraction: inward inner-bevel ray (-0.15*h over 0.10*h) + outward below ray (+9dp over 36dp).
+    float innerH = max(0.10 * size.y * t, 0.001);
+    float innerAmt = -0.15 * size.y * t;
+    float dInner = glasmioGlassDisp(sd0, 1.0 / innerH, innerAmt);
+    float2 pt1 = pt + n0 * dInner;
+
+    float sd1 = sdStadium(pt1, halfSize, radius);
+    float2 n1 = normalStadium(pt1, halfSize, radius);
+    float2 bMap = glasmioControlMap(sd1, n1, 36.0 * density);
+    float2 samplePt = pt1 + bMap * (9.0 * density * t);
+
+    half4 rawTap = content.eval(centerPx + samplePt);
+    float sA = clamp(float(rawTap.a), 0.0, 1.0);
+    float3 faceRgb = sA > 1e-4 ? float3(rawTap.rgb) / sA : float3(lightM);
+
+    // Glasmio NativeControlLens.kt:813-819: linear (1 - lift) resting pill crossfade inside
+    // the lens so resting fill + crystal optics sum to 100% across every frame (0 flash hole).
+    float restA = clamp(restPillColor.a * (1.0 - t), 0.0, 1.0);
+    if (restA > 0.001) {
+        faceRgb = mix(faceRgb, restPillColor.rgb, restA);
     }
-    float r = frostPx * 0.80;
-    half4 c0 = content.eval(pos);
-    half4 c1 = content.eval(pos + float2( r,  r));
-    half4 c2 = content.eval(pos + float2(-r,  r));
-    half4 c3 = content.eval(pos + float2( r, -r));
-    half4 c4 = content.eval(pos + float2(-r, -r));
-    return c0 * half(0.36) + (c1 + c2 + c3 + c4) * half(0.16);
+
+    // Dark Mode subtle crystal clarity lift so the raised water droplet reads luminous over dark surfaces
+    // (strictly 0 when lightM == 1.0 so Light Mode remains 100% bit-for-bit identical).
+    if (darkM > 0.001) {
+        float darkLift = darkM * t;
+        faceRgb *= mix(1.0, brightness, darkLift);
+        float innerFocus = smoothstep(0.0, max(6.0 * density, 1.0), max(-sd0, 0.0));
+        float focusLuma = dot(faceRgb, float3(0.2126, 0.7152, 0.0722));
+        faceRgb = clamp(faceRgb + float3(0.035 * darkLift * innerFocus * (1.0 - 0.65 * focusLuma)), 0.0, 1.0);
+    }
+
+    // 2. Inner bevel meniscus shadow ring (Glasmio NativeControlLens.kt:857-860, 898-899).
+    float dRing = sdStadium(pt - float2(0.0, 8.0 * density), halfSize, radius);
+    float invRingSig = 0.70710678 / max(3.0 * density, 1.0);
+    float ringStrength = mix(0.24, 0.12, lightM);
+    float ring = clamp(
+        glasmioGaussianTail(dRing * invRingSig)
+        - glasmioGaussianTail((dRing + 4.0 * density) * invRingSig),
+        0.0, 1.0
+    ) * (ringStrength * t);
+    faceRgb *= (1.0 - ring);
+
+    // 3. Left/right grazing dark-crystal outer wall completion (NativeGlassEdges.kt:52, colorBias = -0.30).
+    float aa = max(abs(n0.x) + abs(n0.y), 0.0001);
+    float strip = glasmioHighlightStrip(-(sd0 - (2.0 / 3.0) * density), density, 0.75, aa);
+    float keyThresh = -0.18;
+    float key = strip * (glasmioHighlightAngular(n0.x, keyThresh) + glasmioHighlightAngular(-n0.x, keyThresh)) * t;
+    faceRgb *= 1.0 + (-0.30) * key * (3.0 - 2.0 * faceRgb);
+
+    // 4. Top/side inner glass-wall shadow (Glasmio NativeControlLens.kt:836-842, 906-909).
+    float innerRad = max(3.0 * density * t, 0.5);
+    float2 pMap = glasmioControlMap(sd0, n0, max(0.16 * size.y * t, 0.001));
+    float2 qPortal = pt + pMap * (-0.20 * size.y * t);
+    float innerDTop = sdStadium(qPortal - float2(0.0, 7.0 * density * t), halfSize, radius);
+    float innerTop = (1.0 - glasmioGaussianTail(innerDTop / innerRad)) * (mix(0.14, 0.065, lightM) * t);
+    float innerDRim = sdStadium(pt - float2(0.0, 5.5 * density * t), halfSize, radius);
+    float innerRim = (1.0 - glasmioGaussianTail(innerDRim / max(3.5 * density * t, 0.5))) * (mix(0.10, 0.045, lightM) * t);
+    float innerShadow = clamp(max(innerTop, innerRim), 0.0, mix(0.24, 0.14, lightM));
+    faceRgb *= (1.0 - innerShadow);
+
+    return clamp(faceRgb, 0.0, 1.0);
 }
 
 half4 main(float2 coord) {
     float2 halfSize = max(size * 0.5, float2(1.0));
+    float2 centerPx = halfSize - offset;
     float2 p = (coord + offset) - halfSize;
     float radius = min(halfSize.x, halfSize.y);
     float sd = sdStadium(p, halfSize, radius);
     float inset = max(-sd, 0.0);
     float2 normal = normalStadium(p, halfSize, radius);
 
-    float bevel = max(min(bevelPx, radius * 0.52), 1.0);
-    float rise = 1.0 - clamp(inset / bevel, 0.0, 1.0);
+    float t = clamp(liftProgress, 0.0, 1.0);
+    float lightM = clamp(lightMode, 0.0, 1.0);
+    float darkM = 1.0 - lightM;
+    float3 actualRgb = evalGlasmioScene(p, centerPx, halfSize, radius, t, lightM, darkM);
 
-    // Outward raised-lens optical displacement: 0 at outer rim, peaks at bevel, eases to 0 at center.
-    float rampIn = smoothstep(0.0, bevel, inset);
-    float rampOut = 1.0 - smoothstep(bevel, max(radius, bevel + 1.0), inset);
-    float2 shift = normal * (refractionPx * rampIn * rampOut);
-
-    float frost = rimBlurPx * rise * rise;
-    float2 samplePos = coord + shift;
-    half4 origBase = sampleBevelSoft(samplePos, frost);
-    half4 base = origBase;
-
-    float partHold = min(6.2 * density, radius * 0.21);
-    float partReach = min(9.8 * density, radius * 0.32);
-
-    if (dispersionPx > 0.05 && inset < partReach) {
-        // Mirrored-normal (`normal.yx`) chromatic parting:
-        // - Horizontal along flat top/bottom edges -> 0 split across flat bar rim;
-        // - Perpendicular across the 4 curved shoulder corners -> crisp symmetrical rainbow arcs;
-        // - Vertical along left/right rounded ends -> clean subtle edge glint.
-        float2 mirrorNormal = float2(normal.y, normal.x);
-        float topFocus = 0.6 + 0.4 * abs(normal.y) * max(1.0 - inset / max(partHold, 1.0), 0.0);
-        float reachMask = 1.0 - smoothstep(partHold, partReach, inset);
-        float2 part = mirrorNormal * (0.5 * dispersionPx * topFocus * reachMask);
-
-        half4 redS = sampleBevelSoft(samplePos + part, frost);
-        half4 blueS = sampleBevelSoft(samplePos - part, frost);
-        float widestA = max(float(origBase.a), max(float(redS.a), float(blueS.a)));
-        base = half4(redS.r, origBase.g, blueS.b, half(widestA));
+    // 5. Full-amplitude 7-band -15 deg spectral dispersion across the outer 20% bevel ring.
+    float fgBand = max(size.y * 0.20, 1.0);
+    float fgAtten = clamp((sd + fgBand) / fgBand, 0.0, 1.0);
+    if (fgAtten > 0.002 && t > 0.005) {
+        float2 specDir = float2(0.9659258, -0.2588190);
+        float2 rotN = float2(
+            specDir.x * normal.x - specDir.y * normal.y,
+            specDir.y * normal.x + specDir.x * normal.y
+        );
+        float2 delta = float2(rotN.y, rotN.x) * ((size.y / 19.0) * t);
+        float3 specRgb = float3(0.0);
+        for (int band = 0; band < 7; ++band) {
+            float bandOff = (3.0 - float(band)) * (1.0 / 3.0);
+            float3 s = evalGlasmioScene(p + delta * bandOff, centerPx, halfSize, radius, t, lightM, darkM);
+            float rw = max(1.0 - float(band) * (1.0 / 3.0), 0.0) * 0.5;
+            float gw = max(1.0 - abs(float(band) - 3.0) * (1.0 / 3.0), 0.0) * (1.0 / 3.0);
+            float bw = max(1.0 - float(6 - band) * (1.0 / 3.0), 0.0) * 0.5;
+            specRgb += float3(s.r * rw, s.g * gw, s.b * bw);
+        }
+        float3 dispDelta = specRgb - actualRgb;
+        float dMag = length(dispDelta);
+        if (dMag > 1e-4 && maxDisp > 0.001) {
+            float uD = (dMag * max(chromaBoost, 0.2)) / maxDisp;
+            float comp = maxDisp * (uD / sqrt(1.0 + uD * uD));
+            specRgb = clamp(actualRgb + dispDelta * (comp / dMag), 0.0, 1.0);
+        }
+        actualRgb = mix(actualRgb, specRgb, fgAtten);
     }
 
-    float a = clamp(float(base.a), 0.0, 1.0);
-    float3 rgb = a > 1e-4 ? float3(base.rgb) / a : float3(0.0);
-    float origA = clamp(float(origBase.a), 0.0, 1.0);
-    float3 origRgb = origA > 1e-4 ? float3(origBase.rgb) / origA : rgb;
-
-    // Soft-knee chromatic compressor: lifts subtle low-contrast rim splits while softly capping
-    // high-contrast boundaries (e.g. purple cover / white canvas) so edges never blow out to neon.
-    float3 dispDelta = rgb - origRgb;
-    float dMag = length(dispDelta);
-    if (dMag > 1e-4 && maxDisp > 0.001) {
-        float u = (dMag * max(chromaBoost, 0.2)) / maxDisp;
-        float compressed = maxDisp * (u / sqrt(1.0 + u * u));
-        rgb = clamp(origRgb + dispDelta * (compressed / dMag), 0.0, 1.0);
+    // 6. Glasmio CASDF top/bottom specular highlight via RegularHighlight vibrant color matrix
+    //    (tucked 0.75dp inside on Light Mode to keep the outer dark-crystal rim crisp;
+    //     flush at the outer rim on Dark Mode so the curved silver-glass sheen gleams cleanly).
+    float aaH = max(abs(normal.x) + abs(normal.y), 0.0001);
+    float alignH = -normal.y;
+    float directInset = max(inset - (0.75 * lightM) * density, 0.0);
+    float directH = glasmioHighlightStrip(directInset, 1.15 * density, 0.75, aaH);
+    float diffuseH = glasmioHighlightStrip(inset, density * 8.0, 1.0, aaH);
+    float spreadH = 0.17364818;
+    float diffSpreadH = 0.61566148;
+    float casdfMask = (
+        directH * (glasmioHighlightAngular(alignH, spreadH) + glasmioHighlightAngular(-alignH, spreadH)) +
+        glasmioHighlightBias(diffuseH * glasmioHighlightAngular(alignH, diffSpreadH), 11.333333) +
+        glasmioHighlightBias(diffuseH * glasmioHighlightAngular(-alignH, diffSpreadH), 11.333333)
+    ) * t;
+    if (casdfMask > 0.001) {
+        float vibBias = 0.1471 + 0.095 * darkM;
+        float3 vib = clamp(float3(
+            dot(actualRgb, float3(1.1202, -0.1894, -0.0190)) + vibBias,
+            dot(actualRgb, float3(-0.0563, 0.9871, -0.0191)) + vibBias,
+            dot(actualRgb, float3(-0.0563, -0.1893, 1.1574)) + vibBias
+        ), 0.0, 1.0);
+        actualRgb = mix(actualRgb, vib, clamp(casdfMask, 0.0, 1.0));
     }
 
-    rgb *= brightness;
-    rgb *= 1.0 - endShade * abs(normal.x) * exp(-inset / max(3.0 * density, 1.0));
-    // Subtle clear-glass interior specular focus (Glasmio NativeControlLens RegularHighlight):
-    // gleams clearest inside the droplet interior without washing out bright Light Mode surfaces.
-    float innerFocus = smoothstep(0.0, max(bevel * 1.15, 1.0), inset);
-    float focusLuma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    float focusLift = 0.045 * innerFocus * (1.0 - 0.65 * focusLuma);
-    rgb = clamp(rgb + float3(focusLift), 0.0, 1.0);
-
-    float3 glass = rgb * a;
-    float cov = a;
-
-    // Top/bottom curved glass specular rim highlight (screen-blended, zero flat white ring).
-    float lineW = 0.67 * density;
-    float within = max(inset - lineW, 0.0);
-    float facing = smoothstep(0.62, 0.94, abs(normal.y));
-    float band = clamp(1.0 - within / max(1.15 * density, 1.0), 0.0, 1.0);
-    float shine = min(rimHighlight * facing * band, 1.0);
-    glass += (float3(cov) - glass) * shine;
-
-    // Delicate 0.67dp optical outer glass contour so crystal-clear glass remains readable over #FFFFFF.
-    float lineMask = clamp((lineW - inset) + 0.5, 0.0, 1.0);
-    if (hairlineStrength > 0.001 && lineMask > 0.001) {
-        half4 under = content.eval(coord);
-        float3 darkEdge = max(float3(under.rgb) - 0.28 * float(under.a), 0.24 * float3(under.rgb));
-        glass = mix(glass, mix(float3(under.rgb), darkEdge, hairlineStrength), lineMask);
-        cov = mix(cov, float(under.a), lineMask);
+    // 7. Crisp 360-deg outer crystal contour inside the CircleShape-clipped RenderNode:
+    //    - Light Mode: dark-crystal edge (~223 top, ~214 bottom/sides over #FFFFFF, matching Glasmio).
+    //    - Dark Mode: delicate screen-blended Fresnel crystal rim so the 360-deg edge stays sculpted
+    //      even over OLED black without any harsh opaque stroke.
+    float contourW = 0.85 * density;
+    float contourMask = clamp((contourW - inset) / max(0.55 * density, 0.5) + 0.35, 0.0, 1.0);
+    if (lightM > 0.001) {
+        float lightContourDark = mix(0.125, 0.16, clamp(0.5 + 0.5 * normal.y, 0.0, 1.0)) * lightM * t;
+        actualRgb *= (1.0 - lightContourDark * contourMask);
+    }
+    if (darkM > 0.001) {
+        float darkContourLight = mix(0.095, 0.125, abs(normal.y)) * darkM * t;
+        actualRgb += (float3(1.0) - actualRgb) * (darkContourLight * contourMask);
     }
 
-    return half4(half3(clamp(glass, 0.0, cov)), half(clamp(cov, 0.0, 1.0)));
+    return half4(half3(clamp(actualRgb, 0.0, 1.0)), half(1.0));
 }
 """
 
@@ -827,6 +910,6 @@ internal fun Glass.withCleanDockFrostedLook(
     val darkMinBrightness = 0.04f + clampedBlur * 0.14f
     return copy(
         brightness = if (isLight) brightness else brightness.coerceAtLeast(darkMinBrightness),
-        saturation = if (isLight) saturation.coerceAtLeast(1.22f) else 1.04f,
+        saturation = if (isLight) saturation.coerceAtLeast(IOS27_LIGHT_GLASS_SATURATION) else 1.04f,
     )
 }

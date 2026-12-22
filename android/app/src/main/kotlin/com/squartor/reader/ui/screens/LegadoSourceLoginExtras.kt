@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -37,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -49,18 +47,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.novel.LegadoLoginField
+import com.squartor.reader.ui.theme.SquartorSurfaces
 
 @Composable
 internal fun LegadoLoginSegmentedPill(
     selectedTab: LegadoLoginTab,
     onSelectTab: (LegadoLoginTab) -> Unit,
     palette: AppPalette,
-    accent: Color,
+    @Suppress("UNUSED_PARAMETER") accent: Color,
 ) {
     val isDark = !palette.isLight
-    val trackBg = if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.055f)
-    val thumbBg = if (isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.92f)
-    val thumbBorder = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.06f)
+    val trackBg = if (isDark) SquartorSurfaces.SegmentedTrackDark else SquartorSurfaces.SegmentedTrackLight
+    val thumbBg = if (isDark) Color(0xFF636366) else Color.White
+    val selectedInk = if (isDark) Color.White else Color(0xFF1C1C1E)
+    val unselectedInk = if (isDark) Color(0xFFEBEBF5).copy(alpha = 0.60f) else Color(0xFF3C3C43).copy(alpha = 0.60f)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -82,18 +82,17 @@ internal fun LegadoLoginSegmentedPill(
                 .width(halfWidth)
                 .fillMaxHeight()
                 .clip(CircleShape)
-                .background(thumbBg)
-                .border(0.6.dp, thumbBorder, CircleShape),
+                .background(thumbBg),
         )
         Row(modifier = Modifier.fillMaxSize()) {
             val formSelected = selectedTab == LegadoLoginTab.Form
             val formColor by animateColorAsState(
-                targetValue = if (formSelected) (if (isDark) palette.text else accent) else palette.muted,
+                targetValue = if (formSelected) selectedInk else unselectedInk,
                 animationSpec = tween(180),
                 label = "legadoSegFormColor",
             )
             val webColor by animateColorAsState(
-                targetValue = if (!formSelected) (if (isDark) palette.text else accent) else palette.muted,
+                targetValue = if (!formSelected) selectedInk else unselectedInk,
                 animationSpec = tween(180),
                 label = "legadoSegWebColor",
             )
@@ -150,7 +149,6 @@ internal fun LegadoLoginInputSlot(
     isPassword: Boolean,
 ) {
     val isLight = palette.isLight
-    var focused by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -159,17 +157,6 @@ internal fun LegadoLoginInputSlot(
             .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(fieldBg)
-            .then(
-                if (focused) {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = accent.copy(alpha = if (isLight) 0.45f else 0.58f),
-                        shape = RoundedCornerShape(16.dp),
-                    )
-                } else {
-                    Modifier
-                },
-            )
             .padding(horizontal = 15.dp, vertical = 12.dp),
     ) {
         Text(
@@ -204,14 +191,13 @@ internal fun LegadoLoginInputSlot(
                     VisualTransformation.None
                 },
                 textStyle = TextStyle(
+                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                     color = palette.text,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 cursorBrush = SolidColor(accent),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { focused = it.isFocused },
+                modifier = Modifier.fillMaxWidth(),
             )
         }
         if (isPassword) {

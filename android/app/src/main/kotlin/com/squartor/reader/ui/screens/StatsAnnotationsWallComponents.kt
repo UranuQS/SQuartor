@@ -153,11 +153,7 @@ internal fun StatsAnnotationsFilterCapsuleTrack(
             Color(0xFFF0F2FA).copy(alpha = a)
         }
     }
-    val selectedPillTextColor = if (palette.isLight) {
-        palette.accentText
-    } else {
-        lerpColor(palette.primarySoft, Color.White, 0.20f)
-    }
+    val selectedPillTextColor = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, isDarkGlass)
     val unselectedPillTextColor = if (palette.isLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
     val tabs = STATS_ANNOTATION_VISIBLE_TABS
     val effectiveSelectedKind = if (selectedKind in tabs) selectedKind else StatsAnnotationFilterKind.Highlight
@@ -575,6 +571,7 @@ internal fun StatsAnnotationsSearchBar(
                         onValueChange = onQueryChange,
                         singleLine = true,
                         textStyle = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             color = palette.text,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -841,7 +838,7 @@ internal fun StatsGroupedTextAnnotationRow(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
             Text(
                 text = "· ${item.chapterTitle}",
@@ -850,7 +847,7 @@ internal fun StatsGroupedTextAnnotationRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
         }
     }

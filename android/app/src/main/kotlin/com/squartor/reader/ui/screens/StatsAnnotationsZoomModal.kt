@@ -80,7 +80,7 @@ import kotlinx.coroutines.withContext
  * Route A Floating Apple Books / App Store Today One-Shot Zoom Modal driven 1:1 by native iOS 26
  * `UIZoomTransition` & `ZoomDismissPhysics.ios26`:
  * - **Floating Card with Bokeh Breathing Margins**: Centered card over the real Gaussian-blurred
- *   colorful Bento wall (`DIMMING_DARK_ALPHA = 0.24f`), `22.dp` Apple continuous squircle corners.
+ *   colorful Bento wall (`DIMMING_DARK_ALPHA = 0.58f`), `22.dp` Apple continuous squircle corners.
  * - **True One-Shot Editorial Open / Close**: Outer Bento portrait cover glides smoothly into a crisp
  *   standing `104x148dp` portrait cover on the left over a luminous Prism-Cloud (`棱镜光云`) poster header,
  *   while the single caption glides smoothly right beside it (ZERO magnification, ZERO side wings,
@@ -587,6 +587,7 @@ internal fun StatsAnnotationBookZoomModal(
                 sourceRect = sourceRect,
                 targetRect = targetRect,
                 pushing = isOpeningFlight,
+                verticalLead = false,
             )
         }
         currentModalFrameRef[0] = currentFrame

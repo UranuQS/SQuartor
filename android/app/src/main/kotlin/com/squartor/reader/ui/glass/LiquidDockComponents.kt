@@ -96,6 +96,30 @@ internal fun LiquidDockVectorTintIcon(
     )
 }
 
+internal fun resolveAdaptiveInkDarkFrac(darkFrac: Float): Float {
+    val u = ((darkFrac.coerceIn(0f, 1f) - 0.34f) / 0.22f).coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
+}
+
+internal fun premulLerpColor(start: Color, stop: Color, fraction: Float): Color {
+    val t = fraction.coerceIn(0f, 1f)
+    if (t <= 0f) return start
+    if (t >= 1f) return stop
+    val inv = 1f - t
+    val a0 = start.alpha
+    val a1 = stop.alpha
+    val a = a0 * inv + a1 * t
+    if (a <= 0.0005f) return Color.Transparent
+    val w0 = a0 * inv
+    val w1 = a1 * t
+    return Color(
+        red = ((start.red * w0 + stop.red * w1) / a).coerceIn(0f, 1f),
+        green = ((start.green * w0 + stop.green * w1) / a).coerceIn(0f, 1f),
+        blue = ((start.blue * w0 + stop.blue * w1) / a).coerceIn(0f, 1f),
+        alpha = a.coerceIn(0f, 1f),
+    )
+}
+
 internal fun resolveAdaptiveDockFallbackBg(darkFrac: Float): Color = lerpColor(
     Color(0xFFFAFBFD).copy(alpha = 0.96f),
     Color(0xFF1E2028).copy(alpha = 0.95f),
@@ -161,18 +185,10 @@ internal inline fun drawBlendedOpticalRim(
 @Composable
 internal fun LiquidDockPillBase(
     animatedPillWidthState: State<Dp>,
-    expandedPillWidthState: State<Dp>? = null,
     fixedFullWidthState: State<Dp>? = null,
     stretch: DockSpring,
     swell: DockSpring,
     buoyancy: DockSpring,
-    lift: DockSpring,
-    glow: DockSpring,
-    glowSpread: DockSpring,
-    glowAtProvider: () -> Offset,
-    batchMode: Boolean = false,
-    batchProgressState: State<Float>,
-    compactProgressState: State<Float>? = null,
     feedCompactShrinkState: State<Float>? = null,
     slideProgressState: State<Float>,
     vitroBackdrop: GlassBackdrop?,
@@ -185,34 +201,20 @@ internal fun LiquidDockPillBase(
     photoOverlayFracState: State<Float>,
     adaptiveLuminanceState: State<Float>? = null,
     adaptiveLumWeightState: State<Float>? = null,
-    useVitroDroplet: Boolean,
     pillGlass: Glass,
     pillGlassState: io.github.itshedimisawi.vitro.GlassEffectState,
     pillShape: CornerBasedShape,
     fallbackBorderColor: Color,
-    lightRestCapsuleFill: Color,
-    settingsLightRestCapsuleFill: Color = lightRestCapsuleFill,
-    darkBaseRestCapsuleFill: Color,
-    settingsDarkBaseRestCapsuleFill: Color = darkBaseRestCapsuleFill,
-    darkPhotoRestCapsuleFill: Color,
-    settingsAccentFracState: State<Float>? = null,
-    lightRestCapsuleStroke: Color,
-    darkBaseRestCapsuleStroke: Color,
-    darkPhotoRestCapsuleStroke: Color,
-    computeLensRectPx: (Float) -> Rect,
     computeFusionContactProgress: Density.() -> Float,
-    cachedShadowClipPath: Path,
     cachedPillRimPath: Path,
     cachedRimStroke: Stroke,
     lightOpticalRimBrush: Brush,
     darkBaseOpticalRimBrush: Brush,
     darkPhotoOpticalRimBrush: Brush,
-    cachedUnitGlowBrush: Brush,
     rimStrokeWidthPx: Float,
 ) {
     val useLiveVitroPill = vitroBackdrop != null && dockFusionGeo == null
     val useFusedAgslPill = vitroBackdrop != null && dockFusionGeo != null
-    val currentBatchModeState = rememberUpdatedState(batchMode)
     Box(
         modifier = Modifier.layout { measurable, _ ->
             // In zero-layout AGSL mode (`fixedFullWidthState != null`), keep the glass base width
@@ -457,7 +459,53 @@ internal fun LiquidDockPillBase(
                 }
             }
         }
+    }
+}
 
+/**
+ * Resting selected pill mounted strictly OUTSIDE `dockKyantBackdrop`.
+ * During lift/landing, the lifted droplet shader itself composites the exact same resting tint via
+ * Glasmio's `1 - liftProgress` formula so the transition is 100% monotonic with zero white flash hole.
+ */
+@Composable
+internal fun LiquidDockRestingPillOverlay(
+    animatedPillWidthState: State<Dp>,
+    expandedPillWidthState: State<Dp>? = null,
+    fixedFullWidthState: State<Dp>? = null,
+    stretch: DockSpring,
+    buoyancy: DockSpring,
+    lift: DockSpring,
+    glow: DockSpring,
+    glowSpread: DockSpring,
+    glowAtProvider: () -> Offset,
+    batchMode: Boolean = false,
+    batchProgressState: State<Float>,
+    compactProgressState: State<Float>? = null,
+    feedCompactShrinkState: State<Float>? = null,
+    isDockGlassSuspended: Boolean,
+    darkSurfaceFracState: State<Float>,
+    useVitroDroplet: Boolean,
+    restPillColorProvider: () -> Color,
+    computeLensRectPx: (Float) -> Rect,
+    cachedShadowClipPath: Path,
+    cachedUnitGlowBrush: Brush,
+) {
+    val currentBatchModeState = rememberUpdatedState(batchMode)
+    val latestRestPillColorProvider = rememberUpdatedState(restPillColorProvider)
+    Box(
+        modifier = Modifier.layout { measurable, _ ->
+            val w = if (fixedFullWidthState != null) {
+                fixedFullWidthState.value.roundToPx().coerceAtLeast(1)
+            } else {
+                animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+            }
+            val h = TOTAL_CONTAINER_HEIGHT_DP.dp.roundToPx().coerceAtLeast(1)
+            val placeable = measurable.measure(Constraints.fixed(w, h))
+            layout(w, h) {
+                placeable.placeRelative(stretch.value.roundToInt(), 0)
+            }
+        },
+    ) {
         // B. 滑动选区透镜壳体层（所有动画状态推迟至 Draw 阶段读取，零组合重建；同步施加 Z 轴等比缩放与底座严格锁定）
         Canvas(
             modifier = Modifier
@@ -495,8 +543,6 @@ internal fun LiquidDockPillBase(
             val batchFade = rawBatchFade * compactFade
             if (batchFade <= 0.005f) return@Canvas
             val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
-            val lightFrac = 1f - darkFrac
-            val photoFrac = photoOverlayFracState.value.coerceIn(0f, 1f)
             val lifted = lift.value.coerceIn(0f, 1.08f)
             val pillSpanPx = if (rawCompactT < -0.0005f) {
                 animatedPillWidthState.value.toPx()
@@ -524,8 +570,13 @@ internal fun LiquidDockPillBase(
             } else {
                 rawLensRectPx
             }
-            // 静止态保留纯正无边框柔和熏色/浅霜滑块；一旦按下/拖动抬升，旧实心底色在 0..0.26 快速褪成完全透明清澈水滴
-            val restPlatterAlpha = (1f - (lifted / 0.26f).coerceIn(0f, 1f)).let { it * it } * batchFade
+            // 静止选区在 t ∈ [0..0.06] 保持 100% 承接水滴淡入/淡出，t ∈ [0.06..0.14] 水滴已 100% 不透明接管
+            // 并由着色器内 (1 - lift) 连续线性淡化底色，彻底消除白闪空洞与自折射。
+            val restPlatterAlpha = if (useVitroDroplet) {
+                (1f - ((lifted - 0.06f) / 0.08f).coerceIn(0f, 1f)) * batchFade
+            } else {
+                (1f - lifted.coerceIn(0f, 1f)) * batchFade
+            }
             val glowReachPx = GLOW_REACH_DP.dp.toPx() * (1f + GLOW_GROWTH * glowSpread.value)
             val glowStrength = GLOW_PEAK * glow.value * glow.value * batchFade
             val lensR = lensRectPx.height / 2f
@@ -553,25 +604,9 @@ internal fun LiquidDockPillBase(
                 }
             }
 
-            // 1) 静止选区：与统计小 Dock 100% 同源的无边框平贴主题淡色胶囊；抬升时自动淡出露出澄澈透明液体内部
+            // 1) 静止选区：与统计小 Dock 100% 同源的无边框平贴主题淡色胶囊；抬升后由水滴着色器 (1 - lift) 无缝接管
             if (restPlatterAlpha > 0.005f && lensRectPx.width > 1f && lensRectPx.height > 1f) {
-                val sFrac = settingsAccentFracState?.value?.coerceIn(0f, 1f) ?: 0f
-                val effLightRestFill = if (sFrac <= 0.001f) {
-                    lightRestCapsuleFill
-                } else if (sFrac >= 0.999f) {
-                    settingsLightRestCapsuleFill
-                } else {
-                    lerpColor(lightRestCapsuleFill, settingsLightRestCapsuleFill, sFrac)
-                }
-                val effDarkBaseRestFill = if (sFrac <= 0.001f) {
-                    darkBaseRestCapsuleFill
-                } else if (sFrac >= 0.999f) {
-                    settingsDarkBaseRestCapsuleFill
-                } else {
-                    lerpColor(darkBaseRestCapsuleFill, settingsDarkBaseRestCapsuleFill, sFrac)
-                }
-                val darkRestFill = lerpColor(effDarkBaseRestFill, darkPhotoRestCapsuleFill, photoFrac)
-                val curRestFill = lerpColor(effLightRestFill, darkRestFill, darkFrac)
+                val curRestFill = latestRestPillColorProvider.value()
                 drawRoundRect(
                     color = curRestFill.copy(alpha = curRestFill.alpha * restPlatterAlpha),
                     topLeft = lensRectPx.topLeft,

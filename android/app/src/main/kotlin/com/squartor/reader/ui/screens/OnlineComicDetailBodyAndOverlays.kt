@@ -40,7 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -73,6 +75,11 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
+import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.WaterfallCoverBackdropHostState
+import com.squartor.reader.ui.glass.WaterfallFixedCoverBackdrop
+import com.squartor.reader.ui.glass.WaterfallWaveLiquidGlassCurtain
+import com.squartor.reader.ui.glass.rememberWaterfallCoverBackdropHostState
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -1078,16 +1085,114 @@ internal fun OnlineComicDetailMainBody(
         }
     }
 
+    // Calm idle vertical breathing runs ONLY when resting at the top of the page; the moment the
+    // user touches or scrolls up, the portrait nails itself rock-steady at the top of the screen.
+    val bannerFlowActiveState = remember(lazyListState, heroOpenSettled, isClosing, isReaderOpen) {
+        derivedStateOf {
+            com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
+                com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                heroOpenSettled &&
+                !isClosing &&
+                !isReaderOpen &&
+                !lazyListState.isScrollInProgress &&
+                lazyListState.firstVisibleItemIndex == 0 &&
+                lazyListState.firstVisibleItemScrollOffset == 0
+        }
+    }
+    val windowHeightDp = with(density) { windowHeightPx.toDp() }
+    val detailHeaderMetrics = remember(windowHeightDp, topInset, heroCoverWidthDp) {
+        computeDetailLayout1HeaderMetrics(
+            windowHeightDp = windowHeightDp,
+            topInset = topInset,
+            heroCoverWidthDp = heroCoverWidthDp,
+        )
+    }
+    val predictedTopHeaderHeightPx = remember(detailHeaderMetrics, heroCoverWidthDp, density) {
+        with(density) {
+            (detailHeaderMetrics.coverTopDp + heroCoverWidthDp / 0.71f + 16.dp + 48.dp + 14.dp + 58.dp).toPx()
+        }
+    }
+    val topHeaderHeightPxState = remember(summaryKey) { mutableFloatStateOf(0f) }
+    val fixedBackdropHeightDp = remember(windowHeightDp, detailHeaderMetrics, heroCoverWidthDp) {
+        val coverH = heroCoverWidthDp / 0.71f
+        val minNeeded = detailHeaderMetrics.coverTopDp + coverH + 132.dp
+        maxOf(windowHeightDp * 0.61f, minNeeded)
+    }
+    val backdropHostState = rememberWaterfallCoverBackdropHostState(
+        flowActiveState = bannerFlowActiveState,
+    )
+    val readingStyle = LocalReadingStyle.current
+    val activeWaterfallFilter = readingStyle.activeWaterfallFilter(!theme.isDark)
+    val scrollOffsetPxProvider: () -> Float = {
+        val topH = topHeaderHeightPxState.floatValue.takeIf { it > 1f } ?: predictedTopHeaderHeightPx
+        if (lazyListState.firstVisibleItemIndex == 0) {
+            lazyListState.firstVisibleItemScrollOffset.toFloat()
+        } else {
+            topH
+        }
+    }
+    val waveAnchorPx = with(density) { detailHeaderMetrics.waterfallBackdropHeightDp.toPx() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(theme.canvasBg)
             .onGloballyPositioned { coords ->
                 pagerCtrl.containerTopInRootPxState.floatValue = coords.positionInRoot().y
             }
             .then(pagerCtrl.lowerContinuousSwipeModifier),
     ) {
+        // Pinned non-scrolling 0-blur colored-pencil / obsidian-skylight portrait backdrop (z = 0).
+        // Stays nailed in place while the user scrolls up and feeds its edge-clamped pre-blurred
+        // GraphicsLayer into the scrollable Vitro-parity curved-wave Liquid Glass curtain above it.
+        WaterfallFixedCoverBackdrop(
+            hostState = backdropHostState,
+            coverBitmap = coverBmp,
+            seedColor = theme.auraPrimary,
+            canvasBg = theme.canvasBg,
+            isLight = !theme.isDark,
+            filterMode = activeWaterfallFilter,
+            waveAnchorY = detailHeaderMetrics.waterfallBackdropHeightDp,
+            backdropAlphaProvider = {
+                val scrollY = scrollOffsetPxProvider()
+                val fadeStart = waveAnchorPx
+                val fadeEnd = waveAnchorPx + with(density) { 36.dp.toPx() }
+                if (scrollY <= fadeStart) {
+                    1f
+                } else {
+                    (1f - (scrollY - fadeStart) / (fadeEnd - fadeStart).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(fixedBackdropHeightDp)
+                .align(Alignment.TopCenter)
+                .clipToBounds(),
+        )
+
+        // Solid opaque L0 canvas sheet sliding smoothly upward right below the top header divider
+        // (`y = topHeaderHeight - scrollOffset`, where the extended wave dissolve is 100% solid
+        // canvasBg) so the pinned top portrait NEVER bleeds behind chapters or comments.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val topH = topHeaderHeightPxState.floatValue.takeIf { it > 1f } ?: predictedTopHeaderHeightPx
+                    val scrollY = scrollOffsetPxProvider()
+                    val sheetTopY = (topH - scrollY - 1f).coerceIn(0f, size.height)
+                    if (sheetTopY < size.height) {
+                        drawRect(
+                            color = theme.canvasBg,
+                            topLeft = Offset(0f, sheetTopY),
+                            size = Size(size.width, size.height - sheetTopY),
+                        )
+                    }
+                },
+        )
+
         LazyColumn(
             state = lazyListState,
+            flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
             contentPadding = PaddingValues(bottom = navBottom + 88.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -1120,6 +1225,7 @@ internal fun OnlineComicDetailMainBody(
                     displayAuthor = displayAuthor,
                     displayUpdateTime = displayUpdateTime,
                     topInset = topInset,
+                    windowHeightDp = windowHeightDp,
                     heroCoverWidthDp = heroCoverWidthDp,
                     canvasBg = theme.canvasBg,
                     auraPrimary = theme.auraPrimary,
@@ -1178,6 +1284,9 @@ internal fun OnlineComicDetailMainBody(
                             onReverseCommentsChange(!reverseComments)
                         }
                     },
+                    backdropHostState = backdropHostState,
+                    scrollOffsetPxProvider = scrollOffsetPxProvider,
+                    onTopHeaderHeightPxChanged = { topHeaderHeightPxState.floatValue = it },
                 )
                 }
             }
@@ -1351,6 +1460,7 @@ internal fun OnlineComicDetailTopHeaderColumn(
     displayAuthor: String,
     displayUpdateTime: String,
     topInset: androidx.compose.ui.unit.Dp,
+    windowHeightDp: androidx.compose.ui.unit.Dp,
     heroCoverWidthDp: androidx.compose.ui.unit.Dp,
     canvasBg: Color,
     auraPrimary: Color,
@@ -1364,7 +1474,7 @@ internal fun OnlineComicDetailTopHeaderColumn(
     detailContentRevealAlphaProvider: () -> Float,
     taggedItems: List<Pair<String, String>>,
     chipGlassBg: Color,
-    rimCol: Color,
+    @Suppress("UNUSED_PARAMETER") rimCol: Color,
     onTagCopied: (String) -> Unit,
     onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
     inShelf: Boolean,
@@ -1389,87 +1499,120 @@ internal fun OnlineComicDetailTopHeaderColumn(
     onDividerBottomInRootChanged: (Float) -> Unit,
     onSelectLowerTab: (Int) -> Unit,
     onToggleSortForTab: (Int) -> Unit,
+    backdropHostState: WaterfallCoverBackdropHostState,
+    scrollOffsetPxProvider: () -> Float,
+    onTopHeaderHeightPxChanged: (Float) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        OnlineDetailHeroCoverSection(
-            summaryKey = summaryKey,
-            heroBookId = heroBookId,
-            summary = summary,
-            loadedDetails = loadedDetails,
-            novelDetails = novelDetails,
-            novelSummary = novelSummary,
-            isLightNovel = isLightNovel,
-            coverBmp = coverBmp,
-            initiallyCachedCover = initiallyCachedCover,
-            coverLoadFailed = coverLoadFailed,
-            displayTitle = displayTitle,
-            displayAuthor = displayAuthor,
-            displayUpdateTime = displayUpdateTime,
+    val headerMetrics = remember(windowHeightDp, topInset, heroCoverWidthDp) {
+        computeDetailLayout1HeaderMetrics(
+            windowHeightDp = windowHeightDp,
             topInset = topInset,
             heroCoverWidthDp = heroCoverWidthDp,
+        )
+    }
+    val ctaTopDp = headerMetrics.coverTopDp + heroCoverWidthDp / 0.71f + 16.dp
+    val ctaBottomDp = ctaTopDp + 48.dp
+    // Anchor the ~136dp ReadingNow-style OKLAB dissolve runway strictly to the CTA row so the
+    // jewel glass cradles the Bookmark Orb & CTA pill evenly and blooms softly into pure canvasBg
+    // by the chapter tab hairline — unaffected when a Light Novel expands a multi-line synopsis!
+    val meltStartYDp = ctaTopDp - 14.dp
+    val floorEndYDp = ctaBottomDp + 74.dp
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached && coords.size.height > 0) {
+                    onTopHeaderHeightPxChanged(coords.size.height.toFloat())
+                }
+            }
+            .clipToBounds(),
+    ) {
+        WaterfallWaveLiquidGlassCurtain(
+            hostState = backdropHostState,
+            seedColor = auraPrimary,
             canvasBg = canvasBg,
-            auraPrimary = auraPrimary,
-            auraSecondary = auraSecondary,
-            isDark = isDark,
+            isLight = !isDark,
             palette = palette,
-            suppressCloseHeroFlight = suppressCloseHeroFlight,
-            isHeroSettledForMeasure = isHeroSettledForMeasure,
-            onMeasuredTargetRect = onMeasuredTargetRect,
-            readerSlotAlphaProvider = readerSlotAlphaProvider,
-            detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
+            waveAnchorY = headerMetrics.waterfallBackdropHeightDp,
+            meltStartY = meltStartYDp,
+            floorEndY = floorEndYDp,
+            scrollOffsetPxProvider = scrollOffsetPxProvider,
+            modifier = Modifier
+                .matchParentSize()
+                .clipToBounds(),
         )
 
-        OnlineDetailTagStripRow(
-            taggedItems = taggedItems,
-            isLightNovel = isLightNovel,
-            sourceKey = summary.sourceKey,
-            palette = palette,
-            canvasBg = canvasBg,
-            chipGlassBg = chipGlassBg,
-            rimCol = rimCol,
-            detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
-            onTagCopied = onTagCopied,
-            onComicTagClicked = onComicTagClicked,
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            OnlineDetailHeroCoverSection(
+                summaryKey = summaryKey,
+                heroBookId = heroBookId,
+                summary = summary,
+                loadedDetails = loadedDetails,
+                novelDetails = novelDetails,
+                novelSummary = novelSummary,
+                isLightNovel = isLightNovel,
+                coverBmp = coverBmp,
+                initiallyCachedCover = initiallyCachedCover,
+                coverLoadFailed = coverLoadFailed,
+                displayTitle = displayTitle,
+                displayAuthor = displayAuthor,
+                displayUpdateTime = displayUpdateTime,
+                topInset = topInset,
+                windowHeightDp = windowHeightDp,
+                heroCoverWidthDp = heroCoverWidthDp,
+                canvasBg = canvasBg,
+                auraPrimary = auraPrimary,
+                auraSecondary = auraSecondary,
+                isDark = isDark,
+                palette = palette,
+                suppressCloseHeroFlight = suppressCloseHeroFlight,
+                isHeroSettledForMeasure = isHeroSettledForMeasure,
+                onMeasuredTargetRect = onMeasuredTargetRect,
+                readerSlotAlphaProvider = readerSlotAlphaProvider,
+                detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
+                taggedItems = taggedItems,
+                chipGlassBg = chipGlassBg,
+                onTagCopied = onTagCopied,
+                onComicTagClicked = onComicTagClicked,
+                inShelf = inShelf,
+                actionBusy = actionBusy,
+                pendingAutoStartReading = pendingAutoStartReading,
+                effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
+                resumeChapterTitle = resumeChapterTitle,
+                onOpenShelfSheet = onOpenShelfSheet,
+                onStartReadingClick = onStartReadingClick,
+                accentOnGlass = accentOnGlass,
+                primarySolidBg = primarySolidBg,
+            )
 
-        OnlineDetailActionAndSynopsisSection(
-            inShelf = inShelf,
-            isLightNovel = isLightNovel,
-            loadedDetails = loadedDetails,
-            actionBusy = actionBusy,
-            pendingAutoStartReading = pendingAutoStartReading,
-            effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
-            resumeChapterTitle = resumeChapterTitle,
-            synopsisExpanded = synopsisExpanded,
-            onToggleSynopsis = onToggleSynopsis,
-            onOpenShelfSheet = onOpenShelfSheet,
-            onStartReadingClick = onStartReadingClick,
-            palette = palette,
-            isDark = isDark,
-            accentOnGlass = accentOnGlass,
-            primarySolidBg = primarySolidBg,
-            suppressCloseHeroFlight = suppressCloseHeroFlight,
-            detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
-        )
+            OnlineDetailSynopsisSection(
+                loadedDetails = loadedDetails,
+                synopsisExpanded = synopsisExpanded,
+                onToggleSynopsis = onToggleSynopsis,
+                palette = palette,
+                detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
+            )
 
-        OnlineDetailLowerTabHeader(
-            isLightNovel = isLightNovel,
-            showCommentsTab = showCommentsTab,
-            lowerPagerProgressProvider = lowerPagerProgressProvider,
-            rawChaptersCount = rawChaptersCount,
-            chaptersCount = chaptersCount,
-            reverseChapters = reverseChapters,
-            reverseComments = reverseComments,
-            palette = palette,
-            accent = accent,
-            dividerInk = dividerInk,
-            isDark = isDark,
-            suppressCloseHeroFlight = suppressCloseHeroFlight,
-            detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
-            onDividerBottomInRootChanged = onDividerBottomInRootChanged,
-            onSelectLowerTab = onSelectLowerTab,
-            onToggleSortForTab = onToggleSortForTab,
-        )
+            OnlineDetailLowerTabHeader(
+                isLightNovel = isLightNovel,
+                showCommentsTab = showCommentsTab,
+                lowerPagerProgressProvider = lowerPagerProgressProvider,
+                rawChaptersCount = rawChaptersCount,
+                chaptersCount = chaptersCount,
+                reverseChapters = reverseChapters,
+                reverseComments = reverseComments,
+                palette = palette,
+                accent = accent,
+                dividerInk = dividerInk,
+                isDark = isDark,
+                suppressCloseHeroFlight = suppressCloseHeroFlight,
+                detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
+                onDividerBottomInRootChanged = onDividerBottomInRootChanged,
+                onSelectLowerTab = onSelectLowerTab,
+                onToggleSortForTab = onToggleSortForTab,
+            )
+        }
     }
 }
 

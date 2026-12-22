@@ -1,5 +1,7 @@
 package com.squartor.reader.ui
 
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.getVelocityFromNanos
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.luminance
 import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
+import com.squartor.reader.ui.glass.performGlasmioFirstFrameFling
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -1044,19 +1048,31 @@ class BugfixAndPerformanceRegressionPart3Test {
     }
 
     @Test
-    fun heroBottomDockRetreat_glidesOffscreenPhysicallyAboveDetailCard() {
-        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatSlide(0f), 0.001f)
-        assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0f), 0.001f)
-        assertTrue(com.squartor.reader.computeHeroBottomDockRetreatSlide(0.08f) in 0.4f..0.6f)
-        assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0.14f), 0.001f)
-        assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatSlide(0.16f), 0.001f)
-        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0.18f), 0.001f)
-        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(1f), 0.001f)
-        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatDim(0f, isLight = false), 0.001f)
-        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatDim(0f, isLight = true), 0.001f)
-        assertTrue(com.squartor.reader.computeHeroBottomDockRetreatDim(0.08f, isLight = false) in 0.08f..0.16f)
-        assertEquals(0.24f, com.squartor.reader.computeHeroBottomDockRetreatDim(0.16f, isLight = false), 0.001f)
-        assertEquals(0.10f, com.squartor.reader.computeHeroBottomDockRetreatDim(0.16f, isLight = true), 0.001f)
+    fun unifiedBottomDockRetreat_sharesCanonicalAnnotationsSpringCurveAcrossAllScreens() {
+        assertEquals(1f, com.squartor.reader.computeUnifiedBottomDockRetreatAlpha(0f), 0.001f)
+        assertEquals(1f, com.squartor.reader.computeUnifiedBottomDockRetreatAlpha(0.78f), 0.001f)
+        assertTrue(com.squartor.reader.computeUnifiedBottomDockRetreatAlpha(0.88f) in 0.4f..0.6f)
+        assertEquals(0f, com.squartor.reader.computeUnifiedBottomDockRetreatAlpha(0.98f), 0.001f)
+        assertEquals(0f, com.squartor.reader.computeUnifiedBottomDockRetreatAlpha(1f), 0.001f)
+        assertEquals(0f, com.squartor.reader.computeUnifiedBottomDockRetreatDim(0f, isLight = true), 0.001f)
+        assertEquals(0f, com.squartor.reader.computeUnifiedBottomDockRetreatDim(0f, isLight = false), 0.001f)
+        assertEquals(0.08f, com.squartor.reader.computeUnifiedBottomDockRetreatDim(1f, isLight = true), 0.001f)
+        assertEquals(0.20f, com.squartor.reader.computeUnifiedBottomDockRetreatDim(1f, isLight = false), 0.001f)
+        assertEquals(1.0f, com.squartor.reader.ui.theme.SquartorMotion.DockRetreatOpenDamping, 0.001f)
+        assertEquals(420f, com.squartor.reader.ui.theme.SquartorMotion.DockRetreatOpenStiffness, 0.001f)
+        assertEquals(0.92f, com.squartor.reader.ui.theme.SquartorMotion.DockRetreatCloseDamping, 0.001f)
+        assertEquals(220f, com.squartor.reader.ui.theme.SquartorMotion.DockRetreatCloseStiffness, 0.001f)
+        assertEquals(0.62f, com.squartor.reader.ui.theme.SquartorMotion.DockRetreatRiseDepthThreshold, 0.001f)
+        assertEquals(
+            com.squartor.reader.ui.theme.SquartorMotion.DockRetreatCloseStiffness,
+            com.squartor.reader.ANNOT_ZOOM_DOCK_RETREAT_CLOSE_STIFFNESS,
+            0.001f,
+        )
+        assertEquals(
+            com.squartor.reader.ui.theme.SquartorMotion.DockRetreatCloseDamping,
+            com.squartor.reader.ANNOT_ZOOM_DOCK_RETREAT_CLOSE_DAMPING,
+            0.001f,
+        )
     }
 
     @Test
@@ -1071,23 +1087,36 @@ class BugfixAndPerformanceRegressionPart3Test {
 
         val lightCanvas = androidx.compose.ui.graphics.Color(0xFFF6F5FA)
         val darkCanvas = androidx.compose.ui.graphics.Color(0xFF121318)
+        // Tab 0 Discovery (Light Mode, with Mini-Dock): Vitro Strength 0.855f across 164dp (barTop + 46dp Reach).
         val (dLightCol, dLightPeak, dLightH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
             useShelfSpec = false,
             isLight = true,
             unifiedCanvasBackground = lightCanvas,
         )
         assertEquals(androidx.compose.ui.graphics.Color.White, dLightCol)
-        assertEquals(0.44f, dLightPeak, 0.001f)
-        assertEquals(84f, dLightH, 0.01f)
+        assertEquals(0.855f, dLightPeak, 0.001f)
+        assertEquals(164f, dLightH, 0.01f)
 
+        // Tab 1 Shelf at top (Light Mode, Main Dock only): Vitro Strength 0.855f across 116dp.
         val (sLightCol, sLightPeak, sLightH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
             useShelfSpec = true,
             isLight = true,
             unifiedCanvasBackground = lightCanvas,
         )
         assertEquals(lightCanvas, sLightCol)
-        assertEquals(0.44f, sLightPeak, 0.001f)
-        assertEquals(84f, sLightH, 0.01f)
+        assertEquals(0.855f, sLightPeak, 0.001f)
+        assertEquals(116f, sLightH, 0.01f)
+
+        // Tab 1 Shelf scrolled down (Light Mode, Main Dock + Mini-Dock): smoothly expands to 164dp.
+        val (sMiniLightCol, sMiniLightPeak, sMiniLightH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+            useShelfSpec = true,
+            isLight = true,
+            unifiedCanvasBackground = lightCanvas,
+            hasMiniDock = true,
+        )
+        assertEquals(lightCanvas, sMiniLightCol)
+        assertEquals(0.855f, sMiniLightPeak, 0.001f)
+        assertEquals(164f, sMiniLightH, 0.01f)
 
         val expectedDarkCoolBlack = androidx.compose.ui.graphics.Color(0xFF0C0C11)
         val (dDarkCol, dDarkPeak, dDarkH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
@@ -1109,7 +1138,7 @@ class BugfixAndPerformanceRegressionPart3Test {
         assertEquals(188f, sDarkH, 0.01f)
 
         // Mini-Dock-only subpages (RecentReading, Updates, Single-Source Search):
-        // Dark #0C0C11 @ 0.96f across 136dp; Light canvasBg/White @ 0.44f across 72dp.
+        // Dark #0C0C11 @ 0.96f across 136dp; Light canvasBg/White @ 0.855f across 96dp.
         val (miniDarkCol, miniDarkPeak, miniDarkH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
             useShelfSpec = true,
             isLight = false,
@@ -1139,8 +1168,8 @@ class BugfixAndPerformanceRegressionPart3Test {
                 miniDockOnly = true,
             )
         assertEquals(lightCanvas, miniShelfLightCol)
-        assertEquals(0.44f, miniShelfLightPeak, 0.001f)
-        assertEquals(72f, miniShelfLightH, 0.01f)
+        assertEquals(0.855f, miniShelfLightPeak, 0.001f)
+        assertEquals(96f, miniShelfLightH, 0.01f)
 
         val (miniSearchLightCol, miniSearchLightPeak, miniSearchLightH) =
             com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
@@ -1150,8 +1179,12 @@ class BugfixAndPerformanceRegressionPart3Test {
                 miniDockOnly = true,
             )
         assertEquals(androidx.compose.ui.graphics.Color.White, miniSearchLightCol)
-        assertEquals(0.44f, miniSearchLightPeak, 0.001f)
-        assertEquals(72f, miniSearchLightH, 0.01f)
+        assertEquals(0.855f, miniSearchLightPeak, 0.001f)
+        assertEquals(96f, miniSearchLightH, 0.01f)
+
+        // Vitro 0.1.0 hardware-calibrated Light Mode Glass.Regular baseline parity
+        assertEquals(0.50f, com.squartor.reader.ui.glass.ios27LightGlassBrightness(0.5f), 0.0005f)
+        assertEquals(1.10f, com.squartor.reader.ui.glass.IOS27_LIGHT_GLASS_SATURATION, 0.0005f)
     }
 
     @Test
@@ -1249,11 +1282,11 @@ class BugfixAndPerformanceRegressionPart3Test {
             isDark = false,
             blurLevel = 0.5f,
         )
-        // Expected composite alpha: 1 - (1 - ease * 0.24 * 0.85) * (1 - 0.28)
+        // Expected composite alpha matches Main Dock 1:1 (MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA == 0f)
         val baseA = (ease * 0.24f) * 0.85f
         val expectedA = 1f - (1f - baseA) * (1f - com.squartor.reader.ui.screens.MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA)
-        assertEquals(expectedA, lightTint.alpha, 0.0005f)
-        assertTrue(lightTint.alpha > 0.30f)
+        assertEquals(expectedA, lightTint.alpha, 0.004f)
+        assertEquals(0f, com.squartor.reader.ui.screens.MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA, 0.0001f)
     }
 
     @Test
@@ -2163,6 +2196,960 @@ class BugfixAndPerformanceRegressionPart3Test {
         assertTrue(
             "ItemZoomModal must enforce SYSTEM_EDGE_RESERVE_DP before locking BackSwipe",
             itemZoom.contains("SYSTEM_EDGE_RESERVE_DP") && itemZoom.contains("!inSystemEdge"),
+        )
+    }
+
+    @Test
+    fun mergeSeriesPreview_keepsAllSelectedSeriesAndStandaloneBlocksWithoutTruncatingAtThree() {
+        fun sampleBook(id: String, title: String) = com.squartor.reader.model.BookEntry(
+            id = id,
+            title = title,
+            author = "作者",
+            format = com.squartor.reader.model.BookFormat.epub,
+            bookDir = "/tmp",
+            sourcePath = "/tmp/$id.epub",
+            importedAtMillis = 1_000L,
+            chapters = emptyList(),
+        )
+        val b1 = sampleBook("single-1", "玩乐关系 第三卷")
+        val s1 = sampleBook("series-1", "安达与岛村 第一卷")
+        val s2 = sampleBook("series-2", "安达与岛村 第四卷")
+        val s3 = sampleBook("series-3", "安达与岛村 第五卷")
+        val b2 = sampleBook("single-2", "别当欧尼酱了！")
+        val b3 = sampleBook("single-3", "温水佳树和哥哥的新婚夜")
+        val b4 = sampleBook("single-4", "败犬女主太多了！")
+        val allBooks = listOf(b3, s1, s2, s3, b1, b2, b4)
+        val blocks = listOf(
+            com.squartor.reader.model.ShelfBookBlock("k1", b1.title, b1.author, listOf(b1)),
+            com.squartor.reader.model.ShelfBookBlock("ks", "安达与岛村", s1.author, listOf(s1, s2, s3)),
+            com.squartor.reader.model.ShelfBookBlock("k2", b2.title, b2.author, listOf(b2)),
+            com.squartor.reader.model.ShelfBookBlock("k3", b3.title, b3.author, listOf(b3)),
+            com.squartor.reader.model.ShelfBookBlock("k4", b4.title, b4.author, listOf(b4)),
+        )
+        val selectedIds = setOf(b1.id, s1.id, s2.id, s3.id, b2.id, b3.id, b4.id)
+        val items = com.squartor.reader.ui.screens.resolveMergeSeriesPreviewItems(
+            selectedBookIds = selectedIds,
+            displayBlocks = blocks,
+            allBooks = allBooks,
+        )
+        assertEquals(5, items.size)
+        assertEquals(listOf("k1", "ks", "k2", "k3", "k4"), items.map { it.key })
+        assertFalse(items[0].isSeries)
+        assertTrue(items[1].isSeries)
+        assertEquals(3, items[1].selectedVolumeCount)
+        assertEquals(s1.id, items[1].leadBook.id)
+        assertEquals("安达与岛村", com.squartor.reader.ui.screens.resolveDefaultMergeSeriesName(items))
+        assertEquals(
+            "已选 5 项（共 7 本）· 归入同一系列",
+            com.squartor.reader.ui.screens.resolveMergeSeriesSubtitle(items.size, selectedIds.size),
+        )
+        assertEquals(
+            "已选 3 本 · 归入同一系列",
+            com.squartor.reader.ui.screens.resolveMergeSeriesSubtitle(3, 3),
+        )
+    }
+
+    @Test
+    fun detailFloatingChrome_staysMountedDuringPredictiveBackCancelSoCapsulesFadeBackSmoothly() {
+        assertTrue(
+            "Floating capsules must stay mounted at alpha=0 while predictive back is active so detailPredictiveFreezeLayer keeps their RenderNodes for cancel fade-in",
+            com.squartor.reader.ui.screens.shouldMountDetailFloatingChrome(
+                floatingChromeVis = 0f,
+                isPredictiveBackActive = true,
+                isClosing = false,
+                scrollChromeWantedWithoutHero = true,
+            ),
+        )
+        assertFalse(
+            "Idle hidden capsules must unmount cleanly once predictive back ends",
+            com.squartor.reader.ui.screens.shouldMountDetailFloatingChrome(
+                floatingChromeVis = 0f,
+                isPredictiveBackActive = false,
+                isClosing = false,
+                scrollChromeWantedWithoutHero = true,
+            ),
+        )
+        assertFalse(
+            "Capsules must not stay force-mounted while closing",
+            com.squartor.reader.ui.screens.shouldMountDetailFloatingChrome(
+                floatingChromeVis = 0f,
+                isPredictiveBackActive = true,
+                isClosing = true,
+                scrollChromeWantedWithoutHero = true,
+            ),
+        )
+        assertFalse(
+            "At top of detail page where scroll chrome is not wanted, alpha=0 remains unmounted",
+            com.squartor.reader.ui.screens.shouldMountDetailFloatingChrome(
+                floatingChromeVis = 0f,
+                isPredictiveBackActive = true,
+                isClosing = false,
+                scrollChromeWantedWithoutHero = false,
+            ),
+        )
+    }
+
+    @Test
+    fun annotationsDeleteModal_dissolvesFullyBeforeMutatingAndWallAvoidsDuplicateClusterFadeOut() {
+        val candidates = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader/ui/screens"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader/ui/screens"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader/ui/screens"),
+        )
+        val screensDir = candidates.first { it.isDirectory }
+        val itemZoom = java.io.File(screensDir, "StatsAnnotationsItemZoomModal.kt").readText()
+        val wall = java.io.File(screensDir, "StatsAnnotationsWall.kt").readText()
+        assertFalse(
+            "ItemZoomModal must NOT dispatch onDeleteItem halfway through dissolve (causes mid-flight hard cut & wall ghosting)",
+            itemZoom.contains("p >= 0.45f"),
+        )
+        assertTrue(
+            "Wall Bento rows must disable fadeOutSpec/fadeInSpec so repacked surviving cards never render twice in two columns",
+            wall.contains("fadeInSpec = null,") && wall.contains("fadeOutSpec = null,"),
+        )
+    }
+
+    @Test
+    fun mangaEnhanceGpuCache_andLazyDirectMangaScrollItem_guardVramAndKeepIndexParity() {
+        assertTrue(com.squartor.reader.ui.reader.shouldCacheEnhancedMangaLayer(1080, 1540))
+        assertTrue(com.squartor.reader.ui.reader.shouldCacheEnhancedMangaLayer(1080, 2400))
+        assertTrue(com.squartor.reader.ui.reader.shouldCacheEnhancedMangaLayer(1440, 2560))
+        assertFalse(
+            "Giant webtoon strips >3200px tall must bypass full-strip FBO caching",
+            com.squartor.reader.ui.reader.shouldCacheEnhancedMangaLayer(1080, 8000),
+        )
+        assertFalse(com.squartor.reader.ui.reader.shouldCacheEnhancedMangaLayer(0, 1200))
+        assertFalse(com.squartor.reader.ui.reader.shouldCacheEnhancedMangaLayer(1080, -1))
+
+        val heights = HashMap<Int, Int>()
+        val placeholder = com.squartor.reader.ui.reader.buildSingleDirectMangaScrollStreamItem(
+            chapterIndex = 3,
+            pages = null,
+            isChapterPaginated = false,
+            contentWidthPx = 1080,
+            contentHeightPx = 2400,
+            density = 3f,
+            defaultAspect = 0.72f,
+            cachedChapterHeights = heights,
+        )
+        assertEquals("scroll-ch-3-p-0", placeholder.key)
+        assertTrue(placeholder is com.squartor.reader.ui.reader.ScrollStreamItem.MangaPlaceholder)
+        assertEquals(1500, (placeholder as com.squartor.reader.ui.reader.ScrollStreamItem.MangaPlaceholder).naturalHeightPx)
+
+        val imgPage = com.squartor.reader.ui.reader.ComposedPage(
+            chapterIndex = 3,
+            chapterTitle = "第 4 页",
+            pageIndex = 0,
+            totalPagesInChapter = 1,
+            elements = listOf(
+                com.squartor.reader.ui.reader.PageElement.ImageSlice(
+                    yOffset = 0f,
+                    height = 1000f,
+                    imageSrc = "sq-cbz://sample/p3.jpg",
+                    startCharOffset = 0,
+                    endCharOffset = 1,
+                ),
+            ),
+            plainSnippet = "",
+            startCharOffset = 0,
+            endCharOffset = 1,
+        )
+        var learned = 0f
+        val block = com.squartor.reader.ui.reader.buildSingleDirectMangaScrollStreamItem(
+            chapterIndex = 3,
+            pages = listOf(imgPage),
+            isChapterPaginated = true,
+            contentWidthPx = 1080,
+            contentHeightPx = 2400,
+            density = 3f,
+            defaultAspect = 0.72f,
+            cachedChapterHeights = heights,
+            aspectRatioProvider = { 0.75f },
+            onLearnedAspect = { learned = it },
+        )
+        assertTrue(block is com.squartor.reader.ui.reader.ScrollStreamItem.PageBlock)
+        assertEquals("scroll-ch-3-p-0", block.key)
+        assertEquals(1440, (block as com.squartor.reader.ui.reader.ScrollStreamItem.PageBlock).naturalHeightPx)
+        assertEquals(1440, heights[3])
+        // When custom aspectRatioProvider is supplied, onLearnedAspect is not invoked; defaults stay clean.
+        assertEquals(0f, learned, 0.001f)
+    }
+
+    @Test
+    fun mangaSuperRes_usesOffThreadPreBakedBitmapWithoutLiveRenderEffectAndAnnotationsWallHasFlipReflow() {
+        assertEquals(
+            "sq-cbz://vol1/p1.jpg#standard#1120x1600",
+            com.squartor.reader.ui.reader.buildEnhancedMangaCacheKey(
+                sourceKey = "sq-cbz://vol1/p1.jpg",
+                preset = com.squartor.reader.ui.reader.MangaEnhancePreset.Standard,
+                widthPx = 1120,
+                heightPx = 1600,
+            ),
+        )
+        val candidates = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader/ui"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader/ui"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader/ui"),
+        )
+        val uiDir = candidates.first { it.isDirectory }
+        val mangaLayers = java.io.File(uiDir, "reader/ReaderMangaAndImageLayers.kt").readText()
+        val spreadLayer = java.io.File(uiDir, "reader/ReaderImageViewerLayer.kt").readText()
+        val pdfViewport = java.io.File(uiDir, "reader/PdfReaderViewport.kt").readText()
+        assertTrue(
+            "Manga reader pages must consume off-thread pre-baked rememberEnhancedMangaBitmap",
+            mangaLayers.contains("rememberEnhancedMangaBitmap(") &&
+                spreadLayer.contains("rememberEnhancedMangaBitmap(") &&
+                pdfViewport.contains("rememberEnhancedMangaBitmap("),
+        )
+        assertFalse(
+            "Manga reader pages must NOT attach live RenderEffect mangaRealtimeEnhance during 144Hz swipes/scrolls",
+            mangaLayers.contains(".mangaRealtimeEnhance(") ||
+                spreadLayer.contains(".mangaRealtimeEnhance(") ||
+                pdfViewport.contains(".mangaRealtimeEnhance("),
+        )
+        val annotWall = java.io.File(uiDir, "screens/StatsAnnotationsWall.kt").readText()
+        val annotCards = java.io.File(uiDir, "screens/StatsAnnotationsScrapbookCards.kt").readText()
+        assertTrue(
+            "Annotations wall must capture pre-delete FLIP origins and smoothly glide surviving cards across Bento row repacks",
+            annotWall.contains("capturePreDeleteFlipSnapshot()") &&
+                annotCards.contains("consumeFlipOrigin"),
+        )
+    }
+
+    @Test
+    fun singleGlassWorldSpaceSampleOrigin_keepsHorizontalSlideUnclampedToAvoidEdgeCutoffAndCoverBleed() {
+        // Wide search capsule sliding right during predictive back (rawSampleX = 485px > maxX = 96px):
+        // must preserve exact world-space X = 485f instead of clamping back to 96f.
+        val slidRight = com.squartor.reader.ui.glass.resolveSingleGlassWorldSpaceSampleOrigin(
+            rawSampleX = 485f,
+            rawSampleY = 260f,
+            boxH = 132,
+            backdropH = 2400f,
+            liveSlideActive = false,
+        )
+        assertEquals(485f, slidRight.x, 0.001f)
+        assertEquals(260f, slidRight.y, 0.001f)
+
+        val slidLeft = com.squartor.reader.ui.glass.resolveSingleGlassWorldSpaceSampleOrigin(
+            rawSampleX = -320f,
+            rawSampleY = 2500f,
+            boxH = 132,
+            backdropH = 2400f,
+            liveSlideActive = false,
+        )
+        assertEquals(-320f, slidLeft.x, 0.001f)
+        assertEquals(2268f, slidLeft.y, 0.001f)
+
+        val liveVertical = com.squartor.reader.ui.glass.resolveSingleGlassWorldSpaceSampleOrigin(
+            rawSampleX = 485f,
+            rawSampleY = 2500f,
+            boxH = 132,
+            backdropH = 2400f,
+            liveSlideActive = true,
+        )
+        assertEquals(485f, liveVertical.x, 0.001f)
+        assertEquals(2500f, liveVertical.y, 0.001f)
+    }
+
+    @Test
+    fun onlineSearchPredictiveBack_neverReboundsAfterCommitSelfCancellation() {
+        // Genuine user cancel while layer is still open -> must rebound smoothly to 1.0f.
+        assertTrue(
+            com.squartor.reader.ui.screens.shouldReboundPredictiveBackOnCancellation(
+                committed = false,
+                alreadyCommitting = false,
+                layerStillActive = true,
+            ),
+        )
+        // Commit flipped `enabled` to false and cancelled the handler coroutine -> MUST NOT rebound!
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldReboundPredictiveBackOnCancellation(
+                committed = true,
+                alreadyCommitting = false,
+                layerStillActive = true,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldReboundPredictiveBackOnCancellation(
+                committed = false,
+                alreadyCommitting = true,
+                layerStillActive = true,
+            ),
+        )
+        // Layer already closed externally (e.g. mode switch / tap back) -> MUST NOT rebound!
+        assertFalse(
+            com.squartor.reader.ui.screens.shouldReboundPredictiveBackOnCancellation(
+                committed = false,
+                alreadyCommitting = false,
+                layerStillActive = false,
+            ),
+        )
+
+        val searchFaceSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/screens/ReadingNowOnlineComicSearchFace.kt",
+        ).readText()
+        assertTrue(
+            "Both online search PredictiveBackHandlers must run commit glides on parent scope via dedicated commit jobs",
+            searchFaceSrc.contains("searchBackCommitJob = scope.launch") &&
+                searchFaceSrc.contains("singleSearchBackCommitJob = scope.launch") &&
+                searchFaceSrc.contains("shouldReboundPredictiveBackOnCancellation("),
+        )
+    }
+
+    @Test
+    fun settingsSubPageScaffold_paintsOpaqueCanvasInsideRecordedBackdropAndHomeUsesMonochromeBento() {
+        val scaffoldSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/screens/SettingsBentoAndScaffold.kt",
+        ).readText()
+        val backdropIdx = scaffoldSrc.indexOf("Modifier.subpageGlassSceneBackdrop(")
+        val boxOpenIdx = if (backdropIdx >= 0) scaffoldSrc.indexOf(") {", backdropIdx) else -1
+        val afterBackdropSnippet = if (backdropIdx >= 0 && boxOpenIdx > backdropIdx) {
+            scaffoldSrc.substring(backdropIdx, boxOpenIdx)
+        } else {
+            ""
+        }
+        assertTrue(
+            "SubPageScaffold must paint opaque canvasBg INSIDE the subpageGlassSceneBackdrop recorded Box so top-left < orb refracts #FFFFFF/#000000 instead of transparent muddy gray",
+            backdropIdx >= 0 && afterBackdropSnippet.contains(".background(canvasBg)"),
+        )
+
+        val homeSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/screens/SettingsMainCatalog.kt",
+        ).readText()
+        assertFalse(
+            "Settings home must NOT use multi-color rainbow SettingsColorSquircleBadge or flashy Bento widgets",
+            homeSrc.contains("SettingsColorSquircleBadge") ||
+                homeSrc.contains("SettingsPorcelainBentoCard") ||
+                homeSrc.contains("SettingsMiniStorageRibbon") ||
+                homeSrc.contains("SettingsNeutralIconBadge"),
+        )
+        assertTrue(
+            "Settings home must use native iOS 26 inset grouped cards (SettingsTonalSection + SettingsRowDivider)",
+            homeSrc.contains("SettingsTonalSection(") &&
+                homeSrc.contains("SettingsRowDivider("),
+        )
+        assertTrue(
+            "SettingsTonalGroupCard must use light-only PrebakedOuterShadow porcelain float via settingsPorcelainCardShadow",
+            scaffoldSrc.contains("settingsPorcelainCardShadow(") &&
+                scaffoldSrc.contains("PrebakedOuterShadow.draw("),
+        )
+        assertEquals(
+            "Settings L0-Grouped Light canvas must use pure #FFFFFF unified with all main tabs",
+            androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+            com.squartor.reader.ui.theme.SquartorSurfaces.GroupedCanvasLight,
+        )
+        assertEquals(
+            "Settings L1 Light porcelain floating card surface must use pure #FFFFFF over pure white canvas",
+            androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+            com.squartor.reader.ui.theme.SquartorSurfaces.TonalCardLight,
+        )
+        assertEquals(
+            "Settings L1 Dark grouped card surface must match Annotations Wall #17181E cool-obsidian",
+            androidx.compose.ui.graphics.Color(0xFF17181E),
+            com.squartor.reader.ui.theme.SquartorSurfaces.TonalCardDark,
+        )
+        assertEquals(
+            "Settings L1 Inset Grouped card radius must match native iOS 26 26.dp",
+            26.dp,
+            com.squartor.reader.ui.theme.SquartorRadius.SettingsGroup,
+        )
+        assertFalse(
+            "Settings home must NOT keep duplicate 3-way brightness bar or radial gradient wash",
+            homeSrc.contains("SettingsBrightnessQuickSegment") ||
+                homeSrc.contains("radialGradient"),
+        )
+
+        val sliderSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/glass/LiquidGlassCards.kt",
+        ).readText()
+        assertTrue(
+            "Ios27PrecisionSlider must disable rainbow chromaticAberration, paint opaque fallback surface when parentKyantBackdrop is null, and use PrebakedOuterShadow without rest stroke",
+            sliderSrc.contains("chromaticAberration = false") &&
+                (sliderSrc.contains("if (parentKyantBackdrop == null)") ||
+                    sliderSrc.contains("if (latestParentKyantBackdrop == null)")) &&
+                sliderSrc.contains("PrebakedOuterShadow.draw("),
+        )
+    }
+
+    @Test
+    fun customUiFontFamily_infersMultiWeightSlotsAndDetectsVariableWeightAxis() {
+        // PingFang SC 6-weight set maps cleanly to 6 distinct FontWeight slots (100..600)
+        val pfNames = listOf(
+            "PingFangSC-Ultralight.ttf",
+            "PingFangSC-Thin.ttf",
+            "PingFangSC-Light.ttf",
+            "PingFangSC-Regular.ttf",
+            "PingFangSC-Medium.ttf",
+            "PingFangSC-Semibold.ttf",
+        )
+        val hasUltra = pfNames.any { com.squartor.reader.ui.theme.fileNameHasUltralightToken(it) }
+        assertTrue(hasUltra)
+        assertEquals(
+            androidx.compose.ui.text.font.FontWeight.Thin,
+            com.squartor.reader.ui.theme.inferUiFontWeightFromName("PingFangSC-Ultralight.ttf", hasUltralightSibling = hasUltra),
+        )
+        assertEquals(
+            androidx.compose.ui.text.font.FontWeight.ExtraLight,
+            com.squartor.reader.ui.theme.inferUiFontWeightFromName("PingFangSC-Thin.ttf", hasUltralightSibling = hasUltra),
+        )
+        assertEquals(
+            androidx.compose.ui.text.font.FontWeight.Light,
+            com.squartor.reader.ui.theme.inferUiFontWeightFromName("PingFangSC-Light.ttf", hasUltralightSibling = hasUltra),
+        )
+        assertEquals(
+            androidx.compose.ui.text.font.FontWeight.Normal,
+            com.squartor.reader.ui.theme.inferUiFontWeightFromName("PingFangSC-Regular.ttf", hasUltralightSibling = hasUltra),
+        )
+        assertEquals(
+            androidx.compose.ui.text.font.FontWeight.Medium,
+            com.squartor.reader.ui.theme.inferUiFontWeightFromName("PingFangSC-Medium.ttf", hasUltralightSibling = hasUltra),
+        )
+        assertEquals(
+            androidx.compose.ui.text.font.FontWeight.SemiBold,
+            com.squartor.reader.ui.theme.inferUiFontWeightFromName("PingFangSC-Semibold.ttf", hasUltralightSibling = hasUltra),
+        )
+        assertEquals("PingFangSC", com.squartor.reader.ui.theme.resolveUiFontFamilyBaseName(pfNames))
+        // Managed wNNN_ filename prefix round-trips directly
+        assertEquals(
+            androidx.compose.ui.text.font.FontWeight.SemiBold,
+            com.squartor.reader.ui.theme.inferUiFontWeightFromName("w600_custom_leaf.ttf"),
+        )
+
+        // Synthetic minimal variable TTF (fvar table containing `wght` axis) must report hasVariableWeightAxis = true
+        val tmpVar = java.io.File.createTempFile("variable_wght_test", ".ttf")
+        try {
+            java.io.DataOutputStream(tmpVar.outputStream()).use { dos ->
+                // SFNT header: 0x00010000, numTables = 1
+                dos.writeInt(0x00010000)
+                dos.writeShort(1)
+                dos.writeShort(0)
+                dos.writeShort(0)
+                dos.writeShort(0)
+                // Table record for "fvar" at offset 28, length 36 (16B header + 20B axis record)
+                dos.writeBytes("fvar")
+                dos.writeInt(0)
+                dos.writeInt(28)
+                dos.writeInt(36)
+                // fvar header: major=1, minor=0, axesArrayOffset=16, reserved=2, axisCount=1, axisSize=20, instanceCount=0, instanceSize=0
+                dos.writeShort(1)
+                dos.writeShort(0)
+                dos.writeShort(16)
+                dos.writeShort(2)
+                dos.writeShort(1)
+                dos.writeShort(20)
+                dos.writeShort(0)
+                dos.writeShort(0)
+                // Axis record (20 bytes): tag="wght" + 16 zero bytes
+                dos.writeBytes("wght")
+                dos.write(ByteArray(16))
+            }
+            val varMeta = com.squartor.reader.ui.theme.readOpenTypeFontMeta(tmpVar)
+            assertTrue("Variable TTF with fvar wght axis must report hasVariableWeightAxis = true", varMeta.hasVariableWeightAxis)
+        } finally {
+            tmpVar.delete()
+        }
+
+        // Synthetic minimal static TTF (OS/2 usWeightClass = 600, no fvar table) must report static + 600
+        val tmpStatic = java.io.File.createTempFile("static_semibold_test", ".ttf")
+        try {
+            java.io.DataOutputStream(tmpStatic.outputStream()).use { dos ->
+                // SFNT header: 0x00010000, numTables = 1, searchRange/entrySelector/rangeShift = 0
+                dos.writeInt(0x00010000)
+                dos.writeShort(1)
+                dos.writeShort(0)
+                dos.writeShort(0)
+                dos.writeShort(0)
+                // Table record for "OS/2" at offset 28, length 8
+                dos.writeBytes("OS/2")
+                dos.writeInt(0)
+                dos.writeInt(28)
+                dos.writeInt(8)
+                // OS/2 payload: version=4, xAvgCharWidth=500, usWeightClass=600, usWidthClass=5
+                dos.writeShort(4)
+                dos.writeShort(500)
+                dos.writeShort(600)
+                dos.writeShort(5)
+            }
+            val staticMeta = com.squartor.reader.ui.theme.readOpenTypeFontMeta(tmpStatic)
+            assertFalse("Static TTF without fvar must report hasVariableWeightAxis = false", staticMeta.hasVariableWeightAxis)
+            assertEquals(600, staticMeta.os2WeightClass)
+            assertEquals(
+                androidx.compose.ui.text.font.FontWeight.SemiBold,
+                com.squartor.reader.ui.theme.resolveFontWeightForFile(tmpStatic, fileNameOverride = "renamed_font.ttf"),
+            )
+        } finally {
+            tmpStatic.delete()
+        }
+
+        // SettingsAppearanceSubPage must use OpenMultipleDocuments so users can pick a full weight family
+        val appearanceSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/screens/SettingsAppearanceSubPage.kt",
+        ).readText()
+        assertTrue(
+            "SettingsAppearanceSubPage must use OpenMultipleDocuments for multi-weight UI font family import",
+            appearanceSrc.contains("ActivityResultContracts.OpenMultipleDocuments()") &&
+                appearanceSrc.contains("importCustomUiFontsFromUris("),
+        )
+
+        // MainAppShell MUST provide LocalTextStyle(fontFamily = uiFontFamily) inside MaterialTheme
+        // because Material 3 MaterialTheme only provides LocalTypography, NOT LocalTextStyle!
+        val mainShellSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/MainAppShell.kt",
+        ).readText()
+        assertTrue(
+            "MainAppShell must provide LocalTextStyle with uiFontFamily inside MaterialTheme so system & custom UI fonts apply uniformly to all Text nodes",
+            mainShellSrc.contains("LocalTextStyle provides rootUiTextStyle") &&
+                mainShellSrc.contains("TextStyle(fontFamily = uiFontFamily)"),
+        )
+    }
+
+    @Test
+    fun unifiedGlobalFontLibrary_migratesActiveFontsResolvesWeightsAndSupportsFullVariableRange() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("squartor_font_lib_test").toFile()
+        try {
+            val singleVf = java.io.File(tempRoot, "PingFangUI-SC-VF.ttf")
+            val familyDir = java.io.File(tempRoot, "PingFangSC_legacy").apply { mkdirs() }
+            val w200 = java.io.File(familyDir, "w200_PingFangSC-Thin.ttf")
+            val w400 = java.io.File(familyDir, "w400_PingFangSC-Regular.ttf")
+            val w600 = java.io.File(familyDir, "w600_PingFangSC-Semibold.ttf")
+            // Write valid TTF magic header + >128 bytes padding so OpenType checks accept them
+            val dummyTtf = ByteArray(256).apply {
+                this[0] = 0x00
+                this[1] = 0x01
+                this[2] = 0x00
+                this[3] = 0x00
+            }
+            listOf(singleVf, w200, w400, w600).forEach { it.writeBytes(dummyTtf) }
+
+            // 1. mergeActiveFontsIntoLibrary auto-migrates existing appFontPath & fontPath without duplicates
+            val style = com.squartor.reader.model.ReadingStyle(
+                appFontName = "PingFangSC · 6 字重",
+                appFontPath = familyDir.absolutePath,
+                fontName = "PingFangUI-SC-VF",
+                fontPath = singleVf.absolutePath,
+            )
+            val merged = com.squartor.reader.ui.state.mergeActiveFontsIntoLibrary(
+                loadedFonts = listOf(com.squartor.reader.model.ImportedFont("PingFangUI-SC-VF", singleVf.absolutePath)),
+                style = style,
+            )
+            assertEquals(2, merged.size)
+            assertTrue(merged.any { it.path == familyDir.absolutePath && it.name == "PingFangSC · 6 字重" })
+            assertTrue(merged.any { it.path == singleVf.absolutePath })
+
+            // Non-existent path must NOT be migrated into library
+            val missingMerged = com.squartor.reader.ui.state.mergeActiveFontsIntoLibrary(
+                loadedFonts = emptyList(),
+                style = com.squartor.reader.model.ReadingStyle(
+                    appFontName = "DeletedFont",
+                    appFontPath = java.io.File(tempRoot, "missing.ttf").absolutePath,
+                ),
+            )
+            assertTrue(missingMerged.isEmpty())
+
+            // 2. resolveFontFileForWeight resolves closest weight in multi-weight directory and single file directly
+            assertEquals(singleVf, com.squartor.reader.ui.theme.resolveFontFileForWeight(singleVf.absolutePath, 700))
+            assertEquals(w200, com.squartor.reader.ui.theme.resolveFontFileForWeight(familyDir.absolutePath, 200))
+            assertEquals(w400, com.squartor.reader.ui.theme.resolveFontFileForWeight(familyDir.absolutePath, 400))
+            assertEquals(w600, com.squartor.reader.ui.theme.resolveFontFileForWeight(familyDir.absolutePath, 600))
+            assertEquals(w600, com.squartor.reader.ui.theme.resolveFontFileForWeight(familyDir.absolutePath, 700))
+
+            // 3. Structural guardrails: 9-weight VF (Thin..Black via fvar calibration) + Bold(700) synthesis + unified UI/Reader wiring
+            val uiFontSrc = java.io.File(
+                "src/main/kotlin/com/squartor/reader/ui/theme/SquartorUiFont.kt",
+            ).readText()
+            assertTrue(
+                "SquartorUiFont must register full 9-weight variable range via fvar calibration, SynthesizedBoldFileFont for static families, and in-memory FontFamily cache",
+                uiFontSrc.contains("resolveVariableFontWeightCoords(meta)") &&
+                    uiFontSrc.contains("FontWeight.Thin") &&
+                    uiFontSrc.contains("FontWeight.Black") &&
+                    uiFontSrc.contains("FontVariation.weight(") &&
+                    uiFontSrc.contains("SynthesizedBoldFileFont(") &&
+                    uiFontSrc.contains("customUiFontFamilyCache"),
+            )
+
+            val readerTabSrc = java.io.File(
+                "src/main/kotlin/com/squartor/reader/ui/reader/ReaderFontAndMangaSettingsTab.kt",
+            ).readText()
+            assertTrue(
+                "ReaderFontHorizontalStrip must preview imported fonts via buildCustomUiFontFamilyOrNull so both VF files and multi-weight directories render safely",
+                readerTabSrc.contains("buildCustomUiFontFamilyOrNull(font.path)"),
+            )
+
+            val appearanceSrc = java.io.File(
+                "src/main/kotlin/com/squartor/reader/ui/screens/SettingsAppearanceSubPage.kt",
+            ).readText()
+            assertTrue(
+                "SettingsAppearanceSubPage must render shared LazyRow font selector and confirm deletion via SettingsConfirmActionSheet",
+                appearanceSrc.contains("LazyRow(") &&
+                    appearanceSrc.contains("SettingsConfirmActionSheet(") &&
+                    appearanceSrc.contains("onRegisterImportedFont"),
+            )
+
+            val mainActivitySrc = java.io.File(
+                "src/main/kotlin/com/squartor/reader/MainActivity.kt",
+            ).readText()
+            assertTrue(
+                "MainActivity font picker must allow multi-select weight families and register into shared AppViewModel.fonts library",
+                mainActivitySrc.contains("Intent.EXTRA_ALLOW_MULTIPLE") &&
+                    mainActivitySrc.contains("viewModel.registerImportedFont("),
+            )
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun onlineDetailSynopsis_bottomFeatherNeverTouchesCollapsedLinesAndUsesZeroDipBlend() {
+        val minH = 117
+        val maxH = 620
+        val maxFade = 66f
+
+        // At rest (collapsed or fully expanded), bottom feather is strictly 0 (zero Frame-1/settle pop)
+        assertEquals(0f, com.squartor.reader.ui.screens.computeSynopsisBottomFeatherHeightPx(minH, minH, maxH, maxFade), 0.001f)
+        assertEquals(0f, com.squartor.reader.ui.screens.computeSynopsisBottomFeatherHeightPx(maxH, minH, maxH, maxFade), 0.001f)
+
+        // Throughout the entire expand/collapse travel, startY = targetH - fadeH >= minH ALWAYS holds
+        for (h in minH..maxH step 7) {
+            val fadeH = com.squartor.reader.ui.screens.computeSynopsisBottomFeatherHeightPx(h, minH, maxH, maxFade)
+            assertTrue("Feather must be non-negative at h=$h", fadeH >= 0f)
+            assertTrue("Feather must never exceed maxFade at h=$h", fadeH <= maxFade + 0.001f)
+            assertTrue(
+                "Feather startY (${h - fadeH}) must stay >= minH ($minH) so collapsed lines 1..2 are never darkened",
+                h - fadeH >= minH - 0.001f,
+            )
+        }
+        // Mid-flight hits full maxFade cleanly
+        assertEquals(maxFade, com.squartor.reader.ui.screens.computeSynopsisBottomFeatherHeightPx(350, minH, maxH, maxFade), 0.001f)
+        // Near settle smoothly shrinks to remainingPx
+        assertEquals(20f, com.squartor.reader.ui.screens.computeSynopsisBottomFeatherHeightPx(maxH - 20, minH, maxH, maxFade), 0.001f)
+
+        val synopsisSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/screens/OnlineDetailHeaderAndSynopsis.kt",
+        ).readText()
+        assertTrue(
+            "OnlineDetailSynopsisSection must use Offscreen BlendMode.Plus convex cross-dissolve to eliminate the 25% SrcOver alpha dip",
+            synopsisSrc.contains("BlendMode.Plus") &&
+                synopsisSrc.contains("CompositingStrategy.Offscreen") &&
+                synopsisSrc.contains("computeSynopsisBottomFeatherHeightPx("),
+        )
+        assertFalse(
+            "OnlineDetailSynopsisSection layout modifiers must NEVER discard measurable (would skip downstream graphicsLayer/drawBehind)",
+            synopsisSrc.contains(".layout { _,"),
+        )
+
+        val settingsComponentsSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/screens/SettingsComponents.kt",
+        ).readText()
+        val btnStart = settingsComponentsSrc.indexOf("internal fun Ios27GlassCapsuleButton(")
+        val btnBody = if (btnStart >= 0) settingsComponentsSrc.substring(btnStart) else ""
+        val pressIdx = btnBody.indexOf(".settingsSolidRowPressFeedback(")
+        val clipIdx = btnBody.indexOf(".clip(CircleShape)")
+        assertTrue(
+            "Ios27GlassCapsuleButton must place .settingsSolidRowPressFeedback BEFORE .clip(CircleShape).background(...) with tintOnPress=true so the entire capsule scales and highlights on press",
+            pressIdx > 0 && clipIdx > pressIdx && btnBody.contains("tintOnPress = true"),
+        )
+        val confirmStart = settingsComponentsSrc.indexOf("internal fun SettingsConfirmActionSheet(")
+        val confirmEnd = settingsComponentsSrc.indexOf("internal fun <T> SettingsPickerRow(", confirmStart.coerceAtLeast(0))
+        val confirmBody = if (confirmStart >= 0 && confirmEnd > confirmStart) {
+            settingsComponentsSrc.substring(confirmStart, confirmEnd)
+        } else {
+            ""
+        }
+        assertFalse(
+            "SettingsConfirmActionSheet must NOT render a redundant top-left close (X) bar when bottom Cancel capsule already exists",
+            confirmBody.contains("SettingsSheetHeaderBar("),
+        )
+
+        val appearanceSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/screens/SettingsAppearanceSubPage.kt",
+        ).readText()
+        assertTrue(
+            "HonestLiquidGlassLivePreview must use the same filled Dock icons as the real bottom LiquidNavigationDock",
+            appearanceSrc.contains("SquartorIcons.DockReadingNow") &&
+                appearanceSrc.contains("SquartorIcons.DockShelf") &&
+                appearanceSrc.contains("SquartorIcons.DockStats") &&
+                appearanceSrc.contains("SquartorIcons.DockSettings"),
+        )
+        val sliderSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/glass/LiquidGlassCards.kt",
+        ).readText()
+        assertTrue(
+            "Ios27PrecisionSlider compactTrackPadding mode must draw full-width edge-to-edge track aligned flush with header labels",
+            sliderSrc.contains("val visualTrackStart = if (compactTrackPadding) 0f else trackStart") &&
+                sliderSrc.contains("val visualTrackEnd = if (compactTrackPadding) size.width else trackEnd"),
+        )
+        val readerPrefsSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/reader/ReaderLayoutAndFlowSettingsTab.kt",
+        ).readText()
+        val readerFlowSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/reader/ReaderFlowSettingsComponents.kt",
+        ).readText()
+        assertTrue(
+            "Reader Text & Language rows must use flat ReaderInlinePickerRow with VitroGlassPopoverMenu (zero 4-layer nested segmented pill tracks)",
+            readerPrefsSrc.contains("ReaderInlinePickerRow(") &&
+                !readerPrefsSrc.contains("ReaderInlineSegmentedRow(") &&
+                readerFlowSrc.contains("VitroGlassPopoverMenu("),
+        )
+        val readerScreenSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/reader/ReaderScreen.kt",
+        ).readText()
+        assertTrue(
+            "ReaderScreen must bridge live book page GraphicsLayer via LocalReaderPageKyantBackdrop so typography slider water droplets refract real text",
+            readerScreenSrc.contains("rememberGlassSceneLayerBackdropAdapter(") &&
+                readerScreenSrc.contains("LocalReaderPageKyantBackdrop provides readerPageKyantBackdrop") &&
+                readerFlowSrc.contains("LocalReaderPageKyantBackdrop.current") &&
+                sliderSrc.contains("backdropOverride: GlassLayerBackdrop? = null"),
+        )
+        val readerSheetsSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/reader/ReaderSettingsSheets.kt",
+        ).readText()
+        assertTrue(
+            "ReaderSettingsSheet must host its own local VitroPopoverOverlayHost and SubpageGlassPreBlurBundle so dropdown popovers refract the Reader Settings Sheet instead of Tab 0 Home Screen",
+            readerSheetsSrc.contains("VitroPopoverOverlayHost(") &&
+                readerSheetsSrc.contains("rememberSubpageGlassPreBlurBundle(") &&
+                readerSheetsSrc.contains("subpageGlassSceneBackdrop("),
+        )
+    }
+
+    @Test
+    fun glasmioControlPhysics_sliderEndpointStretchAndToggleOpticsContracts() {
+        // 1. Slider endpoint stretch: sub-pixel excess stays 0, symmetric, bounded in (-1, 1)
+        assertEquals(0f, com.squartor.reader.ui.glass.glasmioSliderEndpointStretchAmount(0f, 60f), 1e-6f)
+        assertEquals(0f, com.squartor.reader.ui.glass.glasmioSliderEndpointStretchAmount(0.4f, 60f), 1e-6f)
+        val posStretch = com.squartor.reader.ui.glass.glasmioSliderEndpointStretchAmount(60f, 60f)
+        val negStretch = com.squartor.reader.ui.glass.glasmioSliderEndpointStretchAmount(-60f, 60f)
+        assertTrue("Positive excess must yield positive bounded stretch", posStretch in 0.25f..0.6f)
+        assertEquals("Endpoint stretch must be odd-symmetric", -posStretch, negStretch, 1e-5f)
+        val largeStretch = com.squartor.reader.ui.glass.glasmioSliderEndpointStretchAmount(6000f, 60f)
+        assertTrue("Extreme pull must asymptotically stay under 1.0", largeStretch in 0.9f..0.999f)
+
+        // 2. Track edge offsets and elastic thinning
+        assertEquals(0f, com.squartor.reader.ui.glass.glasmioSliderTrackEdgeOffset(0f, true, 60f), 1e-6f)
+        val rightPullTrail = com.squartor.reader.ui.glass.glasmioSliderTrackEdgeOffset(posStretch, true, 60f)
+        val rightPullLead = com.squartor.reader.ui.glass.glasmioSliderTrackEdgeOffset(posStretch, false, 60f)
+        assertTrue("Pulling past max must extend trailing edge further than leading edge", rightPullTrail > rightPullLead && rightPullTrail > 0f)
+        val baseH = 18f
+        val thinnedH = com.squartor.reader.ui.glass.glasmioSliderTrackHeight(baseH, posStretch, 3f)
+        assertTrue("Stretched track must thin smoothly without collapsing", thinnedH in (baseH * 0.62f)..(baseH - 0.1f))
+
+        // 3. Discrete release velocity projection respects threshold
+        assertEquals(100f, com.squartor.reader.ui.glass.glasmioSliderReleasePosition(100f, 50f, 30f), 1e-5f)
+        val projected = com.squartor.reader.ui.glass.glasmioSliderReleasePosition(100f, 500f, 30f)
+        assertEquals(149.5f, projected, 1e-3f)
+
+        // 4. Switch velocity squash-and-stretch: zero velocity is identity, ±v symmetric
+        val (restSx, restSy) = com.squartor.reader.ui.glass.glasmioToggleVelocityStretch(0f)
+        assertEquals(1f, restSx, 1e-6f)
+        assertEquals(1f, restSy, 1e-6f)
+        val (fastSxPos, fastSyPos) = com.squartor.reader.ui.glass.glasmioToggleVelocityStretch(5f)
+        val (fastSxNeg, fastSyNeg) = com.squartor.reader.ui.glass.glasmioToggleVelocityStretch(-5f)
+        assertTrue("Fast horizontal slide must elongate X and slightly squash Y", fastSxPos > 1.05f && fastSyPos < 0.98f)
+        assertEquals(fastSxPos, fastSxNeg, 1e-6f)
+        assertEquals(fastSyPos, fastSyNeg, 1e-6f)
+
+        // 5. Source contracts for Ios27PrecisionSlider & Ios27GlassToggle
+        val sliderSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/glass/LiquidGlassCards.kt",
+        ).readText()
+        assertTrue(
+            "Ios27PrecisionSlider must default to unified OKLCH theme accent (resolveAppleSolidAccentFill) and implement Glasmio grabOffset, Initial-pass lock, EndpointStretch, and TonalCardDark fallback",
+            sliderSrc.contains("resolveAppleSolidAccentFill(palette, !isLight)") &&
+                sliderSrc.contains("val grabbedThumb =") &&
+                sliderSrc.contains("val grabOffset =") &&
+                sliderSrc.contains("PointerEventPass.Initial") &&
+                sliderSrc.contains("glasmioSliderEndpointStretchAmount(") &&
+                sliderSrc.contains("SquartorSurfaces.TonalCardDark"),
+        )
+        val toggleSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/glass/LiquidGlassButtons.kt",
+        ).readText()
+        assertTrue(
+            "Ios27GlassToggle must use iOS 26/27 63x28dp unified theme-accent pill + 37x24dp capsule thumb without rim strokes, disable rainbow chromaticAberration, paint opaque fallback surface when parentKyantBackdrop is null, use PrebakedOuterShadow, and lerp track color continuously while dragging",
+            toggleSrc.contains("val trackWidth = 63.dp") &&
+                toggleSrc.contains("val trackHeight = 28.dp") &&
+                toggleSrc.contains("val restThumbW = 37.dp") &&
+                toggleSrc.contains("resolveAppleSolidAccentFill(palette, !isLight)") &&
+                toggleSrc.contains("chromaticAberration = false") &&
+                toggleSrc.contains("if (latestParentKyantBackdrop == null)") &&
+                toggleSrc.contains("SquartorSurfaces.TonalCardDark") &&
+                toggleSrc.contains("PrebakedOuterShadow.draw(") &&
+                toggleSrc.contains("lerpColor(offTrackColor, onTrackColor") &&
+                toggleSrc.contains("glasmioToggleVelocityStretch("),
+        )
+        val settingsComponentsSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/screens/SettingsComponents.kt",
+        ).readText()
+        assertTrue(
+            "SettingsPillSliderRow must render valueLabel inline left-aligned beside title like iOS/Glasmio",
+            settingsComponentsSrc.contains("text = \" · \$valueLabel\""),
+        )
+        val readerFlowSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/reader/ReaderFlowSettingsComponents.kt",
+        ).readText()
+        assertTrue(
+            "ReaderPrecisionStepperSlider must use merged iOS LiquidGlassStepper in header and full-width compactTrackPadding slider below",
+            readerFlowSrc.contains("LiquidGlassStepper(") &&
+                readerFlowSrc.contains("compactTrackPadding = true") &&
+                !readerFlowSrc.contains("ReaderStepperGlassBead"),
+        )
+        val readerFontTabSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/reader/ReaderFontAndMangaSettingsTab.kt",
+        ).readText()
+        val readerLayoutTabSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/reader/ReaderLayoutAndFlowSettingsTab.kt",
+        ).readText()
+        assertTrue(
+            "Reader typography slider groups must be wrapped in ghost-aware L1 solidCard drawBehind containers without clipping droplets",
+            readerFontTabSrc.contains("glass.solidCard.copy(alpha = glass.solidCard.alpha * ghostOthersAlpha)") &&
+                readerLayoutTabSrc.contains("glass.solidCard.copy(alpha = glass.solidCard.alpha * ghostOthersAlpha)"),
+        )
+    }
+
+    @Test
+    fun glasmioRound3_iosActivityIndicatorAndFusionNeckHighlightContracts() {
+        // 1. Classic smooth sweeping circular arc kinematics: starts at 15deg min cap, expands to 290deg at midpoint, contracts back smoothly
+        val (start0, sweep0) = com.squartor.reader.ui.glass.computeCircularActivityIndicatorArc(0f)
+        val (startMid, sweepMid) = com.squartor.reader.ui.glass.computeCircularActivityIndicatorArc(0.5f)
+        val (startEnd, sweepEnd) = com.squartor.reader.ui.glass.computeCircularActivityIndicatorArc(0.999f)
+        assertEquals(0f, start0, 1e-4f)
+        assertEquals(15f, sweep0, 1e-4f)
+        assertEquals(0f, startMid, 1e-4f)
+        assertEquals(290f, sweepMid, 1e-4f)
+        assertTrue("Tail must catch up toward 290deg at cycle end (got $startEnd)", startEnd > 280f)
+        assertEquals(15f, sweepEnd, 1e-4f)
+
+        // 2. Pure Canvas circular indicator (zero Offscreen / BlendMode.DstIn so Android 16 HWUI glass never punches white holes)
+        val buttonsSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/glass/LiquidGlassButtons.kt",
+        ).readText()
+        val indicatorBody = buttonsSrc.substringAfter("fun Ios27ActivityIndicator(")
+        assertTrue(
+            "Ios27ActivityIndicator must render via drawBehind with drawArc, StrokeCap.Round and zero Offscreen/DstIn layers",
+            indicatorBody.contains(".drawBehind {") &&
+                indicatorBody.contains("drawArc(") &&
+                indicatorBody.contains("StrokeCap.Round") &&
+                !indicatorBody.contains("BlendMode.DstIn") &&
+                !indicatorBody.contains("CompositingStrategy.Offscreen"),
+        )
+
+        // 3. Glasmio a479f40 fusion neck highlight softening in both fused dual Dock and ContactGroup AGSL
+        val singleAgslSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/glass/SinglePassAgslLiquidGlass.kt",
+        ).readText()
+        val contactGroupSrc = java.io.File(
+            "src/main/kotlin/com/squartor/reader/ui/glass/LiquidGlassContactGroup.kt",
+        ).readText()
+        assertTrue(
+            "Fused dual Dock and ContactGroup AGSL must attenuate rim highlight across opposing-normal fusion necks",
+            singleAgslSrc.contains("float neckHighlight = uHasSecond > 0.5 ? min(rawDirLen, 1.0) : 1.0;") &&
+                singleAgslSrc.contains("* uHighlight * neckHighlight;") &&
+                contactGroupSrc.contains("float neckHighlight = uCount >= 1.5 ? min(rawDirLen, 1.0) : 1.0;") &&
+                contactGroupSrc.contains("* uHighlight * neckHighlight;"),
+        )
+    }
+
+    @Test
+    fun glasmioFirstFrameFling_advancesOnReleaseAndPreservesDistanceAndEdgeVelocity() = kotlinx.coroutines.runBlocking {
+        val decay = androidx.compose.animation.core.exponentialDecay<Float>()
+        for (hz in listOf(60, 90, 120, 144)) {
+            val period = 1_000_000_000L / hz
+            val clock = object : androidx.compose.runtime.MonotonicFrameClock {
+                var frame = 0
+                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                    frame += if (frame == 1) 2 else 1
+                    return onFrame(frame * period)
+                }
+            }
+            val velocity = -3000f
+            val animation = androidx.compose.animation.core.DecayAnimation(
+                decay,
+                Float.VectorConverter,
+                0f,
+                velocity,
+            )
+            val positions = mutableListOf<Float>()
+            var stopAtEdge = true
+            val scope = object : androidx.compose.foundation.gestures.ScrollScope {
+                override fun scrollBy(pixels: Float): Float {
+                    positions += (positions.lastOrNull() ?: 0f) + pixels
+                    return if (stopAtEdge && positions.size == 2) pixels * 0.5f else pixels
+                }
+            }
+            kotlinx.coroutines.withContext(clock) {
+                val remaining = with(scope) {
+                    performGlasmioFirstFrameFling(decay, velocity, period)
+                }
+                assertEquals("Edge stop must occur on frame 2 at ${hz}Hz", 2, positions.size)
+                assertEquals(
+                    "Frame 1 must already advance by 1 frame period along spline at ${hz}Hz",
+                    animation.getValueFromNanos(period),
+                    positions.first(),
+                    0.05f,
+                )
+                assertEquals(
+                    "Frame 2 with skipped refresh must sample exact elapsed time at ${hz}Hz",
+                    animation.getValueFromNanos(3 * period),
+                    positions.last(),
+                    0.05f,
+                )
+                assertEquals(
+                    "Remaining velocity handed to parent/overscroll must match spline velocity at ${hz}Hz",
+                    animation.getVelocityFromNanos(3 * period),
+                    remaining,
+                    0.05f,
+                )
+
+                positions.clear()
+                stopAtEdge = false
+                with(scope) {
+                    performGlasmioFirstFrameFling(decay, velocity, period)
+                }
+                assertEquals(
+                    "Full unobstructed fling must preserve exact spline target distance at ${hz}Hz",
+                    animation.targetValue,
+                    positions.last(),
+                    0.5f,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun designC_appleCrispAccentAndBorderlessReaderGlassContract() {
+        val roseDark = buildPaletteFromSeed(Color(0xFFC45B7A), isLight = false, label = "在读封面", id = AppThemeId.wine)
+        val roseLight = buildPaletteFromSeed(Color(0xFFC45B7A), isLight = true, label = "在读封面", id = AppThemeId.wine)
+        val monoDark = buildPaletteFromSeed(Color(0xFF5A5E66), isLight = false, label = "纯黑", id = AppThemeId.black)
+
+        // 1. Solid unified theme accent fill stays opaque & legible against pure white ink
+        for ((pal, dark) in listOf(roseDark to true, roseLight to false, monoDark to true)) {
+            val fill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(pal, dark)
+            assertEquals(1f, fill.alpha, 0.001f)
+            assertTrue("Solid fill must remain dark enough for white ink legibility", fill.luminance() < 0.42f)
+            val ink = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(pal, dark)
+            assertEquals(1f, ink.alpha, 0.001f)
+        }
+
+        // 2. Resting dock pill in Dark Mode must remain pure neutral white (zero pink/accent tint)
+        val darkRest = com.squartor.reader.ui.glass.ios27DockRestingPillColorFor(roseDark, blurLevel = 0.5f, isDark = true)
+        assertEquals(darkRest.red, darkRest.green, 0.001f)
+        assertEquals(darkRest.green, darkRest.blue, 0.001f)
+
+        // 3. ReaderGlassColors uses Design C unified solid fill + pure white ink + crisp dark segmented thumb
+        val darkPaper = com.squartor.reader.model.ReaderPalette(
+            com.squartor.reader.model.ReaderBackgroundId.black, "纯黑", Color.Black, Color.White, Color.Gray,
+        )
+        val lightPaper = com.squartor.reader.model.ReaderPalette(
+            com.squartor.reader.model.ReaderBackgroundId.green, "纯白", Color.White, Color.Black, Color.Gray,
+        )
+        val darkGlass = com.squartor.reader.ui.reader.ReaderGlassColors.from(roseDark, darkPaper, 0.5f)
+        val lightGlass = com.squartor.reader.ui.reader.ReaderGlassColors.from(roseLight, lightPaper, 0.5f)
+        assertEquals(Color.White, darkGlass.solidSelectedInk)
+        assertEquals(Color.White, lightGlass.solidSelectedInk)
+        assertEquals(Color(0xFF636366), darkGlass.solidActiveThumb)
+        assertEquals(Color.White, lightGlass.solidActiveThumb)
+        assertEquals(
+            com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(roseDark, isDark = true),
+            darkGlass.solidSelectedFill,
         )
     }
 }

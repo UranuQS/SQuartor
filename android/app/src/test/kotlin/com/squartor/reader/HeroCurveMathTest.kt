@@ -107,9 +107,14 @@ class HeroCurveMathTest {
         assertEquals(0.20f, shelfGridLight.tint.alpha, 0.01f)
         assertEquals(0.50f, shelfGridDark.tint.alpha, 0.01f)
 
+        val seriesGridDark = resolveHeroSlotShadowConfig(HeroLandingSlotKind.SeriesGrid, isLight = false, sampleAmbient)
+        val seriesListLight = resolveHeroSlotShadowConfig(HeroLandingSlotKind.SeriesList, isLight = true, sampleAmbient)
+        assertEquals(5f / HERO_PREBAKED_SHADOW_SPREAD_MULTIPLIER, seriesGridDark.elevationDp, 0.01f)
+        assertEquals(0.24f, seriesGridDark.tint.alpha, 0.005f)
+        assertEquals(5f / HERO_PREBAKED_SHADOW_SPREAD_MULTIPLIER, seriesListLight.elevationDp, 0.01f)
+        assertEquals(0.075f, seriesListLight.tint.alpha, 0.005f)
+
         assertEquals(0f, resolveHeroSlotShadowConfig(HeroLandingSlotKind.ReadingNowRecent, true, sampleAmbient).elevationDp, 0.01f)
-        assertEquals(0f, resolveHeroSlotShadowConfig(HeroLandingSlotKind.SeriesGrid, false, sampleAmbient).elevationDp, 0.01f)
-        assertEquals(0f, resolveHeroSlotShadowConfig(HeroLandingSlotKind.SeriesList, true, sampleAmbient).elevationDp, 0.01f)
         assertEquals(0f, resolveHeroSlotShadowConfig(HeroLandingSlotKind.Other, false, sampleAmbient).elevationDp, 0.01f)
     }
 

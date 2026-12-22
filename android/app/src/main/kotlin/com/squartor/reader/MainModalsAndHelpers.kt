@@ -5,7 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -66,7 +65,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -119,30 +117,36 @@ import kotlinx.coroutines.withContext
 /** Process-level one-shot guard so cold app launch runs at most one silent background update check. */
 private val hasAutoCheckedUpdatesThisProcess = AtomicBoolean(false)
 
-internal fun computeHeroBottomDockRetreatSlide(depth: Float): Float {
-    val d = depth.coerceIn(0f, 1f)
-    if (d <= 0.002f) return 0f
-    if (d >= 0.16f) return 1f
-    val x = ((d - 0.002f) / 0.158f).coerceIn(0f, 1f)
-    return x * x * (3f - 2f * x)
-}
+internal const val ANNOT_ZOOM_DOCK_RETREAT_OPEN_STIFFNESS =
+    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatOpenStiffness
+internal const val ANNOT_ZOOM_DOCK_RETREAT_CLOSE_STIFFNESS =
+    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatCloseStiffness
+internal const val ANNOT_ZOOM_DOCK_RETREAT_CLOSE_DAMPING =
+    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatCloseDamping
+internal const val ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD =
+    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatRiseDepthThreshold
 
-internal fun computeHeroBottomDockRetreatAlpha(depth: Float): Float {
-    val d = depth.coerceIn(0f, 1f)
-    if (d <= 0.14f) return 1f
-    if (d >= 0.18f) return 0f
-    val x = ((d - 0.14f) / 0.04f).coerceIn(0f, 1f)
+internal fun computeUnifiedBottomDockRetreatAlpha(slide: Float): Float {
+    val s = slide.coerceIn(0f, 1f)
+    if (s <= 0.78f) return 1f
+    if (s >= 0.98f) return 0f
+    val x = ((s - 0.78f) / 0.20f).coerceIn(0f, 1f)
     return 1f - x * x * (3f - 2f * x)
 }
 
-internal fun computeHeroBottomDockRetreatDim(depth: Float, isLight: Boolean): Float {
-    val d = depth.coerceIn(0f, 1f)
-    if (d <= 0.002f) return 0f
-    val x = ((d - 0.002f) / 0.158f).coerceIn(0f, 1f)
-    val smooth = x * x * (3f - 2f * x)
-    val peak = if (isLight) 0.10f else 0.24f
+internal fun computeUnifiedBottomDockRetreatDim(slide: Float, isLight: Boolean): Float {
+    val s = slide.coerceIn(0f, 1f)
+    if (s <= 0.0005f) return 0f
+    val smooth = s * s * (3f - 2f * s)
+    val peak = if (isLight) 0.08f else 0.20f
     return (smooth * peak).coerceIn(0f, 0.35f)
 }
+
+internal fun computeAnnotationZoomDockRetreatAlpha(slide: Float): Float =
+    computeUnifiedBottomDockRetreatAlpha(slide)
+
+internal fun computeAnnotationZoomDockRetreatDim(slide: Float, isLight: Boolean): Float =
+    computeUnifiedBottomDockRetreatDim(slide, isLight)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -205,8 +209,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     renderTopChromeAndSubpages: Boolean = true,
     renderBottomDocksAndPopovers: Boolean = true,
     heroDockRetreatDepthProvider: (() -> Float)? = null,
-    isHeroDockFreezeActiveProvider: (() -> Boolean)? = null,
-    dockBackdropVersionProvider: (() -> Long)? = null,
+    heroOverlayOpenTargetProvider: (() -> Boolean)? = null,
+    @Suppress("UNUSED_PARAMETER") isHeroDockFreezeActiveProvider: (() -> Boolean)? = null,
+    @Suppress("UNUSED_PARAMETER") dockBackdropVersionProvider: (() -> Long)? = null,
     rootSubpageParallaxState: MutableFloatState = remember { mutableFloatStateOf(0f) },
 ) {
     if (renderTopChromeAndSubpages) {
@@ -297,12 +302,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         )
     }
 
-    // 2. 隔离书架系列合集弹窗槽位（仅在系列弹窗打开或退场渲染期挂载，0 <-> 1 切页零挂载/卸载开销）
-    MainShelfSeriesModalSlot(
-        sharedTopChromeHost = sharedTopChromeHost,
-        shelfSeriesSheetOpenState = shelfSeriesSheetOpenState,
-        shelfSeriesSheetRenderedState = shelfSeriesSheetRenderedState,
-    )
+    // 2. 书架系列合集弹窗槽位已提升至 MainAppShell（z=67.5f，与标注页书卡展开浮层 z=68f 同级：
+    // 高于统一模糊景深容器与底部 Dock (66f)、低于 Popover 宿主 (69f) 与阅读器 Hero (70f)），
+    // 使打开/关闭书架系列合集时底层书架与顶栏同步执行 1/4 分辨率 3 级高斯模糊景深虚化。
 
     // 2.2 标注页一镜到底书卡展开浮层已提升至 MainAppShell（z=68f，高于统一模糊景深容器与底部 Dock (66f)、
     // 低于 Popover 宿主 (69f) 与阅读器 Hero (70f)），使底层标注墙与顶栏执行 1/4 分辨率 3 级高斯模糊 + 景深退后。
@@ -627,8 +629,17 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         }
     }
     val isAnyBatchDockActive = isShelfBatchDockActive || isAnnotBatchDockActive
-    LaunchedEffect(hideDockState.value, isAnyBatchDockActive) {
-        if (hideDockState.value || isAnyBatchDockActive) {
+    LaunchedEffect(
+        hideDockState.value,
+        isAnyBatchDockActive,
+        shelfSeriesSheetOpenState.value,
+        sharedTopChromeHost.tab1ScrollToTopReady,
+    ) {
+        if (hideDockState.value ||
+            isAnyBatchDockActive ||
+            shelfSeriesSheetOpenState.value ||
+            (selectedTabState.intValue == 1 && sharedTopChromeHost.tab1ScrollToTopReady)
+        ) {
             showAddBookMenuState.value = false
         }
     }
@@ -719,135 +730,100 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             ),
         )
     }
-    val addMenuTargetVisible = showAddBookMenuState.value && !hideDockState.value && !isAnyBatchDockActive
+    val addMenuTargetVisible = showAddBookMenuState.value &&
+        !hideDockState.value &&
+        !isAnyBatchDockActive &&
+        !shelfSeriesSheetOpenState.value
 
-    val docksRetreatedOffscreenState = remember(heroDockRetreatDepthProvider) {
-        derivedStateOf { (heroDockRetreatDepthProvider?.invoke() ?: 0f) >= 0.19f }
-    }
-    // Single-shot Offscreen transit snapshot strictly during Hero open/close (released to Auto at rest,
-    // 0 idle VRAM): captures the resting Big Dock + Mini-Dock at `translationY = 0` over the already-frozen
-    // `rootBackdrop` / `rootPreBlur` (with resting Row-4 covers intact), eliminating BOTH 0%-blur Vitro
-    // coordinate drift/smear AND black-hole flashes while applying smooth depth-matched dimming during transit!
-    val subpageMiniDockHost = com.squartor.reader.ui.screens.LocalSubpageBottomMiniDockHost.current
-    val dockHeroTransitLayer = rememberGraphicsLayer()
-    val dockHeroTransitState = remember {
-        object {
-            var recorded = false
-            var size = IntSize.Zero
-            var light = false
-            var tab = -1
-            var lastGain = 1f
-            var lastBackdropVersion = Long.MIN_VALUE
-            var lastSubpageDockKeysHash = 0
-            fun release() {
-                if (recorded) {
-                    recorded = false
-                    size = IntSize.Zero
-                    lastGain = 1f
-                    lastBackdropVersion = Long.MIN_VALUE
-                    lastSubpageDockKeysHash = 0
-                    dockHeroTransitLayer.colorFilter = null
-                    dockHeroTransitLayer.alpha = 1f
-                    dockHeroTransitLayer.translationY = 0f
-                    dockHeroTransitLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                }
-            }
+    // Full-app unified physical spring for bottom Dock retreat (down) & rise (up) — 1:1 parity across
+    // Reader Hero (all tabs/subpages), Online Detail, Tab 2 Annotations Zoom, and Tab 1 Series Modal.
+    val unifiedDockShouldRetreat by remember(
+        sharedTopChromeHost,
+        shelfSeriesSheetOpenState,
+        shelfSeriesSheetRenderedState,
+        heroDockRetreatDepthProvider,
+        heroOverlayOpenTargetProvider,
+    ) {
+        derivedStateOf {
+            val heroDepth = heroDockRetreatDepthProvider?.invoke() ?: 0f
+            val heroOpen = heroOverlayOpenTargetProvider?.invoke() ?: false
+            heroOpen ||
+                heroDepth > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD ||
+                sharedTopChromeHost.tab2AnnotationsZoomOpenState.value ||
+                (
+                    sharedTopChromeHost.tab2AnnotationsZoomModalActive &&
+                        sharedTopChromeHost.tab2AnnotationsZoomDepthState.floatValue > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD
+                    ) ||
+                shelfSeriesSheetOpenState.value ||
+                (
+                    shelfSeriesSheetRenderedState.value &&
+                        sharedTopChromeHost.tab1SeriesModalDepthState.floatValue > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD
+                    )
         }
     }
-    DisposableEffect(dockHeroTransitLayer) {
-        onDispose { dockHeroTransitState.release() }
+    val unifiedDockRetreatAnim = remember {
+        Animatable(if (unifiedDockShouldRetreat) 1f else 0f)
     }
-    // 物理前置底部 Dock 浮层（zIndex = 66f）：严格高于在线详情页 (65f)、低于 Popover (69f) 与阅读器 (70f)，
-    // 详情页 / 阅读器展开与归位期间由单层 Offscreen GPU 纹理顺势下滑/回场并同步景深压暗，零黑洞闪跳、零玻璃漂移、零层级突跳！
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(66f)
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                if (docksRetreatedOffscreenState.value) {
-                    layout(0, 0) {
-                        placeable.place(-10000, -10000)
-                    }
+    LaunchedEffect(unifiedDockShouldRetreat) {
+        val target = if (unifiedDockShouldRetreat) 1f else 0f
+        if (kotlin.math.abs(unifiedDockRetreatAnim.value - target) <=
+            com.squartor.reader.ui.theme.SquartorMotion.DockRetreatVisibilityThreshold
+        ) {
+            unifiedDockRetreatAnim.snapTo(target)
+        } else {
+            unifiedDockRetreatAnim.animateTo(
+                targetValue = target,
+                animationSpec = if (unifiedDockShouldRetreat) {
+                    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatDown
                 } else {
-                    layout(placeable.width, placeable.height) {
-                        placeable.place(0, 0)
-                    }
-                }
-            },
+                    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatUp
+                },
+            )
+        }
+    }
+
+    val docksRetreatedOffscreenState = remember(unifiedDockRetreatAnim) {
+        derivedStateOf {
+            unifiedDockRetreatAnim.value >= 0.995f
+        }
+    }
+    val subpageMiniDockHost = com.squartor.reader.ui.screens.LocalSubpageBottomMiniDockHost.current
+    val liveDockRetreatSlideProvider = remember(unifiedDockRetreatAnim) {
+        { unifiedDockRetreatAnim.value.coerceIn(0f, 1f) }
+    }
+    // 物理前置底部 Dock 浮层（zIndex = 66f）：严格高于在线详情页 (65f)、低于 Popover (69f) 与阅读器 (70f)。
+    // 退避/返场全程保持真·实时单趟 AGSL 世界坐标折射（严禁把底栏拍成静态离屏快照拖动冻结背景！），
+    // 并经 LocalDockLiveSlideTickProvider 通知子级玻璃在 144Hz 每帧同步刷新世界坐标采样。
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.squartor.reader.ui.glass.LocalDockLiveSlideTickProvider provides liveDockRetreatSlideProvider,
     ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawWithContent {
-                val depth = heroDockRetreatDepthProvider?.invoke() ?: 0f
-                val heroFreeze = isHeroDockFreezeActiveProvider?.invoke() ?: (depth > 0.002f)
-                val useTransitLayer = !isTabPagerTransitioningState.value &&
-                    (heroFreeze || depth > 0.002f)
-                if (!useTransitLayer) {
-                    dockHeroTransitState.release()
-                    drawContent()
-                    return@drawWithContent
-                }
-                val wPx = size.width.roundToInt()
-                val hPx = size.height.roundToInt()
-                if (wPx <= 0 || hPx <= 0) {
-                    drawContent()
-                    return@drawWithContent
-                }
-                val sz = IntSize(wPx, hPx)
-                val curTab = selectedTabState.intValue
-                val curBackdropVer = dockBackdropVersionProvider?.invoke() ?: 0L
-                var curSubpageDockKeysHash = 0
-                val subpageEntries = subpageMiniDockHost?.entries
-                if (subpageEntries != null) {
-                    for (i in subpageEntries.indices) {
-                        curSubpageDockKeysHash = curSubpageDockKeysHash * 31 + subpageEntries[i].key.hashCode()
-                    }
-                }
-                if (!dockHeroTransitState.recorded ||
-                    dockHeroTransitState.size != sz ||
-                    dockHeroTransitState.light != isLight ||
-                    dockHeroTransitState.tab != curTab ||
-                    dockHeroTransitState.lastBackdropVersion != curBackdropVer ||
-                    dockHeroTransitState.lastSubpageDockKeysHash != curSubpageDockKeysHash
-                ) {
-                    dockHeroTransitLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                    dockHeroTransitLayer.colorFilter = null
-                    dockHeroTransitLayer.alpha = 1f
-                    dockHeroTransitLayer.translationY = 0f
-                    dockHeroTransitLayer.record(size = sz) {
-                        this@drawWithContent.drawContent()
-                    }
-                    dockHeroTransitState.recorded = true
-                    dockHeroTransitState.size = sz
-                    dockHeroTransitState.light = isLight
-                    dockHeroTransitState.tab = curTab
-                    dockHeroTransitState.lastGain = 1f
-                    dockHeroTransitState.lastBackdropVersion = curBackdropVer
-                    dockHeroTransitState.lastSubpageDockKeysHash = curSubpageDockKeysHash
-                }
-                val slideT = computeHeroBottomDockRetreatSlide(depth)
-                val fadeA = computeHeroBottomDockRetreatAlpha(depth)
-                val dimFrac = computeHeroBottomDockRetreatDim(depth, isLight)
-                val gain = (1f - dimFrac).coerceIn(0.65f, 1f)
-                if (kotlin.math.abs(gain - dockHeroTransitState.lastGain) > 0.002f) {
-                    dockHeroTransitLayer.colorFilter = if (gain >= 0.998f) {
-                        null
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(66f)
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    if (docksRetreatedOffscreenState.value) {
+                        layout(0, 0) {
+                            placeable.place(-10000, -10000)
+                        }
                     } else {
-                        androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                            androidx.compose.ui.graphics.ColorMatrix().apply {
-                                setToScale(gain, gain, gain, 1f)
-                            },
-                        )
+                        layout(placeable.width, placeable.height) {
+                            placeable.place(0, 0)
+                        }
                     }
-                    dockHeroTransitState.lastGain = gain
-                }
-                dockHeroTransitLayer.alpha = fadeA
-                dockHeroTransitLayer.translationY = 176.dp.toPx() * slideT
-                drawLayer(dockHeroTransitLayer)
-            },
-    ) {
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val slideT = unifiedDockRetreatAnim.value.coerceIn(0f, 1f)
+                        translationY =
+                            com.squartor.reader.ui.theme.SquartorMotion.DockRetreatTravelDp.toPx() * slideT
+                        alpha = computeUnifiedBottomDockRetreatAlpha(slideT)
+                    },
+            ) {
     val sharedChevronHost = com.squartor.reader.ui.screens.LocalSharedPagerChevronHost.current
     if (sharedChevronHost != null) {
         SharedPagerChevronOverlay(
@@ -917,8 +893,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         dockCenterIconCenterXPxState = dockCenterIconCenterXPxState,
         dockBottom = dockBottom,
     )
-    }
-    }
+            } // end live graphicsLayer transit Box
+        } // end physical z=66f Bottom Dock Box
+    } // end LocalDockLiveSlideTickProvider
 
     // 根级 Vitro Popover 叠加宿主：位于 .glassBackdrop(rootBackdrop) 容器之外，严格高于 Detail (65f) 与 Dock (66f)
     Box(
@@ -1094,11 +1071,8 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             },
             label = "dockCreateShelfAlpha",
         ) { shown -> if (shown) 1f else 0f }
-        val accentOnGlass = if (isLight) {
-            lerpColor(palette.accentText, Color.Black, 0.20f)
-        } else {
-            lerpColor(palette.accentText, Color.White, 0.12f)
-        }
+        val accentOnGlass = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, !isLight)
+        val solidAccentFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight)
         val scrimInteraction = remember { MutableInteractionSource() }
         val cardInteraction = remember { MutableInteractionSource() }
         val fieldBgColor = if (isLight) {
@@ -1181,6 +1155,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                                 singleLine = true,
                                 cursorBrush = SolidColor(accentOnGlass),
                                 textStyle = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     color = palette.text,
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Medium,
@@ -1214,9 +1189,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                                     .clip(CircleShape)
                                     .background(
                                         if (canConfirmCreate) {
-                                            palette.primary.copy(alpha = if (isLight) 0.92f else 0.88f)
+                                            solidAccentFill
                                         } else {
-                                            palette.primary.copy(alpha = 0.28f)
+                                            if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
                                         },
                                     )
                                     .clickable(enabled = canConfirmCreate) {
@@ -1232,7 +1207,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                             ) {
                                 Text(
                                     text = "创建",
-                                    color = Color.White.copy(alpha = if (canConfirmCreate) 1f else 0.6f),
+                                    color = if (canConfirmCreate) Color.White else palette.text.copy(alpha = 0.36f),
                                     style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
                                     maxLines = 1,
                                 )
@@ -1361,7 +1336,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                                 modifier = Modifier
                                     .height(40.dp)
                                     .clip(CircleShape)
-                                    .background(palette.primary.copy(alpha = if (isLight) 0.92f else 0.88f))
+                                    .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight))
                                     .clickable {
                                         viewModel.dismissAllFilesOnboardingPrompt(openSettings = true)
                                     }
@@ -1397,7 +1372,6 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     style = style,
                     variant = Ios27GlassVariant.Chrome,
                     backdrop = activeDockBackdrop ?: if (needRootBackdrop) rootBackdrop else null,
-                    tintOverride = Color(0xFFFF3B30).copy(alpha = 0.14f),
                     showContrastBorder = false,
                 )
                 .clickable { viewModel.clearError() }
@@ -1406,7 +1380,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             Icon(
                 imageVector = SquartorIcons.ErrorOutline,
                 contentDescription = null,
-                tint = palette.accentText,
+                tint = com.squartor.reader.ui.theme.SquartorSurfaces.danger(isLight),
                 modifier = Modifier.size(20.dp),
             )
             Spacer(modifier = Modifier.width(10.dp))

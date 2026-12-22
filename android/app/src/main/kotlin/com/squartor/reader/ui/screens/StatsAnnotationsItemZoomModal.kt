@@ -550,29 +550,25 @@ internal fun StatsAnnotationItemZoomModal(
         val targetToDelete = activeItem
         activeFlightJob = scope.launch {
             deleteDissolveAnim.snapTo(0f)
-            var deletedDispatched = false
             deleteDissolveAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
             ) {
                 val p = value.coerceIn(0f, 1f)
                 publishDepth(startDepth * (1f - p))
-                if (!deletedDispatched && p >= 0.45f) {
-                    deletedDispatched = true
-                    onDeleteItem(targetToDelete)
-                }
             }
-            if (!deletedDispatched) {
-                onDeleteItem(targetToDelete)
-            }
+            // Dispatch deletion strictly AFTER the modal card + scrim reach 0% opacity so
+            // the underlying Bento wall never reflows or double-exposes behind the fading modal
+            // and `visible = activeZoomItem != null` never hard-cuts the dissolve mid-flight.
             publishDepth(0f)
+            isMounted = false
+            onDeleteItem(targetToDelete)
+            latestOnDismissRequest()
+            latestOnDismissFinished()
             flightProgress.snapTo(0f)
             deleteDissolveAnim.snapTo(0f)
             isDeletingDissolve = false
             pendingInteractiveCommit = false
-            isMounted = false
-            latestOnDismissRequest()
-            latestOnDismissFinished()
         }
     }
 

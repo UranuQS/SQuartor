@@ -671,6 +671,7 @@ fun StatsScreen(
             adaptiveChromeHost?.dockZoneLuminanceState?.floatValue = -1f
             adaptiveChromeHost?.pureAllShowcaseModeState?.value = false
             adaptiveChromeHost?.wallFlipProgressState?.floatValue = 0f
+            adaptiveChromeHost?.focusTransitionActiveState?.value = false
             adaptiveChromeHost?.annotationsSummaryBadgeState?.value = ""
             adaptiveChromeHost?.onExportAnnotationsMarkdown = null
         }
@@ -1141,6 +1142,13 @@ fun StatsScreen(
             latestOnTransitionRunningChangedState.value(running || isDualFaceFlipRunning)
         }
     }
+    val stableOnFocusTransitionActiveChanged = remember(adaptiveChromeHost) {
+        { active: Boolean ->
+            if (adaptiveChromeHost != null && adaptiveChromeHost.focusTransitionActiveState.value != active) {
+                adaptiveChromeHost.focusTransitionActiveState.value = active
+            }
+        }
+    }
     val flipVisuals = rememberDualFaceFlipVisuals(
         palette = palette,
         isDark = isDark,
@@ -1395,7 +1403,7 @@ fun StatsScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 1: Dual-Canvas Sleek 3D Card Flip Stage (Front = 144Hz Poster Wall, Back = Annotations Wall)
+        // Layer 1: Dual-Canvas T1 Vertical Sheet Deck Stage (Front = 144Hz Poster Wall, Back = Annotations Wall)
         val statsCanvasBg = palette.unifiedCanvasBackground
         IsolatedAmbientGlassContainer(
             backdrop = if (needStatsBackdrop) effectiveBackdrop else null,
@@ -1428,7 +1436,7 @@ fun StatsScreen(
                             }
                         },
                 ) {
-                    // Front face (PosterWall): 2A Specular 3D Card Flip 0° -> -90°
+                    // Front face (PosterWall): T1 Vertical Sheet Deck receding layer (scale 1.0 -> 0.95)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1531,6 +1539,7 @@ fun StatsScreen(
                                         onZoneLuminanceEvaluated = stableOnZoneLuminanceEvaluated,
                                         ambientLibraryBooks = books,
                                         onWallTransitionRunningChanged = stableOnWallTransitionRunningChanged,
+                                        onFocusTransitionActiveChanged = stableOnFocusTransitionActiveChanged,
                                     )
                                 }
                             }
@@ -1550,7 +1559,7 @@ fun StatsScreen(
                         }
                     }
 
-                    // Back face (AnnotationsWall): 2A Specular 3D Card Flip +90° -> 0°
+                    // Back face (AnnotationsWall): T1 Vertical Sheet Deck rising layer (glides up from bottom edge)
                     if (hasEverMountedBackFace) {
                         Box(
                             modifier = Modifier

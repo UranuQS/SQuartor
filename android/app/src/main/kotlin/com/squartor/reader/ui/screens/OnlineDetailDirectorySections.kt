@@ -10,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -70,7 +70,6 @@ import com.squartor.reader.novel.OnlineNovelDetails
 import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -101,7 +100,7 @@ internal fun OnlineDetailLowerTabHeader(
     reverseChapters: Boolean,
     reverseComments: Boolean,
     palette: AppPalette,
-    accent: Color,
+    @Suppress("UNUSED_PARAMETER") accent: Color,
     dividerInk: Color,
     isDark: Boolean,
     suppressCloseHeroFlight: Boolean,
@@ -111,7 +110,6 @@ internal fun OnlineDetailLowerTabHeader(
     onToggleSortForTab: (Int) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
-    val readingStyle = LocalReadingStyle.current
     val lowerTabBounds = remember(showCommentsTab, isLightNovel) {
         mutableStateMapOf<Int, Pair<Float, Float>>()
     }
@@ -121,8 +119,19 @@ internal fun OnlineDetailLowerTabHeader(
         }
     }
     val visualTab = if (showCommentsTab && progress >= 0.5f) 1 else 0
-    val chaptersTabColor = lerpColor(palette.text, palette.muted, progress)
-    val commentsTabColor = lerpColor(palette.muted, palette.text, progress)
+    val selectedTabColor = if (isDark) Color.White else Color(0xFF111114)
+    val unselectedTabColor = if (isDark) {
+        Color.White.copy(alpha = 0.54f)
+    } else {
+        Color(0xFF111114).copy(alpha = 0.52f)
+    }
+    val indicatorColor = if (isDark) {
+        Color.White.copy(alpha = 0.88f)
+    } else {
+        Color(0xFF111114).copy(alpha = 0.84f)
+    }
+    val chaptersTabColor = lerpColor(selectedTabColor, unselectedTabColor, progress)
+    val commentsTabColor = lerpColor(unselectedTabColor, selectedTabColor, progress)
     val showSortPill = (visualTab == 0 && (if (isLightNovel) rawChaptersCount > 1 else chaptersCount > 1)) ||
         visualTab == 1
     val isReversedNow = if (visualTab == 0) reverseChapters else reverseComments
@@ -130,7 +139,7 @@ internal fun OnlineDetailLowerTabHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 18.dp)
+            .padding(top = 12.dp)
             .graphicsLayer {
                 if (suppressCloseHeroFlight) {
                     alpha = 1f
@@ -165,16 +174,14 @@ internal fun OnlineDetailLowerTabHeader(
                         if (b0 != null && b0.second > 1f) {
                             val pNow = if (showCommentsTab) lowerPagerProgressProvider().coerceIn(0f, 1f) else 0f
                             val b1 = if (showCommentsTab) lowerTabBounds[1] ?: b0 else b0
-                            val w0 = (b0.second * 0.66f).coerceIn(28.dp.toPx(), b0.second)
-                            val l0 = b0.first + (b0.second - w0) * 0.5f
-                            val w1 = (b1.second * 0.66f).coerceIn(24.dp.toPx(), b1.second)
-                            val l1 = b1.first + (b1.second - w1) * 0.5f
-                            val barLeft = l0 + (l1 - l0) * pNow
-                            val barW = w0 + (w1 - w0) * pNow
-                            val hPx = 2.6.dp.toPx()
+                            val c0 = b0.first + b0.second * 0.5f
+                            val c1 = b1.first + b1.second * 0.5f
+                            val cx = c0 + (c1 - c0) * pNow
+                            val barW = 20.dp.toPx()
+                            val hPx = 2.2.dp.toPx()
                             drawRoundRect(
-                                color = accent,
-                                topLeft = Offset(barLeft, size.height - hPx),
+                                color = indicatorColor,
+                                topLeft = Offset(cx - barW * 0.5f, size.height - hPx - 3.dp.toPx()),
                                 size = Size(barW, hPx),
                                 cornerRadius = CornerRadius(hPx * 0.5f, hPx * 0.5f),
                             )
@@ -187,15 +194,20 @@ internal fun OnlineDetailLowerTabHeader(
                         .onPlaced { coords ->
                             lowerTabBounds[0] = coords.positionInParent().x to coords.size.width.toFloat()
                         }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            if (visualTab != 0) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectLowerTab(0)
-                            }
-                        }
+                        .glassPressable(
+                            onClick = {
+                                if (visualTab != 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectLowerTab(0)
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            tier = GlassPressTier.CapsuleItem,
+                            haptic = null,
+                            isDarkSurface = isDark,
+                            haloColor = Color.Transparent,
+                            contentDescription = "章节目录",
+                        )
                         .padding(top = 4.dp, bottom = 11.dp),
                 ) {
                     Text(
@@ -209,25 +221,31 @@ internal fun OnlineDetailLowerTabHeader(
 
                 if (showCommentsTab) {
                     Spacer(modifier = Modifier.width(22.dp))
+                    val commentsLabel = if (isLightNovel) "评论" else "吐槽"
                     Box(
                         contentAlignment = Alignment.CenterStart,
                         modifier = Modifier
                             .onPlaced { coords ->
                                 lowerTabBounds[1] = coords.positionInParent().x to coords.size.width.toFloat()
                             }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) {
-                                if (visualTab != 1) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectLowerTab(1)
-                                }
-                            }
+                            .glassPressable(
+                                onClick = {
+                                    if (visualTab != 1) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectLowerTab(1)
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                tier = GlassPressTier.CapsuleItem,
+                                haptic = null,
+                                isDarkSurface = isDark,
+                                haloColor = Color.Transparent,
+                                contentDescription = commentsLabel,
+                            )
                             .padding(top = 4.dp, bottom = 11.dp),
                     ) {
                         Text(
-                            text = if (isLightNovel) "评论" else "吐槽",
+                            text = commentsLabel,
                             color = commentsTabColor,
                             fontSize = 16.sp,
                             fontWeight = if (progress >= 0.5f) FontWeight.Bold else FontWeight.Medium,
@@ -396,17 +414,22 @@ internal fun OnlineDetailChapterFilterControls(
                                 }
                                 .then(
                                     if (interactive) {
-                                        Modifier.clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) {
-                                            if (rIdx != safeRangeIdx) {
-                                                haptics.performHapticFeedback(
-                                                    HapticFeedbackType.TextHandleMove,
-                                                )
-                                                onSelectRange(rIdx)
-                                            }
-                                        }
+                                        Modifier.glassPressable(
+                                            onClick = {
+                                                if (rIdx != safeRangeIdx) {
+                                                    haptics.performHapticFeedback(
+                                                        HapticFeedbackType.TextHandleMove,
+                                                    )
+                                                    onSelectRange(rIdx)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            tier = GlassPressTier.CapsuleItem,
+                                            haptic = null,
+                                            isDarkSurface = isDark,
+                                            haloColor = Color.Transparent,
+                                            contentDescription = label,
+                                        )
                                     } else {
                                         Modifier
                                     },
@@ -449,12 +472,13 @@ private fun OnlineDetailChapterGroupRow(
     chapterGroups: List<ComicChapterGroup>,
     safeGroupIdx: Int,
     palette: AppPalette,
-    accent: Color,
-    accentOnGlass: Color,
+    @Suppress("UNUSED_PARAMETER") accent: Color,
+    @Suppress("UNUSED_PARAMETER") accentOnGlass: Color,
     isDark: Boolean,
     interactive: Boolean,
     onSelectGroup: (Int) -> Unit,
 ) {
+    val solidAccentFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark)
     Column(modifier = Modifier.fillMaxWidth()) {
         Spacer(modifier = Modifier.height(11.dp))
         Row(
@@ -467,11 +491,11 @@ private fun OnlineDetailChapterGroupRow(
             chapterGroups.forEachIndexed { gIdx, grp ->
                 val isSel = gIdx == safeGroupIdx
                 val targetBg = if (isSel) {
-                    accent.copy(alpha = if (isDark) 0.18f else 0.13f)
+                    solidAccentFill
                 } else {
-                    if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.048f)
+                    if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.055f)
                 }
-                val targetFg = if (isSel) accentOnGlass else palette.muted
+                val targetFg = if (isSel) Color.White else palette.muted
                 val bgColor = if (!interactive) {
                     targetBg
                 } else {
@@ -874,7 +898,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
     canvasBg: Color,
     accent: Color,
     accentOnGlass: Color,
-    ctaInk: Color,
+    @Suppress("UNUSED_PARAMETER") ctaInk: Color,
     chipGlassBg: Color,
     rimCol: Color,
     tileCurrentFill: Color,
@@ -1065,15 +1089,15 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                                         onClick = onRetryDetail,
                                         shape = CircleShape,
                                         tier = GlassPressTier.CapsuleItem,
-                                        isDarkSurface = isDark,
+                                        isDarkSurface = true,
                                     )
                                     .clip(CircleShape)
-                                    .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f))
+                                    .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark))
                                     .padding(horizontal = 18.dp),
                             ) {
                                 Text(
                                     text = "重新加载",
-                                    color = ctaInk,
+                                    color = Color.White,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )

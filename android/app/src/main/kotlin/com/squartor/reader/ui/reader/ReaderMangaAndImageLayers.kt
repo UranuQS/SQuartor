@@ -34,7 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -256,6 +257,7 @@ internal suspend fun decodeReaderImageBitmap(
 ): ImageBitmap? {
     if (forceRefresh) {
         ReaderImageCache.evict(source)
+        MangaHardwareEnhancer.evictForSource(source)
     } else {
         ReaderImageCache.getBitmap(source)?.let { return it }
     }
@@ -480,7 +482,6 @@ internal fun MangaImagePageSlicesLayer(
     val activeMangaEnhancePreset = remember(isMangaMode, style.mangaEnhancePreset) {
         if (isMangaMode) MangaEnhancePreset.fromStorageKey(style.mangaEnhancePreset) else MangaEnhancePreset.Off
     }
-    val mangaEnhanceEnabled = isMangaMode && activeMangaEnhancePreset != MangaEnhancePreset.Off
     val latestIsLoupeAllowed by rememberUpdatedState(isLoupeAllowed)
     val latestOnTapRootX by rememberUpdatedState(onImageTapRootX)
     val latestOnLongPress by rememberUpdatedState(onImageLongPress)
@@ -589,7 +590,12 @@ internal fun MangaImagePageSlicesLayer(
                 val isHidden = hiddenImageSrc == el.imageSrc ||
                     (hiddenImageSrc == PREDICTED_COVER_TARGET_SENTINEL && isSingleImagePage)
                 val displayBmp = bmp ?: ReaderImageCache.getBitmap(el.imageSrc)
-                val latestDisplayBmp by rememberUpdatedState(displayBmp)
+                val renderBmp = rememberEnhancedMangaBitmap(
+                    sourceKey = el.imageSrc,
+                    sourceBitmap = displayBmp,
+                    preset = activeMangaEnhancePreset,
+                )
+                val latestDisplayBmp by rememberUpdatedState(renderBmp)
                 LaunchedEffect(el.imageSrc, displayBmp != null, wasInitiallyCached) {
                     if (displayBmp != null) {
                         if (wasInitiallyCached) {
@@ -754,16 +760,12 @@ internal fun MangaImagePageSlicesLayer(
                                         },
                                 ) {
                                     Image(
-                                        bitmap = displayBmp,
+                                        bitmap = renderBmp ?: displayBmp,
                                         contentDescription = null,
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .graphicsLayer { alpha = imageFadeAlpha.value }
-                                            .mangaRealtimeEnhance(
-                                                enabled = mangaEnhanceEnabled,
-                                                strength = activeMangaEnhancePreset.strength,
-                                            ),
+                                            .graphicsLayer { alpha = imageFadeAlpha.value },
                                     )
                                 }
                             }
@@ -809,16 +811,12 @@ internal fun MangaImagePageSlicesLayer(
                                     ),
                             ) {
                                 Image(
-                                    bitmap = displayBmp,
+                                    bitmap = renderBmp ?: displayBmp,
                                     contentDescription = null,
                                     contentScale = if (isMangaMode && isScrollPage) ContentScale.FillWidth else ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .graphicsLayer { alpha = imageFadeAlpha.value }
-                                        .mangaRealtimeEnhance(
-                                            enabled = mangaEnhanceEnabled,
-                                            strength = activeMangaEnhancePreset.strength,
-                                        ),
+                                        .graphicsLayer { alpha = imageFadeAlpha.value },
                                 )
                             }
                         }
@@ -849,9 +847,8 @@ internal fun MangaImagePageSlicesLayer(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    CircularProgressIndicator(
+                                    LiquidGlassActivityIndicator(
                                         modifier = Modifier.size(14.dp),
-                                        strokeWidth = 1.6.dp,
                                         color = mutedColor.copy(alpha = 0.65f),
                                     )
                                     Text(
@@ -883,13 +880,15 @@ internal fun MangaImagePageSlicesLayer(
                                     color = mutedColor.copy(alpha = 0.78f),
                                     fontSize = 12.5.sp,
                                 )
+                                val isDarkSurface = mutedColor.luminance() > 0.5f
+                                val retryBg = if (isDarkSurface) Color.White else Color(0xFF1C1C1E)
+                                val retryInk = if (isDarkSurface) Color(0xFF000000) else Color.White
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(highlightAccentColor.copy(alpha = 0.14f))
-                                        .border(0.8.dp, highlightAccentColor.copy(alpha = 0.42f), CircleShape)
+                                        .background(retryBg)
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
@@ -903,14 +902,14 @@ internal fun MangaImagePageSlicesLayer(
                                     Icon(
                                         imageVector = SquartorIcons.Refresh,
                                         contentDescription = "重试加载",
-                                        tint = highlightAccentColor,
+                                        tint = retryInk,
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
                                         text = "点击重试",
-                                        color = highlightAccentColor,
+                                        color = retryInk,
                                         fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             }

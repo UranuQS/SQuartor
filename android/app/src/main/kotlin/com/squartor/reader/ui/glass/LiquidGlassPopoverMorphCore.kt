@@ -6,7 +6,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,6 +91,7 @@ internal fun VitroPopoverGlassPane(
     backdrop: GlassBackdrop?,
     stableTint: Color,
     saturationOverride: Float = Float.NaN,
+    brightnessOverride: Float = Float.NaN,
     disableLightCenterVeil: Boolean = false,
     glassState: GlassEffectState?,
     fingerPointerProvider: () -> Offset,
@@ -143,6 +147,7 @@ internal fun VitroPopoverGlassPane(
                 backdrop = backdrop,
                 tintOverride = stableTint,
                 saturationOverride = saturationOverride,
+                brightnessOverride = brightnessOverride,
                 isInteractive = false,
                 state = glassState,
                 showContrastBorder = usingFallback,
@@ -216,6 +221,8 @@ internal fun VitroGlassMorphingPanelCore(
 
     val anchorRectRef = remember { arrayOfNulls<Rect>(1) }
     val targetRectRef = remember { arrayOfNulls<Rect>(1) }
+    val frozenCloseTargetRectRef = remember { arrayOfNulls<Rect>(1) }
+    val frozenCloseContentSizeRef = remember { arrayOfNulls<IntSize>(1) }
     val targetRectTick = remember { mutableIntStateOf(0) }
     val driverPanelCornerPx = with(density) { panelCornerDp.toPx() }
     val driver = rememberLiquidGlassPopupDriver(
@@ -255,11 +262,11 @@ internal fun VitroGlassMorphingPanelCore(
     fun resolveSmoothOrbVisibility(): Float = when {
         keepRealAnchorInStretchFallback -> 1f
         visible -> 0f
-        arrivedAtStart -> 1f
+        !visible && driver.isSettledClosed -> 1f
         else -> 0f
     }
     fun resolveSmoothSurfaceAlpha(): Float = when {
-        arrivedAtStart -> 0f
+        !visible && driver.isSettledClosed -> 0f
         isDetachedMode -> {
             @Suppress("UNUSED_EXPRESSION")
             driver.frameTickState.intValue
@@ -387,8 +394,16 @@ internal fun VitroGlassMorphingPanelCore(
         val panelCornerPx = with(density) { panelCornerDp.toPx() }
         val hasExplicitWidth = width != Dp.Unspecified
         val targetWidthPx = if (hasExplicitWidth) with(density) { width.roundToPx().coerceAtLeast(160) } else 0
+        val imeBottomPx = WindowInsets.ime.getBottom(density).toFloat()
+        val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+        val topSafeMarginPx = if (imeBottomPx > 0f) maxOf(marginPx, statusTopPx + marginPx * 0.5f) else marginPx
         val hasBottomClearance = bottomClearanceDp != Dp.Unspecified
-        val bottomClearancePx = if (hasBottomClearance) with(density) { bottomClearanceDp.toPx() } else marginPx
+        val baseBottomClearancePx = if (hasBottomClearance) with(density) { bottomClearanceDp.toPx() } else marginPx
+        val bottomClearancePx = if (imeBottomPx > 0f) {
+            maxOf(baseBottomClearancePx, imeBottomPx + marginPx)
+        } else {
+            baseBottomClearancePx
+        }
         val fallbackAnchorPx = with(density) { 44.dp.toPx() }
 
         fun evaluateSnapshot(): LiquidPopupFrameSnapshot? {
@@ -814,6 +829,7 @@ internal fun VitroGlassMorphingPanelCore(
                         snapshotProvider = { evaluateSnapshot() },
                         surfaceAlphaProvider = { resolveSmoothSurfaceAlpha() },
                         hasBorderlessAnchor = hasBorderlessAnchor,
+                        anchorOverlayActiveProvider = { resolveSmoothOrbVisibility() < 0.5f },
                     )
                 } else if (anchorContent != null && !keepRealAnchorInStretchFallback) {
                     VitroPopoverAnchorContentOverlay(
@@ -821,6 +837,7 @@ internal fun VitroGlassMorphingPanelCore(
                         anchorRectProvider = { anchorRectRef[0] },
                         surfaceAlphaProvider = { resolveSmoothSurfaceAlpha() },
                         hasBorderlessAnchor = hasBorderlessAnchor,
+                        anchorOverlayActiveProvider = { resolveSmoothOrbVisibility() < 0.5f },
                         content = anchorContent,
                     )
                 } else {
@@ -851,11 +868,16 @@ internal fun VitroGlassMorphingPanelCore(
                 (overlayHf - startRect.top - bottomClearancePx).roundToInt().coerceAtLeast(180)
             } else if (isAdjacentMode && startRect.center.y >= overlayHf * 0.50f) {
                 (startRect.top - anchorGapPx - marginPx).roundToInt().coerceAtLeast(160)
+            } else if (imeBottomPx > 0f) {
+                (overlayHf - topSafeMarginPx - bottomClearancePx).roundToInt().coerceAtLeast(120)
             } else {
                 (overlayH - (marginPx * 2f).roundToInt()).coerceAtLeast(120)
             }
+            val frozenCloseSize = if (!visible) frozenCloseContentSizeRef[0] else null
             val contentPlaceable = measurables[2].measure(
-                if (hasBottomClearance) {
+                if (frozenCloseSize != null) {
+                    Constraints.fixed(frozenCloseSize.width, frozenCloseSize.height)
+                } else if (hasBottomClearance) {
                     Constraints.fixed(effectiveWidthPx, maxPanelHeightPx)
                 } else {
                     Constraints(
@@ -866,7 +888,7 @@ internal fun VitroGlassMorphingPanelCore(
                     )
                 },
             )
-            val targetGeo = resolveMorphPanelTargetGeometry(
+            val computedTargetGeo = resolveMorphPanelTargetGeometry(
                 overlayWf = overlayWf,
                 overlayHf = overlayHf,
                 marginPx = marginPx,
@@ -879,6 +901,20 @@ internal fun VitroGlassMorphingPanelCore(
                 opening = opening,
                 anchorGapPx = anchorGapPx,
             )
+            // Freeze the closing origin rect while `!visible` so concurrent IME soft-keyboard dismissal
+            // never drags `targetRect` downward mid-flight while the panel collapses back to its orb.
+            val targetGeo = if (visible) {
+                frozenCloseTargetRectRef[0] = computedTargetGeo.targetRect
+                frozenCloseContentSizeRef[0] = IntSize(contentPlaceable.width, contentPlaceable.height)
+                computedTargetGeo
+            } else {
+                val frozenTarget = frozenCloseTargetRectRef[0]
+                if (frozenTarget != null) {
+                    computedTargetGeo.copy(targetRect = frozenTarget)
+                } else {
+                    computedTargetGeo
+                }
+            }
             val prevTarget = targetRectRef[0]
             anchorRectRef[0] = targetGeo.anchorRect
             targetRectRef[0] = targetGeo.targetRect

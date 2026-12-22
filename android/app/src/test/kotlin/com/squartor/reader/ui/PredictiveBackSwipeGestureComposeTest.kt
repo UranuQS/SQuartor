@@ -1,5 +1,9 @@
 package com.squartor.reader.ui
 
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -11,10 +15,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -25,6 +32,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.squartor.reader.ui.components.PredictiveBackSubpageHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -250,5 +259,218 @@ class PredictiveBackSwipeGestureComposeTest {
         assertEquals("cancelled swipe must NOT dismiss subpage", 0, dismissedCount)
         assertTrue("subpage must stay visible", visible)
         assertTrue("presence should spring back to 1f (was $lastPresence)", lastPresence >= 0.99f)
+    }
+
+    @Test
+    fun systemPredictiveBack_runsLivePushAnimationWithoutActivityFallback() {
+        var visible by mutableStateOf(true)
+        var dismissedCount by mutableIntStateOf(0)
+        var activityFallbackCount by mutableIntStateOf(0)
+        var minObservedPresence by mutableFloatStateOf(1f)
+        val dispatcher = OnBackPressedDispatcher { activityFallbackCount++ }
+
+        composeRule.setContent {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val owner = remember(lifecycleOwner, dispatcher) {
+                object : OnBackPressedDispatcherOwner {
+                    override val lifecycle: Lifecycle get() = lifecycleOwner.lifecycle
+                    override val onBackPressedDispatcher: OnBackPressedDispatcher get() = dispatcher
+                }
+            }
+            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    PredictiveBackSubpageHost(
+                        visible = visible,
+                        isLight = true,
+                        onDismiss = {
+                            dismissedCount++
+                            visible = false
+                        },
+                        onPresenceChanged = { p ->
+                            if (p < minObservedPresence) minObservedPresence = p
+                        },
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue("Dispatcher must have enabled callback while subpage is visible", dispatcher.hasEnabledCallbacks())
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(
+                BackEventCompat(0f, 300f, 0.05f, BackEventCompat.EDGE_LEFT),
+            )
+            dispatcher.dispatchOnBackProgressed(
+                BackEventCompat(220f, 300f, 0.55f, BackEventCompat.EDGE_LEFT),
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(120L)
+        assertTrue(
+            "PredictiveBackHandler (not fallback BackHandler) must win LIFO priority and animate presence (min=$minObservedPresence)",
+            minObservedPresence < 0.85f,
+        )
+
+        composeRule.runOnUiThread {
+            dispatcher.onBackPressed()
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals("Committed predictive back should dismiss subpage once", 1, dismissedCount)
+        assertFalse("Subpage should become hidden", visible)
+        assertEquals("Activity fallback finish must never fire on L2 back", 0, activityFallbackCount)
+        assertFalse(
+            "Once L2 exit settles completely, dispatcher must release callback so L1 back works",
+            dispatcher.hasEnabledCallbacks(),
+        )
+    }
+
+    @Test
+    fun rapidBackDuringL2ExitFlight_isAbsorbedAndNeverExitsActivity() {
+        var visible by mutableStateOf(true)
+        var dismissedCount by mutableIntStateOf(0)
+        var activityFallbackCount by mutableIntStateOf(0)
+        var lastPresence by mutableFloatStateOf(1f)
+        val dispatcher = OnBackPressedDispatcher { activityFallbackCount++ }
+
+        composeRule.setContent {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val owner = remember(lifecycleOwner, dispatcher) {
+                object : OnBackPressedDispatcherOwner {
+                    override val lifecycle: Lifecycle get() = lifecycleOwner.lifecycle
+                    override val onBackPressedDispatcher: OnBackPressedDispatcher get() = dispatcher
+                }
+            }
+            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    PredictiveBackSubpageHost(
+                        visible = visible,
+                        isLight = true,
+                        onDismiss = {
+                            dismissedCount++
+                            visible = false
+                        },
+                        onPresenceChanged = { lastPresence = it },
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnIdle {
+            dispatcher.onBackPressed()
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(48L)
+
+        assertFalse("First back must begin closing L2", visible)
+        assertTrue("L2 should still be visibly sliding out (presence=$lastPresence)", lastPresence > 0.10f)
+        assertTrue(
+            "Dispatcher must remain armed during visible L2 exit flight so a rapid second swipe cannot exit app",
+            dispatcher.hasEnabledCallbacks(),
+        )
+
+        composeRule.runOnUiThread {
+            dispatcher.onBackPressed()
+        }
+        assertEquals("Rapid second back during exit flight must never fall through to Activity exit", 0, activityFallbackCount)
+        assertEquals("Exit-flight guard must absorb back without double-dismissing", 1, dismissedCount)
+
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        assertFalse("After exit settles, dispatcher must release callback cleanly", dispatcher.hasEnabledCallbacks())
+    }
+
+    @Test
+    fun nestedL3PopDuringExitTail_keepsDispatcherArmedAndImmediatelyPopsL2WithoutExitingActivity() {
+        var l2Visible by mutableStateOf(true)
+        var l3Active by mutableStateOf(true)
+        var l3Retained by mutableStateOf(true)
+        var nestedChildOpen by mutableStateOf(true)
+        var l2DismissCount by mutableIntStateOf(0)
+        var l3DismissCount by mutableIntStateOf(0)
+        var activityFallbackCount by mutableIntStateOf(0)
+        val dispatcher = OnBackPressedDispatcher { activityFallbackCount++ }
+
+        composeRule.setContent {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val owner = remember(lifecycleOwner, dispatcher) {
+                object : OnBackPressedDispatcherOwner {
+                    override val lifecycle: Lifecycle get() = lifecycleOwner.lifecycle
+                    override val onBackPressedDispatcher: OnBackPressedDispatcher get() = dispatcher
+                }
+            }
+            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    PredictiveBackSubpageHost(
+                        visible = l2Visible,
+                        backEnabled = l2Visible && !nestedChildOpen,
+                        isLight = true,
+                        onDismiss = {
+                            l2DismissCount++
+                            l2Visible = false
+                        },
+                        onPresenceChanged = {},
+                    ) {
+                        SideEffect {
+                            nestedChildOpen = l3Active
+                        }
+                        PredictiveBackSubpageHost(
+                            visible = l3Active,
+                            backEnabled = l3Active,
+                            isLight = true,
+                            onDismiss = {
+                                l3DismissCount++
+                                l3Active = false
+                            },
+                            onPresenceChanged = { p ->
+                                if (p <= 0.001f && !l3Active && l3Retained) {
+                                    l3Retained = false
+                                }
+                            },
+                            absorbBackDuringExit = false,
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Pause clock to simulate back-to-back L3 -> L2 swipes while L3 retainedChild is still exiting
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnIdle {
+            dispatcher.onBackPressed()
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(48L)
+
+        assertFalse("First back must pop L3", l3Active)
+        assertTrue("L3 retained overlay should still be finishing its exit tail", l3Retained)
+        assertTrue("L2 must stay open after popping L3", l2Visible)
+        assertTrue(
+            "Back dispatcher must stay continuously armed across L3 -> L2 handoff (zero dead zone)",
+            dispatcher.hasEnabledCallbacks(),
+        )
+
+        // Second swipe right during L3 exit tail must pop L2 cleanly, never fall through to Activity exit!
+        composeRule.runOnUiThread {
+            dispatcher.onBackPressed()
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals("L3 should dismiss once", 1, l3DismissCount)
+        assertEquals("L2 should dismiss once on second swipe", 1, l2DismissCount)
+        assertFalse("L2 should now be closed", l2Visible)
+        assertEquals("Activity fallback finish must never fire on L3 -> L2 back sequence", 0, activityFallbackCount)
     }
 }

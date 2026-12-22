@@ -115,8 +115,8 @@ internal fun ReaderSearchOverlaySheet(
     val glass = remember(palette, readerPalette, style.readerOverlayOpacity) {
         ReaderGlassColors.from(palette, readerPalette, style.readerOverlayOpacity)
     }
-    val selectedAccent = remember(glass.dark, palette.primarySoft, palette.accentText) {
-        if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
+    val selectedAccent = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
     val listState = rememberLazyListState()
     val focusRequester = remember { FocusRequester() }
@@ -256,7 +256,7 @@ internal fun ReaderSearchOverlaySheet(
                                 color = glass.muted,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                             )
                         }
                     }
@@ -284,6 +284,7 @@ internal fun ReaderSearchOverlaySheet(
                         val cardBottomShape = remember { RoundedCornerShape(bottomStart = cardRadius, bottomEnd = cardRadius) }
                         LazyColumn(
                             state = listState,
+                            flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 64.dp, bottom = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(0.dp),
                             modifier = Modifier
@@ -319,7 +320,7 @@ internal fun ReaderSearchOverlaySheet(
                                                 color = glass.subtle,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Medium,
-                                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                             )
                                         }
                                     }
@@ -344,7 +345,11 @@ internal fun ReaderSearchOverlaySheet(
                                                     SpanStyle(
                                                         color = selectedAccent,
                                                         fontWeight = FontWeight.Bold,
-                                                        background = selectedAccent.copy(alpha = if (glass.dark) 0.18f else 0.12f),
+                                                        background = if (glass.dark) {
+                                                            Color.White.copy(alpha = 0.11f)
+                                                        } else {
+                                                            Color.Black.copy(alpha = 0.06f)
+                                                        },
                                                     ),
                                                 ) {
                                                     append(matchClean)
@@ -465,6 +470,7 @@ internal fun ReaderSearchOverlaySheet(
                             onValueChange = onQueryChange,
                             singleLine = true,
                             textStyle = TextStyle(
+                                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                 color = glass.text,
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -510,7 +516,7 @@ internal fun ReaderSearchOverlaySheet(
                                 color = if (hits.isNotEmpty()) selectedAccent else glass.muted,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                             )
                         }

@@ -38,12 +38,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.squartor.reader.LocalSharedTopChromeHost
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun SeriesMorphEffects(
     drawerBlock: ShelfBookBlock,
+    seriesSessionKey: String = drawerBlock.key,
     isSeriesOpen: Boolean,
     seriesDrawerGridMode: Boolean,
     morphState: SeriesMorphState,
@@ -70,7 +71,7 @@ internal fun SeriesMorphEffects(
     dismissedDuringReaderCloseState: MutableState<Boolean>,
     onClearSeriesOriginRect: () -> Unit,
 ) {
-    LaunchedEffect(drawerBlock.key) {
+    LaunchedEffect(seriesSessionKey) {
         // Warm visible volume thumbnails 1-per-frame so texture uploads never spike mid-flight.
         val visibleBooks = drawerBlock.books.take(9)
         for (book in visibleBooks) {
@@ -112,111 +113,57 @@ internal fun SeriesMorphEffects(
     }
 
     val latestAccelerateCloseState = rememberUpdatedState(resolvedAccelerateSeriesCloseState.value)
+    val sharedTopChromeHost = LocalSharedTopChromeHost.current
 
-    // Drive coordinated 3-axis Q-bounce glass bloom + per-book staggered "跳出来" pop-out springs
-    // + single-frame atomic settle handoff & teardown.
-    // Keyed ONLY on (isSeriesOpen, drawerBlock.key) so updating dismissedDuringReaderClose never cancels mid-close.
-    LaunchedEffect(isSeriesOpen, drawerBlock.key) {
+    // Drive native iOS 26 UIZoomTransition open (440f critically damped) and cushioned pop-close
+    // (235f, dampingRatio = 0.72f with natural ~3.8% flight-vector landing overshoot) — 1:1 with Annotations Zoom.
+    LaunchedEffect(isSeriesOpen, seriesSessionKey) {
         if (isSeriesOpen) {
             dismissedDuringReaderCloseState.value = false
             seriesLiveState.dismissedByDoubleBack = false
             activeSeriesSlotAlpha.floatValue = 0f
-            val fromRest = maxOf(
-                morphState.widthT.value,
-                morphState.heightT.value,
-                morphState.centerT.value,
-            ) < 0.05f
-            val activeLaunchCount = min(drawerBlock.books.size, if (seriesDrawerGridMode) 9 else 8)
-                .coerceIn(1, MAX_SERIES_FLYING_ITEMS)
-            if (fromRest) {
-                morphState.popArcEnvelope.snapTo(1f)
+            val interruptedDepth = if (morphState.activeDeparture != null || morphState.liveDragFrame != null) {
+                morphState.currentEffectiveDepth()
+            } else {
+                null
             }
-            coroutineScope {
-                if (!fromRest) {
-                    launch {
-                        morphState.popArcEnvelope.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-                        )
-                    }
-                }
-                // Lively Q-elastic Liquid Glass open springs with crisp overshoot & zero sluggish wobble
-                launch {
-                    morphState.centerT.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(
-                            dampingRatio = 0.70f,
-                            stiffness = 390f,
-                            visibilityThreshold = 0.002f,
-                        ),
-                        initialVelocity = if (fromRest) 0.55f else morphState.centerT.velocity,
-                    )
-                }
-                launch {
-                    morphState.widthT.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(
-                            dampingRatio = 0.67f,
-                            stiffness = 410f,
-                            visibilityThreshold = 0.002f,
-                        ),
-                        initialVelocity = if (fromRest) 0.68f else morphState.widthT.velocity,
-                    )
-                }
-                launch {
-                    morphState.heightT.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(
-                            dampingRatio = 0.70f,
-                            stiffness = 365f,
-                            visibilityThreshold = 0.002f,
-                        ),
-                        initialVelocity = if (fromRest) 0.52f else morphState.heightT.velocity,
-                    )
-                }
-                for (slotIdx in 0 until MAX_SERIES_FLYING_ITEMS) {
-                    if (slotIdx >= activeLaunchCount) {
-                        morphState.bookPopTs[slotIdx].snapTo(1f)
-                        continue
-                    }
-                    launch {
-                        if (fromRest && slotIdx > 0) {
-                            delay((slotIdx * 10L).coerceAtMost(80L))
-                        }
-                        val isLead = slotIdx == 0
-                        morphState.bookPopTs[slotIdx].animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(
-                                dampingRatio = if (isLead) 0.72f else 0.66f,
-                                stiffness = if (isLead) 385f else 415f,
-                                visibilityThreshold = 0.002f,
-                            ),
-                            initialVelocity = if (fromRest) {
-                                if (isLead) 0.65f else 0.92f
-                            } else {
-                                morphState.bookPopTs[slotIdx].velocity
-                            },
-                        )
-                    }
-                }
+            morphState.pendingInteractiveCommit = false
+            morphState.activeDragGesture = null
+            morphState.liveDragFrame = null
+            morphState.activeDeparture = null
+            morphState.activeDepartureHeroFrame = null
+            if (interruptedDepth != null) {
+                morphState.flightProgress.snapTo(interruptedDepth)
             }
-            morphState.centerT.snapTo(1f)
-            morphState.widthT.snapTo(1f)
-            morphState.heightT.snapTo(1f)
-            morphState.popArcEnvelope.snapTo(0f)
-            for (slotIdx in 0 until MAX_SERIES_FLYING_ITEMS) {
-                morphState.bookPopTs[slotIdx].snapTo(1f)
-            }
-            Snapshot.withMutableSnapshot {
-                morphState.settledOpenState.value = true
-                activeSeriesBoundsT.floatValue = 1f
-                seriesLiveState.boundsT = 1f
-                seriesLiveState.contentAlpha = 1f
-                morphState.closeSnapshotRef[0] = null
-                morphState.hullState.invalidate()
+            morphState.isOpeningFlight = true
+            morphState.flightProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = Ios26ZoomSpec.pushSpringSpec(),
+            )
+            // Never clobber interactive pull-to-dismiss / back-swipe if the user started dragging
+            // while the open spring was still finishing its sub-pixel settle tail.
+            if (morphState.isSeriesOpen &&
+                morphState.activeDragGesture == null &&
+                morphState.liveDragFrame == null &&
+                morphState.activeDeparture == null
+            ) {
+                morphState.flightProgress.snapTo(1f)
+                Snapshot.withMutableSnapshot {
+                    morphState.settledOpenState.value = true
+                    activeSeriesBoundsT.floatValue = 1f
+                    seriesLiveState.boundsT = 1f
+                    seriesLiveState.contentAlpha = 1f
+                    sharedTopChromeHost?.tab1SeriesModalDepthState?.floatValue = 1f
+                    morphState.closeSnapshotRef[0] = null
+                }
             }
         } else {
             morphState.settledOpenState.value = false
+            if (morphState.pendingInteractiveCommit) {
+                // Interactive pull-to-dismiss / back-swipe departure owns the velocity-carrying landing arc
+                // and invokes the atomic settle teardown upon landing.
+                return@LaunchedEffect
+            }
             if (resolvedIsReaderOverlayActiveState.value) {
                 dismissedDuringReaderCloseState.value = true
                 seriesLiveState.dismissedByDoubleBack = true
@@ -224,91 +171,37 @@ internal fun SeriesMorphEffects(
             val fastClose = latestAccelerateCloseState.value ||
                 dismissedDuringReaderCloseState.value ||
                 resolvedIsReaderOverlayActiveState.value
-            val closeDamping = 0.80f
-            val nearSettledAtClose = maxOf(
-                morphState.widthT.value,
-                morphState.heightT.value,
-                morphState.centerT.value,
-            ) >= 0.96f
-            if (nearSettledAtClose) {
-                morphState.popArcEnvelope.snapTo(0f)
-            }
             val closeOriginTop = shelfBlockOriginCoords[drawerBlock.key]
                 ?.takeIf { it.isAttached }
                 ?.unclippedBoundsInRoot()
                 ?.top
+            morphState.activeDragGesture = null
+            morphState.liveDragFrame = null
+            morphState.activeDeparture = null
+            morphState.activeDepartureHeroFrame = null
+            morphState.isOpeningFlight = false
             coroutineScope {
-                val closeSpringsJob = launch {
-                    if (!nearSettledAtClose && morphState.popArcEnvelope.value > 0.002f) {
-                        launch {
-                            morphState.popArcEnvelope.animateTo(
-                                targetValue = 0f,
-                                animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+                val closeMotionJob = launch {
+                    morphState.flightProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = if (fastClose) {
+                            spring(
+                                dampingRatio = 0.85f,
+                                stiffness = 620f,
+                                visibilityThreshold = 0.004f,
                             )
-                        }
-                    }
-                    val closeLaunchVel = if (nearSettledAtClose) -0.25f else 0f
-                    // Brisk synchronized Q-elastic gather back into Shelf stack
-                    launch {
-                        morphState.centerT.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(
-                                dampingRatio = closeDamping,
-                                stiffness = if (fastClose) 660f else 430f,
-                                visibilityThreshold = 0.001f,
-                            ),
-                            initialVelocity = if (nearSettledAtClose) closeLaunchVel else morphState.centerT.velocity,
-                        )
-                    }
-                    launch {
-                        morphState.widthT.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(
-                                dampingRatio = closeDamping,
-                                stiffness = if (fastClose) 650f else 440f,
-                                visibilityThreshold = 0.001f,
-                            ),
-                            initialVelocity = if (nearSettledAtClose) closeLaunchVel else morphState.widthT.velocity,
-                        )
-                    }
-                    launch {
-                        morphState.heightT.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(
-                                dampingRatio = closeDamping,
-                                stiffness = if (fastClose) 630f else 410f,
-                                visibilityThreshold = 0.001f,
-                            ),
-                            initialVelocity = if (nearSettledAtClose) closeLaunchVel else morphState.heightT.velocity,
-                        )
-                    }
-                    for (slotIdx in 0 until MAX_SERIES_FLYING_ITEMS) {
-                        if (morphState.bookPopTs[slotIdx].value > 0.001f) {
-                            launch {
-                                val isLead = slotIdx == 0
-                                morphState.bookPopTs[slotIdx].animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.82f,
-                                        stiffness = when {
-                                            fastClose && isLead -> 660f
-                                            fastClose -> 720f
-                                            isLead -> 440f
-                                            else -> 490f
-                                        },
-                                        visibilityThreshold = 0.001f,
-                                    ),
-                                    initialVelocity = if (nearSettledAtClose) -0.20f else morphState.bookPopTs[slotIdx].velocity,
-                                )
-                            }
                         } else {
-                            morphState.bookPopTs[slotIdx].snapTo(0f)
-                        }
-                    }
+                            spring(
+                                dampingRatio = Ios26ZoomSpec.POP_CLOSE_DAMPING_RATIO,
+                                stiffness = 265f,
+                                visibilityThreshold = 0.005f,
+                            )
+                        },
+                    )
                 }
                 val scrollHandoffWatcher = launch {
                     var sawLiveOrigin = closeOriginTop != null
-                    while (closeSpringsJob.isActive) {
+                    while (closeMotionJob.isActive) {
                         withFrameNanos { }
                         val liveOrigin = shelfBlockOriginCoords[drawerBlock.key]
                             ?.takeIf { it.isAttached }
@@ -316,33 +209,24 @@ internal fun SeriesMorphEffects(
                         if (liveOrigin != null) {
                             sawLiveOrigin = true
                         }
-                        val boundsT = maxOf(
-                            morphState.widthT.value.coerceIn(0f, 1f),
-                            morphState.heightT.value.coerceIn(0f, 1f),
-                            morphState.centerT.value.coerceIn(0f, 1f),
-                        )
+                        val progressNow = morphState.flightProgress.value.coerceIn(0f, 1f)
                         val scrolled = closeOriginTop != null && liveOrigin != null &&
-                            kotlin.math.abs(liveOrigin.top - closeOriginTop) > 4f
-                        if ((sawLiveOrigin && liveOrigin == null) || (scrolled && boundsT <= 0.14f)) {
-                            closeSpringsJob.cancel()
+                            abs(liveOrigin.top - closeOriginTop) > 4f
+                        if ((sawLiveOrigin && liveOrigin == null) || (scrolled && progressNow <= 0.14f)) {
+                            closeMotionJob.cancel()
                             break
                         }
                     }
                 }
-                closeSpringsJob.join()
+                closeMotionJob.join()
                 scrollHandoffWatcher.cancel()
             }
-            // Atomic settle teardown once all axes & books converge to rest:
-            // restore shelf slot & unmount overlay on the exact same Snapshot frame.
-            morphState.centerT.snapTo(0f)
-            morphState.widthT.snapTo(0f)
-            morphState.heightT.snapTo(0f)
-            morphState.popArcEnvelope.snapTo(0f)
-            for (slotIdx in 0 until MAX_SERIES_FLYING_ITEMS) {
-                morphState.bookPopTs[slotIdx].snapTo(0f)
-            }
+            // Atomic settle teardown once cushioned iOS 26 landing spring finishes:
+            // restore Shelf slot & unmount overlay on the exact same Snapshot frame.
+            morphState.flightProgress.snapTo(0f)
             Snapshot.withMutableSnapshot {
                 morphState.settledOpenState.value = false
+                morphState.pendingInteractiveCommit = false
                 dismissedDuringReaderCloseState.value = false
                 if (!resolvedIsReaderOverlayActiveState.value) {
                     seriesLiveState.dismissedByDoubleBack = false
@@ -353,6 +237,7 @@ internal fun SeriesMorphEffects(
                 seriesLiveState.boundsT = 0f
                 seriesLiveState.contentAlpha = 0f
                 seriesLiveState.collapsedToGrid = true
+                sharedTopChromeHost?.tab1SeriesModalDepthState?.floatValue = 0f
                 seriesTileCoverCoords.clear()
                 onClearSeriesOriginRect()
                 retainedSeriesBlockState.value = null
@@ -360,29 +245,25 @@ internal fun SeriesMorphEffects(
         }
     }
 
-    // Only subscribe activeSeriesBoundsT per-frame when Reader/Hero overlay is active,
-    // reading resolvedIsReaderOverlayActiveState inside snapshotFlow (NEVER in composition)
-    // so tapping a book inside the Series modal triggers zero ShelfSeriesModalOverlay recomposition.
-    LaunchedEffect(drawerBlock.key, resolvedIsReaderOverlayActiveState) {
+    // Publish live iOS 26 zoom depth to BOTH the unified 3-level Gaussian background bokeh blur
+    // (`MainReaderHeroTransitions`) AND the unified Dock retreat/rise host (`MainModalsAndHelpers`).
+    LaunchedEffect(seriesSessionKey, sharedTopChromeHost, resolvedIsReaderOverlayActiveState) {
         snapshotFlow {
-            if (resolvedIsReaderOverlayActiveState.value) {
-                maxOf(
-                    morphState.widthT.value.coerceIn(0f, 1f),
-                    morphState.heightT.value.coerceIn(0f, 1f),
-                )
-            } else {
-                Float.NaN
-            }
+            morphState.currentEffectiveDepth()
         }.collect { t ->
-            if (!t.isNaN()) {
+            sharedTopChromeHost?.tab1SeriesModalDepthState?.floatValue = t
+            if (resolvedIsReaderOverlayActiveState.value) {
                 activeSeriesBoundsT.floatValue = t
                 seriesLiveState.boundsT = t
-                seriesLiveState.contentAlpha = smoothstepSeries(((t - 0.44f) / 0.36f).coerceIn(0f, 1f))
+                seriesLiveState.contentAlpha = computeScrapbookZoomCrossFadeAlphas(
+                    progress = t,
+                    pushing = morphState.isOpeningFlight,
+                ).detailAlpha
             }
         }
     }
 
-    DisposableEffect(drawerBlock.key) {
+    DisposableEffect(seriesSessionKey) {
         onDispose {
             // Only restore shelf slot if no replacement series block took over activeSeriesBlockKeyState
             if (activeSeriesBlockKeyState.value == null && retainedSeriesBlockState.value == null) {
@@ -390,6 +271,7 @@ internal fun SeriesMorphEffects(
                 activeSeriesSlotAlpha.floatValue = 1f
                 seriesLiveState.boundsT = 0f
                 seriesLiveState.contentAlpha = 0f
+                sharedTopChromeHost?.tab1SeriesModalDepthState?.floatValue = 0f
                 if (!resolvedIsReaderOverlayActiveState.value) {
                     dismissedDuringReaderCloseState.value = false
                     seriesLiveState.dismissedByDoubleBack = false
@@ -405,8 +287,12 @@ internal class SeriesDragSettleTracker {
     var hasPending: Boolean by mutableStateOf(false)
     var pendingX: Float = 0f
     var pendingY: Float = 0f
+    var pendingWidth: Float = 0f
+    var pendingHeight: Float = 0f
     var targetX: Float = 0f
     var targetY: Float = 0f
+    var targetWidth: Float = 0f
+    var targetHeight: Float = 0f
     var pendingScale: Float = 1f
     var generation: Int by mutableIntStateOf(0)
 }
@@ -444,15 +330,22 @@ internal class SeriesDragReorderState(
     val dragContainerCoordsHolder: Array<LayoutCoordinates?> = arrayOfNulls(1)
     val itemRectsInContainer: MutableMap<String, Rect> = mutableMapOf()
     val handleRectsInContainer: MutableMap<String, Rect> = mutableMapOf()
+    val pendingBentoSwapStartRects: MutableMap<String, Rect> = mutableMapOf()
     var unsubmittedOrder: List<String>? by mutableStateOf(null)
     var settlingBookId: String? by mutableStateOf(null)
     val settleAnimX: Animatable<Float, AnimationVector1D> = Animatable(0f)
     val settleAnimY: Animatable<Float, AnimationVector1D> = Animatable(0f)
+    val settleAnimWidth: Animatable<Float, AnimationVector1D> = Animatable(0f)
+    val settleAnimHeight: Animatable<Float, AnimationVector1D> = Animatable(0f)
     val settleAnimScale: Animatable<Float, AnimationVector1D> = Animatable(1f)
     val settleAnimHighlight: Animatable<Float, AnimationVector1D> = Animatable(1f)
     val settleTracker: SeriesDragSettleTracker = SeriesDragSettleTracker()
 
+    fun isBentoGridActive(): Boolean = isGridMode && workingBooks.size >= 2
+
     var isGridMode: Boolean = initialGridMode
+        private set
+    var isCompactCaption: Boolean = false
         private set
     var density: Density = initialDensity
         private set
@@ -467,6 +360,7 @@ internal class SeriesDragReorderState(
 
     fun syncInputs(
         isGridMode: Boolean,
+        isCompactCaption: Boolean = true,
         density: Density,
         haptics: HapticFeedback,
         onReorderSeriesBooks: (List<String>) -> Unit,
@@ -475,7 +369,9 @@ internal class SeriesDragReorderState(
             this.isGridMode = isGridMode
             itemRectsInContainer.clear()
             handleRectsInContainer.clear()
+            pendingBentoSwapStartRects.clear()
         }
+        this.isCompactCaption = isCompactCaption
         this.density = density
         this.haptics = haptics
         this.onReorderSeriesBooks = onReorderSeriesBooks
@@ -502,6 +398,31 @@ internal class SeriesDragReorderState(
         if (pending != lastSyncedExternalIds) {
             pendingCommittedOrder = pending
             onReorderSeriesBooks(pending)
+        }
+    }
+
+    fun commitDraftOrder() {
+        val ordered = workingBooks.map { it.id }
+        unsubmittedOrder = null
+        if (ordered != lastSyncedExternalIds) {
+            pendingCommittedOrder = ordered
+            onReorderSeriesBooks(ordered)
+        }
+    }
+
+    fun discardDraftOrder(snapshot: List<BookEntry>?) {
+        handleRectsInContainer.clear()
+        pendingBentoSwapStartRects.clear()
+        draggedBookId = null
+        dragGrabOffset = Offset.Zero
+        settlingBookId = null
+        settleTracker.hasPending = false
+        unsubmittedOrder = null
+        if (snapshot != null) {
+            val curById = workingBooks.associateBy { it.id }
+            val restored = snapshot.mapNotNull { curById[it.id] } +
+                workingBooks.filter { b -> snapshot.none { it.id == b.id } }
+            workingBooks = restored
         }
     }
 
@@ -552,12 +473,50 @@ internal class SeriesDragReorderState(
             val startY = info.viewportStartOffset.toFloat()
             val minRawX = info.visibleItemsInfo.minOfOrNull { it.offset.x } ?: 0
             val xOrigin = if (minRawX < (hPadPx * 0.5f).roundToInt()) hPadPx else 0f
-            buildMap(info.visibleItemsInfo.size) {
+            val books = workingBooks
+            buildMap(books.size.coerceAtLeast(info.visibleItemsInfo.size)) {
                 for (item in info.visibleItemsInfo) {
                     val key = item.key as? String ?: continue
                     val left = item.offset.x.toFloat() + xOrigin
                     val top = item.offset.y.toFloat() - startY
-                    put(key, Rect(left, top, left + item.size.width, top + item.size.height))
+                    if (key == SERIES_BENTO_HERO_ITEM_KEY && books.size >= 2) {
+                        val metrics = computeSeriesBentoMetrics(
+                            bookCount = books.size,
+                            panelWidthPx = item.size.width.toFloat() + hPadPx * 2f,
+                            density = density,
+                            isCompactCaption = isCompactCaption,
+                        )
+                        if (metrics.isTwoBookLayout) {
+                            put(
+                                books[0].id,
+                                Rect(left, top, left + metrics.heroWidthPx, top + metrics.bentoBlockHeightPx),
+                            )
+                            val rightL = left + metrics.heroWidthPx + metrics.gapPx
+                            val rightH = metrics.twoBookRightCoverHeightPx + metrics.captionTotalHeightPx
+                            put(
+                                books[1].id,
+                                Rect(rightL, top, rightL + metrics.twoBookRightWidthPx, top + rightH),
+                            )
+                        } else if (books.size >= 3) {
+                            put(
+                                books[0].id,
+                                Rect(left, top, left + metrics.heroWidthPx, top + metrics.bentoBlockHeightPx),
+                            )
+                            val rightL = left + metrics.heroWidthPx + metrics.gapPx
+                            val smallH = metrics.smallTileHeightPx
+                            put(
+                                books[1].id,
+                                Rect(rightL, top, rightL + metrics.colWidthPx, top + smallH),
+                            )
+                            val secondTop = top + smallH + metrics.gapPx
+                            put(
+                                books[2].id,
+                                Rect(rightL, secondTop, rightL + metrics.colWidthPx, secondTop + smallH),
+                            )
+                        }
+                    } else {
+                        put(key, Rect(left, top, left + item.size.width, top + item.size.height))
+                    }
                 }
             }
         } else {
@@ -600,10 +559,14 @@ internal class SeriesDragReorderState(
         if (fromIdx < 0) return
 
         if (isGridMode) {
-            val draggedInfo = modalGridState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.key == activeId }
-            // Guard against multi-event same-frame stale layoutInfo on high-refresh touch
-            if (draggedInfo != null && draggedInfo.index != fromIdx) return
+            val useBento = isBentoGridActive()
+            if (!useBento || fromIdx >= 3) {
+                val expectedGridIdx = if (useBento) fromIdx - 2 else fromIdx
+                val draggedInfo = modalGridState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.key == activeId }
+                // Guard against multi-event same-frame stale layoutInfo on high-refresh touch
+                if (draggedInfo != null && draggedInfo.index != expectedGridIdx) return
+            }
         } else {
             val draggedInfo = modalListState.layoutInfo.visibleItemsInfo
                 .firstOrNull { it.key == activeId }
@@ -699,14 +662,32 @@ internal class SeriesDragReorderState(
         if (toIdx < 0 || fromIdx == toIdx) return
 
         if (isGridMode) {
+            val useBento = isBentoGridActive()
             val anchorIdx = modalGridState.firstVisibleItemIndex
             val anchorOff = modalGridState.firstVisibleItemScrollOffset
+            if (useBento) {
+                val lo = minOf(fromIdx, toIdx)
+                val hi = maxOf(fromIdx, toIdx)
+                if (lo < 3) {
+                    for (idx in lo..hi) {
+                        val id = workingBooks[idx].id
+                        if (id != activeId) {
+                            val r = slotRects[id] ?: itemRectsInContainer[id]
+                            if (r != null) {
+                                pendingBentoSwapStartRects[id] = r
+                            }
+                        }
+                    }
+                }
+            }
             val nextList = workingBooks.toMutableList()
             val moved = nextList.removeAt(fromIdx)
             nextList.add(toIdx, moved)
             workingBooks = nextList
-            if (fromIdx == anchorIdx || toIdx == anchorIdx ||
-                (fromIdx < anchorIdx) != (toIdx < anchorIdx)
+            val fromGridIdx = if (useBento) (if (fromIdx < 3) 0 else fromIdx - 2) else fromIdx
+            val toGridIdx = if (useBento) (if (toIdx < 3) 0 else toIdx - 2) else toIdx
+            if (fromGridIdx == anchorIdx || toGridIdx == anchorIdx ||
+                (fromGridIdx < anchorIdx) != (toGridIdx < anchorIdx)
             ) {
                 modalGridState.requestScrollToItem(anchorIdx, anchorOff)
             }
@@ -730,8 +711,13 @@ internal class SeriesDragReorderState(
         if (draggedBookId != bookId) return
         val ordered = workingBooks.map { it.id }
         val curTopLeft = computeFloatingCardTopLeft(containerViewportHeightPx())
-        val targetSlotTopLeft = resolveLogicalSlotRects()[bookId]?.topLeft
-            ?: itemRectsInContainer[bookId]?.topLeft
+        val targetSlotRect = resolveLogicalSlotRects()[bookId]
+            ?: itemRectsInContainer[bookId]
+        val targetSlotTopLeft = targetSlotRect?.topLeft
+        val startW = draggedItemSize.width.toFloat().coerceAtLeast(1f)
+        val startH = draggedItemSize.height.toFloat().coerceAtLeast(1f)
+        val targetW = targetSlotRect?.width?.coerceAtLeast(1f) ?: startW
+        val targetH = targetSlotRect?.height?.coerceAtLeast(1f) ?: startH
         val residual = if (targetSlotTopLeft != null) {
             curTopLeft - targetSlotTopLeft
         } else {
@@ -740,6 +726,8 @@ internal class SeriesDragReorderState(
         val needsSettle = targetSlotTopLeft != null && (
             abs(residual.x) > 0.5f ||
                 abs(residual.y) > 0.5f ||
+                abs(targetW - startW) > 0.5f ||
+                abs(targetH - startH) > 0.5f ||
                 elevatedScale > 1.001f
             )
         if (needsSettle) {
@@ -747,31 +735,29 @@ internal class SeriesDragReorderState(
             // commit until after landing so backdrop/shelf recomposition never hitches mid-flight.
             settleTracker.pendingX = curTopLeft.x
             settleTracker.pendingY = curTopLeft.y
+            settleTracker.pendingWidth = startW
+            settleTracker.pendingHeight = startH
             settleTracker.targetX = targetSlotTopLeft.x
             settleTracker.targetY = targetSlotTopLeft.y
+            settleTracker.targetWidth = targetW
+            settleTracker.targetHeight = targetH
             settleTracker.pendingScale = elevatedScale
             settleTracker.hasPending = true
             settleTracker.generation++
             settlingBookId = bookId
-            if (ordered != lastSyncedExternalIds) {
-                unsubmittedOrder = ordered
-            }
         } else {
             settleTracker.hasPending = false
             settlingBookId = null
-            if (ordered != lastSyncedExternalIds) {
-                pendingCommittedOrder = ordered
-            }
         }
+        // Keep dragged order as an in-memory draft until user explicitly taps `✓` to save.
+        unsubmittedOrder = if (ordered != lastSyncedExternalIds) ordered else null
         draggedBookId = null
         dragGrabOffset = Offset.Zero
-        if (!needsSettle && ordered != lastSyncedExternalIds) {
-            onReorderSeriesBooks(ordered)
-        }
     }
 
     fun resetOnExitReorderMode() {
         handleRectsInContainer.clear()
+        pendingBentoSwapStartRects.clear()
         if (draggedBookId != null) {
             draggedBookId = null
             dragGrabOffset = Offset.Zero
@@ -780,7 +766,6 @@ internal class SeriesDragReorderState(
             settleTracker.hasPending = false
             settlingBookId = null
         }
-        flushUnsubmittedOrder()
     }
 }
 
@@ -792,6 +777,7 @@ internal fun rememberSeriesDragReorderState(
     modalGridState: LazyGridState,
     modalListState: LazyListState,
     isGridMode: Boolean,
+    isCompactCaption: Boolean = true,
     onReorderSeriesBooks: (List<String>) -> Unit,
 ): SeriesDragReorderState {
     val density = LocalDensity.current
@@ -810,6 +796,7 @@ internal fun rememberSeriesDragReorderState(
     }
     state.syncInputs(
         isGridMode = isGridMode,
+        isCompactCaption = isCompactCaption,
         density = density,
         haptics = haptics,
         onReorderSeriesBooks = onReorderSeriesBooks,
@@ -833,20 +820,28 @@ internal fun SeriesDragReorderEffects(
         val targetId = reorderState.settlingBookId ?: return@LaunchedEffect
         val startX = reorderState.settleTracker.pendingX
         val startY = reorderState.settleTracker.pendingY
+        val startW = reorderState.settleTracker.pendingWidth.coerceAtLeast(1f)
+        val startH = reorderState.settleTracker.pendingHeight.coerceAtLeast(1f)
         val endX = reorderState.settleTracker.targetX
         val endY = reorderState.settleTracker.targetY
+        val endW = reorderState.settleTracker.targetWidth.coerceAtLeast(1f)
+        val endH = reorderState.settleTracker.targetHeight.coerceAtLeast(1f)
         val startScale = reorderState.settleTracker.pendingScale
         reorderState.settleAnimX.snapTo(startX)
         reorderState.settleAnimY.snapTo(startY)
+        reorderState.settleAnimWidth.snapTo(startW)
+        reorderState.settleAnimHeight.snapTo(startH)
         reorderState.settleAnimScale.snapTo(startScale)
         reorderState.settleAnimHighlight.snapTo(1f)
         reorderState.settleTracker.hasPending = false
         // Allow 1 frame for final lazy item placement if a swap occurred on drop
         withFrameNanos { }
-        val liveSlotTopLeft = reorderState.resolveLogicalSlotRects()[targetId]?.topLeft
-            ?: reorderState.itemRectsInContainer[targetId]?.topLeft
-        val finalEndX = liveSlotTopLeft?.x ?: endX
-        val finalEndY = liveSlotTopLeft?.y ?: endY
+        val liveSlotRect = reorderState.resolveLogicalSlotRects()[targetId]
+            ?: reorderState.itemRectsInContainer[targetId]
+        val finalEndX = liveSlotRect?.left ?: endX
+        val finalEndY = liveSlotRect?.top ?: endY
+        val finalEndW = liveSlotRect?.width?.coerceAtLeast(1f) ?: endW
+        val finalEndH = liveSlotRect?.height?.coerceAtLeast(1f) ?: endH
         val settleSpec = spring<Float>(
             dampingRatio = 0.84f,
             stiffness = 420f,
@@ -861,6 +856,8 @@ internal fun SeriesDragReorderEffects(
             coroutineScope {
                 launch { reorderState.settleAnimX.animateTo(finalEndX, animationSpec = settleSpec) }
                 launch { reorderState.settleAnimY.animateTo(finalEndY, animationSpec = settleSpec) }
+                launch { reorderState.settleAnimWidth.animateTo(finalEndW, animationSpec = settleSpec) }
+                launch { reorderState.settleAnimHeight.animateTo(finalEndH, animationSpec = settleSpec) }
                 launch { reorderState.settleAnimScale.animateTo(1f, animationSpec = scaleSpec) }
                 launch {
                     reorderState.settleAnimHighlight.animateTo(
@@ -873,18 +870,19 @@ internal fun SeriesDragReorderEffects(
             if (reorderState.settlingBookId == targetId) {
                 reorderState.settlingBookId = null
             }
-            reorderState.flushUnsubmittedOrder()
         }
     }
 
     LaunchedEffect(
         drawerBlockBooks,
+        isReorderMode,
         reorderState.draggedBookId,
         reorderState.settlingBookId,
         reorderState.pendingCommittedOrder,
         reorderState.unsubmittedOrder,
     ) {
-        if (reorderState.draggedBookId != null ||
+        if (isReorderMode ||
+            reorderState.draggedBookId != null ||
             reorderState.settlingBookId != null ||
             reorderState.unsubmittedOrder != null
         ) {
@@ -934,7 +932,7 @@ internal fun SeriesDragReorderEffects(
 
     DisposableEffect(drawerBlockKey) {
         onDispose {
-            reorderState.flushUnsubmittedOrder()
+            reorderState.resetOnExitReorderMode()
         }
     }
 

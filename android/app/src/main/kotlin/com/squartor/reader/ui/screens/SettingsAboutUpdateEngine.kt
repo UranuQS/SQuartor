@@ -178,11 +178,11 @@ internal val OpenSourceLibraries = listOf(
         url = "https://developer.android.com/jetpack/androidx",
     ),
     AboutOpenSourceLib(
-        name = "Noto Sans SC",
-        version = "Variable Font",
-        license = "OFL-1.1",
-        description = "默认内嵌可变字重无衬线中文字体",
-        url = "https://fonts.google.com/noto/specimen/Noto+Sans+SC",
+        name = "Framework7 Icons",
+        version = "5.0.5",
+        license = "MIT",
+        description = "iOS 风格原生光学线宽矢量图标体系",
+        url = "https://framework7.io/icons/",
     ),
 )
 

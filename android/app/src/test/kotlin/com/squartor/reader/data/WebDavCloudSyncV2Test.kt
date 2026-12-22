@@ -801,4 +801,92 @@ class WebDavCloudSyncV2Test {
             tmpRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun localSeriesRenameAndReorder_preservedAcrossDiskReloadAndStaleCloudStartupMerge() {
+        val repo = BookRepository(RuntimeEnvironment.getApplication())
+        val baseTime = 1_760_000_000_000L
+        val oldRemoteBook = BookEntry(
+            id = "vol-1",
+            title = "败北女主太多了！ 1",
+            author = "雨森焚火",
+            format = BookFormat.epub,
+            bookDir = "/books/vol1",
+            sourcePath = "/storage/emulated/0/Download/vol1.epub",
+            importedAtMillis = baseTime,
+            chapters = listOf(ReaderChapter("第一章", "c1", "c1")),
+            seriesOverride = "败犬女主太多了！",
+            seriesOrder = 2,
+            shelfName = "轻小说",
+            sourceSha256 = "11112222333344445555666677778888",
+            metaUpdatedAtMillis = baseTime + 1_000L,
+        )
+        val staleCloudPayload = repo.buildCloudSyncPayload(
+            books = listOf(oldRemoteBook),
+            shelves = listOf("轻小说"),
+            readingStats = emptyMap(),
+        )
+
+        // User renames series & reorders locally (stamps newer metaUpdatedAtMillis) and commits to disk
+        val locallyRenamedBook = oldRemoteBook.copy(
+            seriesOverride = "败犬女主太多了！test",
+            seriesOrder = 0,
+            shelfName = "在追",
+            metaUpdatedAtMillis = baseTime + 60_000L,
+        )
+        assertTrue(repo.saveBooksSync(listOf(locallyRenamedBook)))
+        val reloadedFromDisk = repo.loadBooksFast()
+        assertEquals(1, reloadedFromDisk.size)
+        assertEquals("败犬女主太多了！test", reloadedFromDisk.single().seriesOverride)
+        assertEquals(0, reloadedFromDisk.single().seriesOrder)
+        assertEquals(baseTime + 60_000L, reloadedFromDisk.single().metaUpdatedAtMillis)
+
+        // Cold-start auto-download merges stale cloud snapshot (`preferRemoteSettings = false`):
+        // MUST NOT clobber newer local series rename, reorder, or shelf move!
+        val mergedAfterKill = repo.mergeCloudSyncPayload(
+            payload = staleCloudPayload,
+            localBooks = reloadedFromDisk,
+            localShelves = listOf("轻小说", "在追"),
+            localReadingStats = emptyMap(),
+            preferRemoteSettings = false,
+        )
+        val survived = mergedAfterKill.books.single()
+        assertEquals("败犬女主太多了！test", survived.seriesOverride)
+        assertEquals(0, survived.seriesOrder)
+        assertEquals("在追", survived.shelfName)
+
+        // Legacy stale cloud snapshot WITHOUT metaUpdatedAt must also NOT clobber locally renamed book
+        val legacyPayload = JSONObject(staleCloudPayload.toString())
+        legacyPayload.getJSONArray("books").getJSONObject(0).remove("metaUpdatedAt")
+        val mergedLegacy = repo.mergeCloudSyncPayload(
+            payload = legacyPayload,
+            localBooks = reloadedFromDisk,
+            localShelves = listOf("轻小说", "在追"),
+            localReadingStats = emptyMap(),
+            preferRemoteSettings = false,
+        )
+        assertEquals("败犬女主太多了！test", mergedLegacy.books.single().seriesOverride)
+        assertEquals(0, mergedLegacy.books.single().seriesOrder)
+
+        // Newer remote rename from another device DOES update local cleanly
+        val newerRemoteBook = locallyRenamedBook.copy(
+            seriesOverride = "败犬女主新合集",
+            seriesOrder = 1,
+            metaUpdatedAtMillis = baseTime + 120_000L,
+        )
+        val newerCloudPayload = repo.buildCloudSyncPayload(
+            books = listOf(newerRemoteBook),
+            shelves = listOf("轻小说", "在追"),
+            readingStats = emptyMap(),
+        )
+        val mergedNewer = repo.mergeCloudSyncPayload(
+            payload = newerCloudPayload,
+            localBooks = reloadedFromDisk,
+            localShelves = listOf("轻小说", "在追"),
+            localReadingStats = emptyMap(),
+            preferRemoteSettings = false,
+        )
+        assertEquals("败犬女主新合集", mergedNewer.books.single().seriesOverride)
+        assertEquals(1, mergedNewer.books.single().seriesOrder)
+    }
 }

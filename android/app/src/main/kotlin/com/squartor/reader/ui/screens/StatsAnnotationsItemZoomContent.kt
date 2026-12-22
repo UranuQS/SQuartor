@@ -103,7 +103,7 @@ internal fun StatsMangaExpandedFooter(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -185,7 +185,7 @@ private fun StatsAnnotationItemActionFooter(
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
             Icon(
                 imageVector = SquartorIcons.ArrowForward,
@@ -289,7 +289,7 @@ private fun StatsItemDeleteButton(
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
         }
     }
@@ -441,7 +441,7 @@ private fun StatsAnnotationQuoteBodyBlock(
                             maxLines = if (expandedStyle) Int.MAX_VALUE else 3,
                             overflow = TextOverflow.Ellipsis,
                             onTextLayout = { layout -> onAccentBarHeightMeasured?.invoke(layout.size.height) },
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -478,7 +478,7 @@ private fun StatsAnnotationQuoteBodyBlock(
                         fontWeight = FontWeight.Bold,
                         maxLines = if (expandedStyle) Int.MAX_VALUE else 5,
                         overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         modifier = Modifier
                             .padding(
                                 end = if (reserveCalloutEndLayout) 24.dp else 0.dp,
@@ -531,7 +531,7 @@ private fun StatsAnnotationQuoteBodyBlock(
                         maxLines = if (expandedStyle) Int.MAX_VALUE else 6,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { layout -> onAccentBarHeightMeasured?.invoke(layout.size.height) },
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -568,7 +568,7 @@ private fun StatsAnnotationQuoteBodyBlock(
                         lineHeight = 19.sp,
                         maxLines = if (expandedStyle) Int.MAX_VALUE else 3,
                         overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         modifier = if (interactive) {
                             Modifier.clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -779,7 +779,7 @@ internal fun StatsAnnotationOneShotTextContent(
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 )
                                 if (metaAlpha > 0.005f) {
                                     Row(

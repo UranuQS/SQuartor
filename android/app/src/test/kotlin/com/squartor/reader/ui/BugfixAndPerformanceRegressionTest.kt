@@ -22,11 +22,13 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -128,15 +130,15 @@ class BugfixAndPerformanceRegressionTest {
     @Test
     fun topBarIndicatorDotColor_isUnifiedThemeColorAcrossLightAndDarkPalettes() {
         for (palette in sampleLightPalettes()) {
-            val expected = lerpColor(palette.accentText, Color.Black, 0.18f)
+            val expected = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, isDark = false)
             val actual = ios27TopBarIndicatorDotColor(palette)
-            assertEquals("Light mode indicator dot must match theme accent formula", expected, actual)
+            assertEquals("Light mode indicator dot must match unified OKLCH crisp accent", expected, actual)
             assertTrue(actual.alpha >= 0.99f)
         }
         for (palette in darkAppPalettes.values) {
-            val expected = lerpColor(palette.primary, palette.primarySoft, 0.32f)
+            val expected = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, isDark = true)
             val actual = ios27TopBarIndicatorDotColor(palette)
-            assertEquals("Dark mode indicator dot must match theme accent formula", expected, actual)
+            assertEquals("Dark mode indicator dot must match unified OKLCH crisp accent", expected, actual)
             assertTrue(actual.alpha >= 0.99f)
         }
     }
@@ -379,11 +381,10 @@ class BugfixAndPerformanceRegressionTest {
             }
         }
 
-        val minusBounds = composeRule.onNodeWithContentDescription("减少字号").getUnclippedBoundsInRoot()
-        val plusBounds = composeRule.onNodeWithContentDescription("增加字号").getUnclippedBoundsInRoot()
+        val sliderBounds = composeRule.onNodeWithContentDescription("字号滑块").getUnclippedBoundsInRoot()
         val density = composeRule.density
-        val midX = with(density) { ((minusBounds.right + plusBounds.left) * 0.5f).toPx() }
-        val midY = with(density) { ((minusBounds.top + minusBounds.bottom) * 0.5f).toPx() }
+        val midX = with(density) { ((sliderBounds.left + sliderBounds.right) * 0.5f).toPx() }
+        val midY = with(density) { ((sliderBounds.top + sliderBounds.bottom) * 0.5f).toPx() }
 
         composeRule.onRoot().performTouchInput {
             down(Offset(midX, midY))
@@ -714,6 +715,7 @@ class BugfixAndPerformanceRegressionTest {
                             openListenCalls++
                             capturedAnchor = rect
                         },
+                        audiobookEnabled = true,
                     )
                 }
             }
@@ -737,6 +739,63 @@ class BugfixAndPerformanceRegressionTest {
         assertNotNull("Listen morph must receive live capsule anchor bounds", capturedAnchor)
         assertTrue((capturedAnchor?.width ?: 0f) > 50f)
         assertTrue((capturedAnchor?.height ?: 0f) > 20f)
+    }
+
+    @Test
+    fun readerChapterTitleStrip_hidesListenButtonByDefaultWhenAudiobookArchived() {
+        val palette = sampleLightPalettes().first()
+        val book = BookEntry(
+            id = "b_strip_archived",
+            title = "魔女之旅 第九卷",
+            author = "白石定规",
+            format = BookFormat.epub,
+            bookDir = "/tmp/b_strip_archived",
+            sourcePath = "/tmp/b_strip_archived/book.epub",
+            importedAtMillis = 1000L,
+            chapters = listOf(
+                ReaderChapter(title = "第一章 巨人的厨房", href = "ch0.xhtml", filePath = "/tmp/b_strip_archived/ch0.xhtml"),
+            ),
+        )
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val tocInt = remember { MutableInteractionSource() }
+            val aaInt = remember { MutableInteractionSource() }
+            val centerInt = remember { MutableInteractionSource() }
+            CompositionLocalProvider(LocalReadingStyle provides ReadingStyle()) {
+                Box(modifier = Modifier.width(380.dp)) {
+                    ReaderBottomDockBar(
+                        book = book,
+                        style = ReadingStyle(),
+                        isPaperDark = false,
+                        backdrop = backdrop,
+                        effectiveGlassPalette = palette,
+                        chapterTitle = "第一章 巨人的厨房",
+                        progress = 0.12f,
+                        tocIconColor = palette.text,
+                        aaLabelColor = palette.text,
+                        tocInteraction = tocInt,
+                        tocPressed = false,
+                        tocDragging = false,
+                        onTocDraggingChanged = {},
+                        aaInteraction = aaInt,
+                        aaPressed = false,
+                        aaDragging = false,
+                        onAaDraggingChanged = {},
+                        centerInteraction = centerInt,
+                        centerPressed = false,
+                        centerDragging = false,
+                        onCenterDraggingChanged = {},
+                        onTapToc = {},
+                        onTapSettings = {},
+                        ttsState = TtsPlaybackState(),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("第一章 巨人的厨房").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("打开听书页").assertCountEquals(0)
     }
 
     @Test
@@ -987,10 +1046,9 @@ class BugfixAndPerformanceRegressionTest {
         val density = composeRule.density
 
         // Drag #1: Font Size rightward
-        val fsMinus = composeRule.onNodeWithContentDescription("减少字号").getUnclippedBoundsInRoot()
-        val fsPlus = composeRule.onNodeWithContentDescription("增加字号").getUnclippedBoundsInRoot()
-        val fsMidX = with(density) { ((fsMinus.right + fsPlus.left) * 0.5f).toPx() }
-        val fsMidY = with(density) { ((fsMinus.top + fsMinus.bottom) * 0.5f).toPx() }
+        val fsBounds = composeRule.onNodeWithContentDescription("字号滑块").getUnclippedBoundsInRoot()
+        val fsMidX = with(density) { ((fsBounds.left + fsBounds.right) * 0.5f).toPx() }
+        val fsMidY = with(density) { ((fsBounds.top + fsBounds.bottom) * 0.5f).toPx() }
         composeRule.onRoot().performTouchInput {
             down(Offset(fsMidX, fsMidY))
             moveBy(Offset(32f, 0f))
@@ -1005,10 +1063,9 @@ class BugfixAndPerformanceRegressionTest {
         // Drill into 「版式精调」 subpage and drag #2 immediately on Font Weight BEFORE effectiveStyle reflects Drag #1
         composeRule.onNodeWithContentDescription("版式精调").performClick()
         composeRule.waitForIdle()
-        val fwMinus = composeRule.onNodeWithContentDescription("减少字重").getUnclippedBoundsInRoot()
-        val fwPlus = composeRule.onNodeWithContentDescription("增加字重").getUnclippedBoundsInRoot()
-        val fwMidX = with(density) { ((fwMinus.right + fwPlus.left) * 0.5f).toPx() }
-        val fwMidY = with(density) { ((fwMinus.top + fwMinus.bottom) * 0.5f).toPx() }
+        val fwBounds = composeRule.onNodeWithContentDescription("字重滑块").getUnclippedBoundsInRoot()
+        val fwMidX = with(density) { ((fwBounds.left + fwBounds.right) * 0.5f).toPx() }
+        val fwMidY = with(density) { ((fwBounds.top + fwBounds.bottom) * 0.5f).toPx() }
         composeRule.onRoot().performTouchInput {
             down(Offset(fwMidX, fwMidY))
             moveBy(Offset(36f, 0f))
@@ -1034,7 +1091,10 @@ class BugfixAndPerformanceRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("文本与交互").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("双语日文：仅译文").performClick()
+        composeRule.onNodeWithText("双语日文").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("仅译文").performClick()
         composeRule.waitForIdle()
         assertEquals(
             com.squartor.reader.model.JapaneseTextDisplayMode.hide,

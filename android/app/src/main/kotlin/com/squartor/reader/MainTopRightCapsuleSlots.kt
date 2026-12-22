@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onPlaced
@@ -149,7 +148,7 @@ internal fun SharedTopRightStatsSlot(
                 }
             },
     ) {
-        // Zero-mount dual-slot GPU crossfade synchronized to the 3D Card Flip midpoint
+        // Zero-mount dual-slot GPU crossfade synchronized to the T1 Vertical Sheet Deck transition
         // (eliminates 19ms AnimatedContent mount/unmount & accessibility structure churn on `⇄`!)
         Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.fillMaxHeight()) {
             Row(
@@ -224,7 +223,11 @@ internal fun SharedTopRightStatsSlot(
             ) {
                 val seriesInteraction = remember { MutableInteractionSource() }
                 val pillFill by animateColorAsState(
-                    targetValue = if (host.tab2GroupBySeries) palette.primary.copy(alpha = 0.88f) else Color.Transparent,
+                    targetValue = if (host.tab2GroupBySeries) {
+                        com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight)
+                    } else {
+                        Color.Transparent
+                    },
                     animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                     label = "sharedStatsSeriesPillFill",
                 )
@@ -380,11 +383,7 @@ internal fun SharedTopRightWebDavPopover(
     if (showWebDavMenu || webDavMenuPresenting) {
         val anchorShowUpdates = homeSearchFlipHost?.anyOnlineExtensionEnabled == true
         val anchorNormalInk = if (useTab0WashInk) tab0Wash.inkPrimary else palette.text
-        val anchorAccentInk = if (isLight) {
-            if (useTab0WashInk) com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette) else palette.primary
-        } else {
-            lerpColor(palette.primarySoft, Color.White, 0.10f)
-        }
+        val anchorAccentInk = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, !isLight)
         val anchorUpdatesTint = if ((homeSearchFlipHost?.comicUpdatesCountState?.intValue ?: 0) > 0) anchorAccentInk else anchorNormalInk
         val anchorWebDavTint = if (homeSearchFlipHost?.isSyncingState?.value == true || showWebDavMenu) anchorAccentInk else anchorNormalInk
         val webDavMenuPalette = remember(palette, useTab0WashInk, tab0Wash) {
@@ -471,11 +470,8 @@ internal fun SharedTopRightWebDavPopover(
                             label = "webDavPopoverAnchorSyncIcon",
                         ) { syncState ->
                             when (syncState) {
-                                1 -> CircularProgressIndicator(
+                                1 -> LiquidGlassActivityIndicator(
                                     color = anchorWebDavTint,
-                                    trackColor = anchorWebDavTint.copy(alpha = 0.22f),
-                                    strokeWidth = 2.dp,
-                                    strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                                     modifier = Modifier.size(17.dp),
                                 )
                                 2 -> Icon(

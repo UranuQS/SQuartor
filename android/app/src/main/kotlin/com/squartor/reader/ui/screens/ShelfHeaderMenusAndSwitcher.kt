@@ -45,7 +45,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -178,13 +177,17 @@ internal fun ShelfHeaderMenus(
             val shelfWash = remember(washSeedColor) {
                 com.squartor.reader.ui.glass.computeLightColorWashPalette(washSeedColor)
             }
-            val popoverMenuPalette = remember(palette, useWashInk, shelfWash) {
+            val popoverMenuPalette = remember(palette, useWashInk, shelfWash, accentOnGlass) {
                 if (!useWashInk) {
-                    palette
+                    palette.copy(
+                        primary = accentOnGlass,
+                        primarySoft = accentOnGlass,
+                    )
                 } else {
                     // 1:1 unified with Tab 0 ReadingNowStylePopoverMenu: luminous pure-white selected accent + soft-white items
                     palette.copy(
                         primary = Color.White,
+                        primarySoft = Color.White,
                         text = shelfWash.inkPrimary.copy(alpha = 0.84f),
                         muted = shelfWash.inkSecondary.copy(alpha = 0.78f),
                     )
@@ -505,13 +508,10 @@ internal fun ShelfHeaderMenus(
                 anchorTintOverride = if (popoverAnchorTint.isSpecified) {
                     popoverAnchorTint
                 } else {
-                    com.squartor.reader.ui.glass.ios27ChromeTint(
-                        baseTintAlpha = com.squartor.reader.ui.glass.ios27BaseTintAlpha(
-                            blur = readingStyle.glassBlurLevel,
-                            isDark = !isLight,
-                        ),
+                    com.squartor.reader.ui.glass.resolveChromeAnchorTint(
                         isDark = !isLight,
-                    ).let { it.copy(alpha = it.alpha * 0.85f) }
+                        blurLevel = readingStyle.glassBlurLevel,
+                    )
                 },
                 scrimAlpha = if (isLight) 0.16f else 0.36f,
                 onPresentingChanged = { presenting ->
@@ -530,7 +530,6 @@ internal fun ShelfHeaderMenus(
                         backgroundColor = accent.copy(alpha = 0.24f),
                     )
                 }
-                var fieldFocused by remember { mutableStateOf(false) }
                 // iOS 26 elevated solid surfaces inside the translucent Liquid Glass panel
                 val trayBg = if (isLight) Color.White else Color(0xFF1F2026).copy(alpha = 0.92f)
                 val orbBg = if (isLight) Color.White else Color(0xFF26272E).copy(alpha = 0.88f)
@@ -627,17 +626,6 @@ internal fun ShelfHeaderMenus(
                             .defaultMinSize(minHeight = 46.dp)
                             .clip(RoundedCornerShape(15.dp))
                             .background(trayBg)
-                            .then(
-                                if (fieldFocused) {
-                                    Modifier.border(
-                                        width = 1.dp,
-                                        color = accent.copy(alpha = if (isLight) 0.45f else 0.58f),
-                                        shape = RoundedCornerShape(15.dp),
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            )
                             .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -662,6 +650,7 @@ internal fun ShelfHeaderMenus(
                                     onValueChange = { shelfNameInput = it },
                                     singleLine = true,
                                     textStyle = TextStyle(
+                                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                         color = palette.text,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium,
@@ -671,8 +660,7 @@ internal fun ShelfHeaderMenus(
                                     keyboardActions = KeyboardActions(onDone = { submitShelfEditor() }),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .focusRequester(createShelfFocusRequester)
-                                        .onFocusChanged { fieldFocused = it.isFocused },
+                                        .focusRequester(createShelfFocusRequester),
                                 )
                             }
                         }

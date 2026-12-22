@@ -1,7 +1,6 @@
 package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -57,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -83,6 +83,7 @@ import com.squartor.reader.ui.glass.DockBatchedGlassGeometry
 import com.squartor.reader.ui.glass.DockSpring
 import com.squartor.reader.ui.glass.GlasmioPressGlowDriver
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LocalDockLiveSlideTickProvider
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
@@ -102,6 +103,8 @@ import com.squartor.reader.ui.glass.computeGlasmioPressGlowParams
 import com.squartor.reader.ui.glass.computeGlasmioPressScale
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glasmioControlPressSpring
+import com.squartor.reader.ui.glass.premulLerpColor
+import com.squartor.reader.ui.glass.resolveAdaptiveInkDarkFrac
 import com.squartor.reader.ui.glass.glasmioControlReleaseSpring
 import com.squartor.reader.ui.glass.glassLayerBackdrop
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
@@ -113,6 +116,7 @@ import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberMiniDockBubblePhysics
 import com.squartor.reader.ui.glass.rememberMiniDockDropletScratch
 import com.squartor.reader.ui.glass.resolveDiscoveryMiniDockSegmentWidths
+import com.squartor.reader.ui.glass.resolveVibrantDockActiveInk
 import com.squartor.reader.ui.glass.trueRefractionFusedDockGlass
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
@@ -270,9 +274,9 @@ internal fun UnifiedFloatingBottomMiniDock(
         UnifiedMiniDockMode.None -> 200f
     }
 
+    val posterPresenceAnim = rememberMiniDockPosterPresenceAnim(statsAdaptiveChrome)
+
     fun isTab2OnPhotoWallAtRest(): Boolean {
-        val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: true
-        if (!hasPoster) return false
         val fp = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
             ?: if (statsAdaptiveChrome?.wallFaceState?.value == StatsWallFace.AnnotationsWall) 1f else 0f
         return !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(fp)
@@ -742,28 +746,28 @@ internal fun UnifiedFloatingBottomMiniDock(
     }
 
     fun evalPhotoWallWeight(): Float {
+        val posterPres = posterPresenceAnim.value.coerceIn(0f, 1f)
         if (!globallySuppressedState.value) {
             val isTrans = isTabPagerTransitioningState.value
             val fromTab = transitionFromTabState.value
             val toTab = transitionToTabState.value
             if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
                 val s = smoothStep(transitionProgressState.value.coerceIn(0f, 1f))
-                val tab2Photo = isTab2OnPhotoWallAtRest()
-                val fromIsPoster = fromTab == 2 && resolveModeForTab(2) == UnifiedMiniDockMode.StatsPoster && tab2Photo
-                val toIsPoster = toTab == 2 && resolveModeForTab(2) == UnifiedMiniDockMode.StatsPoster && tab2Photo
-                return lerp(if (fromIsPoster) 1f else 0f, if (toIsPoster) 1f else 0f, s)
+                val tab2PhotoW = if (isTab2OnPhotoWallAtRest()) posterPres else 0f
+                val fromIsPoster = fromTab == 2 && resolveModeForTab(2) == UnifiedMiniDockMode.StatsPoster
+                val toIsPoster = toTab == 2 && resolveModeForTab(2) == UnifiedMiniDockMode.StatsPoster
+                return lerp(if (fromIsPoster) tab2PhotoW else 0f, if (toIsPoster) tab2PhotoW else 0f, s)
             }
             if (selectedTabState.value == 2 && statsAdaptiveChrome != null) {
-                val hasPoster = statsAdaptiveChrome.hasPosterWallContentState.value
                 val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
                 if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
-                    return if (hasPoster) (1f - smoothStep(fp)).coerceIn(0f, 1f) else 0f
+                    return (posterPres * (1f - smoothStep(fp))).coerceIn(0f, 1f)
                 }
             }
         }
         val restMode = settledModeState.value.takeIf { it != UnifiedMiniDockMode.None } ?: lastNonNoneMode
         return if (restMode == UnifiedMiniDockMode.StatsPoster && selectedTabState.value == 2 && isTab2OnPhotoWallAtRest()) {
-            1f
+            posterPres
         } else {
             0f
         }
@@ -863,23 +867,35 @@ internal fun UnifiedFloatingBottomMiniDock(
     }
     if (!hasEverActivated) return
 
-    // PhotoWall adaptive light fraction (used strictly when StatsPoster weight > 0)
-    val miniDockAdaptiveEasing = remember { CubicBezierEasing(0.32f, 0.0f, 0.20f, 1.0f) }
+    // PhotoWall adaptive light fraction (used strictly when StatsPoster weight > 0).
+    // Snap cleanly while `posterPresenceAnim` is still 0 so `evalEffectiveDarkFrac()` tracks a single
+    // 240ms `FastOutSlowInEasing` ramp in 1:1 lockstep with Main Dock, Top Bar & `statsEmptyVsWallCrossfade`.
     val posterLightFracAnim = remember {
         val initLight = Snapshot.withoutReadObservation { posterBotIsLightState?.value } ?: false
-        Animatable(if (initLight) 1f else 0f)
+        val initHasPoster = Snapshot.withoutReadObservation {
+            statsAdaptiveChrome?.hasPosterWallContentState?.value ?: true
+        }
+        Animatable(if (initHasPoster && initLight) 1f else 0f)
     }
-    LaunchedEffect(posterBotIsLightState) {
+    LaunchedEffect(posterBotIsLightState, statsAdaptiveChrome) {
         if (posterBotIsLightState == null) return@LaunchedEffect
-        snapshotFlow { posterBotIsLightState.value }
+        snapshotFlow {
+            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: true
+            hasPoster to posterBotIsLightState.value
+        }
             .distinctUntilChanged()
-            .collectLatest { isLight ->
+            .collectLatest { (hasPoster, isLight) ->
+                if (!hasPoster) return@collectLatest
                 val target = if (isLight) 1f else 0f
-                if (abs(posterLightFracAnim.value - target) > 0.001f) {
+                if (posterPresenceAnim.value <= 0.005f) {
+                    posterLightFracAnim.snapTo(target)
+                } else if (abs(posterLightFracAnim.value - target) > 0.001f) {
                     posterLightFracAnim.animateTo(
                         targetValue = target,
-                        animationSpec = tween(durationMillis = 320, easing = miniDockAdaptiveEasing),
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                     )
+                } else {
+                    posterLightFracAnim.snapTo(target)
                 }
             }
     }
@@ -938,13 +954,13 @@ internal fun UnifiedFloatingBottomMiniDock(
         )
     }
 
-    // Unified Main-Dock palette tokens (calm slate grey `#4A4D57` in Light Mode — zero dirty black clash!)
+    // Unified Main-Dock palette tokens (exact 1:1 OKLCH active accent parity with Main Navigation Dock!)
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
-    val lightSelectedInk = remember(appPalette) {
-        buildAdaptiveGlassPalette(appPalette, isLightSurface = true).accentText
+    val lightSelectedInk = remember(appPalette.primary) {
+        resolveVibrantDockActiveInk(appPalette.primary, isDark = false)
     }
-    val darkSelectedInk = remember(appPalette.primarySoft) {
-        lerpColor(appPalette.primarySoft, Color.White, 0.26f)
+    val darkSelectedInk = remember(appPalette.primary) {
+        resolveVibrantDockActiveInk(appPalette.primary, isDark = true)
     }
     val lightRestPillFill = remember(appPalette.primary, appPalette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = appPalette, blurLevel = blurLevel, isDark = false, isPhotoWall = false)
@@ -1415,7 +1431,10 @@ internal fun UnifiedFloatingBottomMiniDock(
                     .width(MINI_DOCK_STAGE_WIDTH + MINI_DOCK_OVERFLOW_PAD * 2)
                     .height(stageBoxHeightDp),
             ) {
-            // Layer A: Single Persistent Liquid Glass Shell + Continuous Cross-Morphing Slot Content
+            // Layer A: Pure Liquid Glass Shell ONLY inside `kyantBackdrop` (1:1 Main Dock architecture):
+            // Resting selection pill & base labels live strictly OUTSIDE `kyantBackdrop` below so the
+            // lifted droplet's `restPillColor * (1 - t)` NEVER double-stacks over the resting pill and
+            // base labels NEVER refract into ghost double-vision inside Pass 1!
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1423,6 +1442,12 @@ internal fun UnifiedFloatingBottomMiniDock(
                     .drawBehind {
                         if (physics.liftSpring.value > 0.008f) {
                             activeSegLens.value
+                            physics.glowSpring.value
+                            physics.glowSpreadSpring.value
+                            physics.buoyancySpring.value
+                            physics.stretchSpring.value
+                            evalEffectiveDarkFrac()
+                            evalLiveWidthDp()
                         }
                     }
                     .glassLayerBackdrop(dropletScratch.kyantBackdrop),
@@ -1451,10 +1476,23 @@ internal fun UnifiedFloatingBottomMiniDock(
                         },
                 ) {
                     if (agslHolder != null) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .trueRefractionFusedDockGlass(
+                        val parentLiveSlideTick = LocalDockLiveSlideTickProvider.current
+                        val latestEvalLiveRise by rememberUpdatedState(::evalLiveRise)
+                        val miniDockLiveSlideTick: () -> Float = remember(parentLiveSlideTick) {
+                            {
+                                val parentVal = parentLiveSlideTick?.invoke() ?: 0f
+                                val riseDelta = abs(1f - latestEvalLiveRise()).let { if (it > 0.0005f) it else 0f }
+                                val dropP = dropProgressState.value
+                                val dropDelta = if (dropP > 0.0005f && dropP < 0.9995f) dropP else 0f
+                                val relocDelta = abs(shelfRelocationOffsetY.value).let { if (it > 0.5f) it else 0f }
+                                parentVal + riseDelta + dropDelta + relocDelta
+                            }
+                        }
+                        CompositionLocalProvider(LocalDockLiveSlideTickProvider provides miniDockLiveSlideTick) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .trueRefractionFusedDockGlass(
                                     geometry = miniDockGlassGeo,
                                     holder = agslHolder,
                                     fusionSpacing = 6.dp,
@@ -1474,12 +1512,14 @@ internal fun UnifiedFloatingBottomMiniDock(
                                         val lf = evalEffectiveLightFrac()
                                         val lum = posterBotLuminanceState?.value ?: (if (lf > 0.5f) 0.84f else 0.28f)
                                         val photoVeil = if (photoW > 0.004f) {
+                                            val rawBoost = if (!appPalette.isLight) ((lum - 0.28f) / 0.38f).coerceIn(0f, 1f) else 0f
+                                            val smoothBoost = rawBoost * rawBoost * (3f - 2f * rawBoost)
                                             val raw = Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
                                                 appIsLight = appPalette.isLight,
                                                 blurLevel = blurLevel,
                                                 lightFrac = lf,
                                                 luminance = lum,
-                                                standaloneNeutralVitro = true,
+                                                standaloneBoostFrac = smoothBoost,
                                             )
                                             raw.copy(alpha = (raw.alpha * photoW).coerceIn(0f, 0.90f))
                                         } else {
@@ -1495,7 +1535,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                         when {
                                             photoVeil.alpha <= 0.003f -> cleanLightVeil
                                             cleanLightVeil.alpha <= 0.003f -> photoVeil
-                                            else -> lerpColor(cleanLightVeil, photoVeil, photoW)
+                                            else -> premulLerpColor(cleanLightVeil, photoVeil, photoW)
                                         }
                                     },
                                     fallbackColorProvider = {
@@ -1600,7 +1640,8 @@ internal fun UnifiedFloatingBottomMiniDock(
                                         }
                                     },
                                 ),
-                        )
+                            )
+                        }
                     }
                     // Fallback single-capsule glass when pre-blurred AGSL backdrop is unavailable (e.g., Robolectric)
                     if (agslHolder == null) {
@@ -1668,7 +1709,17 @@ internal fun UnifiedFloatingBottomMiniDock(
                             )
                         }
                     }
+                }
+            }
 
+            // Layer A2: Resting selection pill, cross-morphing slot labels & Next-Page orb strictly
+            // OUTSIDE `kyantBackdrop` (matching Main Dock `LiquidDockRestingPillOverlay` 1:1).
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .width(MINI_DOCK_STAGE_WIDTH)
+                    .height(MINI_DOCK_HEIGHT),
+            ) {
                     // Capsule-clipped inner slot stage: morphing content never overflows the live glass rim!
                     Box(
                         contentAlignment = Alignment.Center,
@@ -1873,22 +1924,23 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     restPillFillProvider = {
                                         val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
                                         val photoW = photoWeightProvider().coerceIn(0f, 1f)
-                                        lerpColor(
-                                            lerpColor(darkBaseRestPillFill, darkPhotoRestPillFill, photoW),
+                                        premulLerpColor(
+                                            premulLerpColor(darkBaseRestPillFill, darkPhotoRestPillFill, photoW),
                                             lightRestPillFill,
                                             lf,
                                         )
                                     },
                                     selectedInkProvider = {
-                                        lerpColor(darkSelectedInk, lightSelectedInk, evalEffectiveLightFrac().coerceIn(0f, 1f))
+                                        val inkLf = 1f - resolveAdaptiveInkDarkFrac(evalEffectiveDarkFrac())
+                                        lerpColor(darkSelectedInk, lightSelectedInk, inkLf)
                                     },
                                     inactiveInkProvider = {
-                                        val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
+                                        val inkLf = 1f - resolveAdaptiveInkDarkFrac(evalEffectiveDarkFrac())
                                         val photoW = photoWeightProvider().coerceIn(0f, 1f)
                                         lerpColor(
                                             lerpColor(MINI_DOCK_DARK_INACTIVE_INK, darkPhotoInactiveInk, photoW),
                                             MINI_DOCK_LIGHT_INACTIVE_INK,
-                                            lf,
+                                            inkLf,
                                         )
                                     },
                                     modifier = Modifier
@@ -1976,14 +2028,15 @@ internal fun UnifiedFloatingBottomMiniDock(
                                                 unselectedLabelStyle = unselectedLabelStyle,
                                                 restPillFillProvider = {
                                                     val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
-                                                    lerpColor(darkBaseRestPillFill, lightRestPillFill, lf)
+                                                    premulLerpColor(darkBaseRestPillFill, lightRestPillFill, lf)
                                                 },
                                                 selectedInkProvider = {
-                                                    lerpColor(Color.White, lightSelectedInk, evalEffectiveLightFrac().coerceIn(0f, 1f))
+                                                    val inkLf = 1f - resolveAdaptiveInkDarkFrac(evalEffectiveDarkFrac())
+                                                    lerpColor(darkSelectedInk, lightSelectedInk, inkLf)
                                                 },
                                                 inactiveInkProvider = {
-                                                    val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
-                                                    lerpColor(Color.White.copy(alpha = 0.72f), MINI_DOCK_LIGHT_INACTIVE_INK, lf)
+                                                    val inkLf = 1f - resolveAdaptiveInkDarkFrac(evalEffectiveDarkFrac())
+                                                    lerpColor(MINI_DOCK_DARK_INACTIVE_INK, MINI_DOCK_LIGHT_INACTIVE_INK, inkLf)
                                                 },
                                                 includeOuterPadding = false,
                                             )
@@ -2088,7 +2141,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                             },
                         )
                     }
-                }
             }
 
             // Layer B: 1:1 Main-Dock-Parity Lifted 7-Band Prism Chromatic Droplet + Live Active Labels Pass
@@ -2112,15 +2164,30 @@ internal fun UnifiedFloatingBottomMiniDock(
                         scratch = dropletScratch,
                         selectedLabelStyle = selectedLabelStyle,
                         selectedInkProvider = {
-                            lerpColor(darkSelectedInk, lightSelectedInk, evalEffectiveLightFrac())
+                            val inkLf = 1f - resolveAdaptiveInkDarkFrac(evalEffectiveDarkFrac())
+                            lerpColor(darkSelectedInk, lightSelectedInk, inkLf)
                         },
                         isLightApp = appPalette.isLight,
                         darkFracProvider = { evalEffectiveDarkFrac() },
                         recordKeyProvider = {
                             val lightBucket = (evalEffectiveLightFrac() * 20f).roundToInt().toLong()
-                            (activeSegmentedMode.ordinal.toLong() shl 16) or
-                                ((lightBucket and 0xFFL) shl 1) or
+                            (appPalette.primary.toArgb().toLong() shl 24) xor
+                                (activeSegmentedMode.ordinal.toLong() shl 16) xor
+                                ((lightBucket and 0xFFL) shl 1) xor
                                 (if (appPalette.isLight) 1L else 0L)
+                        },
+                        restPillColorProvider = {
+                            val lf = evalEffectiveLightFrac().coerceIn(0f, 1f)
+                            val photoW = if (activeSegmentedMode == UnifiedMiniDockMode.StatsPoster) {
+                                evalPhotoWallWeight().coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            premulLerpColor(
+                                premulLerpColor(darkBaseRestPillFill, darkPhotoRestPillFill, photoW),
+                                lightRestPillFill,
+                                lf,
+                            )
                         },
                         shadowSpreadDp = 11.dp,
                     )
@@ -2221,4 +2288,36 @@ internal fun UnifiedFloatingBottomMiniDock(
             }
         }
     }
+}
+
+@Composable
+private fun rememberMiniDockPosterPresenceAnim(
+    statsAdaptiveChrome: StatsAdaptiveChromeHost?,
+): Animatable<Float, androidx.compose.animation.core.AnimationVector1D> {
+    val anim = remember {
+        val initHasPoster = Snapshot.withoutReadObservation {
+            statsAdaptiveChrome?.hasPosterWallContentState?.value ?: true
+        }
+        Animatable(if (initHasPoster) 1f else 0f)
+    }
+    LaunchedEffect(statsAdaptiveChrome) {
+        if (statsAdaptiveChrome == null) {
+            anim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        snapshotFlow { statsAdaptiveChrome.hasPosterWallContentState.value }
+            .distinctUntilChanged()
+            .collectLatest { hasPoster ->
+                val target = if (hasPoster) 1f else 0f
+                if (abs(anim.value - target) > 0.001f) {
+                    anim.animateTo(
+                        targetValue = target,
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    )
+                } else {
+                    anim.snapTo(target)
+                }
+            }
+    }
+    return anim
 }

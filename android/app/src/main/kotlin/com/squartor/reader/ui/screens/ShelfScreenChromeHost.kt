@@ -111,6 +111,8 @@ internal fun ShelfSharedTopChromeBridgeSection(
     straddleTopInRootPx: Float = 0f,
     isWaterfallTopActive: Boolean = false,
     waterfallTopFracProvider: (() -> Float)? = null,
+    scrollToTopReady: Boolean = false,
+    onScrollToTop: (() -> Unit)? = null,
     washSeedColor: Color = Color.Unspecified,
     searchExpanded: Boolean,
     browseMode: ShelfBrowseMode,
@@ -192,6 +194,8 @@ internal fun ShelfSharedTopChromeBridgeSection(
         sharedTopChromeHost.tab1IsSelectionMode = isSelectionMode
         sharedTopChromeHost.tab1WaterfallTopActive = isWaterfallTopActive
         sharedTopChromeHost.tab1WaterfallTopFracProvider = waterfallTopFracProvider
+        sharedTopChromeHost.tab1ScrollToTopReady = scrollToTopReady
+        sharedTopChromeHost.tab1OnScrollToTop = onScrollToTop
         sharedTopChromeHost.tab1WashSeedColor = washSeedColor
         sharedTopChromeHost.tab1SelectedCount = selectedBookIdsCount
         sharedTopChromeHost.tab1OnExitSelection = onExitSelectionClick
@@ -255,6 +259,8 @@ internal fun ShelfSharedTopChromeBridgeSection(
             sharedTopChromeHost.tab1HasActiveDialog = false
             sharedTopChromeHost.tab1WaterfallTopActive = false
             sharedTopChromeHost.tab1WaterfallTopFracProvider = null
+            sharedTopChromeHost.tab1ScrollToTopReady = false
+            sharedTopChromeHost.tab1OnScrollToTop = null
             sharedTopChromeHost.tab1WashSeedColor = Color.Unspecified
         }
     }

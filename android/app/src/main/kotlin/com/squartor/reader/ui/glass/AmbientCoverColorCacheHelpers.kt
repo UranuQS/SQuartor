@@ -122,6 +122,54 @@ internal object OklabSpace {
     }
 }
 
+/**
+ * Single source of truth for OKLCH cover-seed hue/chroma refinement shared by
+ * `MainThemeAndAppearanceHost` (global `AppPalette` for Dock/top-bar dots/Settings) and
+ * `ReadingNowHeroCardComponents` (`继续阅读` CTA capsule & reading bar chart):
+ * - Pastel sakura pink (`L >= 0.76, H in 315..360 or 0..20`) refines to camellia rose (`352°`)
+ *   instead of collapsing into muddy cool purple when darkened;
+ * - Bright yellow-lime (`H in 82..118`) refines to honey gold (`72°`);
+ * - Pale lime-green (`H in 118..132`) refines to crisp celadon mint (`>= 134°`).
+ */
+internal fun refineCoverOklchSeed(rawColor: Color): Triple<Double, Double, Double> {
+    val (l0, c0, h0) = OklabSpace.colorToOklch(rawColor)
+    // Brown/wood/ochre/yellow hues (`46°..118°`) turn into harsh poop-brown when darkened at high
+    // chroma for CTA contrast; restrain strictly to refined warm mocha-espresso (`C = 0.048, H = 56°`)
+    // while leaving all blue/cyan/purple/pink/red/green hues 100% untouched.
+    val isBrownYellow = h0 in 46.0..118.0
+    val isPaleLimeGreen = h0 in 118.0..132.0 && l0 >= 0.82
+    val isPastelPink = l0 >= 0.76 && (h0 >= 315.0 || h0 <= 20.0)
+    return when {
+        isBrownYellow -> Triple(0.52, 0.048, 56.0)
+        isPaleLimeGreen -> Triple(
+            0.54,
+            (c0 * 1.15).coerceIn(0.115, 0.145),
+            (h0 + 12.0).coerceAtLeast(134.0),
+        )
+        isPastelPink -> Triple(
+            0.56,
+            (c0 * 1.65).coerceIn(0.125, 0.150),
+            if (h0 in 315.0..352.0) 352.0 else h0,
+        )
+        else -> Triple(
+            (l0 * 0.88).coerceIn(0.42, 0.57),
+            (c0 * 1.12).coerceIn(0.080, 0.155),
+            h0,
+        )
+    }
+}
+
+/**
+ * Converts a raw cover-extracted seed into its refined OKLCH sRGB seed color,
+ * preserving neutral/monochrome covers (`chroma < 0.025`) untouched.
+ */
+internal fun refineCoverOklchSeedColor(rawColor: Color): Color {
+    val (_, c0, _) = OklabSpace.colorToOklch(rawColor)
+    if (c0 < 0.025) return rawColor
+    val (l, c, h) = refineCoverOklchSeed(rawColor)
+    return OklabSpace.oklchToColor(l, c, h)
+}
+
 private val IS_ROBOLECTRIC_RUNTIME: Boolean =
     "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
 

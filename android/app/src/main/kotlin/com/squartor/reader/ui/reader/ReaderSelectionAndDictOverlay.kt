@@ -301,8 +301,8 @@ internal fun ReaderSelectionToolbarOverlay(
     }
     val useSinglePassAgsl = agslHolder != null
 
-    val selectedAccent = remember(glass.dark, palette.primarySoft, palette.accentText) {
-        if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
+    val selectedAccent = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
     val liveOpacityOverride = LocalLiveReaderOverlayOpacityState.current?.floatValue
     val effectiveOpacity = if (liveOpacityOverride != null && !liveOpacityOverride.isNaN()) {

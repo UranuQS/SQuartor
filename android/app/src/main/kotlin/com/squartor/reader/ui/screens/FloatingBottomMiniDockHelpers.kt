@@ -9,7 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,7 +27,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-internal const val MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA: Float = 0.28f
+/**
+ * Unified with Main Dock on clean Light Mode pages (`0f`): both Main Dock and Mini-Dock now rely
+ * identically on Vitro's calibrated `brightness = 0.50f`, `saturation = 1.10f`, and the Vitro `.soft`
+ * bottom scroll-edge fade instead of stacking an asymmetric extra milky veil only on Mini-Dock.
+ */
+internal const val MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA: Float = 0f
 
 /**
  * Computes the exact resting glass tint of [UnifiedFloatingBottomMiniDock] on clean Light Mode pages
@@ -42,9 +47,11 @@ internal fun resolveDiscoveryMiniDockAnchorTint(
     val blur = blurLevel.coerceIn(0f, 1f)
     val ease = 0.25f * blur + 0.75f * blur * blur
     if (isDark) {
-        return Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
+        return com.squartor.reader.ui.glass.resolveGlassOrbAnchorTint(
+            Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f)),
+        )
     }
-    val baseTintA = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f
+    val baseTintA = com.squartor.reader.ui.glass.resolveChromeAnchorTint(isDark = false, blurLevel = blur).alpha
     val combinedA = (1f - (1f - baseTintA) * (1f - MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA)).coerceIn(0f, 0.92f)
     return Color.White.copy(alpha = combinedA)
 }
@@ -208,9 +215,8 @@ internal fun MiniDockNextPageOrbButton(
             ),
     ) {
         if (isLoading) {
-            CircularProgressIndicator(
+            LiquidGlassActivityIndicator(
                 color = orbIconTint.copy(alpha = 0.82f),
-                strokeWidth = 2.dp,
                 modifier = Modifier.size(16.dp),
             )
         } else {

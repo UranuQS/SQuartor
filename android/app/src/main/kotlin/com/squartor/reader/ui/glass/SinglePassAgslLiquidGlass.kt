@@ -159,14 +159,17 @@ half4 main(float2 coord) {
     color += float3(rimRestore);
     color *= 1.0 - uDimming;
     if (uGlowParams.x > 0.001 || uGlowParams.y > 0.001) {
+        float colLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        float brightDamp = smoothstep(0.12, 0.34, colLuma) * uDark;
+        float safeGain = mix(uGlowParams.z, min(uGlowParams.z, 1.32), brightDamp);
         float bigA = uGlowParams.x;
         if (bigA > 0.001) {
             float3 bigC = float3(
                 dot(color, float3(1.1575, -0.1431, -0.0144)),
                 dot(color, float3(-0.0425, 1.0570, -0.0145)),
                 dot(color, float3(-0.0426, -0.1430, 1.1856))
-            ) + float3(0.05);
-            color = mix(color, max(bigC, 0.0), bigA);
+            ) + float3(0.05 * (1.0 - 0.55 * brightDamp));
+            color = mix(color, clamp(bigC, 0.0, 1.0), bigA);
         }
         if (uGlowParams.y > 0.001) {
             float2 dg = (coord - uGlowPosRad.xy) / max(uGlowPosRad.zw, float2(1.0));
@@ -177,8 +180,8 @@ half4 main(float2 coord) {
                 dot(color, float3(1.3937, -0.3577, -0.0360)),
                 dot(color, float3(-0.1063, 1.1424, -0.0361)),
                 dot(color, float3(-0.1064, -0.3575, 1.4639))
-            ) * uGlowParams.z + float3(0.065 * uDark);
-            color = mix(color, max(litC, 0.0), litA);
+            ) * safeGain + float3(0.065 * uDark * (1.0 - brightDamp));
+            color = mix(color, clamp(litC, 0.0, 1.0), litA);
         }
     }
     color = clamp(color, 0.0, 1.0);
@@ -270,7 +273,11 @@ half4 main(float2 coord) {
     }
 
     float inset = max(-sd, 0.0);
-    dir = dir / max(length(dir), 0.0001);
+    float rawDirLen = length(dir);
+    // Glasmio a479f40: opposing lobe normals cancel across the liquid fusion neck; keep rim specular
+    // softened at the join rather than boosting cancelled normals back to full unit strength.
+    float neckHighlight = uHasSecond > 0.5 ? min(rawDirLen, 1.0) : 1.0;
+    dir = dir / max(rawDirLen, 0.0001);
     float slope = 1.0 - clamp(inset / max(uBevel, 1.0), 0.0, 1.0);
     float2 shift = -dir * uDepth * slope * slope * slope;
     float2 samplePos = clamp(coord + shift, float2(0.5), uViewSize - 0.5);
@@ -281,7 +288,7 @@ half4 main(float2 coord) {
 
     float facing = dot(dir, uLight);
     float rim = 1.0 - smoothstep(0.75 * uDensity, 1.25 * uDensity, inset);
-    float edge = rim * (0.11 + 0.89 * abs(facing)) * uHighlight;
+    float edge = rim * (0.11 + 0.89 * abs(facing)) * uHighlight * neckHighlight;
 
     float veil = uBrightness;
     float luma = min(dot(color, weights), 1.0);
@@ -318,6 +325,9 @@ half4 main(float2 coord) {
         color += float3(edge * rimGain * uAdaptiveVeil.a);
     }
     if (uGlowParams.x > 0.001 || uGlowParams.y > 0.001) {
+        float colLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        float brightDamp = smoothstep(0.12, 0.34, colLuma) * uDark;
+        float safeGain = mix(uGlowParams.z, min(uGlowParams.z, 1.32), brightDamp);
         float bigMask = (uHasSecond > 0.5)
             ? (uGlowParams.w > 0.5 ? smoothstep(2.0, -2.0, d1) : smoothstep(2.0, -2.0, d0))
             : 1.0;
@@ -327,8 +337,8 @@ half4 main(float2 coord) {
                 dot(color, float3(1.1575, -0.1431, -0.0144)),
                 dot(color, float3(-0.0425, 1.0570, -0.0145)),
                 dot(color, float3(-0.0426, -0.1430, 1.1856))
-            ) + float3(0.05);
-            color = mix(color, max(bigC, 0.0), bigA);
+            ) + float3(0.05 * (1.0 - 0.55 * brightDamp));
+            color = mix(color, clamp(bigC, 0.0, 1.0), bigA);
         }
         if (uGlowParams.y > 0.001) {
             float2 dg = (coord - uGlowPosRad.xy) / max(uGlowPosRad.zw, float2(1.0));
@@ -339,8 +349,8 @@ half4 main(float2 coord) {
                 dot(color, float3(1.3937, -0.3577, -0.0360)),
                 dot(color, float3(-0.1063, 1.1424, -0.0361)),
                 dot(color, float3(-0.1064, -0.3575, 1.4639))
-            ) * uGlowParams.z + float3(0.065 * uDark);
-            color = mix(color, max(litC, 0.0), litA);
+            ) * safeGain + float3(0.065 * uDark * (1.0 - brightDamp));
+            color = mix(color, clamp(litC, 0.0, 1.0), litA);
         }
     }
     color = clamp(color, 0.0, 1.0);
@@ -570,6 +580,17 @@ data class DockAgslPressGlow(
 private fun nearEq(a: Float, b: Float, eps: Float = 1e-4f): Boolean =
     !a.isNaN() && abs(a - b) <= eps
 
+/**
+ * Optional draw-phase reader invoked inside Single-Pass AGSL glass `drawBehind` scopes whenever
+ * an ancestor container (`MainBottomNavigationDockSlot` or `LiquidNavigationDock`) slides the
+ * Dock vertically via GPU `graphicsLayer { translationY }`. Reading this state guarantees:
+ * 1) every 144Hz slide frame re-runs `drawBehind` so `localPositionOf` tracks the live Y position;
+ * 2) vertical backdrop sampling stays strictly unclamped in world space (backed by pure canvas
+ *    color past the screen edge) so book covers NEVER freeze or drag downward inside the Dock!
+ */
+internal val LocalDockLiveSlideTickProvider =
+    androidx.compose.runtime.staticCompositionLocalOf<(() -> Float)?> { null }
+
 internal fun computeClampedBackdropSampleOrigin(
     rawSampleX: Float,
     rawSampleY: Float,
@@ -582,6 +603,31 @@ internal fun computeClampedBackdropSampleOrigin(
     val maxY = (backdropH - boxH.toFloat()).coerceAtLeast(0f)
     return Offset(
         x = rawSampleX.coerceIn(0f, maxX),
+        y = rawSampleY.coerceIn(0f, maxY),
+    )
+}
+
+/**
+ * Resolves the world-space backdrop sampling origin for standalone single-pass glass capsules:
+ * - Always keeps X strictly unclamped in world space so wide pills sliding horizontally off-screen
+ *   (e.g. Online Search Bar during iOS push/predictive-back) refract the exact 1:1 pixels directly
+ *   behind them instead of clamping backwards and dragging underlying covers / page-edge shadows
+ *   into the middle of the pill.
+ * - Keeps Y clamped inside `[0, maxY]` at rest, and unclamped during active live vertical slides.
+ */
+internal fun resolveSingleGlassWorldSpaceSampleOrigin(
+    rawSampleX: Float,
+    rawSampleY: Float,
+    boxH: Int,
+    backdropH: Float,
+    liveSlideActive: Boolean,
+): Offset {
+    if (liveSlideActive || backdropH <= 1f) {
+        return Offset(x = rawSampleX, y = rawSampleY)
+    }
+    val maxY = (backdropH - boxH.toFloat()).coerceAtLeast(0f)
+    return Offset(
+        x = rawSampleX,
         y = rawSampleY.coerceIn(0f, maxY),
     )
 }
@@ -634,6 +680,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     val latestSampleRectProvider by rememberUpdatedState(backdropSampleRectProvider)
     val latestPressGlowProvider by rememberUpdatedState(pressGlowProvider)
     val flipCoordCtx = LocalDualFaceFlipCoordContext.current
+    val liveDockSlideTick = LocalDockLiveSlideTickProvider.current
 
     val refractLayer = rememberGraphicsLayer()
     val refractLayerAlt = if (flipCoordCtx?.hasDualFaces == true) rememberGraphicsLayer() else null
@@ -700,6 +747,8 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
             latestHolder?.readyTickState?.intValue
             @Suppress("UNUSED_EXPRESSION")
             flipCoordCtx?.liveOffsetInvalidationProvider?.invoke()
+            val liveSlideVal = liveDockSlideTick?.invoke() ?: 0f
+            val liveSlideActive = liveSlideVal > 0.0005f
             if (latestHidden || size.width <= 1f || size.height <= 1f) return@drawBehind
             val visW = latestVisibleWidthProvider?.invoke()?.coerceIn(2f, size.width) ?: size.width
             val visH = size.height
@@ -736,6 +785,8 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 bCoords.isAttached &&
                 (customRectProvider != null || (pCoords != null && pCoords.isAttached)) &&
                 drawContext.canvas.nativeCanvas.isHardwareAccelerated
+            var resolvedBackdropW = 0f
+            var resolvedBackdropH = 0f
             val sampleRect = if (canRefract) {
                 if (customRectProvider != null) {
                     runCatching { customRectProvider(bCoords) }.getOrNull()
@@ -751,19 +802,21 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                         val directSz = h?.directImageSize ?: IntSize.Zero
                         val bW = if (directSz.width > 0) directSz.width.toFloat() else bCoords.size.width.toFloat()
                         val bH = if (directSz.height > 0) directSz.height.toFloat() else bCoords.size.height.toFloat()
-                        val clamped = if (bW > 1f && bH > 1f) {
-                            computeClampedBackdropSampleOrigin(
-                                rawSampleX = p0.x,
-                                rawSampleY = p0.y,
-                                boxW = ceil(size.width).toInt(),
-                                boxH = ceil(size.height).toInt(),
-                                backdropW = bW,
-                                backdropH = bH,
-                            )
-                        } else {
-                            p0
-                        }
-                        Rect(left = clamped.x, top = clamped.y, right = clamped.x + size.width, bottom = clamped.y + size.height)
+                        resolvedBackdropW = bW
+                        resolvedBackdropH = bH
+                        val resolvedOrigin = resolveSingleGlassWorldSpaceSampleOrigin(
+                            rawSampleX = p0.x,
+                            rawSampleY = p0.y,
+                            boxH = ceil(size.height).toInt(),
+                            backdropH = bH,
+                            liveSlideActive = liveSlideActive,
+                        )
+                        Rect(
+                            left = resolvedOrigin.x,
+                            top = resolvedOrigin.y,
+                            right = resolvedOrigin.x + size.width,
+                            bottom = resolvedOrigin.y + size.height,
+                        )
                     } else {
                         null
                     }
@@ -799,7 +852,11 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 val layerW = (ceil(size.width).toInt() + padPx * 2).coerceAtLeast(2)
                 val layerH = (ceil(visH).toInt() + padPx * 2).coerceAtLeast(2)
                 val tintColor = g.tint
-                val tintAlpha = if (tintColor != Color.Unspecified) (tintColor.alpha * 0.85f).coerceIn(0f, 1f) else 0f
+                val tintAlpha = if (tintColor != Color.Unspecified) {
+                    (tintColor.alpha * AGSL_GLASS_TINT_ALPHA_SCALE).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
                 val tintR = if (tintColor != Color.Unspecified) tintColor.red else 0f
                 val tintG = if (tintColor != Color.Unspecified) tintColor.green else 0f
                 val tintB = if (tintColor != Color.Unspecified) tintColor.blue else 0f
@@ -951,8 +1008,14 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 }
 
                 if (geoChanged || bakeChanged) {
+                    val sampleExtendsOutsideBackdrop = liveSlideActive ||
+                        (resolvedBackdropW > 1f && (sampledRel.x < 0f || sampledRel.x + size.width > resolvedBackdropW)) ||
+                        (resolvedBackdropH > 1f && (sampledRel.y < 0f || sampledRel.y + size.height > resolvedBackdropH))
                     activeRefractLayer.clip = true
                     activeRefractLayer.record(size = IntSize(layerW, layerH)) {
+                        if (sampleExtendsOutsideBackdrop) {
+                            drawRect(if (latestIsDark) Color.Black else Color.White)
+                        }
                         withTransform({
                             if (padPx > 0) {
                                 translate(left = padPx.toFloat(), top = padPx.toFloat())
@@ -1305,6 +1368,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     val latestFallbackBorder by rememberUpdatedState(fallbackBorderColor)
     val latestSuspended by rememberUpdatedState(suspended)
     val dockFlipCoordCtx = LocalDualFaceFlipCoordContext.current
+    val liveDockSlideTick = LocalDockLiveSlideTickProvider.current
 
     val dockLayer = rememberGraphicsLayer()
     val drawCache = remember { DockFusedAgslDrawCache() }
@@ -1324,6 +1388,8 @@ internal fun Modifier.trueRefractionFusedDockGlass(
             geometry.layoutVersion
             @Suppress("UNUSED_EXPRESSION")
             latestHolder.readyTickState.intValue
+            val liveSlideVal = liveDockSlideTick?.invoke() ?: 0f
+            val liveSlideActive = liveSlideVal > 0.0005f
             val rCoords = geometry.rowCoords?.takeIf { it.isAttached } ?: return@drawBehind
             val pCoords = geometry.pillCoords?.takeIf { it.isAttached } ?: return@drawBehind
             val pillSize = pCoords.size
@@ -1454,10 +1520,10 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 }
                 val blendPx = fusionSpacing.toPx().coerceAtLeast(0f) * orbSizeFrac
                 // Match `rememberIos27Glass(Chrome)` 1:1 across continuous darkFrac!
-                val lightBright = 0.06f + blur * 0.52f
+                val lightBright = ios27LightGlassBrightness(blur)
                 val darkBright = 0.36f + blur * 0.28f
                 val effBright = lightBright * lightFrac + darkBright * darkFrac
-                val lightSat = 1.24f + blur * 0.14f
+                val lightSat = IOS27_LIGHT_GLASS_SATURATION
                 val darkSat = 1.12f
                 val effSat = lightSat * lightFrac + darkSat * darkFrac
                 val effDimming = 0f
@@ -1467,7 +1533,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
 
                 val lightTint = ios27ChromeTint(ios27BaseTintAlpha(blur, isDark = false), isDark = false)
                 val darkTint = ios27ChromeTint(ios27BaseTintAlpha(blur, isDark = true), isDark = true)
-                val baseTint = lerpColor(lightTint, darkTint, darkFrac)
+                val baseTint = premulLerpColor(lightTint, darkTint, darkFrac)
                 val adaptiveVeil = latestAdaptiveVeil()
 
                 // Single unified Apple Light Mode floating glass shadow
@@ -1517,7 +1583,11 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val boxLeft = if (rawBoxLeft < minLocalLeft && minLocalLeft < rawBoxRight - 2) minLocalLeft else rawBoxLeft
                 val boxTop = if (rawBoxTop < minLocalTop && minLocalTop < rawBoxBottom - 2) minLocalTop else rawBoxTop
                 val boxRight = if (rawBoxRight > maxLocalRight && maxLocalRight > boxLeft + 2) maxLocalRight else rawBoxRight
-                val boxBottom = if (rawBoxBottom > maxLocalBottom && maxLocalBottom > boxTop + 2) maxLocalBottom else rawBoxBottom
+                val boxBottom = if (!liveSlideActive && rawBoxBottom > maxLocalBottom && maxLocalBottom > boxTop + 2) {
+                    maxLocalBottom
+                } else {
+                    rawBoxBottom
+                }
                 val boxW = (boxRight - boxLeft).coerceAtLeast(2)
                 val boxH = (boxBottom - boxTop).coerceAtLeast(2)
 
@@ -1534,7 +1604,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val effBlendPx = if (hasSecondShape) blendPx else 0f
                 val bevelPx = 12.dp.toPx()
                 val depthPx = 26.dp.toPx()
-                val tintA = baseTint.alpha * 0.85f
+                val tintA = baseTint.alpha * AGSL_GLASS_TINT_ALPHA_SCALE
                 val veilA = adaptiveVeil.alpha.coerceIn(0f, 0.92f)
                 val glow = latestPressGlowProvider?.invoke(
                     this,
@@ -1558,14 +1628,23 @@ internal fun Modifier.trueRefractionFusedDockGlass(
 
                 val backdropW = rawBackdropW.coerceAtLeast(boxW.toFloat())
                 val backdropH = rawBackdropH.coerceAtLeast(boxH.toFloat())
-                val clampedSample = computeClampedBackdropSampleOrigin(
-                    rawSampleX = rowRelInBackdrop.x + boxLeft.toFloat(),
-                    rawSampleY = rowRelInBackdrop.y + boxTop.toFloat(),
-                    boxW = boxW,
-                    boxH = boxH,
-                    backdropW = backdropW,
-                    backdropH = backdropH,
-                )
+                val rawSampleX = rowRelInBackdrop.x + boxLeft.toFloat()
+                val rawSampleY = rowRelInBackdrop.y + boxTop.toFloat()
+                val clampedSample = if (liveSlideActive) {
+                    // Live vertical Dock slide: keep Y strictly unclamped in world space so book covers
+                    // stay stationary behind the descending/rising glass Dock instead of freezing & dragging!
+                    val maxX = (backdropW - boxW.toFloat()).coerceAtLeast(0f)
+                    Offset(x = rawSampleX.coerceIn(0f, maxX), y = rawSampleY)
+                } else {
+                    computeClampedBackdropSampleOrigin(
+                        rawSampleX = rawSampleX,
+                        rawSampleY = rawSampleY,
+                        boxW = boxW,
+                        boxH = boxH,
+                        backdropW = backdropW,
+                        backdropH = backdropH,
+                    )
+                }
 
                 val geoChanged = boxLeft != drawCache.lastBoxLeft ||
                     boxTop != drawCache.lastBoxTop ||
@@ -1641,6 +1720,9 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 if (geoChanged || bakeChanged) {
                     dockLayer.clip = true
                     dockLayer.record(size = IntSize(boxW, boxH)) {
+                        if (liveSlideActive) {
+                            drawRect(if (darkFrac >= 0.5f) Color.Black else Color.White)
+                        }
                         translate(
                             left = -clampedSample.x,
                             top = -clampedSample.y,

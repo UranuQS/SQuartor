@@ -2,6 +2,8 @@ package com.squartor.reader.ui.glass
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
@@ -39,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -103,6 +106,14 @@ internal class RootModalEntry(
 @Stable
 class RootModalHostState internal constructor() {
     internal val entries = mutableStateListOf<RootModalEntry>()
+
+    /**
+     * Live `0f..1f` eased progress of the active full-screen Cupertino page-sheet modal (if any).
+     * Read inside `MainAppShell`'s `graphicsLayer` / `drawWithContent` so the underlying app stage
+     * recedes in exact 0-frame-lag lockstep (`scale 1.0 -> 0.9165`, `16dp` rounded corners, subtle
+     * top ledge veil) with zero root recomposition.
+     */
+    internal var activeFullScreenSheetBgProgress by mutableStateOf<State<Float>?>(null)
 
     internal fun upsert(
         token: Any,
@@ -730,6 +741,172 @@ private fun InWindowVitroBottomSheetCore(
                     }
                     content()
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Exact three-point cubic curve matching Flutter's `Curves.fastEaseInToSlowEaseOut` used by
+ * `CupertinoSheetTransition` (fitted directly against physical iOS `UIModalPresentationPageSheet`).
+ */
+private val CupertinoSheetFirstCubic = CubicBezierEasing(0.282828f, 0.044362f, 0.545455f, 0.570240f)
+private val CupertinoSheetSecondCubic = CubicBezierEasing(0.208853f, 1.0f, 0.434539f, 0.976035f)
+internal val CupertinoSheetFastEaseInToSlowEaseOut = Easing { fraction ->
+    val t = fraction.coerceIn(0f, 1f)
+    if (t <= 0.198f) {
+        CupertinoSheetFirstCubic.transform(t / 0.198f) * 0.541f
+    } else {
+        0.541f + CupertinoSheetSecondCubic.transform((t - 0.198f) / 0.802f) * 0.459f
+    }
+}
+
+/**
+ * Exact background recede curve matching Flutter's `Curves.linearToEaseOut` used by
+ * `CupertinoSheetTransition` (`Cubic(0.35, 0.91, 0.33, 0.97)`).
+ */
+internal val CupertinoSheetLinearToEaseOut = CubicBezierEasing(0.35f, 0.91f, 0.33f, 0.97f)
+
+internal const val CUPERTINO_SHEET_ENTER_DURATION_MS = 500
+internal const val CUPERTINO_SHEET_EXIT_DURATION_MS = 420
+internal const val CUPERTINO_SHEET_BG_SCALE_DROP = 0.0835f
+
+/**
+ * Full-screen root-lifted modal overlay container implementing Apple's `UIModalPresentationPageSheet`
+ * stacked card transition (`CupertinoSheetTransition` parity):
+ * - Foreground sheet stays 100% opaque (`alpha = 1f`, zero fade-in flash) and glides from `100%`
+ *   bottom edge using [CupertinoSheetFastEaseInToSlowEaseOut] (`500ms` enter / `420ms` exit).
+ * - Background app stage synchronously recedes via [RootModalHostState.activeFullScreenSheetBgProgress]
+ *   using [CupertinoSheetLinearToEaseOut] (`scale 1.0 -> 0.9165`, top-center pivot, rounded corners).
+ */
+@Composable
+fun LiquidGlassFullScreenOverlay(
+    visible: Boolean,
+    palette: AppPalette,
+    zIndex: Float = 96f,
+    onDismissRequest: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val visibleState = remember { MutableTransitionState(false) }
+    visibleState.targetState = visible
+    val isRendered = visibleState.currentState || visibleState.targetState
+
+    val host = LocalRootModalHost.current
+    if (host != null) {
+        val token = remember { Any() }
+        val readingStyle = LocalReadingStyle.current
+        val glassDarkTheme = LocalGlassDarkTheme.current
+        val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+        val preBlurredLayers = LocalPreBlurredVitroLayers.current
+        SideEffect {
+            if (isRendered) {
+                host.upsert(
+                    token = token,
+                    zIndex = zIndex,
+                    readingStyle = readingStyle,
+                    glassDarkTheme = glassDarkTheme,
+                    preBlurredBackdrops = preBlurredBackdrops,
+                    preBlurredLayers = preBlurredLayers,
+                ) {
+                    LiquidGlassFullScreenOverlayCore(
+                        visibleState = visibleState,
+                        palette = palette,
+                        host = host,
+                        onDismissRequest = onDismissRequest,
+                        content = content,
+                    )
+                }
+            } else {
+                host.remove(token)
+            }
+        }
+        DisposableEffect(host, token) {
+            onDispose { host.remove(token) }
+        }
+    } else if (isRendered) {
+        Box(modifier = Modifier.fillMaxSize().zIndex(zIndex)) {
+            LiquidGlassFullScreenOverlayCore(
+                visibleState = visibleState,
+                palette = palette,
+                host = null,
+                onDismissRequest = onDismissRequest,
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiquidGlassFullScreenOverlayCore(
+    visibleState: MutableTransitionState<Boolean>,
+    palette: AppPalette,
+    host: RootModalHostState?,
+    onDismissRequest: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val transition = rememberTransition(visibleState, label = "liquidGlassFullScreenOverlay")
+    val fgProgress by transition.animateFloat(
+        transitionSpec = {
+            tween(
+                durationMillis = if (targetState) CUPERTINO_SHEET_ENTER_DURATION_MS else CUPERTINO_SHEET_EXIT_DURATION_MS,
+                easing = CupertinoSheetFastEaseInToSlowEaseOut,
+            )
+        },
+        label = "cupertinoSheetFgProgress",
+    ) { shown -> if (shown) 1f else 0f }
+
+    val bgProgressState = transition.animateFloat(
+        transitionSpec = {
+            tween(
+                durationMillis = if (targetState) CUPERTINO_SHEET_ENTER_DURATION_MS else CUPERTINO_SHEET_EXIT_DURATION_MS,
+                easing = CupertinoSheetLinearToEaseOut,
+            )
+        },
+        label = "cupertinoSheetBgProgress",
+    ) { shown -> if (shown) 1f else 0f }
+
+    DisposableEffect(host, bgProgressState) {
+        host?.activeFullScreenSheetBgProgress = bgProgressState
+        onDispose {
+            if (host?.activeFullScreenSheetBgProgress === bgProgressState) {
+                host.activeFullScreenSheetBgProgress = null
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Transparent tap-to-dismiss barrier over the exposed stacked background ledge (the black
+        // stage backdrop and Apple's 10% receding-card veil are rendered directly in MainAppShell).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (host == null) {
+                        Color.Black.copy(alpha = (if (palette.isLight) 0.24f else 0.50f) * bgProgressState.value.coerceIn(0f, 1f))
+                    } else {
+                        Color.Transparent
+                    },
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismissRequest,
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = fgProgress.coerceIn(0f, 1f)
+                    translationY = size.height * (1f - p)
+                    alpha = if (p <= 0.0005f) 0f else 1f
+                },
+        ) {
+            CompositionLocalProvider(
+                LocalVitroBackdrop provides null,
+                LocalGlassDarkTheme provides !palette.isLight,
+            ) {
+                content()
             }
         }
     }

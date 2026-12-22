@@ -69,6 +69,7 @@ internal data class ReaderPaginationRuntime(
     val activePagedSlotIdx: Int,
     val activePagerSlot: PagerWindowSlot?,
     val scrollStreamItems: List<ScrollStreamItem>,
+    val directMangaScrollItemLookup: ((Int) -> ScrollStreamItem)? = null,
     val visibleScrollItem: ScrollStreamItem?,
     val displayChapterIndex: Int,
     val pageCount: Int,
@@ -135,6 +136,7 @@ internal fun ReaderChapterAndBitmapLookaheadEffect(
     val latestScrollLookaheadAnchor by rememberUpdatedState(scrollLookaheadAnchorChapter)
     val latestLoadChapterBlocks by rememberUpdatedState(loadChapterBlocks)
     val latestLoadImageBytes by rememberUpdatedState(loadImageBytes)
+    val latestMangaEnhancePreset by rememberUpdatedState(style.mangaEnhancePreset)
     LaunchedEffect(
         book.id,
         paginationSignature,
@@ -161,6 +163,7 @@ internal fun ReaderChapterAndBitmapLookaheadEffect(
                 if (latestIsScrollMode) 1 else 0,
                 chapterImageVersions[c - 1] ?: 0,
                 chapterImageVersions[c + 1] ?: 0,
+                latestMangaEnhancePreset.hashCode(),
             )
         }.conflate().collect { _ ->
             while (true) {
@@ -217,8 +220,25 @@ internal fun ReaderChapterAndBitmapLookaheadEffect(
                     } else {
                         emptyList()
                     }
+                    // Restrict GPU super-res pre-baking to immediate neighbors [center-1..center+2]
+                    // (~24MB << 64MB LRU) so prefetch can never LRU-thrash or spin on failed pages.
+                    val activeEnhancePreset = MangaEnhancePreset.fromStorageKey(latestMangaEnhancePreset)
+                    val shouldPrebakeEnhanceHere = isManga &&
+                        activeEnhancePreset != MangaEnhancePreset.Off &&
+                        !MangaHardwareEnhancer.isRobolectric() &&
+                        adj in (center - 1)..(center + 2)
                     val missingImgs = if (adj in bitmapPrefetchSet) {
-                        candidateSrcs.filter { ReaderImageCache.getBitmap(it) == null }
+                        candidateSrcs.filter { src ->
+                            val bmp = ReaderImageCache.getBitmap(src)
+                            if (bmp == null) {
+                                true
+                            } else if (shouldPrebakeEnhanceHere) {
+                                val enhanceKey = buildEnhancedMangaCacheKey(src, activeEnhancePreset, bmp.width, bmp.height)
+                                !MangaHardwareEnhancer.isCachedOrFailed(enhanceKey)
+                            } else {
+                                false
+                            }
+                        }
                     } else {
                         emptyList()
                     }
@@ -282,6 +302,14 @@ internal fun ReaderChapterAndBitmapLookaheadEffect(
                             val prevRatio = NativeStaticLayoutPager.getCachedAspectRatio(src)
                             val prevDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
                             val decoded = decodeReaderImageBitmap(src, latestLoadImageBytes)
+                            if (decoded != null && isManga && adj in (center - 1)..(center + 2)) {
+                                MangaHardwareEnhancer.prebakeIfEnabled(
+                                    sourceKey = src,
+                                    sourceBitmap = decoded,
+                                    presetStorageKey = latestMangaEnhancePreset,
+                                    density = density,
+                                )
+                            }
                             val newRatio = NativeStaticLayoutPager.getCachedAspectRatio(src)
                             val newDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
                             val ratioChanged = prevRatio == null || (newRatio != null && abs(newRatio - prevRatio) > 0.015f)
@@ -301,7 +329,10 @@ internal fun ReaderChapterAndBitmapLookaheadEffect(
                     }
                 }
 
-                if (decodedAnyNewRatio) {
+                // Only bump chapterImageVersions if this chapter was ALREADY paginated with an older
+                // aspect ratio; for first-time prefetch we paginate right below using the freshly
+                // cached dimensions (preserving adjImgVer == 0 so ReaderPreloadCache.putPages hits!).
+                if (decodedAnyNewRatio && chapterPagesMap[adj] != null) {
                     chapterImageVersions[adj] = (chapterImageVersions[adj] ?: 0) + 1
                 }
                 val adjImgVer = chapterImageVersions[adj] ?: 0
@@ -359,6 +390,8 @@ internal fun ReaderWebComicPrefetchEffect(
     val latestWebComicPageIndex by rememberUpdatedState(currentPageIndex)
     val latestLoadChapterBlocks by rememberUpdatedState(loadChapterBlocks)
     val latestLoadImageBytes by rememberUpdatedState(loadImageBytes)
+    val latestWebComicEnhancePreset by rememberUpdatedState(style.mangaEnhancePreset)
+    val webComicDensity = androidx.compose.ui.platform.LocalDensity.current.density
     LaunchedEffect(
         book.id,
         book.format,
@@ -401,6 +434,7 @@ internal fun ReaderWebComicPrefetchEffect(
                     if (idx in allSrcs.indices) add(idx)
                 }
             }
+            val discoveredNewScrollDims = java.util.concurrent.atomic.AtomicBoolean(false)
             coroutineScope {
                 val jobs = ArrayList<Deferred<Unit>>(nearIndices.size + farIndices.size)
                 val targetChapter = currentChapterIndex
@@ -413,18 +447,20 @@ internal fun ReaderWebComicPrefetchEffect(
                                 val prevDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
                                 val decoded = decodeReaderImageBitmap(src, latestLoadImageBytes)
                                 if (decoded != null) {
-                                    // Only bump chapterImageVersions in Scroll mode (where item height
-                                    // depends on discovered aspect ratio); in Paged mode each page fits its
-                                    // viewport directly, so re-paginating on every decoded image only causes
-                                    // unnecessary chapter reloads during fast manga page flipping.
-                                    if (!style.readingFlow.isPaged) {
-                                        val newDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
-                                        if (prevDims == null || newDims != prevDims) {
-                                            withContext(Dispatchers.Main.immediate) {
-                                                chapterImageVersions[targetChapter] =
-                                                    (chapterImageVersions[targetChapter] ?: 0) + 1
-                                            }
-                                        }
+                                    MangaHardwareEnhancer.prebakeIfEnabled(
+                                        sourceKey = src,
+                                        sourceBitmap = decoded,
+                                        presetStorageKey = latestWebComicEnhancePreset,
+                                        density = webComicDensity,
+                                    )
+                                }
+                                if (decoded != null && !style.readingFlow.isPaged) {
+                                    // Batch aspect-ratio updates across the whole sliding window so
+                                    // Scroll mode triggers AT MOST 1 chapter re-pagination per batch
+                                    // instead of 5 back-to-back full-chapter rebuilds mid-fling.
+                                    val newDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
+                                    if (prevDims == null || newDims != prevDims) {
+                                        discoveredNewScrollDims.set(true)
                                     }
                                 }
                                 Unit
@@ -449,6 +485,9 @@ internal fun ReaderWebComicPrefetchEffect(
                     )
                 }
                 jobs.awaitAll()
+                if (!style.readingFlow.isPaged && discoveredNewScrollDims.get()) {
+                    chapterImageVersions[targetChapter] = (chapterImageVersions[targetChapter] ?: 0) + 1
+                }
             }
             val nextCh = currentChapterIndex + 1
             if (nextCh < chapterCount && pageIdx >= (allSrcs.size - 4).coerceAtLeast(0)) {
@@ -472,7 +511,15 @@ internal fun ReaderWebComicPrefetchEffect(
                             async(Dispatchers.IO) {
                                 concurrency.withPermit {
                                     if (ReaderImageCache.getBitmap(src) == null) {
-                                        decodeReaderImageBitmap(src, latestLoadImageBytes)
+                                        val decoded = decodeReaderImageBitmap(src, latestLoadImageBytes)
+                                        if (decoded != null) {
+                                            MangaHardwareEnhancer.prebakeIfEnabled(
+                                                sourceKey = src,
+                                                sourceBitmap = decoded,
+                                                presetStorageKey = latestWebComicEnhancePreset,
+                                                density = webComicDensity,
+                                            )
+                                        }
                                     }
                                 }
                             }

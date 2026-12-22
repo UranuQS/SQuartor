@@ -44,7 +44,9 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
+import com.squartor.reader.ui.glass.resolveAppleCrispAccentInk
+import com.squartor.reader.ui.glass.resolveAppleSolidAccentFill
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,7 +82,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -456,7 +457,8 @@ internal fun FolderImportSelectionModal(
 
     val textPrimary = if (isDark) Color(0xFFF5F5F7) else Color(0xFF1D1D1F)
     val textMuted = if (isDark) Color(0xFFAEAEB6) else Color(0xFF5C5C64)
-    val accentColor = if (isDark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
+    val accentColor = resolveAppleCrispAccentInk(palette, isDark)
+    val solidAccentFill = resolveAppleSolidAccentFill(palette, isDark)
     val flatPillBg = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
 
     val sheetGeom = remember { FolderModalGeometry() }
@@ -711,9 +713,8 @@ internal fun FolderImportSelectionModal(
                                             .fillMaxSize()
                                             .padding(horizontal = 16.dp, vertical = 76.dp),
                                     ) {
-                                        CircularProgressIndicator(
+                                        LiquidGlassActivityIndicator(
                                             color = accentColor,
-                                            strokeWidth = 2.6.dp,
                                             modifier = Modifier.size(30.dp),
                                         )
                                         Spacer(modifier = Modifier.height(12.dp))
@@ -814,7 +815,7 @@ internal fun FolderImportSelectionModal(
                                                 isDark = isDark,
                                                 textPrimary = textPrimary,
                                                 textMuted = textMuted,
-                                                accentColor = accentColor,
+                                                accentColor = solidAccentFill,
                                                 onToggle = {
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     selectedIds[cand.id] = !(selectedIds[cand.id] == true)
@@ -838,7 +839,7 @@ internal fun FolderImportSelectionModal(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
-                                        .background(accentColor.copy(alpha = 0.14f)),
+                                        .background(flatPillBg),
                                 ) {
                                     Icon(
                                         imageVector = SquartorIcons.CreateNewFolder,
@@ -856,7 +857,7 @@ internal fun FolderImportSelectionModal(
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
@@ -869,6 +870,7 @@ internal fun FolderImportSelectionModal(
                                         fontSize = 11.5.sp,
                                         maxLines = 1,
                                         style = TextStyle(
+                                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                             fontFeatureSettings = "tnum",
                                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         ),
@@ -942,11 +944,7 @@ internal fun FolderImportSelectionModal(
                                         .height(44.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (canConfirm) {
-                                                palette.primary.copy(alpha = if (isDark) 0.90f else 0.94f)
-                                            } else {
-                                                palette.primary.copy(alpha = 0.28f)
-                                            },
+                                            if (canConfirm) solidAccentFill else flatPillBg,
                                         )
                                         .clickable(enabled = canConfirm) {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -956,7 +954,7 @@ internal fun FolderImportSelectionModal(
                                 ) {
                                     Text(
                                         text = if (selectedCount > 0) "导入所选 ($selectedCount)" else "请选择书籍",
-                                        color = Color.White.copy(alpha = if (canConfirm) 1f else 0.65f),
+                                        color = if (canConfirm) Color.White else textPrimary.copy(alpha = 0.36f),
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -1243,7 +1241,7 @@ private fun FolderImportCoverGridTile(
             color = textMuted,
             fontSize = 10.sp,
             maxLines = 1,
-            style = TextStyle(fontFeatureSettings = "tnum"),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
         )
     }
 }

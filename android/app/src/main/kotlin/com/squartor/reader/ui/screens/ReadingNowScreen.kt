@@ -565,8 +565,9 @@ fun ReadingNowScreen(
         val maxHeightPx = with(stageGeomDensity) { maxHeight.toPx() }
         val upperStageBackdropHeightDp = upperPlateauBaseDp + stageCornerRadiusDp + 12.dp
 
-        // Full-stage 3D Card Flip controller (Tab 0 Front = 在读, Back = 在线漫画搜索)
-        // Mirrors StatsScreen's exact 3D perspective card flip physics (spring 0.84/360, cameraDistance 15*density).
+        // Full-stage T1 Vertical Sheet Deck controller (Tab 0 Front = 在读, Back = 在线漫画/轻小说发现)
+        // Mirrors StatsScreen's exact T1 vertical sheet-deck physics (`DualFace3DFlipPrimitives.kt`:
+        // incoming sheet glides vertically from bottom over the receding 0.95x front face, 0 rotationY).
         val homeSearchFlipHost = LocalHomeSearchFlipHost.current
         // Share ONE MutableFloatState (`homeSearchFlipHost.flipProgressState`) synchronously across
         // ReadingNowScreen, MainAppShell (`showSharedTopWaterfallState` & `rootPreBlur`), and TopBar
@@ -755,7 +756,7 @@ fun ReadingNowScreen(
             ) {
 
 
-                // Front face (`在读`): 3D Card Flip 0° -> -90°
+                // Front face (`在读`): T1 Vertical Sheet Deck receding layer (scale 1.0 -> 0.95, -12dp lift)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1342,7 +1343,7 @@ fun ReadingNowScreen(
                                         color = palette.text,
                                         fontSize = 13.sp,
                                         maxLines = 1,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Spacer(modifier = Modifier.width(1.dp))
@@ -1756,7 +1757,7 @@ fun ReadingNowScreen(
                     } // close Front flat-2D clip Box
                 } // close Front face Box
 
-                // Back face (`漫画 / 轻小说`): 1:1 StatsScreen 2A Specular 3D Card Flip +90° -> 0°
+                // Back face (`漫画 / 轻小说`): T1 Vertical Sheet Deck rising layer (glides up from bottom edge)
                 if (hasEverMountedSearchBackFace) {
                     ReadingNowSearchBackFaceLayer(
                         backFaceInLayoutState = backFaceInLayoutState,

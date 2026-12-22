@@ -521,11 +521,7 @@ fun GlobalAudiobookMiniBar(
                             }
                             .clip(coverShape)
                             .background(
-                                if (thumb != null && book?.format != BookFormat.txt) {
-                                    if (isLight) Color(0xFFE7E8EF) else Color(0xFF282B36)
-                                } else {
-                                    palette.primary.copy(alpha = if (isDark) 0.32f else 0.16f)
-                                },
+                                if (isLight) Color(0xFFE7E8EF) else Color(0xFF282B36),
                             )
                             .border(0.5.dp, coverRimColor, coverShape),
                     ) {
@@ -553,7 +549,7 @@ fun GlobalAudiobookMiniBar(
                                 Icon(
                                     imageVector = SquartorIcons.Headphones,
                                     contentDescription = null,
-                                    tint = palette.accentText,
+                                    tint = palette.text.copy(alpha = 0.84f),
                                     modifier = Modifier
                                         .align(Alignment.Center)
                                         .size(14.dp),
@@ -577,6 +573,7 @@ fun GlobalAudiobookMiniBar(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
+                                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 shadow = titleHalo,
                             ),
@@ -589,6 +586,7 @@ fun GlobalAudiobookMiniBar(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
+                                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
                         )

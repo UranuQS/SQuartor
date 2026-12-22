@@ -25,7 +25,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1015,6 +1015,7 @@ internal fun OnlineBrowseFeedGridView(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columnsCount),
                     state = activeGridState,
+                    flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                     contentPadding = PaddingValues(
                         top = effectiveTopPadding,
                         start = horizontalFeedPadding,
@@ -1374,9 +1375,8 @@ internal fun OnlineBrowseFeedGridView(
                                     .fillMaxWidth()
                                     .padding(top = 14.dp, bottom = 10.dp),
                             ) {
-                                CircularProgressIndicator(
+                                LiquidGlassActivityIndicator(
                                     color = accent,
-                                    strokeWidth = 1.8.dp,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(

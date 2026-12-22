@@ -9,7 +9,12 @@ import android.graphics.ColorMatrixColorFilter as AndroidColorMatrixColorFilter
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RectF as AndroidRectF
 import android.graphics.Shader as AndroidShader
+import android.os.Build
+import android.util.LruCache
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -42,8 +47,20 @@ import androidx.compose.ui.util.lerp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.StatsEchoCoverFilter
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 @Immutable
 internal data class StatsEchoFilterVisualSpec(
@@ -54,6 +71,7 @@ internal data class StatsEchoFilterVisualSpec(
     val fallbackDesatMix: Float,
     val innerBezelAlpha: Float,
     val isMangaInkStyle: Boolean = false,
+    val darkPlateDimAlpha: Float = 0f,
 )
 
 private class PosterBitmapDrawScratch {
@@ -116,6 +134,244 @@ internal object MangaScreentoneShaderCache {
 }
 
 /**
+ * Asynchronous LRU cache that bakes native-resolution **45° luminance-modulated Japanese AM manga
+ * halftone** bitmaps for Stats PosterWall outer echo covers (`漫画黑白`).
+ *
+ * - Preserves full native thumbnail sharpness (up to 600px, zero blurry downscale mush!) so anime
+ *   eyes, lineart, and Japanese titles stay razor-crisp, while applying fine authentic Japanese
+ *   tankobon 45° AM halftone dots (`~104` cells across short edge) + subtle 3x3 DoG ink crispening
+ *   mapped onto `#11141B` sumi ink .. `#DADDE2` recessed manga paper with hardware mipmaps.
+ * - World-locked 1:1 with each cover tile at 144Hz: ZERO phase swimming, ZERO strobe flashing,
+ *   ZERO UI-thread stalls (bounded 2-worker `Dispatchers.Default` pool), and 1 single hardware
+ *   `drawBitmap` per tile.
+ */
+internal object StatsMangaHalftoneCache {
+    private val bakeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val bakePermits = Semaphore(permits = 2)
+    private val inFlight = ConcurrentHashMap.newKeySet<Long>()
+    private val tickPending = AtomicBoolean(false)
+
+    // 64 MB LRU (~70+ native-resolution plates) prevents granularity switches (`周 <-> 月 <-> 年 <-> 全部`)
+    // from evicting active echo plates while preserving 100% native thumbnail sharpness (0 downscale!).
+    private val cache = object : LruCache<Long, AndroidBitmap>(64 * 1024) {
+        override fun sizeOf(key: Long, value: AndroidBitmap): Int =
+            maxOf(1, (value.width * value.height * 4) / 1024)
+    }
+
+    var versionTick by mutableIntStateOf(0)
+        private set
+
+    private fun keyFor(src: AndroidBitmap): Long {
+        val idHash = System.identityHashCode(src).toLong() and 0xFFFFFFFFL
+        val dims = ((src.width.toLong() and 0xFFFFL) shl 16) or (src.height.toLong() and 0xFFFFL)
+        return (idHash shl 32) xor dims
+    }
+
+    fun getOrRequest(src: AndroidBitmap): AndroidBitmap? {
+        if (src.isRecycled || src.width <= 1 || src.height <= 1) return null
+        val key = keyFor(src)
+        val cached = cache.get(key)
+        if (cached != null && !cached.isRecycled) return cached
+        if (inFlight.add(key)) {
+            bakeScope.launch {
+                try {
+                    val baked = bakePermits.withPermit {
+                        runCatching { bakeMangaHalftonePlate(src) }.getOrNull()
+                    }
+                    if (baked != null) {
+                        cache.put(key, baked)
+                        scheduleTickBump()
+                    }
+                } finally {
+                    inFlight.remove(key)
+                }
+            }
+        }
+        return null
+    }
+
+    fun prewarm(bitmaps: Collection<ImageBitmap?>) {
+        for (img in bitmaps) {
+            if (img != null) {
+                getOrRequest(img.asAndroidBitmap())
+            }
+        }
+    }
+
+    private fun scheduleTickBump() {
+        if (tickPending.compareAndSet(false, true)) {
+            bakeScope.launch {
+                delay(16L)
+                tickPending.set(false)
+                withContext(Dispatchers.Main.immediate) {
+                    versionTick += 1
+                }
+            }
+        }
+    }
+
+    private fun blur3x3(src: FloatArray, dst: FloatArray, tmp: FloatArray, w: Int, h: Int) {
+        val lastX = w - 1
+        val lastY = h - 1
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                val xl = if (x > 0) x - 1 else 0
+                val xr = if (x < lastX) x + 1 else lastX
+                tmp[row + x] = 0.25f * src[row + xl] + 0.50f * src[row + x] + 0.25f * src[row + xr]
+            }
+        }
+        for (y in 0 until h) {
+            val row = y * w
+            val rowU = (if (y > 0) y - 1 else 0) * w
+            val rowD = (if (y < lastY) y + 1 else lastY) * w
+            for (x in 0 until w) {
+                dst[row + x] = 0.25f * tmp[rowU + x] + 0.50f * tmp[row + x] + 0.25f * tmp[rowD + x]
+            }
+        }
+    }
+
+    internal fun bakeMangaHalftonePlate(src: AndroidBitmap): AndroidBitmap? {
+        if (src.isRecycled || src.width <= 1 || src.height <= 1) return null
+        val readableSrc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            src.config == AndroidBitmap.Config.HARDWARE
+        ) {
+            src.copy(AndroidBitmap.Config.ARGB_8888, false) ?: return null
+        } else {
+            src
+        }
+        return try {
+            // Preserve full native thumbnail resolution (zero blurry downscale mush!); only cap
+            // huge raw covers > 600px or gently upscale tiny < 280px thumbs so 45° dots stay crisp.
+            val maxDim = maxOf(readableSrc.width, readableSrc.height)
+            val minDim = minOf(readableSrc.width, readableSrc.height)
+            val scale = when {
+                maxDim > 600 -> 600f / maxDim.toFloat()
+                minDim < 280 -> 280f / minDim.toFloat()
+                else -> 1f
+            }
+            val plateW = (readableSrc.width * scale).roundToInt().coerceIn(64, 600)
+            val plateH = (readableSrc.height * scale).roundToInt().coerceIn(64, 600)
+
+            val workSrc = if (readableSrc.width.toLong() * readableSrc.height.toLong() > 900_000L) {
+                AndroidBitmap.createScaledBitmap(readableSrc, plateW, plateH, true)
+            } else {
+                readableSrc
+            }
+            val srcW = workSrc.width
+            val srcH = workSrc.height
+            val srcPixels = IntArray(srcW * srcH)
+            try {
+                workSrc.getPixels(srcPixels, 0, srcW, 0, 0, srcW, srcH)
+            } finally {
+                if (workSrc !== readableSrc) {
+                    workSrc.recycle()
+                }
+            }
+
+            val plateLen = plateW * plateH
+            val rawLuma = FloatArray(plateLen)
+            val inv255 = 1f / 255f
+            if (srcW == plateW && srcH == plateH) {
+                for (i in 0 until plateLen) {
+                    val p = srcPixels[i]
+                    val r = (p ushr 16) and 0xFF
+                    val g = (p ushr 8) and 0xFF
+                    val b = p and 0xFF
+                    rawLuma[i] = (0.2126f * r + 0.7152f * g + 0.0722f * b) * inv255
+                }
+            } else {
+                // Crisp bilinear sampling directly onto full native/target plate resolution
+                val xScale = (srcW - 1f) / (plateW - 1f).coerceAtLeast(1f)
+                val yScale = (srcH - 1f) / (plateH - 1f).coerceAtLeast(1f)
+                for (y in 0 until plateH) {
+                    val fy = y * yScale
+                    val y0 = fy.toInt().coerceIn(0, srcH - 1)
+                    val y1 = (y0 + 1).coerceAtMost(srcH - 1)
+                    val wy = fy - y0
+                    val r0 = y0 * srcW
+                    val r1 = y1 * srcW
+                    val outRow = y * plateW
+                    for (x in 0 until plateW) {
+                        val fx = x * xScale
+                        val x0 = fx.toInt().coerceIn(0, srcW - 1)
+                        val x1 = (x0 + 1).coerceAtMost(srcW - 1)
+                        val wx = fx - x0
+                        val p00 = srcPixels[r0 + x0]
+                        val p10 = srcPixels[r0 + x1]
+                        val p01 = srcPixels[r1 + x0]
+                        val p11 = srcPixels[r1 + x1]
+                        val l00 = 0.2126f * ((p00 ushr 16) and 0xFF) + 0.7152f * ((p00 ushr 8) and 0xFF) + 0.0722f * (p00 and 0xFF)
+                        val l10 = 0.2126f * ((p10 ushr 16) and 0xFF) + 0.7152f * ((p10 ushr 8) and 0xFF) + 0.0722f * (p10 and 0xFF)
+                        val l01 = 0.2126f * ((p01 ushr 16) and 0xFF) + 0.7152f * ((p01 ushr 8) and 0xFF) + 0.0722f * (p01 and 0xFF)
+                        val l11 = 0.2126f * ((p11 ushr 16) and 0xFF) + 0.7152f * ((p11 ushr 8) and 0xFF) + 0.0722f * (p11 and 0xFF)
+                        val top = l00 + (l10 - l00) * wx
+                        val bot = l01 + (l11 - l01) * wx
+                        rawLuma[outRow + x] = (top + (bot - top) * wy) * inv255
+                    }
+                }
+            }
+
+            // Compute subtle 3x3 DoG manga ink lineart crispening without blurring the base image!
+            val localAvg = FloatArray(plateLen)
+            val tmp = FloatArray(plateLen)
+            blur3x3(rawLuma, localAvg, tmp, plateW, plateH)
+
+            // Fine Japanese tankobon 45° AM manga screentone (~104 cells across short edge — 2x finer
+            // than coarse newspaper dots, keeping anime eyes & Japanese kanji razor-crisp!)
+            val outPixels = IntArray(plateLen)
+            val shortSide = minOf(plateW, plateH).toFloat()
+            val cellPx = (shortSide / 104f).coerceIn(3.2f, 5.2f)
+            val invCell = 0.70710678f / cellPx
+            val aa = 0.72f / cellPx
+            val inv2Aa = 1f / (2f * aa)
+
+            for (y in 0 until plateH) {
+                val outRow = y * plateW
+                val gy = (y shr 1).toFloat() * 0.00583715f
+                for (x in 0 until plateW) {
+                    val idx = outRow + x
+                    val orig = rawLuma[idx]
+                    val baseLuma = ((orig - 0.48f) * 1.18f + 0.50f).coerceIn(0f, 1f)
+                    val dog = ((localAvg[idx] - orig - 0.018f) * 4.2f).coerceIn(0f, 1f)
+
+                    val rx = (x + y) * invCell
+                    val ry = (-x + y) * invCell
+                    val ux = rx - floor(rx) - 0.5f
+                    val uy = ry - floor(ry) - 0.5f
+                    val dist = sqrt(ux * ux + uy * uy)
+                    val dotR = sqrt(1f - baseLuma) * 0.515f
+                    val tAa = ((dist - (dotR - aa)) * inv2Aa).coerceIn(0f, 1f)
+                    val dotCover = 1f - tAa * tAa * (3f - 2f * tAa)
+
+                    val hDot = (x shr 1).toFloat() * 0.06711056f + gy
+                    val nRaw = 52.9829189f * (hDot - floor(hDot))
+                    val grain = ((nRaw - floor(nRaw)) - 0.5f) * 0.016f
+
+                    val finalLuma = (baseLuma * 0.68f + (1f - dotCover) * 0.32f - dog * 0.14f + grain)
+                        .coerceIn(0f, 1f)
+
+                    // Cool Japanese sumi ink (#11141B) to restrained manga tankobon paper (#DADDE2)
+                    val r = (17f + finalLuma * 201f).toInt().coerceIn(0, 255)
+                    val g = (20f + finalLuma * 201f).toInt().coerceIn(0, 255)
+                    val b = (27f + finalLuma * 199f).toInt().coerceIn(0, 255)
+                    outPixels[idx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+
+            val outBmp = AndroidBitmap.createBitmap(plateW, plateH, AndroidBitmap.Config.ARGB_8888)
+            outBmp.setPixels(outPixels, 0, plateW, 0, 0, plateW, plateH)
+            outBmp.setHasMipMap(true)
+            outBmp
+        } finally {
+            if (readableSrc !== src) {
+                readableSrc.recycle()
+            }
+        }
+    }
+}
+
+/**
  * Builds lightweight hardware-accelerated `ColorFilter.colorMatrix` + veil parameters for outer
  * repeated background covers (`tile.isEcho == true`) on the Stats Poster Wall.
  * Computed ONLY when `(filter, themePrimary)` changes (0 per-frame allocations / 0 RenderEffect FBOs).
@@ -123,18 +379,18 @@ internal object MangaScreentoneShaderCache {
 internal fun buildStatsEchoFilterSpec(
     filter: StatsEchoCoverFilter,
     themePrimary: Color,
+    isDark: Boolean = false,
 ): StatsEchoFilterVisualSpec = when (filter) {
     StatsEchoCoverFilter.mangaBw -> {
         val sat = AndroidColorMatrix().apply { setSaturation(0f) }
-        // Crisp high-contrast Japanese manga ink tone curve (deep blacks, clean paper midtones,
-        // restrained peak highlights so central full-color covers stay unmistakably dominant).
-        val c = 1.34f
-        val bias = -46f
+        // Photometrically 1:1 matched to `bakeMangaHalftonePlate` (#11141B sumi ink .. #DADDE2
+        // tankobon paper) + identical `darkPlateDimAlpha` wash so unbaked cold-boot covers and
+        // baked halftone plates share exact brightness, contrast, and cool slate hue (0 RGB pop!).
         val ink = AndroidColorMatrix(
             floatArrayOf(
-                c, 0f, 0f, 0f, bias,
-                0f, c, 0f, 0f, bias,
-                0f, 0f, c, 0f, bias,
+                0.91f, 0f, 0f, 0f, 4f,
+                0f, 0.91f, 0f, 0f, 7f,
+                0f, 0f, 0.90f, 0f, 14f,
                 0f, 0f, 0f, 1f, 0f,
             ),
         )
@@ -143,20 +399,22 @@ internal fun buildStatsEchoFilterSpec(
             filter = filter,
             imageColorFilter = ColorFilter.colorMatrix(ComposeColorMatrix(ink.array)),
             androidColorFilter = AndroidColorMatrixColorFilter(ink),
-            veilColor = Color(0xFF0A0C12).copy(alpha = 0.16f),
+            veilColor = Color.Transparent,
             fallbackDesatMix = 0.92f,
-            innerBezelAlpha = 0.24f,
+            innerBezelAlpha = if (isDark) 0.20f else 0.24f,
             isMangaInkStyle = true,
+            darkPlateDimAlpha = if (isDark) 0.34f else 0f,
         )
     }
 
     StatsEchoCoverFilter.dimmed -> {
         val sat = AndroidColorMatrix().apply { setSaturation(0.74f) }
+        val gain = if (isDark) 0.48f else 0.56f
         val dim = AndroidColorMatrix(
             floatArrayOf(
-                0.56f, 0f, 0f, 0f, 0f,
-                0f, 0.56f, 0f, 0f, 0f,
-                0f, 0f, 0.58f, 0f, 2f,
+                gain, 0f, 0f, 0f, 0f,
+                0f, gain, 0f, 0f, 0f,
+                0f, 0f, gain + 0.02f, 0f, 2f,
                 0f, 0f, 0f, 1f, 0f,
             ),
         )
@@ -165,7 +423,7 @@ internal fun buildStatsEchoFilterSpec(
             filter = filter,
             imageColorFilter = ColorFilter.colorMatrix(ComposeColorMatrix(dim.array)),
             androidColorFilter = AndroidColorMatrixColorFilter(dim),
-            veilColor = Color(0xFF06080E).copy(alpha = 0.32f),
+            veilColor = Color(0xFF06080E).copy(alpha = if (isDark) 0.42f else 0.32f),
             fallbackDesatMix = 0.30f,
             innerBezelAlpha = 0.11f,
         )
@@ -263,7 +521,7 @@ internal fun premeasurePosterTileLabels(
             convertAppTraditionalToSimplified,
         )
         val memoKey = if (memoCache != null) {
-            "v2|${mt.sourceId}|$resolvedTitle|${unit.seconds}|${unit.volumeCount}|${maxTextW / 4}|$sizeBucket|$hasSub|$hasBadge"
+            "v3|${mt.sourceId}|$resolvedTitle|${unit.seconds}|${unit.volumeCount}|${maxTextW / 4}|$sizeBucket|$hasSub|$hasBadge"
         } else {
             null
         }
@@ -298,9 +556,9 @@ internal fun premeasurePosterTileLabels(
             textMeasurer.measure(
                 text = if (unit.seconds > 0) formatShortDuration(unit.seconds) else "本期未读",
                 style = TabularNumStyle.copy(
-                    color = Color.White.copy(alpha = if (unit.seconds > 0) 0.84f else 0.62f),
+                    color = Color.White.copy(alpha = if (unit.seconds > 0) 0.90f else 0.68f),
                     fontSize = subSp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     shadow = Shadow(Color.Black.copy(alpha = 0.78f), Offset(0f, 1.2f), 5f),
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
@@ -488,6 +746,7 @@ private fun DrawScope.drawSinglePosterTileFloat(
     isScrubDimmed: Boolean,
     isScrubHighlighted: Boolean,
     drawLabels: Boolean,
+    bottomScrimAlphaOverride: Float = -1f,
     echoFilterSpec: StatsEchoFilterVisualSpec,
     palette: AppPalette,
     metrics: StatsPosterTileDrawMetrics,
@@ -536,6 +795,7 @@ private fun DrawScope.drawSinglePosterTileFloat(
             topLeft = Offset(fillL, fillT),
             size = Size(fillW, fillH),
         )
+        var usedBakedMangaPlate = false
         // Pure continuous sub-pixel float ContentScale.Crop (`src = null` -> ZERO integer srcRect
         // crop-stepping!). Eliminates all +-2..4px mid-flight artwork pops & backward snaps at 144Hz!
         if (coverBmp != null) {
@@ -562,7 +822,31 @@ private fun DrawScope.drawSinglePosterTileFloat(
             val scratch = posterBitmapDrawScratchLocal.get()!!
             scratch.dstRectF.set(imgLeft, imgTop, imgLeft + imgW, imgTop + imgH)
             val androidBmp = coverBmp.asAndroidBitmap()
-            if (isFocusedTile && tile.isEcho && activeAndroidColorFilter != null && echoFade < 0.995f) {
+            val mangaPlateBmp = if (echoFade > 0.005f && echoFilterSpec.isMangaInkStyle) {
+                StatsMangaHalftoneCache.getOrRequest(androidBmp)
+            } else {
+                null
+            }
+            if (mangaPlateBmp != null) {
+                usedBakedMangaPlate = true
+                if (isFocusedTile && tile.isEcho && echoFade < 0.995f) {
+                    drawIntoCanvas { canvas ->
+                        scratch.paint.colorFilter = null
+                        scratch.paint.alpha = (alphaFactor * 255f).roundToInt().coerceIn(0, 255)
+                        canvas.nativeCanvas.drawBitmap(androidBmp, null, scratch.dstRectF, scratch.paint)
+                        if (echoFade > 0.005f) {
+                            scratch.paint.alpha = (alphaFactor * echoFade * 255f).roundToInt().coerceIn(0, 255)
+                            canvas.nativeCanvas.drawBitmap(mangaPlateBmp, null, scratch.dstRectF, scratch.paint)
+                        }
+                    }
+                } else {
+                    scratch.paint.colorFilter = null
+                    scratch.paint.alpha = (alphaFactor * 255f).roundToInt().coerceIn(0, 255)
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawBitmap(mangaPlateBmp, null, scratch.dstRectF, scratch.paint)
+                    }
+                }
+            } else if (isFocusedTile && tile.isEcho && activeAndroidColorFilter != null && echoFade < 0.995f) {
                 drawIntoCanvas { canvas ->
                     scratch.paint.colorFilter = null
                     scratch.paint.alpha = (alphaFactor * 255f).roundToInt().coerceIn(0, 255)
@@ -604,9 +888,19 @@ private fun DrawScope.drawSinglePosterTileFloat(
             )
         }
 
-        // Atmospheric echo veil & subtle 45° manga halftone screentone over outer tiles
-        // (keeps core `!tile.isEcho` covers 100% vivid full-color!)
-        if (echoFade > 0.01f && echoFilterSpec.veilColor.alpha > 0.005f) {
+        // Unified atmospheric echo dim wash: applies the EXACT same `darkPlateDimAlpha` to both
+        // baked 45° AM manga plates and unbaked fallback covers so luminance & color temperature
+        // stay 100% locked across cache hits and cold-boot async bakes (0 color/brightness pop!).
+        if (echoFade > 0.01f && echoFilterSpec.darkPlateDimAlpha > 0.005f) {
+            drawRect(
+                color = Color(0xFF07090E).copy(
+                    alpha = echoFilterSpec.darkPlateDimAlpha * echoFade * alphaFactor,
+                ),
+                topLeft = Offset(fillL, fillT),
+                size = Size(fillW, fillH),
+            )
+        }
+        if (!usedBakedMangaPlate && echoFade > 0.01f && echoFilterSpec.veilColor.alpha > 0.005f) {
             drawRect(
                 color = echoFilterSpec.veilColor.copy(
                     alpha = echoFilterSpec.veilColor.alpha * echoFade * alphaFactor,
@@ -615,123 +909,161 @@ private fun DrawScope.drawSinglePosterTileFloat(
                 size = Size(fillW, fillH),
             )
         }
-        if (echoFade > 0.02f && echoFilterSpec.isMangaInkStyle) {
-            // World-locked fine halftone dots move 1:1 with covers (zero phase swimming/strobe!),
-            // and gently dissolve away during deep focus magnification (`zoom > 1.8x`) so dots
-            // never turn into giant fuzzy polka dots.
-            val curZoomApprox = (1f / strokeScale.coerceAtLeast(0.05f))
-            val deepZoomFade = (1f - ((curZoomApprox - 1.8f) / 1.8f).coerceIn(0f, 1f))
-            val toneAlpha = 0.12f * echoFade * alphaFactor * deepZoomFade
-            if (toneAlpha > 0.006f) {
-                val tonePaint = MangaScreentoneShaderCache.paintForAlpha(toneAlpha)
-                if (tonePaint != null) {
-                    drawIntoCanvas { canvas ->
-                        canvas.nativeCanvas.drawRect(fillL, fillT, fillL + fillW, fillT + fillH, tonePaint)
+
+        // Pass-1 bottom gradient scrim drawn inside the EXACT SAME `clipRect(drawL, drawT, drawR, drawB)`
+        // as the cover bitmap with `edgePad` overfill on left, right, and bottom — eliminates 100% of
+        // fractional-pixel AA bright white edge fringes during pan & pinch zoom!
+        if (!isFocusedTile && !tile.isEcho && bottomScrimAlphaOverride > 0.01f) {
+            val scrimA = (bottomScrimAlphaOverride * alphaFactor).coerceIn(0f, 1f)
+            if (scrimA > 0.01f) {
+                val scrimTop = drawT + hF * 0.64f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.46f to Color(0x6E07080D).copy(alpha = 0.43f * scrimA),
+                        1.0f to Color(0xC807080D).copy(alpha = 0.78f * scrimA),
+                        startY = scrimTop,
+                        endY = drawB,
+                    ),
+                    topLeft = Offset(fillL, scrimTop),
+                    size = Size(fillW, (drawB + edgePad) - scrimTop),
+                )
+            }
+        }
+
+        // Resting inner-core bottom gradient + pre-measured title/duration/series tag.
+        // On the focused tile (`isFocusedTile == true`), the Compose One-Shot Hero layer owns
+        // continuous Title & Duration morphing from `t = 0 -> 1` (0 fade-out/re-fade!), so Pass 3
+        // keeps ONLY the smooth bottom contrast scrim handoff (`1f - smoothFocus` <-> `vaBottom`)
+        // and the fading top-left series/format badge (`restingBadgeAlpha`).
+        val restingScrimAlpha = if (isFocusedTile) (1f - smoothFocus).coerceIn(0f, 1f) else 1f
+        val restingBadgeAlpha = if (isFocusedTile) (1f - focusT * 2.4f).coerceIn(0f, 1f) else 1f
+        val tileWDp = wF / metrics.density
+        val tileHDp = hF / metrics.density
+        if (drawLabels && !tile.isEcho && labels != null && (restingScrimAlpha > 0.01f || restingBadgeAlpha > 0.01f) && tileWDp >= 44f && tileHDp >= 40f) {
+            val zoomLabelFade = ((minOf(tileWDp / 56f, tileHDp / 48f) - 0.78f) / 0.34f).coerceIn(0f, 1f)
+            val scrimA = restingScrimAlpha * alphaFactor * zoomLabelFade
+            val badgeA = restingBadgeAlpha * alphaFactor * zoomLabelFade
+            if (scrimA > 0.01f) {
+                val scrimTop = drawT + hF * 0.64f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.46f to Color(0x6E07080D).copy(alpha = 0.43f * scrimA),
+                        1.0f to Color(0xC807080D).copy(alpha = 0.78f * scrimA),
+                        startY = scrimTop,
+                        endY = drawB,
+                    ),
+                    topLeft = Offset(fillL, scrimTop),
+                    size = Size(fillW, (drawB + edgePad) - scrimTop),
+                )
+            }
+            if (!isFocusedTile && badgeA > 0.01f) {
+                val padH = if (tileWDp >= 110f) metrics.padHLargePx else metrics.padHSmallPx
+                val padV = if (tileWDp >= 110f) metrics.padVLargePx else metrics.padVSmallPx
+                val subLayout = labels.subLayout
+                val availW = (wF - padH * 2f).coerceAtLeast(1f)
+                val contentMaxW = maxOf(
+                    labels.titleLayout.size.width.toFloat(),
+                    subLayout?.size?.width?.toFloat() ?: 0f,
+                ).coerceAtLeast(1f)
+                val totalTextH = labels.titleLayout.size.height.toFloat() +
+                    (subLayout?.let { it.size.height.toFloat() + metrics.subGapPx } ?: 0f)
+                val availH = (hF - padV * 2f).coerceAtLeast(1f)
+                val scaleW = (availW / contentMaxW).coerceAtMost(1f)
+                val scaleH = if (totalTextH > availH * 0.56f) ((availH * 0.56f) / totalTextH).coerceAtMost(1f) else 1f
+                val textScale = minOf(scaleW, scaleH).coerceIn(0.42f, 1f)
+                withTransform({
+                    if (textScale < 0.998f) {
+                        scale(scaleX = textScale, scaleY = textScale, pivot = Offset(drawL + padH, drawB - padV))
+                    }
+                }) {
+                    var cursorBottom = drawB - padV
+                    val subH = subLayout?.let { it.size.height + metrics.subGapPx } ?: 0f
+                    if (subLayout != null && (cursorBottom - subH - labels.titleLayout.size.height) >= drawT + padV - (hF * (1f / textScale - 1f))) {
+                        val subY = cursorBottom - subLayout.size.height
+                        drawText(subLayout, topLeft = Offset(drawL + padH, subY), alpha = badgeA)
+                        cursorBottom = subY - metrics.subGapPx
+                    }
+                    val titleY = cursorBottom - labels.titleLayout.size.height
+                    drawText(labels.titleLayout, topLeft = Offset(drawL + padH, titleY), alpha = badgeA)
+                }
+            }
+            if (badgeA > 0.01f) {
+                labels.badgeLayout?.let { badge ->
+                    val bw = badge.size.width + metrics.badgePadHPx * 2f
+                    val bh = badge.size.height + metrics.badgePadVPx * 2f
+                    val bx = drawL + metrics.badgeOffsetPx
+                    val by = drawT + metrics.badgeOffsetPx
+                    // Avoid overlapping Android system status bar clock when a full-bleed `All` tile starts at y=0
+                    if (by >= metrics.topInsetPx * 0.85f && bw + metrics.badgeOffsetPx * 2f <= wF) {
+                        drawRoundRect(
+                            color = Color(0x980A0C12).copy(alpha = 0.60f * badgeA),
+                            topLeft = Offset(bx, by),
+                            size = Size(bw, bh),
+                            cornerRadius = CornerRadius(metrics.badgeCornerPx, metrics.badgeCornerPx),
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.18f * badgeA),
+                            topLeft = Offset(bx, by),
+                            size = Size(bw, bh),
+                            cornerRadius = CornerRadius(metrics.badgeCornerPx, metrics.badgeCornerPx),
+                            style = Stroke(width = metrics.badgeStrokePx),
+                        )
+                        drawText(
+                            badge,
+                            topLeft = Offset(bx + metrics.badgePadHPx, by + metrics.badgePadVPx),
+                            alpha = badgeA,
+                        )
                     }
                 }
             }
         }
 
-        // Resting inner-core bottom gradient + pre-measured title/duration/series tag
-        // (fades smoothly out on the focused tile as the full on-cover HUD fades in!)
-        val restingLabelAlpha = if (isFocusedTile) (1f - focusT * 2.4f).coerceIn(0f, 1f) else 1f
-        val tileWDp = wF / metrics.density
-        val tileHDp = hF / metrics.density
-        if (drawLabels && !tile.isEcho && labels != null && restingLabelAlpha > 0.01f && tileWDp >= 54f && tileHDp >= 48f) {
-            val la = restingLabelAlpha * alphaFactor
-            val scrimTop = drawT + hF * 0.64f
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.0f to Color.Transparent,
-                    0.46f to Color(0x6E07080D).copy(alpha = 0.43f * la),
-                    1.0f to Color(0xC807080D).copy(alpha = 0.78f * la),
-                    startY = scrimTop,
-                    endY = drawB,
-                ),
-                topLeft = Offset(drawL, scrimTop),
-                size = Size(wF, drawB - scrimTop),
-            )
-            val padH = if (tileWDp >= 110f) metrics.padHLargePx else metrics.padHSmallPx
-            val padV = if (tileWDp >= 110f) metrics.padVLargePx else metrics.padVSmallPx
-            var cursorBottom = drawB - padV
-            val subLayout = labels.subLayout
-            val subH = subLayout?.let { it.size.height + metrics.subGapPx } ?: 0f
-            if (subLayout != null && (cursorBottom - subH - labels.titleLayout.size.height) >= drawT + padV) {
-                val subY = cursorBottom - subLayout.size.height
-                drawText(subLayout, topLeft = Offset(drawL + padH, subY), alpha = la)
-                cursorBottom = subY - metrics.subGapPx
-            }
-            val titleY = cursorBottom - labels.titleLayout.size.height
-            if (titleY >= drawT + padV * 0.5f) {
-                drawText(labels.titleLayout, topLeft = Offset(drawL + padH, titleY), alpha = la)
-            }
-
-            labels.badgeLayout?.let { badge ->
-                val bw = badge.size.width + metrics.badgePadHPx * 2f
-                val bh = badge.size.height + metrics.badgePadVPx * 2f
-                val bx = drawL + metrics.badgeOffsetPx
-                val by = drawT + metrics.badgeOffsetPx
-                // Avoid overlapping Android system status bar clock when a full-bleed `All` tile starts at y=0
-                if (by >= metrics.topInsetPx * 0.85f) {
-                    drawRoundRect(
-                        color = Color(0x980A0C12).copy(alpha = 0.60f * la),
-                        topLeft = Offset(bx, by),
-                        size = Size(bw, bh),
-                        cornerRadius = CornerRadius(metrics.badgeCornerPx, metrics.badgeCornerPx),
-                    )
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.18f * la),
-                        topLeft = Offset(bx, by),
-                        size = Size(bw, bh),
-                        cornerRadius = CornerRadius(metrics.badgeCornerPx, metrics.badgeCornerPx),
-                        style = Stroke(width = metrics.badgeStrokePx),
-                    )
-                    drawText(
-                        badge,
-                        topLeft = Offset(bx + metrics.badgePadHPx, by + metrics.badgePadVPx),
-                        alpha = la,
-                    )
-                }
-            }
-        }
-
-        // Tasteful perimeter dark vignette ("一圈遮暗，不要太过") + soft bottom legibility cushion on focused tile
-        if (isFocusedTile && focusT > 0.04f) {
+        // Tasteful perimeter dark vignette ("一圈遮暗，不要太过") + continuous bottom legibility cushion
+        // (`vaBottom = smoothFocus` mirrors resting scrim's `1f - smoothFocus` so contrast behind
+        // one-shot morphing white Title & Duration stays 100% steady from t = 0 -> 1!)
+        if (isFocusedTile && focusT > 0.004f) {
             val va = ((focusT - 0.08f) / 0.72f).coerceIn(0f, 1f) * alphaFactor
-            val rad = hypot(wF, hF) * 0.56f
-            drawRect(
-                brush = Brush.radialGradient(
-                    0.00f to Color.Transparent,
-                    0.48f to Color(0xFF05060B).copy(alpha = 0.04f * va),
-                    0.76f to Color(0xFF05060B).copy(alpha = 0.22f * va),
-                    1.00f to Color(0xFF05060B).copy(alpha = 0.44f * va),
-                    center = Offset(drawL + wF * 0.5f, drawT + hF * 0.44f),
-                    radius = rad.coerceAtLeast(1f),
-                ),
-                topLeft = Offset(drawL, drawT),
-                size = Size(wF, hF),
-            )
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.0f to Color(0xFF05060B).copy(alpha = 0.26f * va),
-                    1.0f to Color.Transparent,
-                    startY = drawT,
-                    endY = drawT + hF * 0.20f,
-                ),
-                topLeft = Offset(drawL, drawT),
-                size = Size(wF, hF * 0.20f),
-            )
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.00f to Color.Transparent,
-                    0.44f to Color(0xFF05060B).copy(alpha = 0.28f * va),
-                    1.00f to Color(0xFF05060B).copy(alpha = 0.66f * va),
-                    startY = drawT + hF * 0.52f,
-                    endY = drawB,
-                ),
-                topLeft = Offset(drawL, drawT + hF * 0.52f),
-                size = Size(wF, hF * 0.48f),
-            )
+            val vaBottom = smoothFocus * alphaFactor
+            if (va > 0.005f) {
+                val rad = hypot(wF, hF) * 0.56f
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0.00f to Color.Transparent,
+                        0.48f to Color(0xFF05060B).copy(alpha = 0.04f * va),
+                        0.76f to Color(0xFF05060B).copy(alpha = 0.22f * va),
+                        1.00f to Color(0xFF05060B).copy(alpha = 0.44f * va),
+                        center = Offset(drawL + wF * 0.5f, drawT + hF * 0.44f),
+                        radius = rad.coerceAtLeast(1f),
+                    ),
+                    topLeft = Offset(fillL, fillT),
+                    size = Size(fillW, fillH),
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color(0xFF05060B).copy(alpha = 0.26f * va),
+                        1.0f to Color.Transparent,
+                        startY = drawT,
+                        endY = drawT + hF * 0.20f,
+                    ),
+                    topLeft = Offset(fillL, fillT),
+                    size = Size(fillW, (drawT + hF * 0.20f) - fillT),
+                )
+            }
+            if (vaBottom > 0.005f) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        0.44f to Color(0xFF05060B).copy(alpha = 0.28f * vaBottom),
+                        1.00f to Color(0xFF05060B).copy(alpha = 0.66f * vaBottom),
+                        startY = drawT + hF * 0.52f,
+                        endY = drawB,
+                    ),
+                    topLeft = Offset(fillL, drawT + hF * 0.52f),
+                    size = Size(fillW, (drawB + edgePad) - (drawT + hF * 0.52f)),
+                )
+            }
         }
 
         // Dimming for non-matching scrub tiles (focus neighbor dimming is applied ONCE as a
@@ -835,6 +1167,11 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
     val worldVisRight = (size.width - camPanX) * invZ
     val worldVisBottom = (size.height - camPanY) * invZ
 
+    val groutScreenPx = metrics.strokeOuterPx
+    val baseZoomForLabels = focusedTile?.startUserZoom?.coerceAtLeast(0.08f) ?: safeZ
+    val pass1RawFade = if (isFocusing) (1f - clampedFocusT * 2.2f).coerceIn(0f, 1f) else 1f
+    val pass1LabelFade = pass1RawFade * pass1RawFade * (3f - 2f * pass1RawFade)
+
     // Pass 1: All wall tiles drawn in world coordinates under ONE continuous GPU camera transform
     // (0px gutter breathing, 0% neighbor aspect distortion during both pan/pinch AND in-place focus zoom!)
     withTransform({
@@ -862,6 +1199,20 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
             }
             val unit = layerUnitMap[tile.sourceId] ?: continue
             val isScrubHit = scrubbedBookIds == null || unit.memberBookIds.any { it in scrubbedBookIds }
+            val scrimAlpha = if (!tile.isEcho && layerLabels != null && pass1LabelFade > 0.008f && layerLabels[tile.sourceId] != null) {
+                val baseTileWDp = (tile.width * baseZoomForLabels - groutScreenPx * 2f).coerceAtLeast(1f) / metrics.density
+                val baseTileHDp = (tile.height * baseZoomForLabels - groutScreenPx * 2f).coerceAtLeast(1f) / metrics.density
+                if (baseTileWDp >= 54f && baseTileHDp >= 48f) {
+                    val liveTileWDp = (tile.width * safeZ - groutScreenPx * 2f).coerceAtLeast(1f) / metrics.density
+                    val liveTileHDp = (tile.height * safeZ - groutScreenPx * 2f).coerceAtLeast(1f) / metrics.density
+                    val zoomLabelFade = ((minOf(liveTileWDp / 56f, liveTileHDp / 48f) - 0.78f) / 0.34f).coerceIn(0f, 1f)
+                    pass1LabelFade * zoomLabelFade
+                } else {
+                    0f
+                }
+            } else {
+                0f
+            }
             drawSinglePosterTileFloat(
                 tile = tile,
                 unit = unit,
@@ -878,6 +1229,7 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
                 isScrubDimmed = scrubbedBookIds != null && !isScrubHit,
                 isScrubHighlighted = scrubbedBookIds != null && isScrubHit,
                 drawLabels = false,
+                bottomScrimAlphaOverride = scrimAlpha,
                 echoFilterSpec = echoFilterSpec,
                 palette = palette,
                 metrics = metrics,
@@ -885,15 +1237,12 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
         }
     }
 
-    // Pass 2: Crisp screen-space resting title/duration labels on non-focused inner colored tiles.
-    // Gate visibility strictly by pre-focus resting screen size (`baseZoom`) so zoomed-out small
-    // tiles never flash hidden labels on Frame 0 of focus or snap them off on the final exit frame!
+    // Pass 2: Crisp screen-space resting title/duration labels & badges on non-focused inner colored tiles
+    // (bottom gradient scrim is now drawn in Pass 1 with edgePad overfill inside the exact same clipRect!).
     if (layerLabels != null) {
-        val rawFade = if (isFocusing) (1f - clampedFocusT * 2.2f).coerceIn(0f, 1f) else 1f
-        val labelFade = rawFade * rawFade * (3f - 2f * rawFade)
+        val labelFade = pass1LabelFade
         if (labelFade > 0.008f) {
-            val groutScreenPx = metrics.strokeOuterPx
-            val baseZoom = focusedTile?.startUserZoom?.coerceAtLeast(0.08f) ?: safeZ
+            val baseZoom = baseZoomForLabels
             val basePanY = focusedTile?.startPanY ?: camPanY
             for (tile in visible) {
                 if (tile.isEcho || tile.id == hiddenFocusId) continue
@@ -908,33 +1257,39 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
                 if (rF <= 0f || bF <= 0f || lF >= size.width || tF >= size.height) continue
                 val wF = (rF - lF).coerceAtLeast(1f)
                 val hF = (bF - tF).coerceAtLeast(1f)
-                val la = layerAlpha * labelFade
+                val liveTileWDp = wF / metrics.density
+                val liveTileHDp = hF / metrics.density
+                val zoomLabelFade = ((minOf(liveTileWDp / 56f, liveTileHDp / 48f) - 0.78f) / 0.34f).coerceIn(0f, 1f)
+                val la = layerAlpha * labelFade * zoomLabelFade
                 if (la <= 0.01f) continue
                 clipRect(left = lF, top = tF, right = rF, bottom = bF) {
-                    val scrimTop = tF + hF * 0.64f
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.46f to Color(0x6E07080D).copy(alpha = 0.43f * la),
-                            1.0f to Color(0xC807080D).copy(alpha = 0.78f * la),
-                            startY = scrimTop,
-                            endY = bF,
-                        ),
-                        topLeft = Offset(lF, scrimTop),
-                        size = Size(wF, bF - scrimTop),
-                    )
-                    val padH = if (baseTileWDp >= 110f) metrics.padHLargePx else metrics.padHSmallPx
-                    val padV = if (baseTileWDp >= 110f) metrics.padVLargePx else metrics.padVSmallPx
-                    var cursorBottom = bF - padV
+                    val padH = if (liveTileWDp >= 110f) metrics.padHLargePx else metrics.padHSmallPx
+                    val padV = if (liveTileWDp >= 110f) metrics.padVLargePx else metrics.padVSmallPx
                     val subLayout = labels.subLayout
-                    val subH = subLayout?.let { it.size.height + metrics.subGapPx } ?: 0f
-                    if (subLayout != null && (cursorBottom - subH - labels.titleLayout.size.height) >= tF + padV) {
-                        val subY = cursorBottom - subLayout.size.height
-                        drawText(subLayout, topLeft = Offset(lF + padH, subY), alpha = la)
-                        cursorBottom = subY - metrics.subGapPx
-                    }
-                    val titleY = cursorBottom - labels.titleLayout.size.height
-                    if (titleY >= tF + padV * 0.5f) {
+                    val availW = (wF - padH * 2f).coerceAtLeast(1f)
+                    val contentMaxW = maxOf(
+                        labels.titleLayout.size.width.toFloat(),
+                        subLayout?.size?.width?.toFloat() ?: 0f,
+                    ).coerceAtLeast(1f)
+                    val totalTextH = labels.titleLayout.size.height.toFloat() +
+                        (subLayout?.let { it.size.height.toFloat() + metrics.subGapPx } ?: 0f)
+                    val availH = (hF - padV * 2f).coerceAtLeast(1f)
+                    val scaleW = (availW / contentMaxW).coerceAtMost(1f)
+                    val scaleH = if (totalTextH > availH * 0.56f) ((availH * 0.56f) / totalTextH).coerceAtMost(1f) else 1f
+                    val textScale = minOf(scaleW, scaleH).coerceIn(0.42f, 1f)
+                    withTransform({
+                        if (textScale < 0.998f) {
+                            scale(scaleX = textScale, scaleY = textScale, pivot = Offset(lF + padH, bF - padV))
+                        }
+                    }) {
+                        var cursorBottom = bF - padV
+                        val subH = subLayout?.let { it.size.height + metrics.subGapPx } ?: 0f
+                        if (subLayout != null && (cursorBottom - subH - labels.titleLayout.size.height) >= tF + padV - (hF * (1f / textScale - 1f))) {
+                            val subY = cursorBottom - subLayout.size.height
+                            drawText(subLayout, topLeft = Offset(lF + padH, subY), alpha = la)
+                            cursorBottom = subY - metrics.subGapPx
+                        }
+                        val titleY = cursorBottom - labels.titleLayout.size.height
                         drawText(labels.titleLayout, topLeft = Offset(lF + padH, titleY), alpha = la)
                     }
                     labels.badgeLayout?.let { badge ->
@@ -945,7 +1300,7 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
                         val baseBy = tile.y * baseZoom + basePanY + groutScreenPx + metrics.badgeOffsetPx
                         val badgeSafe = ((baseBy - metrics.topInsetPx * 0.70f) / (metrics.topInsetPx * 0.30f).coerceAtLeast(1f)).coerceIn(0f, 1f)
                         val ba = la * badgeSafe
-                        if (ba > 0.01f) {
+                        if (ba > 0.01f && bw + metrics.badgeOffsetPx * 2f <= wF) {
                             drawRoundRect(
                                 color = Color(0x980A0C12).copy(alpha = 0.60f * ba),
                                 topLeft = Offset(bx, by),

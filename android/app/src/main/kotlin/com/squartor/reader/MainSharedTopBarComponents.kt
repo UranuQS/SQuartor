@@ -1189,7 +1189,7 @@ internal fun rememberTab2AdaptiveGlassFractions(
                         launch {
                             annotationsWallFracAnim.animateTo(
                                 targetValue = targetAnnot,
-                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                             )
                         }
                     } else {
@@ -1200,4 +1200,86 @@ internal fun rememberTab2AdaptiveGlassFractions(
         }
     }
     return tab2LightFracAnim to annotationsWallFracAnim
+}
+
+@androidx.compose.runtime.Immutable
+internal data class Tab2CompositionInkFractions(
+    val lightFrac: Float,
+    val annotFrac: Float,
+)
+
+/**
+ * Isolated composition-phase ink fraction helper for Tab 2 (Stats) top capsules.
+ * Kept out of the large TopLeft/TopRight composables to avoid D8/ART register pressure while
+ * keeping 3D wall flips 0-recomposition and smoothly syncing Empty <-> PosterWall ink to 240ms.
+ */
+@Composable
+internal fun rememberTab2CompositionInkFractions(
+    isLight: Boolean,
+    isStatsBackVisualActive: Boolean,
+    hasPosterWallContent: Boolean,
+    tab2TopIsLight: Boolean,
+): Tab2CompositionInkFractions {
+    val posterContentFrac by animateFloatAsState(
+        targetValue = if (hasPosterWallContent) 1f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "tab2PosterContentFrac",
+    )
+    val posterInkDarkFrac = com.squartor.reader.ui.glass.resolveAdaptiveInkDarkFrac(posterContentFrac)
+    val lightFrac = if (isStatsBackVisualActive) {
+        if (isLight) 1f else 0f
+    } else {
+        androidx.compose.ui.util.lerp(
+            if (isLight) 1f else 0f,
+            if (tab2TopIsLight) 1f else 0f,
+            posterInkDarkFrac,
+        )
+    }
+    val annotFrac = if (isStatsBackVisualActive) 1f else (1f - posterInkDarkFrac)
+    return Tab2CompositionInkFractions(lightFrac = lightFrac, annotFrac = annotFrac)
+}
+
+internal data class Tab2DrawOverlayParams(
+    val lightFrac: Float,
+    val photoWallOverlayWeight: Float,
+)
+
+internal fun resolveTab2DrawBehindOverlayParams(
+    statsAdaptiveChrome: com.squartor.reader.ui.screens.StatsAdaptiveChromeHost?,
+    host: SharedTopChromeHost,
+    isLight: Boolean,
+    hasPosterWallContent: Boolean,
+    w2: Float,
+    tab2LightFracAnimValue: Float,
+    annotationsWallFracAnimValue: Float,
+): Tab2DrawOverlayParams {
+    val wallFlipTNow = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+    val isAnnotTargetNow = statsAdaptiveChrome?.wallFaceState?.value ==
+        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+    val wallBackActiveNow = wallFlipTNow != null && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipTNow)
+    val isStatsFlipPendingOrActive = wallFlipTNow != null && (
+        wallFlipTNow in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+            (isAnnotTargetNow && !wallBackActiveNow) ||
+            (!isAnnotTargetNow && wallBackActiveNow)
+        )
+    val effectiveAnnotFrac = when {
+        wallBackActiveNow -> 1f
+        isStatsFlipPendingOrActive -> if (hasPosterWallContent) 0f else 1f
+        else -> annotationsWallFracAnimValue.coerceIn(0f, 1f)
+    }
+    val lf = when {
+        wallBackActiveNow -> if (isLight) 1f else 0f
+        isStatsFlipPendingOrActive -> if (!hasPosterWallContent) {
+            if (isLight) 1f else 0f
+        } else {
+            if (host.tab2TopIsLightState.value) 1f else 0f
+        }
+        else -> tab2LightFracAnimValue.coerceIn(0f, 1f)
+    }
+    val photoWallOverlayWeight = resolveTab2PhotoWallOverlayWeight(
+        tab2Weight = w2,
+        annotationsWallFraction = effectiveAnnotFrac,
+        hasPosterWallContent = hasPosterWallContent || effectiveAnnotFrac < 0.995f,
+    )
+    return Tab2DrawOverlayParams(lightFrac = lf, photoWallOverlayWeight = photoWallOverlayWeight)
 }

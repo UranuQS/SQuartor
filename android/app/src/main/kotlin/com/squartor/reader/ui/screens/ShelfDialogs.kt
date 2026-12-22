@@ -1,30 +1,43 @@
 package com.squartor.reader.ui.screens
 
 import com.squartor.reader.ui.icons.SquartorIcons
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -54,11 +68,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -78,14 +94,90 @@ import java.io.File
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.DEFAULT_SHELF_NAME
+import com.squartor.reader.model.ShelfBookBlock
+import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.InWindowVitroModal
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.glassSafeHorizontalEdgeFade
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlinx.coroutines.delay
+
+@Immutable
+internal data class MergeSeriesPreviewItem(
+    val key: String,
+    val title: String,
+    val leadBook: BookEntry,
+    val selectedVolumeCount: Int,
+    val isSeries: Boolean,
+)
+
+/**
+ * Resolves ALL selected top-level bookshelf items (1 item per selected Series block + 1 item per
+ * selected standalone book, in bookshelf display order) so the Merge Series preview never splits
+ * existing series into individual volumes or truncates at 3 covers.
+ */
+internal fun resolveMergeSeriesPreviewItems(
+    selectedBookIds: Set<String>,
+    displayBlocks: List<ShelfBookBlock>,
+    allBooks: List<BookEntry>,
+): List<MergeSeriesPreviewItem> {
+    if (selectedBookIds.isEmpty()) return emptyList()
+    val result = ArrayList<MergeSeriesPreviewItem>()
+    val coveredIds = HashSet<String>(selectedBookIds.size * 2)
+    for (block in displayBlocks) {
+        val matched = block.books.filter { it.id in selectedBookIds }
+        if (matched.isEmpty()) continue
+        for (b in matched) coveredIds.add(b.id)
+        val lead = block.books.firstOrNull { it.id in selectedBookIds } ?: block.books.first()
+        result.add(
+            MergeSeriesPreviewItem(
+                key = block.key,
+                title = block.title,
+                leadBook = lead,
+                selectedVolumeCount = matched.size,
+                isSeries = block.books.size > 1 || matched.size > 1,
+            ),
+        )
+    }
+    if (coveredIds.size < selectedBookIds.size) {
+        val remainingBooks = allBooks.filter { it.id in selectedBookIds && it.id !in coveredIds }
+        if (remainingBooks.isNotEmpty()) {
+            for (block in buildShelfBookBlocks(remainingBooks)) {
+                val lead = block.books.first()
+                result.add(
+                    MergeSeriesPreviewItem(
+                        key = block.key,
+                        title = block.title,
+                        leadBook = lead,
+                        selectedVolumeCount = block.books.size,
+                        isSeries = block.books.size > 1,
+                    ),
+                )
+            }
+        }
+    }
+    return result
+}
+
+internal fun resolveDefaultMergeSeriesName(items: List<MergeSeriesPreviewItem>): String {
+    if (items.isEmpty()) return ""
+    val existingSeries = items.firstOrNull { it.isSeries && it.title.isNotBlank() }
+    if (existingSeries != null) return existingSeries.title
+    return normalizeSeriesBaseTitle(items.first().leadBook.title)
+}
+
+internal fun resolveMergeSeriesSubtitle(
+    itemCount: Int,
+    totalBookCount: Int,
+): String = if (itemCount > 0 && itemCount < totalBookCount) {
+    "已选 $itemCount 项（共 $totalBookCount 本）· 归入同一系列"
+} else {
+    "已选 $totalBookCount 本 · 归入同一系列"
+}
 
 @Composable
 internal fun ShelfManagementDialogsAndSheets(
@@ -106,6 +198,7 @@ internal fun ShelfManagementDialogsAndSheets(
     selectedBookIds: Set<String>,
     onClearSelection: () -> Unit,
     books: List<BookEntry>,
+    displayBlocks: List<ShelfBookBlock> = emptyList(),
     customShelves: List<String>,
     palette: AppPalette,
     accentOnGlass: Color,
@@ -247,7 +340,7 @@ internal fun ShelfManagementDialogsAndSheets(
         }
         LaunchedEffect(moveShowNewShelfInput) {
             if (moveShowNewShelfInput) {
-                delay(80)
+                delay(150)
                 runCatching { moveNewShelfFocusRequester.requestFocus() }
                 moveKeyboardController?.show()
             } else {
@@ -266,26 +359,21 @@ internal fun ShelfManagementDialogsAndSheets(
             verticalPadding = 14.dp,
         ) {
             val isDark = !palette.isLight
-            val accent = if (isDark) lerpColor(palette.primarySoft, Color.White, 0.22f) else lerpColor(palette.accentText, palette.text, 0.28f)
-            val primarySolidBg = palette.primary.copy(alpha = if (isDark) 0.92f else 0.94f)
-            // iOS 26 Light Mode Inset Grouped controls use 100% Pure Solid White (#FFFFFF) over the
-            // translucent glass sheet (no dusty tint wash); selected state differentiates cleanly via accent border + check + ink.
+            val accent = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, isDark)
+            val primarySolidBg = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark)
+            // Pure borderless iOS 26 shelf chips: clean neutral fill, zero borders; selected state uses crisp accent check + text.
             val closeBtnBg = if (isDark) Color(0xFF26272E).copy(alpha = 0.88f) else Color.White
-            val unselectedChipBg = if (isDark) Color(0xFF1F2026).copy(alpha = 0.90f) else Color.White
-            val unselectedChipBorder = if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.08f)
-            val selectedChipBg = if (isDark) {
-                lerpColor(Color(0xFF1F2026), palette.primary, 0.28f).copy(alpha = 0.92f)
-            } else {
-                Color.White
-            }
-            val selectedChipBorder = accent.copy(alpha = if (isDark) 0.62f else 0.72f)
+            val unselectedChipBg = if (isDark) Color(0xFF23242B) else Color.White
+            val unselectedChipBorder = Color.Transparent
+            val selectedChipBg = if (isDark) Color(0xFF2E303A) else Color.White
+            val selectedChipBorder = Color.Transparent
             val dividerColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
 
+            // InWindowVitroBottomSheetCore already applies imePadding(); avoid double IME push.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f))
-                    .imePadding(),
+                    .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)),
             ) {
                 // Apple iOS 26 3-Part Navigation Header: [×]   移动 N 本书至书架   [保存]
                 Box(
@@ -370,12 +458,26 @@ internal fun ShelfManagementDialogsAndSheets(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "已选 ${1 + moveSelectedCustomShelves.size} 个书架",
-                        color = accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    AnimatedContent(
+                        targetState = "已选 ${1 + moveSelectedCustomShelves.size} 个书架",
+                        transitionSpec = {
+                            (fadeIn(tween(190, delayMillis = 25, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(190, delayMillis = 25, easing = FastOutSlowInEasing)) { it / 3 })
+                                .togetherWith(
+                                    fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+                                        slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { -it / 3 },
+                                )
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "moveShelfCountText",
+                    ) { label ->
+                        Text(
+                            text = label,
+                            color = accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -435,51 +537,63 @@ internal fun ShelfManagementDialogsAndSheets(
                             )
                         }
                     }
-                    if (!moveShowNewShelfInput) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .animateFlowChipPlacement("new_shelf_chip")
-                                .height(40.dp)
-                                .glassPressable(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        moveShowNewShelfInput = true
-                                    },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.CapsuleItem,
-                                    isDarkSurface = isDark,
-                                )
-                                .clip(CircleShape)
-                                .background(unselectedChipBg)
-                                .border(1.dp, selectedChipBorder, CircleShape)
-                                .padding(horizontal = 14.dp),
-                        ) {
-                            Icon(
-                                imageVector = SquartorIcons.Add,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "新建书架",
-                                color = accent,
-                                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
-                                maxLines = 1,
-                            )
-                        }
-                    }
                 }
 
-                AnimatedVisibility(
-                    visible = moveShowNewShelfInput,
-                    enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                    exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
-                    modifier = Modifier.clipToBounds(),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                AnimatedContent(
+                    targetState = moveShowNewShelfInput,
+                    transitionSpec = {
+                        (fadeIn(tween(220, delayMillis = 45, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)))
+                            .togetherWith(
+                                fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                    scaleOut(targetScale = 0.94f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
+                            )
+                            .using(
+                                SizeTransform(clip = false) { _, _ ->
+                                    spring(dampingRatio = 0.84f, stiffness = 400f)
+                                },
+                            )
+                    },
+                    label = "moveNewShelfMorph",
+                    modifier = Modifier.fillMaxWidth(),
+                ) { editingNewShelf ->
+                    if (!editingNewShelf) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .glassPressable(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            moveShowNewShelfInput = true
+                                        },
+                                        shape = CircleShape,
+                                        tier = GlassPressTier.CapsuleItem,
+                                        isDarkSurface = isDark,
+                                    )
+                                    .clip(CircleShape)
+                                    .background(unselectedChipBg)
+                                    .padding(horizontal = 14.dp),
+                            ) {
+                                Icon(
+                                    imageVector = SquartorIcons.Add,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "新建书架",
+                                    color = accent,
+                                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -492,7 +606,6 @@ internal fun ShelfManagementDialogsAndSheets(
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(unselectedChipBg)
-                                    .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                                     .padding(horizontal = 14.dp),
                             ) {
                                 Box(
@@ -511,6 +624,7 @@ internal fun ShelfManagementDialogsAndSheets(
                                         onValueChange = { moveNewShelfDraft = it },
                                         singleLine = true,
                                         textStyle = TextStyle(
+                                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                             color = palette.text,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Medium,
@@ -535,6 +649,16 @@ internal fun ShelfManagementDialogsAndSheets(
                                 }
                             }
                             val canCreate = moveNewShelfDraft.trim().let { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }
+                            val moveCreateBtnBg by animateColorAsState(
+                                targetValue = if (canCreate) primarySolidBg else closeBtnBg,
+                                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                label = "moveCreateShelfBg",
+                            )
+                            val moveCreateBtnInk by animateColorAsState(
+                                targetValue = if (canCreate) Color.White else palette.muted,
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                label = "moveCreateShelfInk",
+                            )
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -555,12 +679,12 @@ internal fun ShelfManagementDialogsAndSheets(
                                         isDarkSurface = isDark,
                                     )
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(if (canCreate) primarySolidBg else closeBtnBg)
+                                    .background(moveCreateBtnBg)
                                     .padding(horizontal = 16.dp),
                             ) {
                                 Text(
                                     text = "创建",
-                                    color = if (canCreate) Color.White else palette.muted,
+                                    color = moveCreateBtnInk,
                                     style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
                                     maxLines = 1,
                                 )
@@ -573,19 +697,25 @@ internal fun ShelfManagementDialogsAndSheets(
         }
 
         // Group Selected Books as Series — Apple iOS 26 Nonlinear Bottom-Rising Liquid Glass Sheet
-        val selectedPreviewBooks = remember(selectedBookIds, books) {
-            books.filter { it.id in selectedBookIds }.take(3)
+        val livePreviewItems = remember(selectedBookIds, displayBlocks, books) {
+            resolveMergeSeriesPreviewItems(
+                selectedBookIds = selectedBookIds,
+                displayBlocks = displayBlocks,
+                allBooks = books,
+            )
         }
-        val defaultSeriesName = remember(selectedPreviewBooks) {
-            val firstSelected = selectedPreviewBooks.firstOrNull()
-            if (firstSelected != null) normalizeSeriesBaseTitle(firstSelected.title) else ""
+        var retainedPreviewItems by remember { mutableStateOf<List<MergeSeriesPreviewItem>>(emptyList()) }
+        var lastSelectedCountForSeries by remember { mutableIntStateOf(0) }
+        if (selectedBookIds.isNotEmpty() && livePreviewItems.isNotEmpty()) {
+            retainedPreviewItems = livePreviewItems
+            lastSelectedCountForSeries = selectedBookIds.size
+        }
+        val activePreviewItems = if (livePreviewItems.isNotEmpty()) livePreviewItems else retainedPreviewItems
+        val defaultSeriesName = remember(activePreviewItems) {
+            resolveDefaultMergeSeriesName(activePreviewItems)
         }
         var seriesNameInput by remember(defaultSeriesName, showGroupSeriesDialog) {
             mutableStateOf(defaultSeriesName)
-        }
-        var lastSelectedCountForSeries by remember { mutableIntStateOf(0) }
-        if (selectedBookIds.isNotEmpty()) {
-            lastSelectedCountForSeries = selectedBookIds.size
         }
         val groupSeriesFocusRequester = remember { FocusRequester() }
         val groupSeriesKeyboard = LocalSoftwareKeyboardController.current
@@ -626,7 +756,6 @@ internal fun ShelfManagementDialogsAndSheets(
                     backgroundColor = accent.copy(alpha = 0.24f),
                 )
             }
-            var inputFocused by remember { mutableStateOf(false) }
             // Align with iOS 26 Inset Grouped elevated surfaces: 100% Pure Solid White in Light Mode,
             // high-opacity charcoal in Dark Mode.
             val trayBg = if (isLight) Color.White else Color(0xFF1F2026).copy(alpha = 0.92f)
@@ -705,90 +834,171 @@ internal fun ShelfManagementDialogsAndSheets(
                 }
             }
 
-            // Centered Tactile 3D Fanned Series Cover Preview Hero
+            // Upright Overlapped Card Deck Preview (Apple Photos-style gathered upright covers,
+            // centered when fitting cleanly and glass-safe horizontally scrollable for large selections;
+            // multi-volume series display 1 representative cover with twin top spine backing plates).
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp, bottom = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(124.dp)
-                        .height(66.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (selectedPreviewBooks.isNotEmpty()) {
-                        val count = selectedPreviewBooks.size
-                        selectedPreviewBooks.forEachIndexed { idx, book ->
-                            val offsetX = when (count) {
-                                1 -> 0.dp
-                                2 -> if (idx == 0) (-12).dp else 12.dp
-                                else -> when (idx) {
-                                    0 -> (-20).dp
-                                    1 -> 0.dp
-                                    else -> 20.dp
-                                }
-                            }
-                            val offsetY = when (count) {
-                                3 -> if (idx == 1) (-2).dp else 2.dp
-                                else -> 0.dp
-                            }
-                            val angle = when (count) {
-                                1 -> 0f
-                                2 -> if (idx == 0) -7f else 7f
-                                else -> when (idx) {
-                                    0 -> -11f
-                                    1 -> 0f
-                                    else -> 11f
-                                }
-                            }
-                            val z = if (count == 3 && idx == 1) 2f else idx.toFloat()
-                            Box(
-                                modifier = Modifier
-                                    .zIndex(z)
-                                    .offset(x = offsetX, y = offsetY)
-                                    .graphicsLayer {
-                                        rotationZ = angle
-                                        shadowElevation = 6.dp.toPx()
-                                        shape = RoundedCornerShape(6.dp)
-                                        clip = false
-                                    }
-                                    .border(
-                                        width = 0.6.dp,
-                                        color = if (isLight) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
-                                        shape = RoundedCornerShape(6.dp),
-                                    ),
-                            ) {
-                                BookCover(
-                                    book = book,
-                                    palette = palette,
-                                    width = 38.dp,
-                                    height = 54.dp,
-                                    cornerRadius = 6.dp,
-                                )
-                            }
-                        }
-                    } else {
-                        Box(
+                if (activePreviewItems.isNotEmpty()) {
+                    val cardWidthDp = 44.dp
+                    val cardHeightDp = 62.dp
+                    val cardOverlapDp = 16.dp
+                    val cardStepDp = cardWidthDp - cardOverlapDp
+                    val coverCornerDp = 7.dp
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(76.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val stripWidthDp = cardWidthDp + cardStepDp * (activePreviewItems.size - 1).coerceAtLeast(0)
+                        val needsHorizontalScroll = stripWidthDp + 12.dp > maxWidth
+                        LazyRow(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.primary.copy(alpha = if (isLight) 0.12f else 0.20f)),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxWidth()
+                                .height(76.dp)
+                                .glassSafeHorizontalEdgeFade(
+                                    fadeWidth = 18.dp,
+                                    enabled = needsHorizontalScroll,
+                                ),
+                            contentPadding = PaddingValues(horizontal = if (needsHorizontalScroll) 16.dp else 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(
+                                space = -cardOverlapDp,
+                                alignment = if (needsHorizontalScroll) Alignment.Start else Alignment.CenterHorizontally,
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            userScrollEnabled = needsHorizontalScroll,
                         ) {
-                            Icon(
-                                imageVector = SquartorIcons.CollectionsBookmark,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(22.dp),
-                            )
+                            itemsIndexed(
+                                items = activePreviewItems,
+                                key = { _, item -> item.key },
+                            ) { idx, item ->
+                                val rawCoverColor = remember(item.leadBook.id, item.leadBook.coverPath) {
+                                    CoverAssetCache.getExtractedCoverColor(item.leadBook)
+                                }
+                                val stackAccent = remember(rawCoverColor, isLight) {
+                                    rawCoverColor ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
+                                }
+                                val stackBackFill = remember(stackAccent, isLight) {
+                                    if (isLight) {
+                                        lerpColor(Color(0xFFE9EDF5), stackAccent, 0.24f)
+                                    } else {
+                                        lerpColor(Color(0xFF262B38), stackAccent, 0.34f)
+                                    }
+                                }
+                                val stackMidFill = remember(stackAccent, isLight) {
+                                    if (isLight) {
+                                        lerpColor(Color(0xFFF3F6FC), stackAccent, 0.14f)
+                                    } else {
+                                        lerpColor(Color(0xFF343B4D), stackAccent, 0.40f)
+                                    }
+                                }
+                                val stackRimColor = remember(stackAccent, isLight) {
+                                    if (isLight) {
+                                        lerpColor(Color(0xFF334155), stackAccent, 0.35f).copy(alpha = 0.38f)
+                                    } else {
+                                        lerpColor(Color.White, stackAccent, 0.32f).copy(alpha = 0.56f)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .zIndex(idx.toFloat())
+                                        .padding(top = 8.dp, bottom = 6.dp)
+                                        .width(cardWidthDp)
+                                        .height(cardHeightDp)
+                                        .drawBehind {
+                                            if (!item.isSeries) return@drawBehind
+                                            val strokePx = 0.8.dp.toPx()
+                                            val rBack = 4.dp.toPx()
+                                            val rMid = 4.5.dp.toPx()
+                                            val hStrip = 10.dp.toPx()
+                                            val insetBack = 6.dp.toPx()
+                                            val dyBack = (-5.2).dp.toPx()
+                                            drawRoundRect(
+                                                color = stackBackFill.copy(alpha = 0.86f),
+                                                topLeft = Offset(insetBack, dyBack),
+                                                size = Size((size.width - insetBack * 2f).coerceAtLeast(1f), hStrip),
+                                                cornerRadius = CornerRadius(rBack, rBack),
+                                            )
+                                            drawRoundRect(
+                                                color = stackRimColor.copy(alpha = stackRimColor.alpha * 0.78f),
+                                                topLeft = Offset(insetBack, dyBack),
+                                                size = Size((size.width - insetBack * 2f).coerceAtLeast(1f), hStrip),
+                                                cornerRadius = CornerRadius(rBack, rBack),
+                                                style = Stroke(width = strokePx),
+                                            )
+                                            val insetMid = 3.dp.toPx()
+                                            val dyMid = (-2.6).dp.toPx()
+                                            drawRoundRect(
+                                                color = stackMidFill.copy(alpha = 0.96f),
+                                                topLeft = Offset(insetMid, dyMid),
+                                                size = Size((size.width - insetMid * 2f).coerceAtLeast(1f), hStrip),
+                                                cornerRadius = CornerRadius(rMid, rMid),
+                                            )
+                                            drawRoundRect(
+                                                color = stackRimColor,
+                                                topLeft = Offset(insetMid, dyMid),
+                                                size = Size((size.width - insetMid * 2f).coerceAtLeast(1f), hStrip),
+                                                cornerRadius = CornerRadius(rMid, rMid),
+                                                style = Stroke(width = strokePx),
+                                            )
+                                        },
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .graphicsLayer {
+                                                shadowElevation = 5.dp.toPx()
+                                                shape = RoundedCornerShape(coverCornerDp)
+                                                clip = false
+                                            }
+                                            .border(
+                                                width = 0.85.dp,
+                                                color = if (isLight) {
+                                                    Color.White.copy(alpha = 0.90f)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.24f)
+                                                },
+                                                shape = RoundedCornerShape(coverCornerDp),
+                                            ),
+                                    ) {
+                                        BookCover(
+                                            book = item.leadBook,
+                                            palette = palette,
+                                            width = cardWidthDp,
+                                            height = cardHeightDp,
+                                            cornerRadius = coverCornerDp,
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(trayBg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = SquartorIcons.CollectionsBookmark,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                 }
                 Text(
-                    text = "已选 $lastSelectedCountForSeries 本 · 归入同一系列封面堆叠",
+                    text = resolveMergeSeriesSubtitle(
+                        itemCount = activePreviewItems.size,
+                        totalBookCount = lastSelectedCountForSeries,
+                    ),
                     color = palette.text.copy(alpha = if (isLight) 0.56f else 0.64f),
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -796,24 +1006,13 @@ internal fun ShelfManagementDialogsAndSheets(
                 )
             }
 
-            // Full-Width Apple iOS Grouped Input Capsule (generous space, zero glyph clipping)
+            // Full-Width Apple iOS Borderless Grouped Input Capsule (generous space, zero glyph clipping)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(trayBg)
-                    .then(
-                        if (inputFocused) {
-                            Modifier.border(
-                                width = 1.dp,
-                                color = accent.copy(alpha = if (isLight) 0.45f else 0.58f),
-                                shape = RoundedCornerShape(16.dp),
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
                     .padding(horizontal = 15.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -838,6 +1037,7 @@ internal fun ShelfManagementDialogsAndSheets(
                             onValueChange = { seriesNameInput = it },
                             singleLine = true,
                             textStyle = TextStyle(
+                                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                 color = palette.text,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
@@ -847,8 +1047,7 @@ internal fun ShelfManagementDialogsAndSheets(
                             keyboardActions = KeyboardActions(onDone = { submitGroupSeries() }),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .focusRequester(groupSeriesFocusRequester)
-                                .onFocusChanged { inputFocused = it.isFocused },
+                                .focusRequester(groupSeriesFocusRequester),
                         )
                     }
                 }

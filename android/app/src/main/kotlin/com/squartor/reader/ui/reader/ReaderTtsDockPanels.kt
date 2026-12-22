@@ -32,8 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,6 +64,8 @@ import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.LiquidGlassSlider
+import com.squartor.reader.ui.glass.LiquidGlassToggle
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassPressable
@@ -103,8 +103,8 @@ internal fun ReaderTtsSettingsPanel(
     onClose: () -> Unit,
 ) {
     val view = LocalView.current
-    val accent = remember(glass.dark, palette.primarySoft, palette.accentText) {
-        if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
+    val accent = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
     var lastDetentKey by remember { mutableStateOf("") }
     val latestOnPullDownDelta by rememberUpdatedState(onPullDownDelta)
@@ -189,7 +189,7 @@ internal fun ReaderTtsSettingsPanel(
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                         )
                     }
                 }
@@ -288,7 +288,7 @@ internal fun ReaderTtsSettingsPanel(
                     .weight(1f)
                     .height(40.dp)
                     .clip(CircleShape)
-                    .background(glass.solidAccentCard(accent))
+                    .background(glass.solidSelectedFill)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -305,7 +305,7 @@ internal fun ReaderTtsSettingsPanel(
                 Icon(
                     imageVector = if (ttsState.isPlaying) SquartorIcons.Pause else SquartorIcons.PlayArrow,
                     contentDescription = null,
-                    tint = accent,
+                    tint = glass.solidSelectedInk,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -315,7 +315,7 @@ internal fun ReaderTtsSettingsPanel(
                         ttsState.active && totalSentences > 0 -> "开始朗读"
                         else -> "开始听书"
                     },
-                    color = accent,
+                    color = glass.solidSelectedInk,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -350,28 +350,34 @@ internal fun ReaderTtsSettingsPanel(
             }
         }
 
-        // Speech Rate Slider (0.5x – 3.0x) with magnetic detent ticks at 1.0x / 1.5x / 2.0x
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Speech Rate Slider (0.5x – 3.0x) using native iOS 26/27 precision slider with magnetic detents
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = "语速",
-                    color = glass.muted,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = String.format(Locale.US, "%.2f×", ttsState.speechRate),
-                    color = accent,
+                    color = glass.text,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                Text(
+                    text = "·",
+                    color = glass.muted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = String.format(Locale.US, "%.2f×", ttsState.speechRate),
+                    color = glass.muted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                 )
             }
-            Slider(
+            LiquidGlassSlider(
                 value = ttsState.speechRate.coerceIn(0.5f, 3.0f),
                 onValueChange = { raw ->
                     val stepped = (raw * 20f).roundToInt() / 20f
@@ -388,14 +394,13 @@ internal fun ReaderTtsSettingsPanel(
                     lastDetentKey = detentTag
                     onSetSpeechRate(snapped)
                 },
+                palette = palette,
                 valueRange = 0.5f..3.0f,
-                enabled = isInteractive,
-                colors = SliderDefaults.colors(
-                    thumbColor = accent,
-                    activeTrackColor = accent,
-                    inactiveTrackColor = glass.pill,
-                ),
-                modifier = Modifier.fillMaxWidth().height(28.dp),
+                accentColor = glass.solidSelectedFill,
+                step = 0.05f,
+                isDarkOverride = glass.dark,
+                compactTrackPadding = true,
+                modifier = Modifier.fillMaxWidth(),
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -408,7 +413,7 @@ internal fun ReaderTtsSettingsPanel(
                         modifier = Modifier
                             .weight(1f)
                             .clip(CircleShape)
-                            .background(if (selected) glass.solidAccentCard(accent) else glass.solidCard)
+                            .background(if (selected) glass.solidSelectedFill else glass.solidCard)
                             .glassPressable(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -424,10 +429,10 @@ internal fun ReaderTtsSettingsPanel(
                     ) {
                         Text(
                             text = if (preset == 1.25f) "1.25×" else String.format(Locale.US, "%.1f×", preset),
-                            color = if (selected) accent else glass.muted,
+                            color = if (selected) glass.solidSelectedInk else glass.muted,
                             fontSize = 11.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                         )
                     }
                 }
@@ -460,7 +465,7 @@ internal fun ReaderTtsSettingsPanel(
                         modifier = Modifier
                             .weight(1f)
                             .clip(CircleShape)
-                            .background(if (active) glass.solidAccentCard(accent) else glass.solidCard)
+                            .background(if (active) glass.solidSelectedFill else glass.solidCard)
                             .glassPressable(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -476,7 +481,7 @@ internal fun ReaderTtsSettingsPanel(
                     ) {
                         Text(
                             text = label,
-                            color = if (active) accent else glass.muted,
+                            color = if (active) glass.solidSelectedInk else glass.muted,
                             fontSize = 11.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
@@ -505,7 +510,7 @@ internal fun ReaderTtsSettingsPanel(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (isDefault) glass.solidAccentCard(accent) else glass.solidCard)
+                            .background(if (isDefault) glass.solidSelectedFill else glass.solidCard)
                             .glassPressable(
                                 onClick = { onSelectVoice(null) },
                                 shape = CircleShape,
@@ -518,7 +523,7 @@ internal fun ReaderTtsSettingsPanel(
                     ) {
                         Text(
                             text = "系统默认",
-                            color = if (isDefault) accent else glass.text,
+                            color = if (isDefault) glass.solidSelectedInk else glass.text,
                             fontSize = 11.5.sp,
                             fontWeight = if (isDefault) FontWeight.SemiBold else FontWeight.Normal,
                         )
@@ -528,7 +533,7 @@ internal fun ReaderTtsSettingsPanel(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (active) glass.solidAccentCard(accent) else glass.solidCard)
+                                .background(if (active) glass.solidSelectedFill else glass.solidCard)
                                 .glassPressable(
                                     onClick = { onSelectVoice(voice.name) },
                                     shape = CircleShape,
@@ -541,7 +546,7 @@ internal fun ReaderTtsSettingsPanel(
                         ) {
                             Text(
                                 text = voice.displayName,
-                                color = if (active) accent else glass.text,
+                                color = if (active) glass.solidSelectedInk else glass.text,
                                 fontSize = 11.5.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
@@ -564,18 +569,7 @@ internal fun ReaderTtsSettingsPanel(
                     .weight(1f)
                     .clip(CircleShape)
                     .background(glass.solidCard)
-                    .glassPressable(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onSetFollowHighlight(!ttsState.followHighlight)
-                        },
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        enabled = isInteractive,
-                        haptic = null,
-                        isDarkSurface = glass.dark,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             ) {
                 Text(
                     text = "跟读高亮",
@@ -584,31 +578,22 @@ internal fun ReaderTtsSettingsPanel(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
-                Box(
-                    modifier = Modifier
-                        .size(width = 32.dp, height = 18.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (ttsState.followHighlight) accent else glass.subtle.copy(alpha = 0.35f),
-                        )
-                        .padding(2.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .align(if (ttsState.followHighlight) Alignment.CenterEnd else Alignment.CenterStart)
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(Color.White),
-                    )
-                }
+                LiquidGlassToggle(
+                    checked = ttsState.followHighlight,
+                    onCheckedChange = onSetFollowHighlight,
+                    palette = palette,
+                    enabled = isInteractive,
+                    isDarkOverride = glass.dark,
+                )
             }
 
-            val stopDangerRed = Color(0xFFE5484D)
+            val stopDangerRed = com.squartor.reader.ui.theme.SquartorSurfaces.danger(!glass.dark)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .height(36.dp)
                     .clip(CircleShape)
-                    .background(glass.solidAccentCard(stopDangerRed))
+                    .background(glass.solidCard)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -620,11 +605,11 @@ internal fun ReaderTtsSettingsPanel(
                         haptic = null,
                         isDarkSurface = glass.dark,
                     )
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp),
             ) {
                 Text(
                     text = "停止听书",
-                    color = Color(0xFFE5484D),
+                    color = stopDangerRed,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -652,8 +637,8 @@ internal fun ReaderTtsMiniFloatingCapsule(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val accent = remember(isPaperDark, palette.primarySoft, palette.accentText) {
-        if (isPaperDark) lerpColor(palette.primarySoft, Color.White, 0.24f) else palette.accentText
+    val accent = remember(palette.primary, isPaperDark) {
+        resolveReaderCrispAccent(palette, isPaperDark)
     }
     val isRobolectric = remember { isRobolectricRuntime() }
     val wavePhase = if (ttsState.isPlaying && !isRobolectric) {
@@ -742,6 +727,7 @@ internal fun ReaderTtsMiniFloatingCapsule(
                 maxLines = 1,
                 softWrap = false,
                 style = TextStyle(
+                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                     fontFeatureSettings = "tnum",
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),

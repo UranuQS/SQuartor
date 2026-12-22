@@ -75,11 +75,11 @@ internal fun ReadingNowStylePopoverMenu(
     leftSheetCommittedOrbVisState: MutableFloatState,
 ) {
     // Layer 6: Root-level iOS 27 VitroGlassPopoverMenu list (matching Shelf top-right drill-in menus 1:1)
-    val useWashPopoverInk = isLightTheme
     val styleMenuBackdrop = rootVitroBackdrop ?: effectiveHomeBackdrop
     val styleHaptics = LocalHapticFeedback.current
     val activeFilter = readingStyle.activeWaterfallFilter(isLightTheme)
     val activeTransition = readingStyle.activeWaterfallTransitionStyle(isLightTheme)
+    val useWashPopoverInk = isLightTheme && activeFilter.usesLightColorWashStage
     val styleMenuItems = remember(
         isLightTheme,
         activeFilter,

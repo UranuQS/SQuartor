@@ -469,24 +469,35 @@ internal fun AppViewModel.renameShelfImpl(oldName: String, newName: String) {
         activeImportCustomShelf.set(trimmedNew)
     }
 
+    val now = System.currentTimeMillis()
     val nextBooks = synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         currentBooks.map { book ->
             val nextPrimary = if (book.shelfName == trimmedOld) trimmedNew else book.shelfName
             val nextExtras = book.extraShelfNames.map { if (it == trimmedOld) trimmedNew else it }.distinct()
             if (nextPrimary != book.shelfName || nextExtras != book.extraShelfNames) {
-                book.copy(shelfName = nextPrimary, extraShelfNames = nextExtras.filterNot { it == nextPrimary })
+                book.copy(
+                    shelfName = nextPrimary,
+                    extraShelfNames = nextExtras.filterNot { it == nextPrimary },
+                    metaUpdatedAtMillis = now,
+                )
             } else {
                 book
             }
         }.also { _books.value = it }
     }
 
+    activeProgressCheckpointJob?.cancel()
     booksSaveJob?.cancel()
     pendingBooksToSave = null
-    viewModelScope.launch(Dispatchers.IO) {
+    val seq = booksDiskWriteSeq.incrementAndGet()
+    booksSaveJob = viewModelScope.launch(Dispatchers.IO) {
         repository.saveShelves(nextShelves)
-        repository.saveBooks(nextBooks)
+        synchronized(booksDiskWriteLock) {
+            if (booksDiskWriteSeq.get() != seq) return@synchronized
+            repository.saveBooksSync(nextBooks)
+            lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+        }
     }
 }
 
@@ -498,6 +509,7 @@ internal fun AppViewModel.deleteShelfImpl(name: String) {
     val nextShelves = currentShelves.filterNot { it == trimmed }
     _shelves.value = nextShelves
 
+    val now = System.currentTimeMillis()
     val nextBooks = synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         currentBooks.map { book ->
@@ -506,6 +518,7 @@ internal fun AppViewModel.deleteShelfImpl(name: String) {
                 book.copy(
                     shelfName = remaining.firstOrNull(),
                     extraShelfNames = remaining.drop(1),
+                    metaUpdatedAtMillis = now,
                 )
             } else {
                 book
@@ -513,11 +526,17 @@ internal fun AppViewModel.deleteShelfImpl(name: String) {
         }.also { _books.value = it }
     }
 
+    activeProgressCheckpointJob?.cancel()
     booksSaveJob?.cancel()
     pendingBooksToSave = null
-    viewModelScope.launch(Dispatchers.IO) {
+    val seq = booksDiskWriteSeq.incrementAndGet()
+    booksSaveJob = viewModelScope.launch(Dispatchers.IO) {
         repository.saveShelves(nextShelves)
-        repository.saveBooks(nextBooks)
+        synchronized(booksDiskWriteLock) {
+            if (booksDiskWriteSeq.get() != seq) return@synchronized
+            repository.saveBooksSync(nextBooks)
+            lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+        }
     }
 }
 
@@ -536,10 +555,15 @@ internal fun AppViewModel.moveBooksToShelvesImpl(ids: Set<String>, customShelves
         .distinct()
     val primaryShelf = cleaned.firstOrNull()
     val extraShelves = cleaned.drop(1)
+    val now = System.currentTimeMillis()
     val nextBooks = synchronized(patchLock) {
         consumePendingPatchesLocked(_books.value).map { book ->
             if (book.id in ids) {
-                book.copy(shelfName = primaryShelf, extraShelfNames = extraShelves)
+                book.copy(
+                    shelfName = primaryShelf,
+                    extraShelfNames = extraShelves,
+                    metaUpdatedAtMillis = now,
+                )
             } else {
                 book
             }
@@ -551,10 +575,14 @@ internal fun AppViewModel.moveBooksToShelvesImpl(ids: Set<String>, customShelves
 internal fun AppViewModel.groupBooksAsSeriesImpl(ids: Set<String>, seriesName: String) {
     if (ids.isEmpty()) return
     val trimmed = seriesName.trim().takeIf { it.isNotEmpty() }
+    val now = System.currentTimeMillis()
     val nextBooks = synchronized(patchLock) {
         consumePendingPatchesLocked(_books.value).map { book ->
             if (book.id in ids) {
-                book.copy(seriesOverride = trimmed)
+                book.copy(
+                    seriesOverride = trimmed,
+                    metaUpdatedAtMillis = now,
+                )
             } else {
                 book
             }
@@ -565,12 +593,14 @@ internal fun AppViewModel.groupBooksAsSeriesImpl(ids: Set<String>, seriesName: S
 
 internal fun AppViewModel.removeBookFromSeriesImpl(bookId: String) {
     if (bookId.isBlank()) return
+    val now = System.currentTimeMillis()
     val nextBooks = synchronized(patchLock) {
         consumePendingPatchesLocked(_books.value).map { book ->
             if (book.id == bookId) {
                 book.copy(
                     seriesOverride = com.squartor.reader.model.SERIES_OVERRIDE_UNGROUPED,
                     seriesOrder = null,
+                    metaUpdatedAtMillis = now,
                 )
             } else {
                 book
@@ -583,10 +613,15 @@ internal fun AppViewModel.removeBookFromSeriesImpl(bookId: String) {
 internal fun AppViewModel.reorderSeriesBooksImpl(orderedIds: List<String>) {
     if (orderedIds.isEmpty()) return
     val orderMap = orderedIds.withIndex().associate { (index, id) -> id to index }
+    val now = System.currentTimeMillis()
     val nextBooks = synchronized(patchLock) {
         consumePendingPatchesLocked(_books.value).map { book ->
             val newOrder = orderMap[book.id]
-            if (newOrder != null) book.copy(seriesOrder = newOrder) else book
+            if (newOrder != null) {
+                book.copy(seriesOrder = newOrder, metaUpdatedAtMillis = now)
+            } else {
+                book
+            }
         }.also { _books.value = it }
     }
     persistBooksAsync(nextBooks)
@@ -637,9 +672,15 @@ internal fun AppViewModel.updateBookMetaImpl(
             }
         }
         if (nextBooksToSave != null) {
+            activeProgressCheckpointJob?.cancel()
             booksSaveJob?.cancel()
             pendingBooksToSave = null
-            repository.saveBooks(nextBooksToSave)
+            val seq = booksDiskWriteSeq.incrementAndGet()
+            synchronized(booksDiskWriteLock) {
+                if (booksDiskWriteSeq.get() != seq) return@synchronized
+                repository.saveBooksSync(nextBooksToSave)
+                lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+            }
         }
         val changedCover = newCoverPath != stored.coverPath
         if (changedCover) {

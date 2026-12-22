@@ -110,7 +110,7 @@ internal fun CompactSelectionBarRow(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
         }
 
@@ -168,7 +168,7 @@ private fun CompactSelectionActionItem(
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
         )
     }
 }
@@ -222,14 +222,13 @@ internal fun HighlightStyleAndColorPanel(
 
             AnnotationStyle.entries.forEach { st ->
                 val active = st == chosenStyle
-                val swatchColor = Color(chosenColorArgb)
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .height(30.dp)
                         .clip(CircleShape)
                         .background(
-                            if (active) glass.solidAccentCard(selectedAccent) else glass.solidCard,
+                            if (active) glass.solidSelectedFill else glass.solidCard,
                         )
                         .glassPressable(
                             onClick = { onSelectStyle(st) },
@@ -242,11 +241,11 @@ internal fun HighlightStyleAndColorPanel(
                         .padding(horizontal = 14.dp),
                 ) {
                     Canvas(modifier = Modifier.size(width = 18.dp, height = 12.dp)) {
-                        val iconColor = if (active) swatchColor else swatchColor.copy(alpha = 0.72f)
+                        val iconColor = if (active) glass.solidSelectedInk else glass.text.copy(alpha = 0.72f)
                         when (st) {
                             AnnotationStyle.highlight -> {
                                 drawRoundRect(
-                                    color = iconColor.copy(alpha = if (active) 0.80f else 0.52f),
+                                    color = iconColor.copy(alpha = if (active) 0.90f else 0.56f),
                                     cornerRadius = CornerRadius(3.dp.toPx()),
                                 )
                             }
@@ -287,7 +286,7 @@ internal fun HighlightStyleAndColorPanel(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFE5484D).copy(alpha = if (glass.dark) 0.20f else 0.12f))
+                        .background(glass.solidOrb)
                         .glassPressable(
                             onClick = onDelete,
                             shape = CircleShape,
@@ -300,7 +299,7 @@ internal fun HighlightStyleAndColorPanel(
                     Icon(
                         imageVector = SquartorIcons.DeleteOutline,
                         contentDescription = null,
-                        tint = Color(0xFFE5484D),
+                        tint = com.squartor.reader.ui.theme.SquartorSurfaces.danger(!glass.dark),
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -480,6 +479,7 @@ internal fun NoteEditorPanel(
                 value = noteDraft,
                 onValueChange = onDraftChange,
                 textStyle = TextStyle(
+                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                     color = glass.text,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -545,7 +545,7 @@ internal fun NoteEditorPanel(
                 modifier = Modifier
                     .height(30.dp)
                     .clip(CircleShape)
-                    .background(selectedAccent.copy(alpha = if (glass.dark) 0.24f else 0.14f))
+                    .background(glass.solidSelectedFill)
                     .glassPressable(
                         onClick = onSave,
                         shape = CircleShape,
@@ -557,7 +557,7 @@ internal fun NoteEditorPanel(
             ) {
                 Text(
                     text = "保存想法",
-                    color = selectedAccent,
+                    color = glass.solidSelectedInk,
                     style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
                     maxLines = 1,
                 )
@@ -589,7 +589,9 @@ internal fun SelectionMoreMenuPanel(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            MoreActionPill(SquartorIcons.PlayArrow, "从此处朗读", glass, selectedAccent, onReadFromHere)
+            if (com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED) {
+                MoreActionPill(SquartorIcons.PlayArrow, "从此处朗读", glass, selectedAccent, onReadFromHere)
+            }
             MoreActionPill(SquartorIcons.Search, "书内搜索", glass, glass.text, onSearchInBook)
             MoreActionPill(SquartorIcons.Collections, "摘录卡片", glass, glass.text, onQuoteCard)
             MoreActionPill(SquartorIcons.Edit, "设为人物", glass, glass.text, onSetCharacter)
@@ -653,7 +655,7 @@ private fun MoreActionPill(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
         )
     }
 }

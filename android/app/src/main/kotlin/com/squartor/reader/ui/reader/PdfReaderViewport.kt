@@ -29,7 +29,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -899,11 +899,12 @@ internal fun BoxScope.PdfReaderStageLayer(
                             },
                     ) {
                         PdfBitmapSlot(
+                            bookId = book.id,
                             bitmap = displayBmp,
                             pageIndex = pageIndex,
                             colorFilter = pageColorFilter,
                             enhanceEnabled = pdfEnhanceEnabled,
-                            enhanceStrength = activeEnhancePreset.strength,
+                            enhancePreset = activeEnhancePreset,
                             mutedColor = readerPaper.muted,
                         )
                     }
@@ -946,11 +947,12 @@ internal fun BoxScope.PdfReaderStageLayer(
                             },
                     ) {
                         PdfBitmapSlot(
+                            bookId = book.id,
                             bitmap = displayBmp,
                             pageIndex = pageIndex,
                             colorFilter = pageColorFilter,
                             enhanceEnabled = pdfEnhanceEnabled,
-                            enhanceStrength = activeEnhancePreset.strength,
+                            enhancePreset = activeEnhancePreset,
                             mutedColor = readerPaper.muted,
                         )
                     }
@@ -1000,25 +1002,26 @@ internal fun BoxScope.PdfReaderStageLayer(
 
 @Composable
 private fun PdfBitmapSlot(
+    bookId: String,
     bitmap: ImageBitmap?,
     pageIndex: Int,
     colorFilter: ColorFilter?,
     enhanceEnabled: Boolean,
-    enhanceStrength: Float,
+    enhancePreset: MangaEnhancePreset,
     mutedColor: Color,
 ) {
-    if (bitmap != null) {
+    val renderBmp = rememberEnhancedMangaBitmap(
+        sourceKey = "pdf:$bookId:$pageIndex",
+        sourceBitmap = bitmap,
+        preset = if (enhanceEnabled) enhancePreset else MangaEnhancePreset.Off,
+    )
+    if (renderBmp != null) {
         Image(
-            bitmap = bitmap,
+            bitmap = renderBmp,
             contentDescription = "第 ${pageIndex + 1} 页",
             contentScale = ContentScale.FillBounds,
             colorFilter = colorFilter,
-            modifier = Modifier
-                .fillMaxSize()
-                .mangaRealtimeEnhance(
-                    enabled = enhanceEnabled,
-                    strength = enhanceStrength,
-                ),
+            modifier = Modifier.fillMaxSize(),
         )
     } else {
         var showSpinner by remember(pageIndex) { mutableStateOf(false) }
@@ -1027,9 +1030,8 @@ private fun PdfBitmapSlot(
             showSpinner = true
         }
         if (showSpinner) {
-            CircularProgressIndicator(
+            LiquidGlassActivityIndicator(
                 color = mutedColor.copy(alpha = 0.45f),
-                strokeWidth = 2.dp,
                 modifier = Modifier.size(24.dp),
             )
         }

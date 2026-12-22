@@ -53,7 +53,7 @@ internal val SHELF_FILTER_EXPANDED_HEIGHT_DP = MINI_DOCK_HEIGHT
 internal val SHELF_FILTER_STICKY_HEIGHT_DP = 38.dp
 internal val SHELF_FILTER_STICKY_GAP_DP = 10.dp
 internal val SHELF_FILTER_HORIZONTAL_MARGIN_DP = 16.dp
-private val SHELF_FILTER_FADE_SPAN_DP = 68.dp
+internal val SHELF_FILTER_FADE_SPAN_DP = 68.dp
 
 /**
  * Pure geometry helper for the Bookshelf straddling compact Mini-Dock filter pill:
@@ -184,8 +184,11 @@ internal fun ShelfStraddlingStickyFilterPill(
     val isOnScreenState = remember(scrollAlphaState) {
         derivedStateOf { scrollAlphaState.value > 0.004f }
     }
+    // Detach pointerInput strictly before rising Row 1 book covers reach the capsule bottom
+    // (~28dp scroll -> scrollAlpha ~0.63) so taps on book covers gliding over the pill
+    // always hit the cover rather than the occluded pill underneath.
     val isTouchableState = remember(scrollAlphaState, isHidden) {
-        derivedStateOf { !isHidden && scrollAlphaState.value >= 0.25f }
+        derivedStateOf { !isHidden && scrollAlphaState.value >= 0.65f }
     }
 
     val consumedFlightFromBottomEpochState = remember { mutableIntStateOf(flightFromBottomEpoch) }
@@ -296,7 +299,9 @@ internal fun ShelfStraddlingStickyFilterPill(
                     MINI_DOCK_HEIGHT + MINI_DOCK_OVERFLOW_PAD * 2 + INK_PET_TOP_HEADROOM_DP + petExtraBottomDp,
                 ),
             ) {
-                val useLightWashStyling = palette.isLight && !isPetHanging
+                val useLightWashStyling = palette.isLight &&
+                    readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
+                    !isPetHanging
                 val washPalette = remember(useLightWashStyling, washSeedColor) {
                     if (useLightWashStyling) {
                         com.squartor.reader.ui.glass.computeLightColorWashPalette(washSeedColor)
@@ -304,14 +309,11 @@ internal fun ShelfStraddlingStickyFilterPill(
                         null
                     }
                 }
-                val selectedInkOverride = when {
-                    washPalette != null -> washPalette.inkPrimary
-                    !palette.isLight -> Color.White
-                    else -> Color.Unspecified
-                }
+                // Keep selected tab accent ink 100% unified with Main Dock (`resolveVibrantDockActiveInk`)
+                // across both Dark Mode and Light Waterfall wash modes.
+                val selectedInkOverride = Color.Unspecified
                 val inactiveInkOverride = when {
                     washPalette != null -> washPalette.inkSecondary
-                    !palette.isLight -> Color.White.copy(alpha = 0.72f)
                     else -> Color.Unspecified
                 }
                 val glassTintOverride = if (washPalette != null) {
@@ -320,13 +322,14 @@ internal fun ShelfStraddlingStickyFilterPill(
                         filter = readingStyle.lightWaterfallFilter,
                     )
                     // L1 Light Waterfall legibility: richer luminous theme crystal glass (26..40%)
-                    // keeping refined white ink unmistakably crisp over bright pastel covers.
+                    // keeping refined ink unmistakably crisp over bright pastel covers.
                     base.copy(alpha = (base.alpha + 0.12f).coerceIn(0.26f, 0.40f))
                 } else {
                     Color.Unspecified
                 }
                 val restPillFillOverride = if (washPalette != null) {
-                    Color.White.copy(alpha = 0.30f)
+                    // Clean frosted-white backing so the unified theme accent label pops crisply over pastel covers.
+                    Color.White.copy(alpha = 0.56f)
                 } else {
                     Color.Unspecified
                 }

@@ -80,6 +80,7 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.OklabSpace
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
+import com.squartor.reader.ui.glass.resolveVibrantDockActiveInk
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.washLegibleTextShadow
 import com.squartor.reader.ui.glass.vitroInteractiveCard
@@ -110,6 +111,7 @@ internal fun ContinueHeroCard(
     val labHeroTinted = com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode ==
         com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent
     val useWashGlassInk = isLight &&
+        readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         labWaterfallVisible &&
         !labHeroTinted
     val tick = coverVersionTick
@@ -142,7 +144,7 @@ internal fun ContinueHeroCard(
                 ringUnreached = Color.White.copy(alpha = 0.24f),
                 ctaContainer = Color.White.copy(alpha = 0.94f),
                 ctaContainerEnd = wash.inkPrimary.copy(alpha = 0.86f),
-                ctaContent = wash.ctaInk,
+                ctaContent = resolveVibrantDockActiveInk(palette.primary, isDark = false),
             )
             isLight -> HeroActionPalette(
                 accent = palette.primary,
@@ -361,6 +363,7 @@ internal fun ContinueHeroCard(
                                     fontWeight = FontWeight.Medium,
                                     lineHeight = (13.5f * scale).sp,
                                     style = TextStyle(
+                                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         shadow = heroSubtleHalo,
                                     ),
@@ -377,6 +380,7 @@ internal fun ContinueHeroCard(
                                 fontSize = (17f * scale).coerceIn(14.5f, 18.5f).sp,
                                 lineHeight = (20.5f * scale).sp,
                                 style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     shadow = heroTextHalo,
                                 ),
@@ -407,6 +411,7 @@ internal fun ContinueHeroCard(
                                         fontWeight = FontWeight.Medium,
                                         lineHeight = (15.5f * scale).sp,
                                         style = TextStyle(
+                                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                                             shadow = heroSubtleHalo,
                                         ),
@@ -456,6 +461,7 @@ internal fun ContinueHeroCard(
                                     fontWeight = FontWeight.Medium,
                                     lineHeight = (14f * compactScale).sp,
                                     style = TextStyle(
+                                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         shadow = heroSubtleHalo,
                                     ),
@@ -467,6 +473,7 @@ internal fun ContinueHeroCard(
                             CapsulePerimeterProgressButton(
                                 progress = animatedProgress,
                                 progressPercent = progressPercent,
+                                isFinished = displayBook.isFinished,
                                 actionPalette = effectiveActionPalette,
                                 outerHeight = outerHeight,
                                 ringStroke = ringStroke,
@@ -493,6 +500,7 @@ internal fun EmptyStageCard(
 ) {
     val readingStyle = LocalReadingStyle.current
     val effectiveOnColorWash = onColorWash &&
+        readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
@@ -582,30 +590,8 @@ internal fun contrastRatio(foreground: Color, background: Color): Float {
  * - 高明度柠檬黄系收敛至温润蜜金琥珀，避免压暗变成泥褐色；
  * - 其余绿/青/蓝/红等色相完整保留真实色感。
  */
-internal fun refineHeroOklchSeed(rawColor: Color): Triple<Double, Double, Double> {
-    val (l0, c0, h0) = OklabSpace.colorToOklch(rawColor)
-    val isYellowLime = h0 in 82.0..118.0 && l0 >= 0.72
-    val isPaleLimeGreen = h0 in 118.0..132.0 && l0 >= 0.82
-    val isPastelPink = l0 >= 0.76 && (h0 >= 315.0 || h0 <= 20.0)
-    return when {
-        isYellowLime -> Triple(0.58, 0.135, 72.0)
-        isPaleLimeGreen -> Triple(
-            0.54,
-            (c0 * 1.15).coerceIn(0.115, 0.145),
-            (h0 + 12.0).coerceAtLeast(134.0),
-        )
-        isPastelPink -> Triple(
-            0.56,
-            (c0 * 1.65).coerceIn(0.125, 0.150),
-            if (h0 in 315.0..352.0) 352.0 else h0,
-        )
-        else -> Triple(
-            (l0 * 0.88).coerceIn(0.42, 0.57),
-            (c0 * 1.12).coerceIn(0.080, 0.155),
-            h0,
-        )
-    }
-}
+internal fun refineHeroOklchSeed(rawColor: Color): Triple<Double, Double, Double> =
+    com.squartor.reader.ui.glass.refineCoverOklchSeed(rawColor)
 
 /**
  * 从书籍封面主色推导适合直接贴于日间亮面/夜间暗面玻璃上的清新可读强调色：
@@ -646,6 +632,7 @@ internal fun CapsulePerimeterProgressButton(
     ringStroke: Dp,
     compactScale: Float,
     modifier: Modifier = Modifier,
+    isFinished: Boolean = false,
 ) {
     val trackPath = remember { Path() }
     val segmentPath = remember { Path() }
@@ -737,12 +724,13 @@ internal fun CapsulePerimeterProgressButton(
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = "继续阅读 · $progressPercent%",
+                text = if (isFinished) "已完成 · $progressPercent%" else "继续阅读 · $progressPercent%",
                 color = actionPalette.ctaContent,
                 fontSize = (12.4f * compactScale).coerceIn(11f, 13.5f).sp,
                 lineHeight = (15f * compactScale).sp,
                 fontWeight = FontWeight.SemiBold,
                 style = TextStyle(
+                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                     fontFeatureSettings = "tnum",
                 ),

@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
@@ -84,7 +85,9 @@ uniform float uDark;
 uniform float uDimming;
 uniform float uHighlight;
 uniform float2 uLight;
-uniform float4 uTint;
+uniform float4 uTint0;
+uniform float4 uTint1;
+uniform float4 uTint2;
 uniform float3 uShadow;      // (spreadPx, offsetYPx, opacity)
 uniform float4 uGlowPosRad;  // (cx, cy, rx, ry) in layer px
 uniform float4 uGlowParams;  // (bigOpacity, littleOpacity, dodgeGain, pressedBodyIdx)
@@ -186,6 +189,56 @@ float4 evalGroupField(float2 coord) {
     return float4(sd, dir, effA);
 }
 
+// Evaluates smooth-blended per-slot tint matching the exact smin metaball factor of evalGroupField.
+float4 evalGroupTint(float2 coord) {
+    bool act0 = uAlphas.x > 0.005;
+    bool act1 = uCount >= 1.5 && uAlphas.y > 0.005;
+    bool act2 = uCount >= 2.5 && uAlphas.z > 0.005;
+    if (!act1 && !act2) return uTint0;
+
+    float d0 = act0 ? sdCapsule(coord - uFrame0.xy, uFrame0.zw) : 1e6;
+    float d1 = act1 ? sdCapsule(coord - uFrame1.xy, uFrame1.zw) : 1e6;
+    float d2 = act2 ? sdCapsule(coord - uFrame2.xy, uFrame2.zw) : 1e6;
+
+    float sd = d0;
+    float4 tint = act0 ? uTint0 : float4(0.0);
+
+    if (act1) {
+        if (!act0) {
+            sd = d1;
+            tint = uTint1;
+        } else {
+            float k01 = uBlend * min(uAlphas.x, uAlphas.y);
+            if (k01 > 0.05) {
+                float h = clamp(0.5 + 0.5 * (sd - d1) / k01, 0.0, 1.0);
+                sd = mix(sd, d1, h) - k01 * h * (1.0 - h);
+                tint = mix(tint, uTint1, h);
+            } else if (d1 < sd) {
+                sd = d1;
+                tint = uTint1;
+            }
+        }
+    }
+
+    if (act2) {
+        if (!act0 && !act1) {
+            tint = uTint2;
+        } else if (act1) {
+            float k12 = uBlend * min(uAlphas.y, uAlphas.z);
+            if (k12 > 0.05) {
+                float h = clamp(0.5 + 0.5 * (sd - d2) / k12, 0.0, 1.0);
+                tint = mix(tint, uTint2, h);
+            } else if (d2 < sd) {
+                tint = uTint2;
+            }
+        } else if (d2 < sd) {
+            tint = uTint2;
+        }
+    }
+
+    return tint;
+}
+
 half4 main(float2 coord) {
     float4 field = evalGroupField(coord);
     float sd = field.x;
@@ -207,7 +260,10 @@ half4 main(float2 coord) {
     }
 
     float inset = max(-sd, 0.0);
-    dir = dir / max(length(dir), 0.0001);
+    float rawDirLen = length(dir);
+    // Glasmio a479f40: soften rim specular across liquid fusion necks where opposing lobe normals cancel.
+    float neckHighlight = uCount >= 1.5 ? min(rawDirLen, 1.0) : 1.0;
+    dir = dir / max(rawDirLen, 0.0001);
     float slope = 1.0 - clamp(inset / max(uBevel, 1.0), 0.0, 1.0);
     float2 shift = -dir * uDepth * slope * slope * slope;
     float2 samplePos = clamp(coord + shift, float2(0.5), uViewSize - 0.5);
@@ -218,7 +274,7 @@ half4 main(float2 coord) {
 
     float facing = dot(dir, uLight);
     float rim = 1.0 - smoothstep(0.75 * uDensity, 1.25 * uDensity, inset);
-    float edge = rim * (0.11 + 0.89 * abs(facing)) * uHighlight;
+    float edge = rim * (0.11 + 0.89 * abs(facing)) * uHighlight * neckHighlight;
 
     float veil = uBrightness;
     float luma = min(dot(color, weights), 1.0);
@@ -243,12 +299,60 @@ half4 main(float2 coord) {
     deep += max(deepVivid * (1.0 + edge * (0.14 + 0.045 / deepLit)) - deepSeen, 0.0);
 
     color = mix(pale, deep, uDark);
-    color = mix(color, uTint.rgb, uTint.a);
-    float rimRestore = edge * (uDark > 0.5 ? 0.09 : 0.30) * uTint.a;
-    color += float3(rimRestore);
+    float4 slotTint = evalGroupTint(coord);
+    float3 baseGlass = mix(color, slotTint.rgb, slotTint.a);
+    float rimRestore = edge * (uDark > 0.5 ? 0.09 : 0.30) * slotTint.a;
+    // Apple iOS 26 `.glassProminent` chromatic jewel optics (calibrated directly against real iOS 26
+    // tinted orb radial & directional RGB profiles):
+    // - Neutral Chrome slots (chroma <= 0.10 or low alpha) keep `prominentSpec == 0` (bit-for-bit unchanged);
+    // - Chromatic prominent orbs replace muddy grey linear mix & chalky 1px white wireframe with:
+    //   (1) optical luminance transmission preserving >= 90% jewel saturation in the core,
+    //   (2) convex dome caustic shading (subtly deeper top, luminous translucent bottom),
+    //   (3) broad ~6.5dp color-tinted inner bevel meniscus (`inset 0..30%R`),
+    //   (4) soft recessed grazing specular rim peaking ~0.9dp inside the edge + rounded outer lip.
+    float tintChroma = max(slotTint.r, max(slotTint.g, slotTint.b)) - min(slotTint.r, min(slotTint.g, slotTint.b));
+    float prominentSpec = smoothstep(0.10, 0.28, tintChroma) * smoothstep(0.45, 0.72, slotTint.a);
+    if (prominentSpec > 0.002) {
+        float bgLuma = clamp(dot(color, weights), 0.0, 1.0);
+        float tintLuma = dot(slotTint.rgb, weights);
+        float3 coreTint = clamp(mix(float3(tintLuma), slotTint.rgb, 1.24), 0.0, 1.0);
+        float domeCaustic = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+        float radialDepth = mix(1.0, 0.94, smoothstep(2.0 * uDensity, 10.0 * uDensity, inset));
+        float transMod = (0.85 + 0.22 * bgLuma) * mix(0.94, 1.06, domeCaustic) * radialDepth;
+        float3 jewelColor = clamp(coreTint * transMod, 0.0, 1.0);
+
+        float bevelW = max(6.5 * uDensity, uBevel * 0.55);
+        float bevelT = 1.0 - clamp(inset / bevelW, 0.0, 1.0);
+        // Subtle live refracted backdrop bleed strictly inside the curved glass perimeter
+        jewelColor = mix(jewelColor, color, 0.07 * bevelT * bevelT);
+
+        // Broad translucent color-tinted inner bevel meniscus (never chalky desaturated white)
+        float3 bevelGlowColor = mix(coreTint, float3(1.0), 0.42);
+        float meniscus = bevelT * bevelT;
+        float meniscusStrength = clamp(meniscus * (0.24 + 0.16 * domeCaustic + 0.10 * abs(dir.x)), 0.0, 0.62);
+        jewelColor = mix(jewelColor, bevelGlowColor, meniscusStrength);
+
+        // Soft feathered recessed grazing glass rim (peaks ~0.95dp inside outer edge; zero 1px white wire)
+        float rimDist = (inset - 0.95 * uDensity) / max(1.05 * uDensity, 1.0);
+        float softRim = exp(-rimDist * rimDist);
+        float grazing = 0.16 + 0.84 * pow(max(abs(dot(dir, float2(0.86, 0.51))), 0.0001), 1.5);
+        float3 rimSpecColor = mix(coreTint, float3(1.0), 0.58);
+        jewelColor = mix(jewelColor, rimSpecColor, clamp(softRim * grazing * 0.44, 0.0, 0.62));
+
+        // Soft rounded 3D outer physical edge lip
+        float outerLip = 1.0 - smoothstep(0.0, 1.05 * uDensity, inset);
+        jewelColor *= 1.0 - 0.12 * outerLip;
+
+        color = mix(baseGlass + float3(rimRestore), jewelColor, prominentSpec);
+    } else {
+        color = baseGlass + float3(rimRestore);
+    }
     color *= 1.0 - uDimming;
 
     if (uGlowParams.x > 0.001 || uGlowParams.y > 0.001) {
+        float colLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        float brightDamp = smoothstep(0.12, 0.34, colLuma) * uDark;
+        float safeGain = mix(uGlowParams.z, min(uGlowParams.z, 1.32), brightDamp);
         float dPressed = 1e6;
         if (uGlowParams.w < 0.5) {
             dPressed = sdCapsule(coord - uFrame0.xy, uFrame0.zw);
@@ -264,8 +368,8 @@ half4 main(float2 coord) {
                 dot(color, float3(1.1575, -0.1431, -0.0144)),
                 dot(color, float3(-0.0425, 1.0570, -0.0145)),
                 dot(color, float3(-0.0426, -0.1430, 1.1856))
-            ) + float3(0.05);
-            color = mix(color, max(bigC, 0.0), bigA);
+            ) + float3(0.05 * (1.0 - 0.55 * brightDamp));
+            color = mix(color, clamp(bigC, 0.0, 1.0), bigA);
         }
         if (uGlowParams.y > 0.001) {
             float2 dg = (coord - uGlowPosRad.xy) / max(uGlowPosRad.zw, float2(1.0));
@@ -276,8 +380,8 @@ half4 main(float2 coord) {
                 dot(color, float3(1.3937, -0.3577, -0.0360)),
                 dot(color, float3(-0.1063, 1.1424, -0.0361)),
                 dot(color, float3(-0.1064, -0.3575, 1.4639))
-            ) * uGlowParams.z + float3(0.065 * uDark);
-            color = mix(color, max(litC, 0.0), litA);
+            ) * safeGain + float3(0.065 * uDark * (1.0 - brightDamp));
+            color = mix(color, clamp(litC, 0.0, 1.0), litA);
         }
     }
 
@@ -399,6 +503,7 @@ internal class LiquidGlassContactBodySlot(
     val shadowScaleProvider: () -> Float,
     val glowDriver: GlasmioPressGlowDriver,
     val showSpotlightProvider: () -> Boolean,
+    val tintOverrideProvider: () -> Color = { Color.Unspecified },
 )
 
 @Stable
@@ -436,6 +541,10 @@ private class ContactGroupAgslDrawCache {
     var lastRelY = Float.NaN
     var lastOutputLayer: GraphicsLayer? = null
     var lastBakeVersion = -1L
+    var lastScrimAlpha = Float.NaN
+    var lastVignetteSpec: LiquidGlassBackdropVignette? = null
+    var lastVignetteBackdropH = Float.NaN
+    var cachedVignetteBrush: Brush? = null
 
     var uF0x = Float.NaN; var uF0y = Float.NaN; var uF0w = Float.NaN; var uF0h = Float.NaN
     var uF1x = Float.NaN; var uF1y = Float.NaN; var uF1w = Float.NaN; var uF1h = Float.NaN
@@ -453,7 +562,9 @@ private class ContactGroupAgslDrawCache {
     var uHi = Float.NaN
     var uLx = Float.NaN
     var uLy = Float.NaN
-    var uTintR = Float.NaN; var uTintG = Float.NaN; var uTintB = Float.NaN; var uTintA = Float.NaN
+    var uT0r = Float.NaN; var uT0g = Float.NaN; var uT0b = Float.NaN; var uT0a = Float.NaN
+    var uT1r = Float.NaN; var uT1g = Float.NaN; var uT1b = Float.NaN; var uT1a = Float.NaN
+    var uT2r = Float.NaN; var uT2g = Float.NaN; var uT2b = Float.NaN; var uT2a = Float.NaN
     var uShadR = Float.NaN; var uShadO = Float.NaN; var uShadOp = Float.NaN
     var uGlowCx = Float.NaN; var uGlowCy = Float.NaN; var uGlowRx = Float.NaN; var uGlowRy = Float.NaN
     var uGlowBig = Float.NaN; var uGlowLit = Float.NaN; var uGlowGain = Float.NaN; var uGlowBodyIdx = Float.NaN
@@ -469,6 +580,10 @@ private class ContactGroupAgslDrawCache {
         lastRelY = Float.NaN
         lastOutputLayer = null
         lastBakeVersion = -1L
+        lastScrimAlpha = Float.NaN
+        lastVignetteSpec = null
+        lastVignetteBackdropH = Float.NaN
+        cachedVignetteBrush = null
         uF0x = Float.NaN; uF0y = Float.NaN; uF0w = Float.NaN; uF0h = Float.NaN
         uF1x = Float.NaN; uF1y = Float.NaN; uF1w = Float.NaN; uF1h = Float.NaN
         uF2x = Float.NaN; uF2y = Float.NaN; uF2w = Float.NaN; uF2h = Float.NaN
@@ -485,7 +600,9 @@ private class ContactGroupAgslDrawCache {
         uHi = Float.NaN
         uLx = Float.NaN
         uLy = Float.NaN
-        uTintR = Float.NaN; uTintG = Float.NaN; uTintB = Float.NaN; uTintA = Float.NaN
+        uT0r = Float.NaN; uT0g = Float.NaN; uT0b = Float.NaN; uT0a = Float.NaN
+        uT1r = Float.NaN; uT1g = Float.NaN; uT1b = Float.NaN; uT1a = Float.NaN
+        uT2r = Float.NaN; uT2g = Float.NaN; uT2b = Float.NaN; uT2a = Float.NaN
         uShadR = Float.NaN; uShadO = Float.NaN; uShadOp = Float.NaN
         uGlowCx = Float.NaN; uGlowCy = Float.NaN; uGlowRx = Float.NaN; uGlowRy = Float.NaN
         uGlowBig = Float.NaN; uGlowLit = Float.NaN; uGlowGain = Float.NaN; uGlowBodyIdx = Float.NaN
@@ -565,6 +682,14 @@ internal fun computeTrimmedContactGroupBox(
     )
 }
 
+@androidx.compose.runtime.Immutable
+data class LiquidGlassBackdropVignette(
+    val startFraction: Float,
+    val midFraction: Float,
+    val midAlpha: Float,
+    val endAlpha: Float,
+)
+
 @Composable
 fun LiquidGlassContactGroup(
     palette: AppPalette,
@@ -576,6 +701,8 @@ fun LiquidGlassContactGroup(
     tintOverride: Color = Color.Unspecified,
     fusionSpacing: Dp = 10.dp,
     shadowScale: Float = 1f,
+    backdropScrimAlpha: Float = 0f,
+    backdropVignette: LiquidGlassBackdropVignette? = null,
     suspendVitroBlur: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -613,6 +740,8 @@ fun LiquidGlassContactGroup(
     val latestGlass by rememberUpdatedState(baseGlass)
     val latestIsDark by rememberUpdatedState(isDark)
     val latestShadowScale by rememberUpdatedState(shadowScale)
+    val latestBackdropScrimAlpha by rememberUpdatedState(backdropScrimAlpha.coerceIn(0f, 1f))
+    val latestBackdropVignette by rememberUpdatedState(backdropVignette)
     val latestFusionSpacing by rememberUpdatedState(fusionSpacing)
     val latestFallbackColor by rememberUpdatedState(fallbackColor)
     val latestSinglePassActive by rememberUpdatedState(singlePassActive)
@@ -884,10 +1013,21 @@ fun LiquidGlassContactGroup(
                         val dimF = g.dimming.coerceIn(0f, 1f)
                         val hiF = g.highlightIntensity
                         val tintColor = g.tint
-                        val tintAlpha = if (tintColor != Color.Unspecified) (tintColor.alpha * 0.85f).coerceIn(0f, 1f) else 0f
-                        val tintR = if (tintColor != Color.Unspecified) tintColor.red else 0f
-                        val tintG = if (tintColor != Color.Unspecified) tintColor.green else 0f
-                        val tintB = if (tintColor != Color.Unspecified) tintColor.blue else 0f
+                        val t0Col = b0.slot.tintOverrideProvider().takeIf { it.isSpecified } ?: tintColor
+                        val t1Col = b1?.slot?.tintOverrideProvider?.invoke()?.takeIf { it.isSpecified } ?: tintColor
+                        val t2Col = b2?.slot?.tintOverrideProvider?.invoke()?.takeIf { it.isSpecified } ?: tintColor
+                        val t0a = if (t0Col != Color.Unspecified) (t0Col.alpha * 0.85f).coerceIn(0f, 1f) else 0f
+                        val t0r = if (t0Col != Color.Unspecified) t0Col.red else 0f
+                        val t0g = if (t0Col != Color.Unspecified) t0Col.green else 0f
+                        val t0b = if (t0Col != Color.Unspecified) t0Col.blue else 0f
+                        val t1a = if (t1Col != Color.Unspecified) (t1Col.alpha * 0.85f).coerceIn(0f, 1f) else 0f
+                        val t1r = if (t1Col != Color.Unspecified) t1Col.red else 0f
+                        val t1g = if (t1Col != Color.Unspecified) t1Col.green else 0f
+                        val t1b = if (t1Col != Color.Unspecified) t1Col.blue else 0f
+                        val t2a = if (t2Col != Color.Unspecified) (t2Col.alpha * 0.85f).coerceIn(0f, 1f) else 0f
+                        val t2r = if (t2Col != Color.Unspecified) t2Col.red else 0f
+                        val t2g = if (t2Col != Color.Unspecified) t2Col.green else 0f
+                        val t2b = if (t2Col != Color.Unspecified) t2Col.blue else 0f
 
                         val geoChanged = boxLeft != drawCache.lastBoxLeft ||
                             boxTop != drawCache.lastBoxTop ||
@@ -900,6 +1040,12 @@ fun LiquidGlassContactGroup(
 
                         val curBakeVersion = h?.bakeVersion ?: -1L
                         val bakeChanged = h != null && curBakeVersion != drawCache.lastBakeVersion
+                        val scrimA = latestBackdropScrimAlpha
+                        val vignette = latestBackdropVignette
+                        val vignetteChanged = drawCache.lastVignetteSpec != vignette ||
+                            (vignette != null && !contactGroupNearEq(drawCache.lastVignetteBackdropH, backdropH, 0.5f))
+                        val scrimChanged = !contactGroupNearEq(drawCache.lastScrimAlpha, scrimA, 0.002f) ||
+                            vignetteChanged
 
                         val uniformsChanged = drawCache.cachedEffect == null ||
                             boxW != drawCache.lastBoxW ||
@@ -931,10 +1077,18 @@ fun LiquidGlassContactGroup(
                             !contactGroupNearEq(drawCache.uHi, hiF) ||
                             !contactGroupNearEq(drawCache.uLx, lx) ||
                             !contactGroupNearEq(drawCache.uLy, ly) ||
-                            !contactGroupNearEq(drawCache.uTintR, tintR) ||
-                            !contactGroupNearEq(drawCache.uTintG, tintG) ||
-                            !contactGroupNearEq(drawCache.uTintB, tintB) ||
-                            !contactGroupNearEq(drawCache.uTintA, tintAlpha) ||
+                            !contactGroupNearEq(drawCache.uT0r, t0r) ||
+                            !contactGroupNearEq(drawCache.uT0g, t0g) ||
+                            !contactGroupNearEq(drawCache.uT0b, t0b) ||
+                            !contactGroupNearEq(drawCache.uT0a, t0a) ||
+                            !contactGroupNearEq(drawCache.uT1r, t1r) ||
+                            !contactGroupNearEq(drawCache.uT1g, t1g) ||
+                            !contactGroupNearEq(drawCache.uT1b, t1b) ||
+                            !contactGroupNearEq(drawCache.uT1a, t1a) ||
+                            !contactGroupNearEq(drawCache.uT2r, t2r) ||
+                            !contactGroupNearEq(drawCache.uT2g, t2g) ||
+                            !contactGroupNearEq(drawCache.uT2b, t2b) ||
+                            !contactGroupNearEq(drawCache.uT2a, t2a) ||
                             !contactGroupNearEq(drawCache.uShadR, shadowRadPx, 0.1f) ||
                             !contactGroupNearEq(drawCache.uShadO, shadowOffPx, 0.1f) ||
                             !contactGroupNearEq(drawCache.uShadOp, shadowOp) ||
@@ -951,7 +1105,25 @@ fun LiquidGlassContactGroup(
                             groupLayer.compositingStrategy = LayerCompositingStrategy.Auto
                         }
 
-                        if (geoChanged || bakeChanged) {
+                        if (geoChanged || bakeChanged || scrimChanged) {
+                            // Build the vertical vignette with EXPLICIT finite `endY = backdropH`!
+                            // Unbounded `Brush.verticalGradient(...)` defaults to `endY = Infinity`, which
+                            // Compose resolves against `groupLayer`'s tiny `boxH` (~166px) instead of the
+                            // full `backdropH` (~2400px), clamping the orb interior to solid endAlpha black!
+                            val resolvedVignetteBrush = if (vignette == null) {
+                                null
+                            } else if (!vignetteChanged && drawCache.cachedVignetteBrush != null) {
+                                drawCache.cachedVignetteBrush
+                            } else {
+                                Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    vignette.startFraction to Color.Transparent,
+                                    vignette.midFraction to Color.Black.copy(alpha = vignette.midAlpha),
+                                    1.00f to Color.Black.copy(alpha = vignette.endAlpha),
+                                    startY = 0f,
+                                    endY = backdropH,
+                                ).also { drawCache.cachedVignetteBrush = it }
+                            }
                             groupLayer.clip = true
                             groupLayer.record(size = IntSize(boxW, boxH)) {
                                 translate(
@@ -968,6 +1140,18 @@ fun LiquidGlassContactGroup(
                                     } else {
                                         drawLayer(sourceLayer)
                                     }
+                                    if (scrimA > 0.002f) {
+                                        drawRect(
+                                            color = Color.Black.copy(alpha = scrimA),
+                                            size = Size(backdropW, backdropH),
+                                        )
+                                    }
+                                    if (resolvedVignetteBrush != null) {
+                                        drawRect(
+                                            brush = resolvedVignetteBrush,
+                                            size = Size(backdropW, backdropH),
+                                        )
+                                    }
                                 }
                             }
                             drawCache.lastBoxLeft = boxLeft
@@ -978,6 +1162,12 @@ fun LiquidGlassContactGroup(
                             drawCache.lastRelY = clampedSample.y
                             drawCache.lastOutputLayer = sourceLayer
                             drawCache.lastBakeVersion = curBakeVersion
+                            drawCache.lastScrimAlpha = scrimA
+                            drawCache.lastVignetteSpec = vignette
+                            drawCache.lastVignetteBackdropH = backdropH
+                            if (vignette == null) {
+                                drawCache.cachedVignetteBrush = null
+                            }
                         }
 
                         if (uniformsChanged) {
@@ -997,7 +1187,9 @@ fun LiquidGlassContactGroup(
                             shader.setFloatUniform("uDimming", dimF)
                             shader.setFloatUniform("uHighlight", hiF)
                             shader.setFloatUniform("uLight", lx, ly)
-                            shader.setFloatUniform("uTint", tintR, tintG, tintB, tintAlpha)
+                            shader.setFloatUniform("uTint0", t0r, t0g, t0b, t0a)
+                            shader.setFloatUniform("uTint1", t1r, t1g, t1b, t1a)
+                            shader.setFloatUniform("uTint2", t2r, t2g, t2b, t2a)
                             shader.setFloatUniform("uShadow", shadowRadPx, shadowOffPx, shadowOp)
                             shader.setFloatUniform("uGlowPosRad", glowCx, glowCy, glowRx, glowRy)
                             shader.setFloatUniform("uGlowParams", glowBig, glowLit, glowGain, glowBodyIdx)
@@ -1021,7 +1213,9 @@ fun LiquidGlassContactGroup(
                             drawCache.uHi = hiF
                             drawCache.uLx = lx
                             drawCache.uLy = ly
-                            drawCache.uTintR = tintR; drawCache.uTintG = tintG; drawCache.uTintB = tintB; drawCache.uTintA = tintAlpha
+                            drawCache.uT0r = t0r; drawCache.uT0g = t0g; drawCache.uT0b = t0b; drawCache.uT0a = t0a
+                            drawCache.uT1r = t1r; drawCache.uT1g = t1g; drawCache.uT1b = t1b; drawCache.uT1a = t1a
+                            drawCache.uT2r = t2r; drawCache.uT2g = t2g; drawCache.uT2b = t2b; drawCache.uT2a = t2a
                             drawCache.uShadR = shadowRadPx; drawCache.uShadO = shadowOffPx; drawCache.uShadOp = shadowOp
                             drawCache.uGlowCx = glowCx; drawCache.uGlowCy = glowCy; drawCache.uGlowRx = glowRx; drawCache.uGlowRy = glowRy
                             drawCache.uGlowBig = glowBig; drawCache.uGlowLit = glowLit; drawCache.uGlowGain = glowGain; drawCache.uGlowBodyIdx = glowBodyIdx
@@ -1040,12 +1234,13 @@ fun LiquidGlassContactGroup(
                         for (i in 0 until count) {
                             val b = resolved[i]
                             if (b.alpha <= 0.005f) continue
+                            val slotFill = b.slot.tintOverrideProvider().takeIf { it.isSpecified } ?: fb
                             val r = min(b.liveHalfW, b.liveHalfH)
                             val cr = CornerRadius(r, r)
                             val tl = Offset(b.liveCx - b.liveHalfW, b.liveCy - b.liveHalfH)
                             val sz = Size(b.liveHalfW * 2f, b.liveHalfH * 2f)
                             drawRoundRect(
-                                color = fb.copy(alpha = (fb.alpha * b.alpha).coerceIn(0f, 1f)),
+                                color = slotFill.copy(alpha = (slotFill.alpha * b.alpha).coerceIn(0f, 1f)),
                                 topLeft = tl,
                                 size = sz,
                                 cornerRadius = cr,

@@ -29,6 +29,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Shared tabular numeral style used by StatsScreen & SettingsScreen. */
 internal val TabularNumStyle = TextStyle(fontFeatureSettings = "tnum")
@@ -129,6 +130,29 @@ internal fun secondsForBookOnDate(
     return 0
 }
 
+/**
+ * Single source of truth for per-day total reading seconds shared by ReadingNow & Stats:
+ * reconciles `dailyTotals[dateKey]` against per-book breakdown sum so both tabs always agree.
+ */
+internal fun effectiveDayReadingSeconds(
+    dateKey: String,
+    dailyTotals: Map<String, Int>,
+    bookStats: Map<String, Map<String, Int>>,
+    books: List<BookEntry>,
+): Int {
+    val daySec = (dailyTotals[dateKey] ?: 0).coerceAtLeast(0)
+    var matchedBookSum = 0
+    for (b in books) {
+        val bs = secondsForBookOnDate(bookStats, b.id, dateKey).coerceAtLeast(0)
+        if (bs > 0) matchedBookSum += bs
+    }
+    return maxOf(daySec, matchedBookSum)
+}
+
+/** Unified minute rounding shared by ReadingNow (`compactDurationLabel`) and all Stats duration labels. */
+internal fun roundedDurationMinutes(seconds: Int): Int =
+    if (seconds < 60) 0 else (seconds / 60.0).roundToInt()
+
 internal fun normalizeMatteSpineColor(raw: Color, isDark: Boolean): Color {
     val hsl = FloatArray(3)
     ColorUtils.colorToHSL(raw.toArgb(), hsl)
@@ -184,7 +208,7 @@ internal fun computeCurrentStreak(
 
 internal fun formatPlainDuration(seconds: Int): String {
     if (seconds <= 0) return "0 分钟"
-    val totalMin = seconds / 60
+    val totalMin = roundedDurationMinutes(seconds)
     val h = totalMin / 60
     val m = totalMin % 60
     return when {
@@ -197,7 +221,7 @@ internal fun formatPlainDuration(seconds: Int): String {
 
 internal fun formatShortDuration(seconds: Int): String {
     if (seconds <= 0) return "0 分钟"
-    val totalMin = seconds / 60
+    val totalMin = roundedDurationMinutes(seconds)
     val h = totalMin / 60
     val m = totalMin % 60
     return when {
@@ -210,7 +234,7 @@ internal fun formatShortDuration(seconds: Int): String {
 
 internal fun formatCapsuleDuration(seconds: Int): String {
     if (seconds <= 0) return "0分钟"
-    val totalMin = seconds / 60
+    val totalMin = roundedDurationMinutes(seconds)
     val h = totalMin / 60
     val m = totalMin % 60
     return when {

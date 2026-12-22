@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,11 +42,18 @@ import com.squartor.reader.comic.VeneraImportProgress
 import com.squartor.reader.comic.VeneraImportResult
 import com.squartor.reader.comic.VeneraImportSession
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
-import com.squartor.reader.ui.glass.Ios27GlassToggle
-import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.LiquidGlassSheet
+import com.squartor.reader.ui.glass.LiquidGlassToggle
+import com.squartor.reader.ui.glass.resolveAppleCrispAccentInk
+import com.squartor.reader.ui.glass.resolveAppleSolidAccentFill
+import com.squartor.reader.ui.theme.SquartorDimensions
+import com.squartor.reader.ui.theme.SquartorIconSizes
+import com.squartor.reader.ui.theme.SquartorSpacing
+import com.squartor.reader.ui.theme.SquartorSurfaces
+import com.squartor.reader.ui.theme.SquartorTypography
+import com.squartor.reader.ui.theme.SquartorTypography.tabularNumbers
+import com.squartor.reader.ui.theme.SquartorZLayer
 
 @Composable
 internal fun VeneraImportSheet(
@@ -73,9 +80,10 @@ internal fun VeneraImportSheet(
     backdrop: GlassSceneBackdrop?,
 ) {
     val isDark = !palette.isLight
-    val accent = if (palette.isLight) palette.primary else palette.primarySoft
-    val neutralOrbBg = if (palette.isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
-    val danger = Color(0xFFE5484D)
+    val accent = resolveAppleCrispAccentInk(palette, isDark)
+    val solidAccentFill = resolveAppleSolidAccentFill(palette, isDark)
+    val neutralOrbBg = if (palette.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
+    val danger = SquartorSurfaces.danger(palette.isLight)
     val preview = session?.preview
     val canStart = preview != null &&
         !importing &&
@@ -88,19 +96,12 @@ internal fun VeneraImportSheet(
         else -> "导入"
     }
     val headerActionEnabled = result != null || importing || canStart
-    val headerActionColor = when {
-        result != null || canStart -> palette.primary
-        importing -> danger
-        else -> palette.text.copy(alpha = if (palette.isLight) 0.08f else 0.12f)
-    }
     val animatedHeaderActionColor by animateColorAsState(
-        targetValue = headerActionColor.copy(
-            alpha = when {
-                result != null || canStart -> if (palette.isLight) 0.94f else 0.90f
-                importing -> if (palette.isLight) 0.14f else 0.20f
-                else -> headerActionColor.alpha
-            },
-        ),
+        targetValue = when {
+            result != null || canStart -> solidAccentFill
+            importing -> neutralOrbBg
+            else -> palette.text.copy(alpha = if (palette.isLight) 0.08f else 0.12f)
+        },
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "veneraImportHeaderActionBg",
     )
@@ -108,85 +109,56 @@ internal fun VeneraImportSheet(
         targetValue = when {
             result != null || canStart -> Color.White
             importing -> danger
-            else -> palette.text.copy(alpha = 0.36f)
+            else -> palette.text.copy(alpha = SquartorSurfaces.DisabledAlpha)
         },
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "veneraImportHeaderActionText",
     )
 
-    InWindowVitroBottomSheet(
+    LiquidGlassSheet(
         visible = visible,
         onDismissRequest = onDismiss,
         palette = palette,
         backdrop = backdrop,
-        zIndex = 75f,
-        bottomPadding = 12.dp,
+        zIndex = SquartorZLayer.RootModal,
+        bottomPadding = SquartorSpacing.Sm,
         showGrabber = true,
-        horizontalPadding = 18.dp,
+        horizontalPadding = SquartorSpacing.ScreenHorizontal,
         verticalPadding = 14.dp,
-        preferOpaqueIosSheet = false,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(36.dp),
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .size(34.dp)
-                    .glassPressable(
-                        onClick = onDismiss,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = isDark,
+        SettingsSheetHeaderBar(
+            title = "导入兼容漫画备份",
+            palette = palette,
+            onDismiss = onDismiss,
+            trailingContent = {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(SquartorDimensions.SheetActionOrbSize)
+                        .clip(CircleShape)
+                        .background(animatedHeaderActionColor)
+                        .settingsSolidRowPressFeedback(
+                            enabled = headerActionEnabled,
+                            palette = palette,
+                            tintOnPress = false,
+                            onClick = {
+                                if (result != null || importing) onDismiss() else onStartImport()
+                            },
+                        )
+                        .padding(horizontal = 15.dp),
+                ) {
+                    Text(
+                        text = headerActionLabel,
+                        color = headerActionTextColor,
+                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(
+                            SquartorTypography.Subhead.fontSize,
+                            FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
                     )
-                    .clip(CircleShape)
-                    .background(neutralOrbBg),
-            ) {
-                Icon(
-                    imageVector = SquartorIcons.Close,
-                    contentDescription = if (importing) "取消导入" else "关闭",
-                    tint = palette.text.copy(alpha = 0.78f),
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            Text(
-                text = "导入兼容漫画备份",
-                color = palette.text,
-                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center),
-            )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .height(34.dp)
-                    .glassPressable(
-                        onClick = {
-                            if (result != null || importing) onDismiss() else onStartImport()
-                        },
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        enabled = headerActionEnabled,
-                        isDarkSurface = isDark,
-                        contentDescription = headerActionLabel,
-                    )
-                    .clip(CircleShape)
-                    .background(animatedHeaderActionColor)
-                    .padding(horizontal = 15.dp),
-            ) {
-                Text(
-                    text = headerActionLabel,
-                    color = headerActionTextColor,
-                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
-                    maxLines = 1,
-                )
-            }
-        }
+                }
+            },
+        )
 
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -308,15 +280,15 @@ internal fun VeneraImportSheet(
                                         label = "取消",
                                         tint = palette.text.copy(alpha = 0.72f),
                                         bg = neutralOrbBg,
-                                        isDark = isDark,
+                                        palette = palette,
                                         onClick = { onLoginConsentPendingChange(false) },
                                     )
                                     SourceMiniActionPill(
                                         icon = SquartorIcons.CheckCircle,
                                         label = "确认导入",
-                                        tint = danger,
-                                        bg = danger.copy(alpha = if (palette.isLight) 0.10f else 0.16f),
-                                        isDark = isDark,
+                                        tint = Color.White,
+                                        bg = danger,
+                                        palette = palette,
                                         onClick = {
                                             onLoginConsentPendingChange(false)
                                             onImportLoginDataChange(true)
@@ -492,10 +464,10 @@ private fun VeneraImportOptionRow(
                 lineHeight = 17.sp,
             )
         }
-        Ios27GlassToggle(
+        LiquidGlassToggle(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            palette = rememberSettingsAccentPalette(palette),
+            palette = palette,
             enabled = enabled,
         )
     }
@@ -527,14 +499,13 @@ private fun VeneraImportProgressRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            CircularProgressIndicator(
+            LiquidGlassActivityIndicator(
                 color = accent,
-                strokeWidth = 2.dp,
                 modifier = Modifier.size(14.dp),
             )
             Text(
                 text = if (cancelRequested) "正在取消…" else progress?.message ?: "正在准备…",
-                color = if (cancelRequested) Color(0xFFE5484D) else palette.text,
+                color = if (cancelRequested) SquartorSurfaces.danger(palette.isLight) else palette.text,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -562,7 +533,7 @@ private fun VeneraImportProgressRow(
                     .fillMaxWidth(animatedFraction.coerceIn(0f, 1f))
                     .height(5.dp)
                     .clip(CircleShape)
-                    .background(accent),
+                    .background(resolveAppleSolidAccentFill(palette, !palette.isLight)),
             )
         }
     }
@@ -634,7 +605,7 @@ private fun VeneraImportResultSummary(
         ComicSourceHubStatCell(
             value = failed.toString(),
             label = "失败",
-            valueColor = if (failed > 0) Color(0xFFE5484D) else palette.text,
+            valueColor = if (failed > 0) SquartorSurfaces.danger(palette.isLight) else palette.text,
             mutedColor = palette.muted,
             modifier = Modifier.weight(1f),
         )

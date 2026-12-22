@@ -38,7 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -229,9 +229,8 @@ internal fun ComicPaginationBarInnerContent(
                 ) + fadeOut(tween(durationMillis = 140)),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
+                    LiquidGlassActivityIndicator(
                         color = accentTint,
-                        strokeWidth = 1.8.dp,
                         modifier = Modifier.size(13.dp),
                     )
                     Spacer(modifier = Modifier.width(5.dp))
@@ -735,7 +734,7 @@ internal fun OnlineComicCategoryMorphPanelContent(
                             color = colors.accentTint,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
                         )
                     }

@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -34,6 +33,8 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.resolveAppleCrispAccentInk
+import com.squartor.reader.ui.glass.resolveAppleSolidAccentFill
 
 @Immutable
 internal data class AppleEmptyStateAction(
@@ -61,21 +62,20 @@ internal fun AppleEmptyStateView(
     iconTintOverride: Color = Color.Unspecified,
 ) {
     val isLight = palette.isLight
-    val baseAccent = if (accentOverride.isSpecified) accentOverride else palette.primary
     val iconSurfaceBg = if (isLight) {
-        baseAccent.copy(alpha = 0.11f)
+        Color.Black.copy(alpha = 0.055f)
     } else {
-        lerpColor(baseAccent, Color.White, 0.24f).copy(alpha = 0.16f)
+        Color.White.copy(alpha = 0.09f)
     }
     val iconTint = when {
         iconTintOverride.isSpecified -> iconTintOverride
-        isLight -> palette.accentText
-        else -> lerpColor(palette.primarySoft, Color.White, 0.22f)
+        accentOverride.isSpecified -> accentOverride
+        else -> resolveAppleCrispAccentInk(palette, !isLight)
     }
-    val primaryPillBg = if (isLight) {
-        baseAccent
+    val primaryPillBg = if (accentOverride.isSpecified) {
+        accentOverride
     } else {
-        lerpColor(baseAccent, Color.Black, 0.08f)
+        resolveAppleSolidAccentFill(palette, !isLight)
     }
     val secondaryPillBg = if (isLight) {
         palette.text.copy(alpha = 0.08f)

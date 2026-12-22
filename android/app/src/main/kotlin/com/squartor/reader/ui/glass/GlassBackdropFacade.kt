@@ -11,23 +11,32 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -63,6 +72,89 @@ typealias GlassScrollEdgeStyle = ScrollEdgeEffectStyle
 
 val LocalGlassSurfaceDark
     get() = LocalGlassDarkTheme
+
+/**
+ * Carries the live unblurred Reader page [GlassLayerBackdrop] past `ReaderMorphingSheetHost`'s
+ * `LocalKyantBackdrop provides null` boundary so ghosted typography sliders (`字号 / 字重 / 行距 /
+ * 段距 / 字距 / 页边距`) refract the actual reflowing book text at 1:1 resolution instead of
+ * falling back to an opaque card surface.
+ */
+val LocalReaderPageKyantBackdrop = compositionLocalOf<GlassLayerBackdrop?> { null }
+
+/**
+ * Adapts an already-recorded [GlassSceneBackdrop] (Vitro `GraphicsLayer`) into a
+ * [GlassLayerBackdrop] (Kyant `Backdrop`) with zero extra FBO recording.
+ */
+@Composable
+fun rememberGlassSceneLayerBackdropAdapter(
+    sourceBackdrop: GlassSceneBackdrop?,
+    sourceCoordsProvider: () -> LayoutCoordinates?,
+    fallbackBackgroundColor: Color,
+): GlassLayerBackdrop? {
+    val latestCoordsProvider = rememberUpdatedState(sourceCoordsProvider)
+    val latestFallbackBg = rememberUpdatedState(fallbackBackgroundColor)
+    val layer = remember(sourceBackdrop) {
+        sourceBackdrop?.let { com.squartor.reader.extractVitroBackdropLayer(it) }
+    }
+    return remember(layer) {
+        if (layer == null) {
+            null
+        } else {
+            VitroSceneKyantBackdrop(
+                layer = layer,
+                sourceCoordsProvider = { latestCoordsProvider.value.invoke() },
+                fallbackBackgroundColorProvider = { latestFallbackBg.value },
+            )
+        }
+    }
+}
+
+private class VitroSceneKyantBackdrop(
+    private val layer: GraphicsLayer,
+    private val sourceCoordsProvider: () -> LayoutCoordinates?,
+    private val fallbackBackgroundColorProvider: () -> Color,
+) : Backdrop {
+    override val isCoordinatesDependent: Boolean = true
+    private val inverseScope: GraphicsLayerScope = GraphicsLayerScope()
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+    ) {
+        drawRect(color = fallbackBackgroundColorProvider())
+        val targetCoords = coordinates?.takeIf { it.isAttached } ?: return
+        val srcCoords = sourceCoordsProvider()?.takeIf { it.isAttached } ?: return
+        if (layer.size.width <= 0 || layer.size.height <= 0) return
+        val offset = try {
+            srcCoords.localPositionOf(targetCoords, Offset.Zero)
+        } catch (_: Exception) {
+            targetCoords.positionInWindow() - srcCoords.positionInWindow()
+        }
+        withTransform({
+            if (layerBlock != null) {
+                inverseScope.scaleX = 1f
+                inverseScope.scaleY = 1f
+                inverseScope.translationX = 0f
+                inverseScope.translationY = 0f
+                inverseScope.transformOrigin = TransformOrigin(0f, 0f)
+                inverseScope.layerBlock()
+                val sx = inverseScope.scaleX
+                val sy = inverseScope.scaleY
+                if (sx != 1f || sy != 1f) {
+                    scale(
+                        scaleX = if (sx != 0f) 1f / sx else 1f,
+                        scaleY = if (sy != 0f) 1f / sy else 1f,
+                        pivot = Offset.Zero,
+                    )
+                }
+            }
+            translate(left = -offset.x, top = -offset.y)
+        }) {
+            drawLayer(layer)
+        }
+    }
+}
 
 @Composable
 fun rememberGlassSceneBackdrop(): GlassSceneBackdrop = rememberGlassBackdrop()
@@ -287,22 +379,41 @@ fun Modifier.subpageGlassSceneBackdrop(
     topOnly: Boolean = false,
     topOnlyFraction: Float = 0.28f,
     useHeroPatchFreeze: Boolean = false,
+    recordBackingColor: Color = Color.Unspecified,
 ): Modifier {
     val heroPatchHost = if (useHeroPatchFreeze) LocalHeroBackdropPatchOverlayHost.current else null
-    val recordMod = if (useHeroPatchFreeze) {
-        Modifier.glassSceneBackdropWithHeroPatchFreeze(bundle.sourceBackdrop)
+    val backingRecordLayer = if (recordBackingColor.isSpecified && !useHeroPatchFreeze) {
+        remember(bundle.sourceBackdrop) {
+            com.squartor.reader.extractVitroBackdropLayer(bundle.sourceBackdrop)
+        }
     } else {
-        Modifier.glassSceneBackdrop(bundle.sourceBackdrop)
+        null
+    }
+    val recordMod = when {
+        useHeroPatchFreeze -> Modifier.glassSceneBackdropWithHeroPatchFreeze(bundle.sourceBackdrop)
+        backingRecordLayer != null -> Modifier
+        else -> Modifier.glassSceneBackdrop(bundle.sourceBackdrop)
     }
     return this
         .onGloballyPositioned { coords ->
             if (coords.isAttached) {
                 bundle.coordsRef[0] = coords
+                if (backingRecordLayer != null) {
+                    writeAttachedVitroBackdropCoordinates(bundle.sourceBackdrop, coords)
+                }
                 if (!bundle.coordsReadyState.value) bundle.coordsReadyState.value = true
             }
         }
         .drawWithContent {
             val curRefreshTick = bundle.refreshTickState.intValue
+            if (backingRecordLayer != null) {
+                val w = size.width.toInt().coerceAtLeast(1)
+                val h = size.height.toInt().coerceAtLeast(1)
+                backingRecordLayer.record(size = IntSize(w, h)) {
+                    drawRect(recordBackingColor)
+                    this@drawWithContent.drawContent()
+                }
+            }
             this@drawWithContent.drawContent()
             if (bundle.usePreBlur) {
                 val heroFreeze = heroPatchHost != null && heroPatchHost.isFreezeActive()

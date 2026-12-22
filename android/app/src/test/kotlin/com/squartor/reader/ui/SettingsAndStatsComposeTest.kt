@@ -127,7 +127,7 @@ class SettingsAndStatsComposeTest {
             }
         }
 
-        // Streamlined Bento Settings root: Hero brand header + 6 rounded-square HyperOS cards (no legacy section headers).
+        // Option-A Settings root: pure canvas + 3 borderless tonal groups (阅读与体验 / 数据 / 应用).
         composeRule.onAllNodesWithText("外观模式").assertCountEquals(0)
         composeRule.onAllNodesWithText("导入书籍").assertCountEquals(0)
         composeRule.onAllNodesWithText("扫描文件夹").assertCountEquals(0)
@@ -137,10 +137,10 @@ class SettingsAndStatsComposeTest {
         composeRule.onAllNodesWithText("氛围光配色来源").assertCountEquals(0)
         composeRule.onAllNodesWithText("同步进度与书签至个人网盘").assertCountEquals(0)
         composeRule.onAllNodesWithText("记录阅读时长统计").assertCountEquals(0)
-        composeRule.onNodeWithText("SQuartor").assertIsDisplayed()
+        composeRule.onNodeWithText("关于 SQuartor").assertIsDisplayed()
         composeRule.onNodeWithText("存储空间").assertIsDisplayed()
         composeRule.onNodeWithText("WebDAV 同步").assertIsDisplayed()
-        composeRule.onNodeWithText("听书与语音").assertIsDisplayed()
+        composeRule.onAllNodesWithText("听书与语音").assertCountEquals(0)
         composeRule.onNodeWithText("扩展与书源").assertIsDisplayed()
 
         composeRule.onNodeWithText("外观与材质").assertIsDisplayed().performClick()
@@ -158,9 +158,11 @@ class SettingsAndStatsComposeTest {
         composeRule.onNodeWithText("深浅模式").assertIsDisplayed()
         composeRule.onNodeWithText("全局主题色").assertIsDisplayed()
         composeRule.onNodeWithText("海报墙外围滤镜").assertIsDisplayed()
-        composeRule.onNodeWithText("材质与光学").assertIsDisplayed()
+        composeRule.onAllNodesWithText("材质与光学").assertCountEquals(0)
         composeRule.onAllNodesWithText("界面材质").assertCountEquals(0)
-        composeRule.onNodeWithText("模糊与通透").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("模糊与通透").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("通透").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("柔和").assertIsDisplayed()
         composeRule.onAllNodesWithText("导航").assertCountEquals(0)
         composeRule.onAllNodesWithText("预测性返回手势").assertCountEquals(0)
         composeRule.onAllNodesWithText("预测返回幅度").assertCountEquals(0)
@@ -249,7 +251,7 @@ class SettingsAndStatsComposeTest {
         composeRule.onNodeWithText("封面与字体").assertIsDisplayed()
         composeRule.onNodeWithText("临时与渲染缓存").assertIsDisplayed()
         composeRule.onNodeWithText("应用数据").assertIsDisplayed()
-        // Tapping a category legend row highlights it in sync with the 3D cylinder, tapping again clears
+        // Tapping a category legend row highlights it in sync with the segmented capacity bar, tapping again clears
         composeRule.onNodeWithText("书籍原文件").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("书籍原文件").performClick()
@@ -264,8 +266,96 @@ class SettingsAndStatsComposeTest {
 
         composeRule.onNodeWithText("释放应用内书籍").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("清理缓存").performScrollTo().performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("确认清理缓存？").assertIsDisplayed()
+        composeRule.onNodeWithText("确认清理").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
         assertTrue(clearedCache)
+    }
+
+    @Test
+    fun storageSubPage_hidesZeroByteOnlineBooksAndReleaseActionWhenNoLocalCopiesExist() {
+        val currentStyle = ReadingStyle(defaultBookStorageMode = BookStorageMode.LINKED_URI)
+        val onlineBooks = listOf(
+            BookEntry(
+                id = "web1",
+                title = "在线漫画测试作品",
+                author = "测试作者",
+                format = BookFormat.webComic,
+                bookDir = "",
+                sourcePath = "",
+                importedAtMillis = 1000L,
+                chapters = emptyList(),
+                storageMode = BookStorageMode.MANAGED_COPY,
+                fileSizeBytes = 0L,
+            ),
+            BookEntry(
+                id = "web2",
+                title = "在线轻小说测试作品",
+                author = "测试作者",
+                format = BookFormat.webNovel,
+                bookDir = "",
+                sourcePath = "",
+                importedAtMillis = 1000L,
+                chapters = emptyList(),
+                storageMode = BookStorageMode.MANAGED_COPY,
+                fileSizeBytes = 0L,
+            ),
+        )
+        val palette = buildPaletteFromSeed(
+            seed = Color(0xFF5863A8),
+            isLight = true,
+            label = "Test",
+            id = AppThemeId.blue,
+        )
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            Box(modifier = Modifier.size(412.dp, 880.dp)) {
+                CompositionLocalProvider(
+                    LocalReadingStyle provides currentStyle,
+                    LocalVitroBackdrop provides backdrop,
+                ) {
+                    SettingsScreen(
+                        style = currentStyle,
+                        fonts = emptyList(),
+                        cloudSync = CloudSyncSettings(),
+                        books = onlineBooks,
+                        storageStats = StorageStats(
+                            booksBytes = 9L * 1024L * 1024L,
+                            cacheBytes = 381L * 1024L * 1024L,
+                            bookFilesBytes = 0L,
+                            coversAndFontsBytes = 9L * 1024L * 1024L,
+                            tempAndRenderCacheBytes = 381L * 1024L * 1024L,
+                            metadataBytes = 31L * 1024L * 1024L,
+                        ),
+                        palette = palette,
+                        onUpdateStyle = {},
+                        onToggleBrightness = {},
+                        onImportFontClick = {},
+                        onDeleteFont = {},
+                        onUpdateCloudSync = {},
+                        onSyncUpload = {},
+                        onSyncDownload = {},
+                        onClearCache = {},
+                        onReclaimRedundantCopies = {},
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("存储空间").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("临时与渲染缓存").assertIsDisplayed()
+        composeRule.onNodeWithText("应用数据").assertIsDisplayed()
+        composeRule.onNodeWithText("封面与字体").assertIsDisplayed()
+        composeRule.onNodeWithText("导入策略").assertIsDisplayed()
+        composeRule.onNodeWithText("空间清理").assertIsDisplayed()
+        composeRule.onAllNodesWithText("书籍原文件").assertCountEquals(0)
+        composeRule.onAllNodesWithText("释放应用内书籍").assertCountEquals(0)
+        composeRule.onAllNodesWithText("在线漫画测试作品").assertCountEquals(0)
     }
 
     @Test
@@ -395,6 +485,54 @@ class SettingsAndStatsComposeTest {
         } finally {
             calmWhiteCover.recycle()
         }
+
+        // 4. Dark-stage cover with outer neon-yellow title border + centered sakura-pink protagonist
+        // (e.g. Bocchi the Rock Vol.1): must prefer centered sakura pink over outer neon-yellow lettering.
+        val darkStagePinkCover = Bitmap.createBitmap(48, 68, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 68) {
+            for (x in 0 until 48) {
+                val color = when {
+                    x < 7 || (y < 6 && x > 22) -> AndroidColor.rgb(235, 224, 34) // outer yellow title spine
+                    x in 16..31 && y in 14..38 -> AndroidColor.rgb(232, 146, 168) // centered sakura-pink hair/hoodie
+                    else -> AndroidColor.rgb(20, 18, 22) // dark stage backdrop
+                }
+                darkStagePinkCover.setPixel(x, y, color)
+            }
+        }
+        try {
+            val (primary, _) = requireNotNull(CoverAssetCache.extractVibrantColorPair(darkStagePinkCover))
+            assertTrue(
+                "Expected centered sakura pink primary over dark-stage border yellow title, got $primary",
+                primary.red > primary.green * 1.15f && primary.blue > primary.green * 1.02f,
+            )
+        } finally {
+            darkStagePinkCover.recycle()
+        }
+
+        // 5. Pure B&W monochrome manga cover with ~1.5% warm reddish JPEG compression artifacts:
+        // must stay true neutral achromatic graphite (NEVER amplify compression noise into pink!).
+        val monochromeBwCover = Bitmap.createBitmap(48, 68, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 68) {
+            for (x in 0 until 48) {
+                val color = when {
+                    x in 2..6 && y in 2..9 -> AndroidColor.rgb(122, 114, 115) // tiny warm JPEG dust
+                    (x + y) % 2 == 0 -> AndroidColor.rgb(64, 64, 64)
+                    else -> AndroidColor.rgb(148, 148, 148)
+                }
+                monochromeBwCover.setPixel(x, y, color)
+            }
+        }
+        try {
+            val (primary, _) = requireNotNull(CoverAssetCache.extractVibrantColorPair(monochromeBwCover))
+            val maxCh = maxOf(primary.red, primary.green, primary.blue)
+            val minCh = minOf(primary.red, primary.green, primary.blue)
+            assertTrue(
+                "Monochrome B&W cover must stay neutral graphite without pink tint, got $primary",
+                (maxCh - minCh) < 0.08f,
+            )
+        } finally {
+            monochromeBwCover.recycle()
+        }
     }
 
     @Test
@@ -430,14 +568,12 @@ class SettingsAndStatsComposeTest {
             com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave,
             legacyDecoded.darkWaterfallTransitionStyle,
         )
-        // Independent Light vs Dark persistence & helper routing (Dark excludes duotone/tritone cleanly)
+        // Independent Light vs Dark persistence & helper routing (Light: duotone/tritone/halftone; Dark: cinema/obsidianSkylight/split/halftone)
         assertEquals(
             listOf(
                 com.squartor.reader.model.LightWaterfallFilter.duotone,
                 com.squartor.reader.model.LightWaterfallFilter.tritone,
-                com.squartor.reader.model.LightWaterfallFilter.tinted,
-                com.squartor.reader.model.LightWaterfallFilter.split,
-                com.squartor.reader.model.LightWaterfallFilter.cinema,
+                com.squartor.reader.model.LightWaterfallFilter.halftone,
             ),
             com.squartor.reader.model.LightWaterfallFilter.entriesFor(isLight = true),
         )
@@ -446,20 +582,41 @@ class SettingsAndStatsComposeTest {
                 com.squartor.reader.model.LightWaterfallFilter.cinema,
                 com.squartor.reader.model.LightWaterfallFilter.obsidianSkylight,
                 com.squartor.reader.model.LightWaterfallFilter.split,
-                com.squartor.reader.model.LightWaterfallFilter.tinted,
+                com.squartor.reader.model.LightWaterfallFilter.halftone,
             ),
             com.squartor.reader.model.LightWaterfallFilter.entriesFor(isLight = false),
         )
+        assertTrue(com.squartor.reader.model.LightWaterfallFilter.duotone.usesLightColorWashStage)
+        assertTrue(com.squartor.reader.model.LightWaterfallFilter.tritone.usesLightColorWashStage)
+        assertTrue(com.squartor.reader.model.LightWaterfallFilter.halftone.usesLightColorWashStage)
+        assertFalse(com.squartor.reader.model.LightWaterfallFilter.split.usesLightColorWashStage)
+        assertFalse(com.squartor.reader.model.LightWaterfallFilter.cinema.usesLightColorWashStage)
         val dualStyle = ReadingStyle()
-            .withActiveWaterfallFilter(isLight = true, filter = com.squartor.reader.model.LightWaterfallFilter.split)
+            .withActiveWaterfallFilter(isLight = true, filter = com.squartor.reader.model.LightWaterfallFilter.halftone)
             .withActiveWaterfallTransitionStyle(isLight = true, transitionStyle = com.squartor.reader.model.LightWaterfallTransitionStyle.prismCloud)
-            .withActiveWaterfallFilter(isLight = false, filter = com.squartor.reader.model.LightWaterfallFilter.tinted)
+            .withActiveWaterfallFilter(isLight = false, filter = com.squartor.reader.model.LightWaterfallFilter.halftone)
             .withActiveWaterfallTransitionStyle(isLight = false, transitionStyle = com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave)
         val decodedDual = ReadingStyle.fromJson(dualStyle.toJson())
-        assertEquals(com.squartor.reader.model.LightWaterfallFilter.split, decodedDual.activeWaterfallFilter(isLight = true))
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.halftone, decodedDual.activeWaterfallFilter(isLight = true))
         assertEquals(com.squartor.reader.model.LightWaterfallTransitionStyle.prismCloud, decodedDual.activeWaterfallTransitionStyle(isLight = true))
-        assertEquals(com.squartor.reader.model.LightWaterfallFilter.tinted, decodedDual.activeWaterfallFilter(isLight = false))
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.halftone, decodedDual.activeWaterfallFilter(isLight = false))
         assertEquals(com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave, decodedDual.activeWaterfallTransitionStyle(isLight = false))
+
+        // Legacy removed Light filters (tinted / split / cinema) migrate gracefully to duotone in Light Mode; Dark tinted migrates to split
+        val migratedLegacyTinted = ReadingStyle.fromJson(
+            org.json.JSONObject()
+                .put("lightWaterfallFilter", "tinted")
+                .put("darkWaterfallFilter", "tinted"),
+        )
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.duotone, migratedLegacyTinted.activeWaterfallFilter(isLight = true))
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.split, migratedLegacyTinted.activeWaterfallFilter(isLight = false))
+        val migratedLegacyLightSplit = ReadingStyle.fromJson(
+            org.json.JSONObject()
+                .put("lightWaterfallFilter", "split")
+                .put("darkWaterfallFilter", "obsidianSkylight"),
+        )
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.duotone, migratedLegacyLightSplit.activeWaterfallFilter(isLight = true))
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.obsidianSkylight, migratedLegacyLightSplit.activeWaterfallFilter(isLight = false))
 
         // Legacy dark duotone/tritone/experimental filters migrate safely to cinema
         val migratedLegacyDark = ReadingStyle.fromJson(
@@ -1233,9 +1390,19 @@ class SettingsAndStatsComposeTest {
             val decoded = ReadingStyle.fromJson(encoded)
             assertEquals(filter, decoded.statsEchoCoverFilter)
 
-            val spec = buildStatsEchoFilterSpec(filter, Color(0xFF2F6FA8))
+            val spec = buildStatsEchoFilterSpec(filter, Color(0xFF2F6FA8), isDark = false)
+            val darkSpec = buildStatsEchoFilterSpec(filter, Color(0xFF2F6FA8), isDark = true)
             assertNotNull("Expected non-null ColorFilter for $filter", spec.imageColorFilter)
-            assertTrue("Expected subtle translucent veil for $filter", spec.veilColor.alpha > 0.10f)
+            if (filter == StatsEchoCoverFilter.mangaBw) {
+                // Photometrically locked: mangaBw fallback + baked plate share the single unified
+                // `darkPlateDimAlpha` wash (0 separate fallback veil -> 0 color/brightness pop!).
+                assertEquals(0f, spec.veilColor.alpha, 0.0001f)
+                assertEquals(0f, darkSpec.veilColor.alpha, 0.0001f)
+                assertEquals(0f, spec.darkPlateDimAlpha, 0.0001f)
+                assertTrue("Expected unified dark dim wash for mangaBw", darkSpec.darkPlateDimAlpha > 0.25f)
+            } else {
+                assertTrue("Expected subtle translucent veil for $filter", spec.veilColor.alpha > 0.10f)
+            }
             assertEquals(filter == StatsEchoCoverFilter.mangaBw, spec.isMangaInkStyle)
         }
 
@@ -1295,5 +1462,75 @@ class SettingsAndStatsComposeTest {
         assertEquals(0xFF33AAFF.toInt(), com.squartor.reader.ui.screens.parseHexColorInput("#3af"))
         assertEquals(null, com.squartor.reader.ui.screens.parseHexColorInput("#GGGGGG"))
         assertEquals(null, com.squartor.reader.ui.screens.parseHexColorInput("1234"))
+    }
+
+    @Test
+    fun statsMangaHalftoneCache_bakesLuminanceModulated45DegPrintPlate() {
+        val srcW = 120
+        val srcH = 170
+        val src = android.graphics.Bitmap.createBitmap(srcW, srcH, android.graphics.Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(srcW * srcH)
+        for (y in 0 until srcH) {
+            val v = when {
+                y < srcH / 3 -> 28 // dark shadow band
+                y < (srcH * 2) / 3 -> 132 // midtone halftone band
+                else -> 236 // bright paper highlight band
+            }
+            val c = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            java.util.Arrays.fill(pixels, y * srcW, (y + 1) * srcW, c)
+        }
+        src.setPixels(pixels, 0, srcW, 0, 0, srcW, srcH)
+
+        val baked = com.squartor.reader.ui.screens.StatsMangaHalftoneCache.bakeMangaHalftonePlate(src)
+        assertNotNull("Expected baked 45-degree AM halftone print plate", baked)
+        val plate = baked!!
+        try {
+            assertEquals(280, plate.width)
+            assertTrue("Expected portrait aspect preserved: ${plate.height}", plate.height in 380..410)
+            val out = IntArray(plate.width * plate.height)
+            plate.getPixels(out, 0, plate.width, 0, 0, plate.width, plate.height)
+
+            fun bandStats(yStart: Int, yEnd: Int): Pair<Double, Double> {
+                var sum = 0.0
+                var sumSq = 0.0
+                var count = 0
+                for (y in yStart until yEnd) {
+                    val row = y * plate.width
+                    for (x in 16 until (plate.width - 16)) {
+                        val lum = (out[row + x] ushr 16) and 0xFF
+                        sum += lum
+                        sumSq += lum * lum
+                        count++
+                    }
+                }
+                val mean = sum / count
+                val variance = (sumSq / count) - mean * mean
+                return mean to variance
+            }
+
+            val (darkMean, _) = bandStats(24, plate.height / 3 - 24)
+            val (midMean, midVar) = bandStats(plate.height / 3 + 24, (plate.height * 2) / 3 - 24)
+            val (lightMean, _) = bandStats((plate.height * 2) / 3 + 24, plate.height - 24)
+
+            assertTrue("Shadow mean ($darkMean) must be much darker than midtone ($midMean)", darkMean + 40.0 < midMean)
+            assertTrue("Midtone mean ($midMean) must be darker than highlight ($lightMean)", midMean + 40.0 < lightMean)
+            assertTrue("Midtone must contain real 45° AM halftone dot modulation (var=$midVar)", midVar > 180.0)
+            assertTrue("Highlight paper should stay restrained below pure white ($lightMean)", lightMean in 180.0..228.0)
+
+            // Verify native crisp thumbnail resolution is preserved (zero downscale mush!)
+            val hdSrc = android.graphics.Bitmap.createBitmap(400, 560, android.graphics.Bitmap.Config.ARGB_8888)
+            val hdPlate = com.squartor.reader.ui.screens.StatsMangaHalftoneCache.bakeMangaHalftonePlate(hdSrc)
+            try {
+                assertNotNull(hdPlate)
+                assertEquals(400, hdPlate!!.width)
+                assertEquals(560, hdPlate.height)
+            } finally {
+                hdPlate?.recycle()
+                hdSrc.recycle()
+            }
+        } finally {
+            plate.recycle()
+            src.recycle()
+        }
     }
 }

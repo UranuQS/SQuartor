@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +93,7 @@ internal fun OnlineComicCommentRowItem(
     val bubbleBaseBg = if (isDark) Color.White.copy(alpha = 0.058f) else Color.Black.copy(alpha = 0.038f)
     val quoteBoxBg = if (isDark) Color.White.copy(alpha = 0.062f) else Color.Black.copy(alpha = 0.044f)
     val quoteBarColor = accent.copy(alpha = if (isDark) 0.74f else 0.68f)
-    val highlightTargetBg = accent.copy(alpha = if (isDark) 0.16f else 0.10f)
+    val highlightTargetBg = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.095f)
     val bubbleBg by animateColorAsState(
         targetValue = if (isHighlighted) highlightTargetBg else bubbleBaseBg,
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
@@ -148,7 +148,7 @@ internal fun OnlineComicCommentRowItem(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f)),
+                    .background(if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)),
             ) {
                 val bmp = loadedAvatar
                 if (bmp != null && !bmp.isRecycled) {
@@ -161,7 +161,7 @@ internal fun OnlineComicCommentRowItem(
                 } else {
                     Text(
                         text = cm.userName.trim().take(1).ifEmpty { "读" },
-                        color = accentOnGlass,
+                        color = palette.text.copy(alpha = 0.78f),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -386,9 +386,8 @@ internal fun OnlineComicCommentsLoadMoreFooter(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(
+                LiquidGlassActivityIndicator(
                     color = accent,
-                    strokeWidth = 1.8.dp,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(

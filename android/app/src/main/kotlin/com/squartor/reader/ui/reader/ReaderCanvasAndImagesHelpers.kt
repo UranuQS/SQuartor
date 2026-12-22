@@ -39,7 +39,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -108,6 +108,7 @@ internal fun ReaderPageViewport(
     curlController: ReaderCurlController? = null,
     scrollListState: LazyListState,
     scrollStreamItems: List<ScrollStreamItem>,
+    directMangaScrollItemLookup: ((Int) -> ScrollStreamItem)? = null,
     density: Float,
     bodyPaint: TextPaint,
     titlePaint: TextPaint,
@@ -205,7 +206,7 @@ internal fun ReaderPageViewport(
             if (!pagesReady) {
                 if (showLoadingSpinner) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = readerPaper.text.copy(alpha = 0.7f), strokeWidth = 2.4.dp)
+                        LiquidGlassActivityIndicator(color = readerPaper.text.copy(alpha = 0.7f))
                     }
                 }
             } else {
@@ -471,9 +472,8 @@ internal fun ReaderPageViewport(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.fillMaxSize(),
                             ) {
-                                CircularProgressIndicator(
+                                LiquidGlassActivityIndicator(
                                     color = readerPaper.muted.copy(alpha = 0.45f),
-                                    strokeWidth = 2.dp,
                                     modifier = Modifier.size(26.dp),
                                 )
                             }
@@ -686,7 +686,11 @@ internal fun ReaderPageViewport(
                     effectiveTopPadding = effectiveTopPadding,
                     safeBottom = safeBottom,
                 )
-                val lastStreamChapter = scrollStreamItems.lastOrNull()?.chapterIndex ?: currentChapterIndex
+                val lastStreamChapter = if (directMangaScrollItemLookup != null) {
+                    (chapterCount - 1).coerceAtLeast(0)
+                } else {
+                    scrollStreamItems.lastOrNull()?.chapterIndex ?: currentChapterIndex
+                }
                 val isAtScrollBookEnd = lastStreamChapter >= chapterCount - 1
                 val hasNextChapter = isWebComic && onRequestStepChapter != null && currentChapterIndex < chapterCount - 1
                 val hasPrevChapter = isWebComic && onRequestStepChapter != null && currentChapterIndex > 0
@@ -865,17 +869,7 @@ internal fun ReaderPageViewport(
                             }
                         },
                 ) {
-                    items(
-                        items = scrollStreamItems,
-                        key = { it.key },
-                        contentType = { item ->
-                            when (item) {
-                                is ScrollStreamItem.ChapterDivider -> "divider"
-                                is ScrollStreamItem.PageBlock -> "page"
-                                is ScrollStreamItem.MangaPlaceholder -> "manga-placeholder"
-                            }
-                        },
-                    ) { item ->
+                    val renderScrollItem: @Composable (ScrollStreamItem) -> Unit = { item ->
                         when (item) {
                             is ScrollStreamItem.MangaPlaceholder -> {
                                 if (item.naturalHeightPx > 0) {
@@ -999,6 +993,29 @@ internal fun ReaderPageViewport(
                             }
                         }
                     }
+                    if (directMangaScrollItemLookup != null) {
+                        items(
+                            count = chapterCount,
+                            key = { ch -> "scroll-ch-$ch-p-0" },
+                            contentType = { "direct-manga-slot" },
+                        ) { ch ->
+                            renderScrollItem(directMangaScrollItemLookup(ch))
+                        }
+                    } else {
+                        items(
+                            items = scrollStreamItems,
+                            key = { it.key },
+                            contentType = { item ->
+                                when (item) {
+                                    is ScrollStreamItem.ChapterDivider -> "divider"
+                                    is ScrollStreamItem.PageBlock -> "page"
+                                    is ScrollStreamItem.MangaPlaceholder -> "manga-placeholder"
+                                }
+                            },
+                        ) { item ->
+                            renderScrollItem(item)
+                        }
+                    }
 
                     if (hasNextChapter) {
                         item(key = "webcomic-next-chapter-footer-$currentChapterIndex") {
@@ -1006,23 +1023,19 @@ internal fun ReaderPageViewport(
                             val pullFrac = (pullVal / triggerPullPx).coerceIn(0f, 1f)
                             val ready = pullVal >= triggerPullPx
                             val targetBg = if (ready) {
-                                lerpColor(
-                                    if (isPaperDark) Color(0xFF161C28) else Color(0xFFF3F6FC),
-                                    bookmarkAccentColor,
-                                    if (isPaperDark) 0.34f else 0.18f,
-                                ).copy(alpha = 0.88f)
+                                if (isPaperDark) Color.White else Color(0xFF1C1C1E)
                             } else {
-                                if (isPaperDark) Color(0xFF181C26).copy(alpha = 0.82f) else Color(0xFFF6F7FB).copy(alpha = 0.90f)
+                                if (isPaperDark) Color(0xFF1C1C22).copy(alpha = 0.86f) else Color(0xFFF6F7FB).copy(alpha = 0.92f)
                             }
                             val targetBorder = if (ready) {
-                                bookmarkAccentColor.copy(alpha = 0.78f)
+                                Color.Transparent
                             } else {
-                                if (isPaperDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.14f)
+                                if (isPaperDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.12f)
                             }
                             val targetText = if (ready) {
-                                if (isPaperDark) lerpColor(bookmarkAccentColor, Color.White, 0.32f) else bookmarkAccentColor
+                                if (isPaperDark) Color(0xFF000000) else Color.White
                             } else {
-                                if (isPaperDark) Color(0xFFF1F4FA) else Color(0xFF1B1F2A)
+                                if (isPaperDark) Color(0xFFF5F5F7) else Color(0xFF1C1C1E)
                             }
                             val pillBg by animateColorAsState(
                                 targetValue = targetBg,
@@ -1070,7 +1083,11 @@ internal fun ReaderPageViewport(
                                         .drawBehind {
                                             if (pullFrac > 0.01f && !ready) {
                                                 drawRect(
-                                                    color = bookmarkAccentColor.copy(alpha = if (isPaperDark) 0.24f else 0.14f),
+                                                    color = if (isPaperDark) {
+                                                        Color.White.copy(alpha = 0.14f)
+                                                    } else {
+                                                        Color.Black.copy(alpha = 0.08f)
+                                                    },
                                                     size = Size(size.width * pullFrac, size.height),
                                                 )
                                             }
@@ -1150,31 +1167,27 @@ internal fun ReaderPageViewport(
                         val ready = abs(pullVal) >= triggerPullPx
                         val indicatorTint by animateColorAsState(
                             targetValue = if (ready) {
-                                if (isPaperDark) lerpColor(bookmarkAccentColor, Color.White, 0.32f) else bookmarkAccentColor
+                                if (isPaperDark) Color(0xFF000000) else Color.White
                             } else {
-                                if (isPaperDark) Color(0xFFF1F4FA) else Color(0xFF1B1F2A)
+                                if (isPaperDark) Color(0xFFF5F5F7) else Color(0xFF1C1C1E)
                             },
                             animationSpec = tween(220, easing = FastOutSlowInEasing),
                             label = "prevChapTint",
                         )
                         val indicatorBg by animateColorAsState(
                             targetValue = if (ready) {
-                                lerpColor(
-                                    if (isPaperDark) Color(0xFF161C28) else Color(0xFFF3F6FC),
-                                    bookmarkAccentColor,
-                                    if (isPaperDark) 0.34f else 0.18f,
-                                ).copy(alpha = 0.88f)
+                                if (isPaperDark) Color.White else Color(0xFF1C1C1E)
                             } else {
-                                if (isPaperDark) Color(0xFF181C26).copy(alpha = 0.84f) else Color(0xFFF6F7FB).copy(alpha = 0.90f)
+                                if (isPaperDark) Color(0xFF1C1C22).copy(alpha = 0.86f) else Color(0xFFF6F7FB).copy(alpha = 0.92f)
                             },
                             animationSpec = tween(220, easing = FastOutSlowInEasing),
                             label = "prevChapBg",
                         )
                         val indicatorBorder by animateColorAsState(
                             targetValue = if (ready) {
-                                bookmarkAccentColor.copy(alpha = 0.78f)
+                                Color.Transparent
                             } else {
-                                if (isPaperDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.14f)
+                                if (isPaperDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.12f)
                             },
                             animationSpec = tween(220, easing = FastOutSlowInEasing),
                             label = "prevChapBorder",
@@ -1206,7 +1219,11 @@ internal fun ReaderPageViewport(
                                     .drawBehind {
                                         if (frac > 0.01f && !ready) {
                                             drawRect(
-                                                color = bookmarkAccentColor.copy(alpha = if (isPaperDark) 0.24f else 0.14f),
+                                                color = if (isPaperDark) {
+                                                    Color.White.copy(alpha = 0.14f)
+                                                } else {
+                                                    Color.Black.copy(alpha = 0.08f)
+                                                },
                                                 size = Size(size.width * frac, size.height),
                                             )
                                         }

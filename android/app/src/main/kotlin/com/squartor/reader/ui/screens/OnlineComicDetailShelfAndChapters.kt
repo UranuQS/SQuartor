@@ -2,17 +2,25 @@ package com.squartor.reader.ui.screens
 
 import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,7 +38,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,7 +67,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -329,18 +335,14 @@ internal fun OnlineComicMultiShelfSheet(
 ) {
     val isDark = !palette.isLight
     val haptics = LocalHapticFeedback.current
-    val accent = if (palette.isLight) lerpColor(palette.accentText, palette.text, 0.28f) else palette.primarySoft
-    val primarySolidBg = if (palette.isLight) palette.primary else lerpColor(palette.primary, Color.White, 0.10f)
+    val accent = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, isDark)
+    val primarySolidBg = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark)
     val dividerColor = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
     val closeBtnBg = if (isDark) Color(0xFF26272E).copy(alpha = 0.88f) else Color.White
-    val unselectedChipBg = if (isDark) Color(0xFF1F2026).copy(alpha = 0.90f) else Color.White
-    val unselectedChipBorder = if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.08f)
-    val selectedChipBg = if (isDark) {
-        lerpColor(Color(0xFF1F2026), palette.primary, 0.28f).copy(alpha = 0.92f)
-    } else {
-        Color.White
-    }
-    val selectedChipBorder = accent.copy(alpha = if (isDark) 0.62f else 0.72f)
+    val unselectedChipBg = if (isDark) Color(0xFF23242B) else Color.White
+    val unselectedChipBorder = Color.Transparent
+    val selectedChipBg = if (isDark) Color(0xFF2E303A) else Color.White
+    val selectedChipBorder = Color.Transparent
 
     var includeDefaultShelf by remember { mutableStateOf(true) }
     var selectedCustomShelves by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -351,7 +353,7 @@ internal fun OnlineComicMultiShelfSheet(
 
     LaunchedEffect(showNewShelfInput) {
         if (showNewShelfInput) {
-            kotlinx.coroutines.delay(80)
+            kotlinx.coroutines.delay(150)
             runCatching { newShelfFocusRequester.requestFocus() }
             keyboardController?.show()
         } else {
@@ -378,12 +380,12 @@ internal fun OnlineComicMultiShelfSheet(
     val isRemovingFromShelf = existingBook != null && selectedTotalCount == 0
     val canConfirm = selectedTotalCount > 0 || existingBook != null
 
-    // Smoked Obsidian / Milky Frosted Liquid Glass tint (crisp readability + live Vitro blur, ZERO dirty grey!)
-    val smokedSheetTint = remember(isDark, auraColor) {
+    // Pure neutral Smoked Obsidian / Milky Frosted Liquid Glass tint (zero ambient color wash)
+    val smokedSheetTint = remember(isDark) {
         if (isDark) {
-            lerpColor(Color(0xFF0E111A), auraColor, 0.08f).copy(alpha = 0.86f)
+            Color(0xFF0E1016).copy(alpha = 0.88f)
         } else {
-            lerpColor(Color(0xFFF7F8FC), auraColor, 0.04f).copy(alpha = 0.88f)
+            Color(0xFFF6F7FA).copy(alpha = 0.90f)
         }
     }
 
@@ -400,11 +402,12 @@ internal fun OnlineComicMultiShelfSheet(
         preferOpaqueIosSheet = false,
         tintOverride = smokedSheetTint,
     ) {
+        // InWindowVitroBottomSheetCore already applies single-source imePadding(); avoid double
+        // imePadding here so the sheet lifts cleanly above the keyboard without pushing its header offscreen.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f))
-                .imePadding(),
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)),
         ) {
             // Apple iOS 26 3-Part Header: true geometric center title (`ShelfDialogs.kt:2754-2831`)
             Box(
@@ -440,6 +443,21 @@ internal fun OnlineComicMultiShelfSheet(
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.Center),
                 )
+                val dangerColor = com.squartor.reader.ui.theme.SquartorSurfaces.danger(palette.isLight)
+                val confirmBtnBg by animateColorAsState(
+                    targetValue = when {
+                        isRemovingFromShelf -> dangerColor
+                        canConfirm -> primarySolidBg
+                        else -> closeBtnBg
+                    },
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "shelfSheetConfirmBg",
+                )
+                val confirmBtnTextColor by animateColorAsState(
+                    targetValue = if (canConfirm) Color.White else palette.muted,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    label = "shelfSheetConfirmInk",
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -456,21 +474,29 @@ internal fun OnlineComicMultiShelfSheet(
                             isDarkSurface = isDark,
                         )
                         .clip(CircleShape)
-                        .background(
-                            when {
-                                isRemovingFromShelf -> Color(0xFFEF4444)
-                                canConfirm -> primarySolidBg
-                                else -> closeBtnBg
-                            },
-                        )
+                        .background(confirmBtnBg)
                         .padding(horizontal = 16.dp),
                 ) {
-                    Text(
-                        text = if (isRemovingFromShelf) "移出" else "保存",
-                        color = if (canConfirm) Color.White else palette.muted,
-                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
-                        maxLines = 1,
-                    )
+                    AnimatedContent(
+                        targetState = isRemovingFromShelf,
+                        transitionSpec = {
+                            (fadeIn(tween(190, delayMillis = 35, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.90f, animationSpec = tween(190, delayMillis = 35, easing = FastOutSlowInEasing)))
+                                .togetherWith(
+                                    fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                        scaleOut(targetScale = 0.90f, animationSpec = tween(130, easing = FastOutSlowInEasing)),
+                                )
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "shelfSheetConfirmLabel",
+                    ) { removing ->
+                        Text(
+                            text = if (removing) "移出" else "保存",
+                            color = confirmBtnTextColor,
+                            style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
@@ -534,17 +560,38 @@ internal fun OnlineComicMultiShelfSheet(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = when {
-                            isRemovingFromShelf -> "点击右上角「移出」可从书架移除"
-                            selectedTotalCount > 0 -> "已选 $selectedTotalCount 个书架"
-                            else -> "请选择至少一个书架"
-                        },
-                        color = if (isRemovingFromShelf) Color(0xFFEF4444) else accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                    val statusDangerColor = com.squartor.reader.ui.theme.SquartorSurfaces.danger(palette.isLight)
+                    val statusColor by animateColorAsState(
+                        targetValue = if (isRemovingFromShelf) statusDangerColor else accent,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        label = "shelfSheetStatusColor",
                     )
+                    val statusMessage = when {
+                        isRemovingFromShelf -> "点击右上角「移出」可从书架移除"
+                        selectedTotalCount > 0 -> "已选 $selectedTotalCount 个书架"
+                        else -> "请选择至少一个书架"
+                    }
+                    AnimatedContent(
+                        targetState = statusMessage,
+                        transitionSpec = {
+                            (fadeIn(tween(200, delayMillis = 30, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(200, delayMillis = 30, easing = FastOutSlowInEasing)) { it / 3 })
+                                .togetherWith(
+                                    fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                        slideOutVertically(tween(130, easing = FastOutSlowInEasing)) { -it / 3 },
+                                )
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "shelfSheetStatusText",
+                    ) { msg ->
+                        Text(
+                            text = msg,
+                            color = statusColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
@@ -614,90 +661,162 @@ internal fun OnlineComicMultiShelfSheet(
                         )
                     }
                 }
-                if (!showNewShelfInput) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .animateFlowChipPlacement("new_shelf_chip")
-                            .height(40.dp)
-                            .glassPressable(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showNewShelfInput = true
-                                },
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = isDark,
-                            )
-                            .clip(CircleShape)
-                            .border(1.dp, selectedChipBorder, CircleShape)
-                            .padding(horizontal = 14.dp),
-                    ) {
-                        Icon(
-                            imageVector = SquartorIcons.Add,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "新建书架",
-                            color = accent,
-                            style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
-                            maxLines = 1,
-                        )
-                    }
-                }
             }
 
-            // Inline 48dp Frosted Input Slot when "+ 新建书架" is tapped (smooth animated height transition!)
-            AnimatedVisibility(
-                visible = showNewShelfInput,
-                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
-                modifier = Modifier.clipToBounds(),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Smooth in-place morph between "+ 新建书架" pill and the inline 48dp frosted input bar.
+            AnimatedContent(
+                targetState = showNewShelfInput,
+                transitionSpec = {
+                    (fadeIn(tween(220, delayMillis = 45, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)))
+                        .togetherWith(
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                scaleOut(targetScale = 0.94f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
+                        )
+                        .using(
+                            SizeTransform(clip = false) { _, _ ->
+                                spring(dampingRatio = 0.84f, stiffness = 400f)
+                            },
+                        )
+                },
+                label = "detailNewShelfMorph",
+                modifier = Modifier.fillMaxWidth(),
+            ) { editingNewShelf ->
+                if (!editingNewShelf) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .glassPressable(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showNewShelfInput = true
+                                    },
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = isDark,
+                                )
+                                .clip(CircleShape)
+                                .background(unselectedChipBg, CircleShape)
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            Icon(
+                                imageVector = SquartorIcons.Add,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "新建书架",
+                                color = accent,
+                                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                } else {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (isDark) Color.White.copy(alpha = 0.088f) else Color.Black.copy(alpha = 0.055f))
-                            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.weight(1f),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(unselectedChipBg)
+                                .padding(horizontal = 14.dp),
                         ) {
-                            if (newShelfDraft.isEmpty()) {
-                                Text(
-                                    text = "输入新书架名称",
-                                    color = palette.muted.copy(alpha = 0.7f),
-                                    fontSize = 14.sp,
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (newShelfDraft.isEmpty()) {
+                                    Text(
+                                        text = "输入新书架名称",
+                                        color = palette.muted.copy(alpha = 0.7f),
+                                        fontSize = 14.sp,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = newShelfDraft,
+                                    onValueChange = { newShelfDraft = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
+                                        color = palette.text,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    cursorBrush = SolidColor(accent),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            val clean = newShelfDraft.trim()
+                                            if (clean.isNotEmpty() && clean != DEFAULT_SHELF_NAME) {
+                                                onCreateShelf(clean)
+                                                selectedCustomShelves = selectedCustomShelves + clean
+                                                newShelfDraft = ""
+                                                showNewShelfInput = false
+                                            }
+                                        },
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(newShelfFocusRequester),
                                 )
                             }
-                            BasicTextField(
-                                value = newShelfDraft,
-                                onValueChange = { newShelfDraft = it },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = palette.text,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                cursorBrush = SolidColor(accent),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
+                            AnimatedVisibility(
+                                visible = newShelfDraft.isNotEmpty(),
+                                enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.75f, animationSpec = tween(150)),
+                                exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.75f, animationSpec = tween(110)),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) { newShelfDraft = "" },
+                                    ) {
+                                        Icon(
+                                            imageVector = SquartorIcons.Close,
+                                            contentDescription = "清空",
+                                            tint = palette.text.copy(alpha = 0.56f),
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val canCreate = newShelfDraft.trim().let { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }
+                        val createBtnBg by animateColorAsState(
+                            targetValue = if (canCreate) primarySolidBg else closeBtnBg,
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            label = "detailCreateShelfBg",
+                        )
+                        val createBtnInk by animateColorAsState(
+                            targetValue = if (canCreate) Color.White else palette.muted,
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                            label = "detailCreateShelfInk",
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .glassPressable(
+                                    onClick = {
                                         val clean = newShelfDraft.trim()
                                         if (clean.isNotEmpty() && clean != DEFAULT_SHELF_NAME) {
                                             onCreateShelf(clean)
@@ -706,66 +825,23 @@ internal fun OnlineComicMultiShelfSheet(
                                             showNewShelfInput = false
                                         }
                                     },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(newShelfFocusRequester),
-                            )
-                        }
-                        if (newShelfDraft.isNotEmpty()) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) { newShelfDraft = "" },
-                            ) {
-                                Icon(
-                                    imageVector = SquartorIcons.Close,
-                                    contentDescription = "清空",
-                                    tint = palette.text.copy(alpha = 0.56f),
-                                    modifier = Modifier.size(13.dp),
+                                    enabled = canCreate,
+                                    shape = RoundedCornerShape(16.dp),
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = isDark,
                                 )
-                            }
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(createBtnBg)
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            Text(
+                                text = "创建",
+                                color = createBtnInk,
+                                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                                maxLines = 1,
+                            )
                         }
                     }
-                    val canCreate = newShelfDraft.trim().let { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .glassPressable(
-                                onClick = {
-                                    val clean = newShelfDraft.trim()
-                                    if (clean.isNotEmpty() && clean != DEFAULT_SHELF_NAME) {
-                                        onCreateShelf(clean)
-                                        selectedCustomShelves = selectedCustomShelves + clean
-                                        newShelfDraft = ""
-                                        showNewShelfInput = false
-                                    }
-                                },
-                                enabled = canCreate,
-                                shape = RoundedCornerShape(16.dp),
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = isDark,
-                            )
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (canCreate) primarySolidBg else closeBtnBg)
-                            .padding(horizontal = 16.dp),
-                    ) {
-                        Text(
-                            text = "创建",
-                            color = if (canCreate) Color.White else palette.muted,
-                            style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
-                            maxLines = 1,
-                        )
-                    }
-                }
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
@@ -835,22 +911,22 @@ internal fun ShelfCapsuleChip(
 ) {
     val bgColor by animateColorAsState(
         targetValue = if (checked) selectedBg else unselectedBg,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "shelfChipBg",
     )
     val borderColor by animateColorAsState(
         targetValue = if (checked) selectedBorder else unselectedBorder,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "shelfChipBorder",
     )
     val titleColor by animateColorAsState(
         targetValue = if (checked) accent else palette.text,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "shelfChipTitle",
     )
     val countColor by animateColorAsState(
         targetValue = if (checked) accent.copy(alpha = 0.78f) else palette.muted,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "shelfChipCount",
     )
     Row(
@@ -865,23 +941,33 @@ internal fun ShelfCapsuleChip(
             )
             .clip(CircleShape)
             .background(bgColor, CircleShape)
-            .border(
-                width = if (checked) 1.1.dp else 0.85.dp,
-                color = borderColor,
-                shape = CircleShape,
+            .then(
+                if (borderColor.alpha > 0.001f) {
+                    Modifier.border(
+                        width = if (checked) 1.1.dp else 0.85.dp,
+                        color = borderColor,
+                        shape = CircleShape,
+                    )
+                } else {
+                    Modifier
+                },
             )
             .padding(horizontal = 14.dp),
     ) {
         AnimatedVisibility(
             visible = checked,
-            enter = fadeIn(tween(durationMillis = 140)) + expandHorizontally(
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
-                expandFrom = Alignment.Start,
-            ),
-            exit = fadeOut(tween(durationMillis = 100)) + shrinkHorizontally(
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 560f),
-                shrinkTowards = Alignment.Start,
-            ),
+            enter = fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
+                scaleIn(initialScale = 0.68f, animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f)) +
+                expandHorizontally(
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f),
+                    expandFrom = Alignment.Start,
+                ),
+            exit = fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing)) +
+                scaleOut(targetScale = 0.68f, animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing)) +
+                shrinkHorizontally(
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+                    shrinkTowards = Alignment.Start,
+                ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(

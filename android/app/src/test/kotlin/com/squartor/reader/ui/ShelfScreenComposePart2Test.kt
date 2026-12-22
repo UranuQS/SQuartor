@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.moveBy
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.up
@@ -582,9 +584,11 @@ class ShelfScreenComposePart2Test {
         composeRule.waitForIdle()
 
         fun modalRowTop(title: String): androidx.compose.ui.unit.Dp {
-            val nodes = composeRule.onAllNodesWithText(title).fetchSemanticsNodes()
-            // Modal list row sits inside the centered series drawer (below y = 260dp), excluding background shelf & hidden hero overlay
-            val modalNodes = nodes.filter { with(composeRule.density) { it.boundsInRoot.top.toDp() } > 260.dp }
+            val nodes = composeRule.onAllNodesWithText(title, useUnmergedTree = true).fetchSemanticsNodes()
+            // Modal list title text sits in the right text column (x > 100dp, right of the 106dp cover),
+            // cleanly excluding background shelf cover placeholders & offscreen-parked closing nodes.
+            val minTitleLeftPx = with(composeRule.density) { 100.dp.toPx() }
+            val modalNodes = nodes.filter { it.boundsInRoot.left >= minTitleLeftPx }
             return with(composeRule.density) { modalNodes.minOf { it.boundsInRoot.top }.toDp() }
         }
         val row1BeforeTop = modalRowTop("星尘物语 01")
@@ -609,6 +613,17 @@ class ShelfScreenComposePart2Test {
 
             // Force a stale parent recomposition while booksState still holds old order [sv1, sv2, sv3]
             staleTrigger++
+            composeRule.waitForIdle()
+            repeat(12) { composeRule.mainClock.advanceTimeByFrame() }
+
+            // Reorder stays in-memory draft until user explicitly confirms with `✓` (Plan A deferred commit)
+            assertTrue("Expected draft reorder not to commit before tapping ✓", committedOrder == null)
+            val row1Draft = modalRowTop("星尘物语 01")
+            val row2Draft = modalRowTop("星尘物语 02")
+            assertTrue("Stale snapshot must not revert draft order before confirm", row2Draft < row1Draft)
+
+            // Tap prominent `✓` confirm orb to commit the reordered draft
+            composeRule.onNodeWithContentDescription("完成").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
             repeat(12) { composeRule.mainClock.advanceTimeByFrame() }
 
@@ -749,6 +764,7 @@ class ShelfScreenComposePart2Test {
                 chapters = listOf(ReaderChapter(title = "第一章", href = "c1.xhtml", filePath = "c1.xhtml")),
             ),
         )
+        val booksState = mutableStateOf(books)
         val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = false)
         val restartedIds = mutableListOf<String>()
         val removedIds = mutableListOf<String>()
@@ -763,7 +779,7 @@ class ShelfScreenComposePart2Test {
                     LocalVitroPopoverHost provides popoverHost,
                 ) {
                     ShelfScreen(
-                        books = books,
+                        books = booksState.value,
                         shelves = emptyList(),
                         palette = palette,
                         onOpenBook = {},
@@ -771,7 +787,11 @@ class ShelfScreenComposePart2Test {
                         onImportFolderClick = {},
                         onDeleteBooks = {},
                         onMoveBooksToShelf = { _, _ -> },
-                        onGroupSeries = { _, _ -> },
+                        onGroupSeries = { ids, newName ->
+                            booksState.value = booksState.value.map { b ->
+                                if (b.id in ids) b.copy(seriesOverride = newName.trim()) else b
+                            }
+                        },
                         onReorderSeriesBooks = {},
                         onRemoveFromSeries = { removedIds.add(it) },
                         onRestartReading = { restartedIds.add(it) },
@@ -791,6 +811,31 @@ class ShelfScreenComposePart2Test {
 
         // Per-tile `⋯` ("分卷操作") orbs stay removed; header actions live cleanly inside the `···` popover.
         composeRule.onAllNodesWithContentDescription("分卷操作").assertCountEquals(0)
+        // Resting bottom-left subtitle shows ONLY total volume count (`3 本`), never read-count suffix.
+        composeRule.onAllNodesWithText("3 本").onLast().assertIsDisplayed()
+        composeRule.onAllNodesWithText("已读完", substring = true).assertCountEquals(0)
+
+        // Reorder mode keeps 2 circular icon orbs with the right orb permanently anchored as `×`
+        // (`✓` confirm on the left where `···` retracts, `×` cancel staying on the right).
+        val moreOrbBounds = composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val closeOrbBounds = composeRule.onNodeWithContentDescription("关闭").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Expected `···` orb to the left of `×` orb", moreOrbBounds.left < closeOrbBounds.left)
+        composeRule.onNodeWithContentDescription("系列更多操作").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("调整分卷顺序").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        val confirmOrbBounds = composeRule.onNodeWithContentDescription("完成").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val cancelOrbBounds = composeRule.onNodeWithContentDescription("取消排序").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Expected `✓` confirm orb on the left of `×` cancel orb", confirmOrbBounds.left < cancelOrbBounds.left)
+        assertTrue("Expected `✓` to occupy the retracted `···` slot", kotlin.math.abs(confirmOrbBounds.left.value - moreOrbBounds.left.value) < 2f)
+        assertTrue("Expected `×` cancel orb to stay anchored at the right `×` slot", kotlin.math.abs(cancelOrbBounds.left.value - closeOrbBounds.left.value) < 2f)
+        composeRule.onAllNodesWithText("完成").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("取消排序").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
@@ -798,20 +843,23 @@ class ShelfScreenComposePart2Test {
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("全选").assertIsDisplayed()
-        composeRule.onNodeWithText("完成").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("全选").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("退出多选").assertIsDisplayed()
+        composeRule.onAllNodesWithText("全选").assertCountEquals(0)
+        composeRule.onAllNodesWithText("完成").assertCountEquals(0)
         composeRule.onNodeWithText("从头阅读").assertIsDisplayed()
         composeRule.onNodeWithText("移出").assertIsDisplayed()
 
-        // Select one volume: single-selection `编辑信息` appears; select second volume and batch-restart.
+        // Select one volume: multi-select keeps only symmetric `从头阅读` & `移出` pills (no `编辑信息`).
         composeRule.onAllNodesWithText("星尘物语 第一卷").onLast().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("已选 1 卷").assertIsDisplayed()
-        composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
+        composeRule.onNodeWithText("已选 1 本").assertIsDisplayed()
+        composeRule.onAllNodesWithText("编辑信息").assertCountEquals(0)
+        composeRule.onNodeWithText("移出 (1)").assertIsDisplayed()
 
         composeRule.onAllNodesWithText("星尘物语 第二卷").onLast().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("已选 2 卷").assertIsDisplayed()
+        composeRule.onNodeWithText("已选 2 本").assertIsDisplayed()
         composeRule.onAllNodesWithText("编辑信息").assertCountEquals(0)
         composeRule.onNodeWithText("移出 (2)").assertIsDisplayed()
         composeRule.onNodeWithText("从头阅读").performClick()
@@ -819,8 +867,22 @@ class ShelfScreenComposePart2Test {
         composeRule.waitForIdle()
         assertEquals(listOf("sv1", "sv2"), restartedIds)
 
-        // Clicking the borderless `···` button on the status row opens the 3-item single-volume menu (no batch-select entry).
-        composeRule.onAllNodesWithContentDescription("分卷更多操作").onLast().performClick()
+        // Grid tiles expose the subtle `···` menu trigger aligned with the status row (1:1 with List mode),
+        // while long-pressing a Grid volume unifies with List mode and enters Multi-Select directly.
+        composeRule.onAllNodesWithContentDescription("分卷更多操作").assertCountEquals(3)
+        composeRule.onAllNodesWithText("星尘物语 第三卷").onLast().performTouchInput { longClick() }
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已选 1 本").assertIsDisplayed()
+        composeRule.onAllNodesWithText("编辑信息").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("分卷更多操作").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("退出多选").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithContentDescription("分卷更多操作").assertCountEquals(3)
+
+        // Tapping a volume's `···` opens the single-volume Liquid Glass popover (`编辑信息` / `从头阅读` / `移出系列`).
+        composeRule.onAllNodesWithContentDescription("分卷更多操作")[2].performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
@@ -831,14 +893,32 @@ class ShelfScreenComposePart2Test {
         composeRule.waitForIdle()
         assertEquals(listOf("sv3"), removedIds)
 
-        // Long-pressing a volume enters batch multi-select directly (matching main Shelf grid).
-        composeRule.onAllNodesWithText("星尘物语 第一卷").onLast().performTouchInput { longClick() }
+        // Tapping `···` -> `编辑信息` morphs the menu directly into the floating edit panel.
+        composeRule.onAllNodesWithContentDescription("分卷更多操作")[0].performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("已选 1 卷").assertIsDisplayed()
-        composeRule.onNodeWithText("完成").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("编辑信息").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("编辑书籍信息").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("取消").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+
+        // Tapping `重命名系列` inside the `···` popover morphs the menu directly into the rename panel,
+        // and saving updates the series title in place while keeping the Series Modal open cleanly.
+        composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("重命名系列").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("星尘新编")
+        composeRule.onNodeWithText("保存").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("星尘新编").onLast().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("系列更多操作").assertIsDisplayed()
 
         // Tapping the top dark scrim outside the centered Series card dismisses the modal cleanly.
         composeRule.onRoot().performTouchInput {
@@ -1586,5 +1666,173 @@ class ShelfScreenComposePart2Test {
         }
         assertTrue("Reader non-large popup blur must stay <= 2.6dp (got $maxReaderCompactBlur)", maxReaderCompactBlur <= 2.65f)
         assertTrue("Reader non-large popup lens height must stay <= 28dp (got $maxReaderCompactLensDp)", maxReaderCompactLensDp <= 28.05f)
+    }
+
+    @Test
+    fun seriesListMetricsAndInteractiveSettledGuard_matchBookshelfAndResistMidDragClobber() {
+        val phoneMetrics = com.squartor.reader.ui.screens.computeShelfListRowMetrics(
+            containerHeightDp = 873.dp,
+            topEdgeClearance = 144.dp,
+            dockPillTopFromBottom = 84.dp,
+            isContinuousScroll = true,
+        )
+        assertTrue(
+            "Bookshelf/Series shared list row slot height should be spacious (~198..210dp, got ${phoneMetrics.rowSlotHeightDp})",
+            phoneMetrics.rowSlotHeightDp >= 195.dp && phoneMetrics.rowSlotHeightDp <= 215.dp,
+        )
+        assertEquals(
+            phoneMetrics.coverHeightDp.value * 0.67f,
+            phoneMetrics.coverWidthDp.value,
+            0.05f,
+        )
+
+        val morph = com.squartor.reader.ui.screens.SeriesMorphState(
+            initialOriginRect = androidx.compose.ui.geometry.Rect(16f, 200f, 120f, 350f),
+            initialIsSeriesOpen = true,
+            initialBooks = sampleBooks().take(2),
+            initialDensity = androidx.compose.ui.unit.Density(3f),
+            seriesTileCoverCoords = mutableMapOf(),
+            seriesLiveState = com.squartor.reader.ui.screens.SeriesModalLiveHolder(),
+        )
+        morph.settledOpenState.value = true
+        assertTrue("Settled open modal with no drag/departure must report isEffectivelySettledOpen=true", morph.isEffectivelySettledOpen)
+
+        // Simulate open-spring settle tail clobbering settledOpenState=true mid interactive pull-to-dismiss
+        morph.activeDragGesture = com.squartor.reader.ui.screens.Ios26DismissGesture.Pan
+        morph.liveDragFrame = com.squartor.reader.ui.screens.Ios26ZoomFrame(
+            rect = androidx.compose.ui.geometry.Rect(100f, 400f, 300f, 750f),
+            cornerDp = 18f,
+            sourceOpacity = 0f,
+        )
+        assertTrue(
+            "Active pull-to-dismiss must NEVER fall back to unclipped full-panel settled branch",
+            !morph.isEffectivelySettledOpen,
+        )
+    }
+
+    @Test
+    fun seriesSolidCardAlphaAndHeroSeriesLanding_keepSolidBodyAndMatchRestingShadowCorner() {
+        // App Store Today solid card expand/collapse: 100% solid across flight, tucking cleanly at final overlap
+        assertEquals(
+            1f,
+            com.squartor.reader.ui.screens.computeSeriesSolidCardAlpha(
+                progress = 0.5f,
+                pushing = true,
+                interactiveHoldOrReturn = false,
+                interactiveLandingU = null,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            1f,
+            com.squartor.reader.ui.screens.computeSeriesSolidCardAlpha(
+                progress = 0.5f,
+                pushing = false,
+                interactiveHoldOrReturn = false,
+                interactiveLandingU = null,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            1f,
+            com.squartor.reader.ui.screens.computeSeriesSolidCardAlpha(
+                progress = 0.35f,
+                pushing = false,
+                interactiveHoldOrReturn = false,
+                interactiveLandingU = 0.5f,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.screens.computeSeriesSolidCardAlpha(
+                progress = 0f,
+                pushing = true,
+                interactiveHoldOrReturn = false,
+                interactiveLandingU = null,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.screens.computeSeriesSolidCardAlpha(
+                progress = 0f,
+                pushing = false,
+                interactiveHoldOrReturn = false,
+                interactiveLandingU = 1f,
+            ),
+            0.0001f,
+        )
+
+        // Hero landing into SeriesList / SeriesGrid must match resting 12.dp corner and 5.dp soft outer shadow
+        val listLightShadow = com.squartor.reader.resolveHeroSlotShadowConfig(
+            slotKind = com.squartor.reader.ui.glass.HeroLandingSlotKind.SeriesList,
+            isLight = true,
+            readingNowAmbientColor = androidx.compose.ui.graphics.Color.Transparent,
+        )
+        val gridDarkShadow = com.squartor.reader.resolveHeroSlotShadowConfig(
+            slotKind = com.squartor.reader.ui.glass.HeroLandingSlotKind.SeriesGrid,
+            isLight = false,
+            readingNowAmbientColor = androidx.compose.ui.graphics.Color.Transparent,
+        )
+        assertTrue("SeriesList hero shadow must be enabled (got ${listLightShadow.elevationDp})", listLightShadow.elevationDp > 2.5f)
+        assertEquals(0.075f, listLightShadow.tint.alpha, 0.001f)
+        assertEquals(0.24f, gridDarkShadow.tint.alpha, 0.001f)
+
+        val density = androidx.compose.ui.unit.Density(3f)
+        val listCornerPx = com.squartor.reader.HeroMotionSpec.resolveHeroStartCornerPx(
+            slotKind = com.squartor.reader.ui.glass.HeroLandingSlotKind.SeriesList,
+            srcRect = androidx.compose.ui.geometry.Rect(0f, 0f, 300f, 450f),
+            density = density,
+        )
+        assertEquals(with(density) { 12.dp.toPx() }, listCornerPx, 0.05f)
+        val gridHeroCornerPx = com.squartor.reader.HeroMotionSpec.resolveHeroStartCornerPx(
+            slotKind = com.squartor.reader.ui.glass.HeroLandingSlotKind.SeriesGrid,
+            srcRect = androidx.compose.ui.geometry.Rect(0f, 0f, 600f, 900f),
+            density = density,
+        )
+        val gridTileCornerPx = com.squartor.reader.HeroMotionSpec.resolveHeroStartCornerPx(
+            slotKind = com.squartor.reader.ui.glass.HeroLandingSlotKind.SeriesGrid,
+            srcRect = androidx.compose.ui.geometry.Rect(0f, 0f, 300f, 450f),
+            density = density,
+        )
+        assertEquals(with(density) { 12.dp.toPx() }, gridHeroCornerPx, 0.05f)
+        assertEquals(with(density) { 10.dp.toPx() }, gridTileCornerPx, 0.05f)
+    }
+
+    @Test
+    fun statsAdaptiveVeilAndInkRamp_preventMilkyGrayFlashOnEmptyToPosterTransition() {
+        // Light mode clean glass (`lf = 1f`) must NEVER emit a chalky white veil even with standaloneNeutralVitro=true
+        val cleanLightVeil = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+            appIsLight = true,
+            blurLevel = 0.5f,
+            lightFrac = 1f,
+            luminance = 0.94f,
+            standaloneNeutralVitro = true,
+        )
+        assertTrue("Expected zero chalky light veil at lf=1f, got alpha=${cleanLightVeil.alpha}", cleanLightVeil.alpha <= 0.005f)
+
+        // Mid-transition (`lf = 0.5f`) must stay pure smoked dark charcoal (zero milky gray RGB pollution)
+        val midVeil = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+            appIsLight = true,
+            blurLevel = 0.5f,
+            lightFrac = 0.5f,
+            luminance = 0.46f,
+        )
+        assertTrue("Mid-transition veil RGB must remain dark charcoal, got r=${midVeil.red}", midVeil.red < 0.20f)
+        assertTrue("Mid-transition veil must be smoothly translucent, got a=${midVeil.alpha}", midVeil.alpha in 0.10f..0.40f)
+
+        // Premultiplied tint lerp prevents near-transparent lightTint from polluting darkTint into muddy gray
+        val blendedTint = com.squartor.reader.ui.glass.premulLerpColor(
+            start = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.06f),
+            stop = androidx.compose.ui.graphics.Color(0xFF1E1E28).copy(alpha = 0.36f),
+            fraction = 0.5f,
+        )
+        assertTrue("Premultiplied baseTint mid-blend must stay dark charcoal, got r=${blendedTint.red}", blendedTint.red < 0.30f)
+
+        // Hermite ink ramp keeps ink crisp dark until veil engages, then sweeps swiftly to crisp white
+        assertEquals(0f, com.squartor.reader.ui.glass.resolveAdaptiveInkDarkFrac(0.30f), 0.0001f)
+        assertTrue(com.squartor.reader.ui.glass.resolveAdaptiveInkDarkFrac(0.45f) in 0.45f..0.55f)
+        assertEquals(1f, com.squartor.reader.ui.glass.resolveAdaptiveInkDarkFrac(0.60f), 0.0001f)
     }
 }

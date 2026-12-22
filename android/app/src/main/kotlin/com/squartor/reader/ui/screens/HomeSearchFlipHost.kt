@@ -135,6 +135,9 @@ class HomeSearchFlipHost(
     /** Full-screen「追更更新」page visibility (pushed from Tab 0 `[ • N 项更新 › ]` / `[ 追更 › ]` pill). */
     val showComicUpdatesPageState = mutableStateOf(false)
 
+    /** Ref-counted live Online Detail overlay count so status bar icons follow theme polarity over Light ivory banners. */
+    val activeDetailOverlayCountState = mutableIntStateOf(0)
+
     /** Cached count of collected online comics that currently have new chapters available. */
     val comicUpdatesCountState = mutableIntStateOf(0)
 

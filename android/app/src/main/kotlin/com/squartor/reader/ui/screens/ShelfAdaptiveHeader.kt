@@ -85,7 +85,6 @@ import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LabWaterfallMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.OklabSpace
 import com.squartor.reader.ui.glass.RenderPerfLabState
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import kotlin.math.abs
@@ -205,6 +204,9 @@ internal fun pickShelfWaterfallSeedBookFromSortedBlocks(
 internal class ShelfHeaderScrollState {
     /** Live draw/layout-phase scroll offset provider (0-frame lag during 120Hz/144Hz scroll). */
     var activeScrollPxProvider: (() -> Float)? by mutableStateOf(null)
+
+    /** Active scroll-to-top handler registered by the current Shelf list/grid/pager body. */
+    var activeScrollToTopAction: (() -> Unit)? = null
 
     /** Smooth handoff residual when switching tabs/shelves while previously scrolled down. */
     val handoffOffsetAnim = Animatable(0f)
@@ -611,15 +613,6 @@ half4 main(float2 coord) {
 }
 """
 
-private class ShelfObsidianSkylightEffectCache {
-    var shader: RuntimeShader? = null
-    var effect: RenderEffect? = null
-    var w: Int = -1
-    var logicalH: Int = -1
-    var seedArgb: Int = 0
-    var floorArgb: Int = 0
-}
-
 private data class ShelfHeaderRenderSnapshot(
     val selectedShelf: String,
     val visualMode: ShelfHeaderVisualMode,
@@ -747,6 +740,7 @@ internal fun ShelfAdaptiveHeaderBackdrop(
     val shelfWash = remember(shelfSeedColor, isLight) {
         com.squartor.reader.ui.glass.computeWaterfallColorWashPalette(shelfSeedColor, isLight)
     }
+    val isLightClearNoWash = isLight && !filterMode.usesLightColorWashStage
     val auroraWaveDissolveState = remember(isRobolectric, visualMode, transitionStyle) {
         if (isRobolectric ||
             visualMode == ShelfHeaderVisualMode.Empty ||
@@ -760,9 +754,10 @@ internal fun ShelfAdaptiveHeaderBackdrop(
             }.getOrNull()
         }
     }
-    val shelfPrismCloudBrushes = remember(isLight, shelfWash, transitionStyle, visualMode) {
+    val shelfPrismCloudBrushes = remember(isLight, shelfWash, transitionStyle, visualMode, isLightClearNoWash) {
         if (visualMode == ShelfHeaderVisualMode.Empty ||
-            transitionStyle != LightWaterfallTransitionStyle.prismCloud
+            transitionStyle != LightWaterfallTransitionStyle.prismCloud ||
+            isLightClearNoWash
         ) {
             null
         } else if (isLight) {
@@ -809,13 +804,13 @@ internal fun ShelfAdaptiveHeaderBackdrop(
             )
         }
     }
-    // Anchor waterfall optical defocus right at the Mini-Dock centerline (`straddleCenterDp`):
-    // - In `auroraWave` mode: Layer 1 softly bokeh-defocuses covers across `[-26dp .. +10dp]` (0 sharp
-    //   cover lines poking below the Mini-Dock, 0 straight-line cut), while Layer 2 applies ReadingNow's
-    //   exact `WATERFALL_AURORA_WAVE_DISSOLVE_AGSL` pastel curtain monotonically into `#FFFFFF` / `#000000`.
-    // - In `prismCloud` / `Empty` mode: Layer 1 retains its smooth C2 quintic dissolve across `[-22dp .. +12dp]`.
+    // Match ReadingNow's seamless ocean-silk dissolve proportions 1:1:
+    // - In `auroraWave` mode: Layer 1 stays crisp with zero abrupt blur cliff (identical to ReadingNowBackdrop),
+    //   while Layer 2 sweeps a wide 176dp aurora-silk mist (`baseEndY = center + 76dp`, `waveAmp = 26dp`)
+    //   smoothly through the straddling Mini-Dock and into pure `#FFFFFF` / `#000000` behind Row 1 covers.
+    // - In `prismCloud` / `Empty` mode: Layer 1 uses a matching 152dp C2 quintic dissolve across `[-96dp .. +56dp]`.
     val straddleCenterDp = (auroraWaveStartDp - 22.dp).coerceAtLeast(0.dp)
-    val featherSpanDp = 34.dp
+    val featherSpanDp = 152.dp
     val maxFeatherBlurDp = 14.dp
     val featherEffectCache = remember { ShelfHeaderFeatherEffectCache() }
     val useAgslProgressiveFeather = !isRobolectric
@@ -824,7 +819,7 @@ internal fun ShelfAdaptiveHeaderBackdrop(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(headerHeightDp + 16.dp)
+            .height(headerHeightDp + 72.dp)
             .graphicsLayer {
                 val scrollPx = headerScrollState.readScrollYPx(safeCollapsePx)
                 val progress = (scrollPx / safeCollapsePx).coerceIn(0f, 1f)
@@ -834,12 +829,14 @@ internal fun ShelfAdaptiveHeaderBackdrop(
             }
             .clipToBounds(),
     ) {
-        // Layer 1: Cover waterfall with cached single-pass progressive optical blur (and C2 fade when not auroraWave)
+        // Layer 1: Cover waterfall (unblurred in auroraWave mode for 1:1 ReadingNow parity;
+        // 152dp progressive optical blur + C2 quintic dissolve in prismCloud / Empty fallback modes)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     if (!useAgslProgressiveFeather ||
+                        !applyLayer1AlphaFade ||
                         size.height <= 4f
                     ) {
                         renderEffect = null
@@ -848,16 +845,8 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                     }
                     val hPx = size.height
                     val centerPx = straddleCenterDp.toPx()
-                    val fadeEndPx = if (applyLayer1AlphaFade) {
-                        (centerPx + 12.dp.toPx()).coerceIn(1f, hPx)
-                    } else {
-                        (centerPx + 10.dp.toPx()).coerceIn(1f, hPx)
-                    }
-                    val fadeStartPx = if (applyLayer1AlphaFade) {
-                        (centerPx - 22.dp.toPx()).coerceIn(0f, fadeEndPx - 1f)
-                    } else {
-                        (centerPx - 26.dp.toPx()).coerceIn(0f, fadeEndPx - 1f)
-                    }
+                    val fadeEndPx = (centerPx + 56.dp.toPx()).coerceIn(1f, hPx)
+                    val fadeStartPx = (centerPx - 96.dp.toPx()).coerceIn(0f, fadeEndPx - 1f)
                     val maxBlurPx = maxFeatherBlurDp.toPx()
                     val canvasArgb = canvasBackgroundColor.toArgb()
                     val hit = featherEffectCache.effect != null &&
@@ -983,13 +972,13 @@ internal fun ShelfAdaptiveHeaderBackdrop(
         // pastel mist into pure `#FFFFFF` / `#000000` canvas well above Row 1 book covers.
         if (auroraWaveDissolveState != null) {
             val (waveShader, waveBrush) = auroraWaveDissolveState
-            val cBridge = shelfWash.dissolveBridge
             val cFloor = canvasBackgroundColor
-            val cWarm = remember(shelfWash.auroraOrb2, isLight, cFloor) {
-                if (isLight) {
-                    androidx.compose.ui.graphics.lerp(Color.White, shelfWash.auroraOrb2, 0.36f)
-                } else {
-                    androidx.compose.ui.graphics.lerp(cFloor, shelfWash.auroraOrb2, 0.72f)
+            val cBridge = if (isLightClearNoWash) Color.White else shelfWash.dissolveBridge
+            val cWarm = remember(shelfWash.auroraOrb2, isLight, cFloor, isLightClearNoWash) {
+                when {
+                    isLightClearNoWash -> Color.White
+                    isLight -> androidx.compose.ui.graphics.lerp(Color.White, shelfWash.auroraOrb2, 0.36f)
+                    else -> androidx.compose.ui.graphics.lerp(cFloor, shelfWash.auroraOrb2, 0.72f)
                 }
             }
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -997,9 +986,10 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                 val w = size.width
                 if (w > 1f && h > 1f) {
                     val centerPx = straddleCenterDp.toPx()
-                    val baseEndY = (centerPx + 42.dp.toPx()).coerceIn(centerPx + 24.dp.toPx(), (h - 18.dp.toPx()).coerceAtLeast(centerPx + 24.dp.toPx()))
-                    val waveAmp = 17.dp.toPx().coerceAtMost((h - baseEndY - 1.dp.toPx()).coerceAtLeast(8.dp.toPx()))
-                    val dissolveSpan = 88.dp.toPx()
+                    val maxEndY = (h - 28.dp.toPx()).coerceAtLeast(centerPx + 36.dp.toPx())
+                    val baseEndY = (centerPx + 76.dp.toPx()).coerceIn(centerPx + 36.dp.toPx(), maxEndY)
+                    val waveAmp = 26.dp.toPx().coerceAtMost((h - baseEndY - 2.dp.toPx()).coerceAtLeast(10.dp.toPx()))
+                    val dissolveSpan = 176.dp.toPx()
                     val waveTop = (baseEndY - waveAmp - dissolveSpan - 2.dp.toPx()).coerceIn(0f, h)
                     val waveBottom = (baseEndY + waveAmp + 2.dp.toPx()).coerceIn(waveTop, h)
                     if (waveBottom > waveTop) {
@@ -1037,8 +1027,8 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                     val x1Frac = (((0.22f + tSec * 0.042f) % span) + span) % span - 0.35f
                     val x2Frac = (((0.74f - tSec * 0.031f) % span) + span) % span - 0.35f
                     val x3Frac = (((0.48f + tSec * 0.024f) % span) + span) % span - 0.35f
-                    val seamY = (straddleCenterDp.toPx() + 18.dp.toPx()).coerceIn(24.dp.toPx(), h - 18.dp.toPx())
-                    val ry = (h - seamY).coerceIn(16.dp.toPx(), 26.dp.toPx())
+                    val seamY = (straddleCenterDp.toPx() + 26.dp.toPx()).coerceIn(24.dp.toPx(), h - 42.dp.toPx())
+                    val ry = (h - seamY).coerceIn(32.dp.toPx(), 52.dp.toPx())
                     val seamY2 = (seamY + 4.dp.toPx()).coerceAtMost(h - ry * 0.6f)
                     val seamY3 = (seamY - 3.dp.toPx()).coerceAtLeast(16.dp.toPx())
                     withTransform({
@@ -1068,14 +1058,22 @@ internal fun ShelfAdaptiveHeaderBackdrop(
         // (`topInset + 14.dp`, alpha 0.24f — zero white veil over the top capsules);
         // Dark mode uses the subtle top edge (`topInset + 22.dp`, alpha 0.72f).
         if (!(isLight && visualMode == ShelfHeaderVisualMode.Empty)) {
-            val statusScrimColor = remember(isLight, palette.background, shelfSeedColor) {
+            val statusScrimColor = remember(isLight, palette.background, shelfSeedColor, isLightClearNoWash) {
                 if (isLight) {
-                    com.squartor.reader.ui.glass.computeLightColorWashPalette(shelfSeedColor).shadow
+                    if (isLightClearNoWash) {
+                        Color.White
+                    } else {
+                        com.squartor.reader.ui.glass.computeLightColorWashPalette(shelfSeedColor).shadow
+                    }
                 } else {
                     androidx.compose.ui.graphics.lerp(palette.background, Color.White, 0.055f)
                 }
             }
-            val statusScrimPeak = if (isLight) 0.24f else 0.72f
+            val statusScrimPeak = when {
+                !isLight -> 0.72f
+                isLightClearNoWash -> 0.34f
+                else -> 0.24f
+            }
             val statusScrimBrush = remember(statusScrimColor, statusScrimPeak) {
                 Brush.verticalGradient(
                     0.00f to statusScrimColor.copy(alpha = statusScrimPeak),
@@ -1271,7 +1269,15 @@ private fun ShelfTiltedCoverWaterfallCanvas(
     val useAgslObsidianSkylight = !isRobolectric &&
         !isLight &&
         filterMode == LightWaterfallFilter.obsidianSkylight
-    val obsidianEffectCache = remember { ShelfObsidianSkylightEffectCache() }
+    val useAgslHalftone = !isRobolectric &&
+        filterMode == LightWaterfallFilter.halftone
+    val agslStageModeKey = when {
+        useAgslObsidianSkylight -> WATERFALL_STAGE_AGSL_OBSIDIAN
+        useAgslHalftone && !isLight -> WATERFALL_STAGE_AGSL_DARK_HALFTONE
+        useAgslHalftone && isLight -> WATERFALL_STAGE_AGSL_LIGHT_HALFTONE
+        else -> 0
+    }
+    val stageAgslCache = remember { WaterfallStageAgslEffectCache() }
     val obsidianFloorColor = palette.unifiedDarkCanvas
 
     val paint = remember {
@@ -1291,63 +1297,22 @@ private fun ShelfTiltedCoverWaterfallCanvas(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                if (!useAgslObsidianSkylight) {
+                if (agslStageModeKey == 0) {
                     renderEffect = null
                     return@graphicsLayer
                 }
                 val curW = size.width.roundToInt().coerceAtLeast(1)
                 val curH = size.height.roundToInt().coerceAtLeast(1)
                 val curLogicalH = (size.height * 2.0f).roundToInt().coerceAtLeast(curH)
-                val curSeed = washSeedColor.toArgb()
-                val curFloor = obsidianFloorColor.toArgb()
-                val hit = obsidianEffectCache.effect != null &&
-                    obsidianEffectCache.w == curW &&
-                    obsidianEffectCache.logicalH == curLogicalH &&
-                    obsidianEffectCache.seedArgb == curSeed &&
-                    obsidianEffectCache.floorArgb == curFloor
-                if (!hit) {
-                    val (l0, c0, h0) = OklabSpace.colorToOklch(washSeedColor)
-                    val isAchromatic = c0 < 0.025
-                    val refinedHue = when {
-                        isAchromatic -> 250.0
-                        h0 in 82.0..118.0 && l0 >= 0.70 -> 72.0
-                        h0 in 118.0..132.0 && l0 >= 0.80 -> (h0 + 12.0).coerceAtLeast(134.0)
-                        l0 >= 0.76 && h0 in 315.0..352.0 -> 352.0
-                        else -> h0
-                    }
-                    val cScale = if (isAchromatic) 0.0 else 1.0
-                    val rt = obsidianEffectCache.shader
-                        ?: RuntimeShader(WATERFALL_OBSIDIAN_SKYLIGHT_AGSL).also {
-                            obsidianEffectCache.shader = it
-                        }
-                    val cSkyLight = OklabSpace.oklchToColor(
-                        0.80,
-                        (c0 * 0.72).coerceIn(0.042, 0.098) * cScale,
-                        refinedHue,
-                    )
-                    val cSkyVeil = OklabSpace.oklchToColor(
-                        0.68,
-                        (c0 * 0.66).coerceIn(0.036, 0.086) * cScale,
-                        refinedHue,
-                    )
-                    rt.setFloatUniform("iRes", curW.toFloat(), curLogicalH.toFloat())
-                    rt.setFloatUniform("uSkyLight", cSkyLight.red, cSkyLight.green, cSkyLight.blue)
-                    rt.setFloatUniform("uSkyVeil", cSkyVeil.red, cSkyVeil.green, cSkyVeil.blue)
-                    rt.setFloatUniform(
-                        "uFloor",
-                        obsidianFloorColor.red,
-                        obsidianFloorColor.green,
-                        obsidianFloorColor.blue,
-                    )
-                    obsidianEffectCache.effect = AndroidRenderEffect
-                        .createRuntimeShaderEffect(rt, "img")
-                        .asComposeRenderEffect()
-                    obsidianEffectCache.w = curW
-                    obsidianEffectCache.logicalH = curLogicalH
-                    obsidianEffectCache.seedArgb = curSeed
-                    obsidianEffectCache.floorArgb = curFloor
-                }
-                renderEffect = obsidianEffectCache.effect
+                renderEffect = stageAgslCache.resolveWaterfallStageAgslEffect(
+                    modeKey = agslStageModeKey,
+                    w = curW,
+                    layerH = curH,
+                    logicalH = curLogicalH,
+                    density = this.density,
+                    seedColor = washSeedColor,
+                    floorColor = obsidianFloorColor,
+                )
             },
     ) {
         if (waterfallTick < 0) return@Canvas
@@ -1375,13 +1340,20 @@ private fun ShelfTiltedCoverWaterfallCanvas(
                     useAgslGradientMap = isGradientMapMode,
                     skipScrimOverlay = true,
                     useAgslObsidianSkylight = useAgslObsidianSkylight,
+                    useAgslHalftone = useAgslHalftone,
                 )
             }
             return@Canvas
         }
 
         // Mixed shelf (>= 4 books total, 1–3 with real covers + rest TXT): flow covers + Bunko tiles together
-        drawRect(color = if (isLight) Color(0xFFFAF9F7) else Color(0xFF0A0A0E))
+        drawRect(
+            color = when {
+                isLight && useAgslHalftone -> Color(0xFF646464)
+                isLight -> Color(0xFFFAF9F7)
+                else -> Color(0xFF0A0A0E)
+            },
+        )
         val readyTiles = ArrayList<Bitmap>(coverBookIds.size + coverlessFallbackBooks.size)
         for (id in coverBookIds) {
             val tile = CoverAssetCache.getWaterfallSharpTile(id)
@@ -1601,7 +1573,15 @@ private fun ShelfFewBooksBreathingWaterfallCanvas(
     val useAgslObsidianSkylight = !isRobolectric &&
         !isLight &&
         filterMode == LightWaterfallFilter.obsidianSkylight
-    val obsidianEffectCache = remember { ShelfObsidianSkylightEffectCache() }
+    val useAgslHalftone = !isRobolectric &&
+        filterMode == LightWaterfallFilter.halftone
+    val agslStageModeKey = when {
+        useAgslObsidianSkylight -> WATERFALL_STAGE_AGSL_OBSIDIAN
+        useAgslHalftone && !isLight -> WATERFALL_STAGE_AGSL_DARK_HALFTONE
+        useAgslHalftone && isLight -> WATERFALL_STAGE_AGSL_LIGHT_HALFTONE
+        else -> 0
+    }
+    val stageAgslCache = remember { WaterfallStageAgslEffectCache() }
     val obsidianFloorColor = palette.unifiedDarkCanvas
     val paint = remember {
         AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
@@ -1617,17 +1597,18 @@ private fun ShelfFewBooksBreathingWaterfallCanvas(
             null
         }
     }
-    val stageColorFilter = remember(washSeedColor, filterMode, isLight, isGradientMapMode, useAgslObsidianSkylight) {
-        if (!isGradientMapMode && !useAgslObsidianSkylight) {
+    val stageColorFilter = remember(washSeedColor, filterMode, isLight, isGradientMapMode, useAgslObsidianSkylight, useAgslHalftone) {
+        if (!isGradientMapMode && !useAgslObsidianSkylight && !useAgslHalftone) {
             com.squartor.reader.ui.glass.AmbientWaterfallRenderer.resolveWaterfallColorFilter(washSeedColor, filterMode, isLight)
         } else {
             null
         }
     }
-    val backdropColor = remember(lutEntry, washPalette, isLight, isGradientMapMode, canvasBackgroundColor) {
+    val backdropColor = remember(lutEntry, washPalette, isLight, isGradientMapMode, useAgslHalftone, canvasBackgroundColor) {
         when {
             lutEntry != null && isLight -> Color(lutEntry.neutralBgArgb)
             isGradientMapMode -> washPalette.backdropMid
+            isLight && useAgslHalftone -> Color(0xFF646464)
             isLight -> Color.White
             else -> canvasBackgroundColor
         }
@@ -1637,50 +1618,22 @@ private fun ShelfFewBooksBreathingWaterfallCanvas(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                if (!useAgslObsidianSkylight) {
+                if (agslStageModeKey == 0) {
                     renderEffect = null
                     return@graphicsLayer
                 }
                 val curW = size.width.roundToInt().coerceAtLeast(1)
                 val curH = size.height.roundToInt().coerceAtLeast(1)
                 val curLogicalH = (size.height * 2.0f).roundToInt().coerceAtLeast(curH)
-                val curSeed = washSeedColor.toArgb()
-                val curFloor = obsidianFloorColor.toArgb()
-                val hit = obsidianEffectCache.effect != null &&
-                    obsidianEffectCache.w == curW &&
-                    obsidianEffectCache.logicalH == curLogicalH &&
-                    obsidianEffectCache.seedArgb == curSeed &&
-                    obsidianEffectCache.floorArgb == curFloor
-                if (!hit) {
-                    val (l0, c0, h0) = OklabSpace.colorToOklch(washSeedColor)
-                    val isAchromatic = c0 < 0.025
-                    val refinedHue = when {
-                        isAchromatic -> 250.0
-                        h0 in 82.0..118.0 && l0 >= 0.70 -> 72.0
-                        h0 in 118.0..132.0 && l0 >= 0.80 -> (h0 + 12.0).coerceAtLeast(134.0)
-                        l0 >= 0.76 && h0 in 315.0..352.0 -> 352.0
-                        else -> h0
-                    }
-                    val cScale = if (isAchromatic) 0.0 else 1.0
-                    val rt = obsidianEffectCache.shader
-                        ?: RuntimeShader(WATERFALL_OBSIDIAN_SKYLIGHT_AGSL).also {
-                            obsidianEffectCache.shader = it
-                        }
-                    val cSkyLight = OklabSpace.oklchToColor(0.80, (c0 * 0.72).coerceIn(0.042, 0.098) * cScale, refinedHue)
-                    val cSkyVeil = OklabSpace.oklchToColor(0.68, (c0 * 0.66).coerceIn(0.036, 0.086) * cScale, refinedHue)
-                    rt.setFloatUniform("iRes", curW.toFloat(), curLogicalH.toFloat())
-                    rt.setFloatUniform("uSkyLight", cSkyLight.red, cSkyLight.green, cSkyLight.blue)
-                    rt.setFloatUniform("uSkyVeil", cSkyVeil.red, cSkyVeil.green, cSkyVeil.blue)
-                    rt.setFloatUniform("uFloor", obsidianFloorColor.red, obsidianFloorColor.green, obsidianFloorColor.blue)
-                    obsidianEffectCache.effect = AndroidRenderEffect
-                        .createRuntimeShaderEffect(rt, "img")
-                        .asComposeRenderEffect()
-                    obsidianEffectCache.w = curW
-                    obsidianEffectCache.logicalH = curLogicalH
-                    obsidianEffectCache.seedArgb = curSeed
-                    obsidianEffectCache.floorArgb = curFloor
-                }
-                renderEffect = obsidianEffectCache.effect
+                renderEffect = stageAgslCache.resolveWaterfallStageAgslEffect(
+                    modeKey = agslStageModeKey,
+                    w = curW,
+                    layerH = curH,
+                    logicalH = curLogicalH,
+                    density = this.density,
+                    seedColor = washSeedColor,
+                    floorColor = obsidianFloorColor,
+                )
             },
     ) {
         if (waterfallTick < 0) return@Canvas

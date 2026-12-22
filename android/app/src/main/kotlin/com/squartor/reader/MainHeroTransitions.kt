@@ -577,8 +577,8 @@ internal fun MainReaderHeroOverlay(
                     HeroLandingSlotKind.RecentReadingList,
                     HeroLandingSlotKind.UpdatesList -> 8.dp
                     HeroLandingSlotKind.ShelfList,
-                    HeroLandingSlotKind.SeriesGrid -> 12.dp
-                    HeroLandingSlotKind.SeriesList -> 7.dp
+                    HeroLandingSlotKind.SeriesList -> 12.dp
+                    HeroLandingSlotKind.SeriesGrid -> if (srcRect.width.toDp().value >= 145f) 12.dp else 10.dp
                     HeroLandingSlotKind.ReadingNowHero -> 13.dp
                     HeroLandingSlotKind.ComicDetailCover -> 16.dp
                     HeroLandingSlotKind.StatsPosterTile -> 0.dp
@@ -1057,11 +1057,14 @@ internal fun MainReaderHeroOverlay(
                 (effectiveLandingSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
                     effectiveLandingSlotKind == HeroLandingSlotKind.RecentReadingList)
             val isBottomBandLanding = isShelfBottomBandLanding || isRecentReadingBottomBandLanding
+            val shelfHasMiniDock = isShelfBottomBandLanding &&
+                (LocalSharedTopChromeHost.current?.tab1MiniDockVisible == true)
             val (shelfFadeColor, shelfFadePeakAlpha, shelfFadeExtraDp) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
                 useShelfSpec = true,
                 isLight = isLight,
                 unifiedCanvasBackground = shelfCanvasBg,
                 miniDockOnly = isRecentReadingBottomBandLanding,
+                hasMiniDock = shelfHasMiniDock,
             )
             val shelfBottomFadeHeightPx = if (isBottomBandLanding) {
                 with(rootDensity) { (shelfNavBottomDp + shelfFadeExtraDp.dp).toPx() }
@@ -1086,13 +1089,18 @@ internal fun MainReaderHeroOverlay(
                 isLight,
             ) {
                 if (isBottomBandLanding && shelfBottomFadeHeightPx > 1f) {
+                    val positions = if (isLight) {
+                        com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_LIGHT_POSITIONS
+                    } else {
+                        com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_POSITIONS
+                    }
                     val weights = if (isLight) {
                         com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS
                     } else {
                         com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_DARK_WEIGHTS
                     }
-                    val stops = Array(com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_POSITIONS.size) { i ->
-                        com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_POSITIONS[i] to shelfFadeColor.copy(
+                    val stops = Array(positions.size) { i ->
+                        positions[i] to shelfFadeColor.copy(
                             alpha = (shelfFadePeakAlpha * weights[i]).coerceIn(0f, 1f),
                         )
                     }
@@ -1144,10 +1152,12 @@ internal fun MainReaderHeroOverlay(
                 }
             }
 
-            // [0.8] 预烘焙纯外缘柔和投影九宫格（置于外框卡片之下）
-            if (!launchedFromSeriesSheetState.value || isDoubleBackSeriesClosing) {
+            // [0.8] 预烘焙纯外缘柔和投影九宫格（置于外框卡片之下，系列列表/网格归位同源绘制 0 阴影闪现）
+            val isSeriesModalInlineShadow = launchedFromSeriesSheetState.value && !isDoubleBackSeriesClosing
+            if (!isSeriesModalInlineShadow || slotShadowConfig.elevationDp > 0.1f) {
                 val heroCardPadPx = with(rootDensity) { 13.dp.toPx() }
                 val heroCardCornerPx = with(rootDensity) { 22.dp.toPx() }
+                val seriesModalCornerPx = with(rootDensity) { 26.dp.toPx() }
                 val heroCardMarginPx = with(rootDensity) { 20.dp.toPx() }
                 HeroBackdropPrebakedShadowLayer(
                     rootDensity = rootDensity,
@@ -1159,20 +1169,22 @@ internal fun MainReaderHeroOverlay(
                         resolveCloseSeriesStackFade() * resolveShelfShadowAndGlowAttenuation(true)
                     },
                     resolveCoverBoxState = resolveCoverBoxState,
-                    resolveLandingClipRect = if (effectiveLandingSlotKind == HeroLandingSlotKind.ReadingNowHero) {
-                        {
-                            val sr = resolveLiveStartRect()
-                            Rect(
-                                left = (sr.left - heroCardPadPx).coerceAtLeast(0f),
-                                top = (sr.top - heroCardPadPx).coerceAtLeast(0f),
-                                right = (screenW - heroCardMarginPx).coerceAtLeast(sr.right + heroCardPadPx),
-                                bottom = (sr.bottom + heroCardPadPx).coerceAtMost(screenH),
-                            )
+                    resolveLandingClipRect = when {
+                        isSeriesModalInlineShadow -> resolveHeroSeriesClipRect
+                        effectiveLandingSlotKind == HeroLandingSlotKind.ReadingNowHero -> {
+                            {
+                                val sr = resolveLiveStartRect()
+                                Rect(
+                                    left = (sr.left - heroCardPadPx).coerceAtLeast(0f),
+                                    top = (sr.top - heroCardPadPx).coerceAtLeast(0f),
+                                    right = (screenW - heroCardMarginPx).coerceAtLeast(sr.right + heroCardPadPx),
+                                    bottom = (sr.bottom + heroCardPadPx).coerceAtMost(screenH),
+                                )
+                            }
                         }
-                    } else {
-                        null
+                        else -> null
                     },
-                    landingClipCornerPx = heroCardCornerPx,
+                    landingClipCornerPx = if (isSeriesModalInlineShadow) seriesModalCornerPx else heroCardCornerPx,
                 )
             }
 
@@ -1454,13 +1466,10 @@ internal fun MainReaderHeroOverlay(
                 }
             }
 
-            // [2.5] 落地边框、系列进度条与系列浮球装饰层（置于裁剪卡片之上，仅起落点附近淡出/淡入）
+            // [2.5] 落地边框与书脊压痕装饰层（置于裁剪卡片之上，仅起落点附近淡出/淡入）
             HeroLandingChromeDecorationLayer(
                 effectiveLandingBook = effectiveLandingBook,
                 effectiveLandingSlotKind = effectiveLandingSlotKind,
-                landingPalette = palette,
-                landingProgressProvider = { displayedReaderBookState.value?.progress ?: readerBook.progress },
-                landingFinishedProvider = { displayedReaderBookState.value?.isFinished ?: readerBook.isFinished },
                 isLight = isLight,
                 screenW = screenW,
                 screenH = screenH,

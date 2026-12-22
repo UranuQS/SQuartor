@@ -848,7 +848,7 @@ internal class LiquidGlassPopupDriver(
             0f
         }
         val transitionOptics = if (sourceHasGlassBackground) {
-            val contentOptics = (f.contentProgress / 0.1f).coerceIn(0f, 1f)
+            val contentOptics = ((f.contentProgress - 0.045f) / 0.085f).coerceIn(0f, 1f)
             if (largeSheetMode && outgoingVisible) {
                 maxOf(contentOptics, ((largeSheetProtrusionDp - 1.5f) / 10f).coerceIn(0f, 1f))
             } else {
@@ -936,12 +936,23 @@ internal class LiquidGlassPopupDriver(
         val effectiveAnchorLabelZoom = (1f + (f.sourceZoom - 1f) * widePillZoomDamp * sourceZoomSettleGate)
             .coerceIn(0.85f, 1.35f)
 
+        val resolvedAnchorBodyRect = when {
+            rawOutgoing == null -> a
+            sourceHasGlassBackground -> rawOutgoing
+            else -> Rect(
+                left = f.borderlessAnchorCenter.x - rawOutgoing.width * 0.5f,
+                top = f.borderlessAnchorCenter.y - rawOutgoing.height * 0.5f,
+                right = f.borderlessAnchorCenter.x + rawOutgoing.width * 0.5f,
+                bottom = f.borderlessAnchorCenter.y + rawOutgoing.height * 0.5f,
+            )
+        }
+
         return LiquidPopupFrameSnapshot(
             opening = LiquidGlassPopupOpening.Grow,
             panelRect = resolvedPanelRect,
             panelRadiusPx = minRadius.coerceAtLeast(1f),
             hasAnchorBody = outgoingVisible,
-            anchorBodyRect = rawOutgoing ?: a,
+            anchorBodyRect = resolvedAnchorBodyRect,
             anchorBodyRadiusPx = min(anchorRadiusX, anchorRadiusY).coerceAtLeast(1f),
             anchorSwayY = 0f,
             anchorSwaySx = 1f,

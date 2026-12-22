@@ -131,6 +131,9 @@ internal fun lerpReaderGlassColors(
         solidOrb = lerpColor(light.solidOrb, dark.solidOrb, t),
         solidTrack = lerpColor(light.solidTrack, dark.solidTrack, t),
         solidActiveThumb = lerpColor(light.solidActiveThumb, dark.solidActiveThumb, t),
+        solidSelectedFill = lerpColor(light.solidSelectedFill, dark.solidSelectedFill, t),
+        solidSelectedInk = lerpColor(light.solidSelectedInk, dark.solidSelectedInk, t),
+        solidSelectedMutedInk = lerpColor(light.solidSelectedMutedInk, dark.solidSelectedMutedInk, t),
     )
 }
 

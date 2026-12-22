@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.novel.LegadoBookSource
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LocalDockLiveSlideTickProvider
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesStatusBarScrim
 import com.squartor.reader.ui.glass.DarkCoolEdgeBlack
@@ -143,14 +145,15 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
     val readingStyle = LocalReadingStyle.current
     val isDark = !palette.isLight
 
-    // ── Layer 1.5: StatusBarEdgeVeil (1:1 ShelfScreen.kt:1706-1717) ──
+    // ── Layer 1.5: StatusBarEdgeVeil (1:1 MainUnifiedStatusBarEdgeVeilHost) ──
     if (!LocalRootHandlesStatusBarScrim.current) {
         StatusBarEdgeVeil(
             topInset = topInset,
             palette = palette,
-            extraFadeDp = 36.dp,
+            extraFadeDp = if (palette.isLight) com.squartor.reader.ui.glass.VITRO_LIGHT_TOP_BAR_EXTRA_DP.dp else 36.dp,
             surfaceColor = if (palette.isLight) canvasBg else DarkCoolEdgeBlack,
-            peakAlphaOverride = if (palette.isLight) 0.42f else 0.38f,
+            peakAlphaOverride = if (palette.isLight) com.squartor.reader.ui.glass.VITRO_LIGHT_SCROLL_EDGE_STRENGTH else 0.38f,
+            useVitroLightEase = palette.isLight,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .zIndex(1.1f),
@@ -215,6 +218,15 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                     },
             ) {
                 val searchInteraction = remember { MutableInteractionSource() }
+                val searchLiveSlideTickProvider = remember(searchPushBackModeProvider, searchPresenceProvider) {
+                    {
+                        if (searchPushBackModeProvider()) {
+                            (1f - searchPresenceProvider().coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -235,6 +247,9 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                             }
                         },
                 ) {
+                    CompositionLocalProvider(
+                        LocalDockLiveSlideTickProvider provides searchLiveSlideTickProvider,
+                    ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -300,6 +315,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                                 onValueChange = onSearchQueryChanged,
                                 singleLine = true,
                                 textStyle = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     color = palette.text,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Medium,
@@ -312,6 +328,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                                     .focusRequester(focusRequester),
                             )
                         }
+                    }
                     }
                 }
             }

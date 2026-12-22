@@ -1,7 +1,7 @@
 package com.squartor.reader.ui.screens
 
 import com.squartor.reader.ui.icons.SquartorIcons
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -10,11 +10,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -63,9 +61,6 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -301,7 +296,7 @@ internal fun ShelfListRowItem(
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit,
-    onEditMeta: ((BookEntry) -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onEditMeta: ((BookEntry) -> Unit)? = null,
 ) {
     val isLight = palette.isLight
     val leadBook = block.books.first()
@@ -543,7 +538,7 @@ internal fun ShelfListRowItem(
                                 color = secondaryText,
                                 fontSize = 11.5.sp,
                                 lineHeight = 14.sp,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -561,96 +556,59 @@ internal fun ShelfListRowItem(
                                 color = secondaryText,
                                 fontSize = 11.5.sp,
                                 lineHeight = 14.sp,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    AnimatedContent(
-                        targetState = when {
-                            isSelectionMode -> 0
-                            volumeCount == 1 && onEditMeta != null -> 1
-                            else -> 2
-                        },
-                        transitionSpec = {
-                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.78f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
-                                .togetherWith(
-                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                        scaleOut(targetScale = 0.78f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
-                                )
-                        },
-                        label = "shelfListTrailingMode",
-                    ) { trailingMode ->
-                        when (trailingMode) {
-                            0 -> {
-                                val badgeFill = if (isLight) palette.primary else accentOnGlass
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(22.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(CircleShape)
-                                            .border(
-                                                width = 1.4.dp,
-                                                color = palette.text.copy(alpha = 0.28f * (1f - selectProgress).coerceIn(0f, 1f)),
-                                                shape = CircleShape,
-                                            ),
-                                    )
-                                    if (selectProgress > 0.005f) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .graphicsLayer {
-                                                    alpha = selectProgress.coerceIn(0f, 1f)
-                                                    val s = 0.65f + 0.35f * selectProgress
-                                                    scaleX = s
-                                                    scaleY = s
-                                                }
-                                                .clip(CircleShape)
-                                                .background(badgeFill),
-                                        ) {
-                                            Icon(
-                                                imageVector = SquartorIcons.Check,
-                                                contentDescription = "已选中",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            1 -> {
+                    AnimatedVisibility(
+                        visible = isSelectionMode,
+                        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.78f, animationSpec = tween(180, easing = FastOutSlowInEasing)),
+                        exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 0.78f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            val badgeFill = if (isLight) palette.primary else accentOnGlass
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(22.dp),
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 26.dp, height = 18.dp)
+                                        .fillMaxSize()
                                         .clip(CircleShape)
-                                        .semantics { contentDescription = "编辑书籍" }
-                                        .clickable { onEditMeta?.invoke(leadBook) },
-                                    contentAlignment = Alignment.CenterEnd,
-                                ) {
-                                    Icon(
-                                        imageVector = SquartorIcons.MoreHoriz,
-                                        contentDescription = null,
-                                        tint = palette.text.copy(alpha = if (isLight) 0.48f else 0.54f),
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                            else -> {
-                                Icon(
-                                    imageVector = SquartorIcons.ChevronRight,
-                                    contentDescription = "查看系列",
-                                    tint = palette.text.copy(alpha = if (isLight) 0.40f else 0.48f),
-                                    modifier = Modifier.size(17.dp),
+                                        .border(
+                                            width = 1.4.dp,
+                                            color = palette.text.copy(alpha = 0.28f * (1f - selectProgress).coerceIn(0f, 1f)),
+                                            shape = CircleShape,
+                                        ),
                                 )
+                                if (selectProgress > 0.005f) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                alpha = selectProgress.coerceIn(0f, 1f)
+                                                val s = 0.65f + 0.35f * selectProgress
+                                                scaleX = s
+                                                scaleY = s
+                                            }
+                                            .clip(CircleShape)
+                                            .background(badgeFill),
+                                    ) {
+                                        Icon(
+                                            imageVector = SquartorIcons.Check,
+                                            contentDescription = "已选中",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -668,7 +626,7 @@ internal fun ShelfListRowItem(
                     lineHeight = 22.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.3).sp,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -683,7 +641,7 @@ internal fun ShelfListRowItem(
                     color = subtitleText,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -701,7 +659,7 @@ internal fun ShelfListRowItem(
                             color = secondaryText,
                             fontSize = 11.5.sp,
                             lineHeight = 14.sp,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
@@ -714,6 +672,7 @@ internal fun ShelfListRowItem(
                             lineHeight = 14.sp,
                             fontWeight = FontWeight.Medium,
                             style = TextStyle(
+                                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                 fontFeatureSettings = "tnum",
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
@@ -732,7 +691,7 @@ internal fun ShelfListRowItem(
                         color = mutedText,
                         fontSize = 11.5.sp,
                         lineHeight = 14.sp,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -745,6 +704,7 @@ internal fun ShelfListRowItem(
                         lineHeight = 14.sp,
                         fontWeight = FontWeight.Medium,
                         style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),

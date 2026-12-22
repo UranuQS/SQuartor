@@ -106,9 +106,9 @@ internal fun StatsFloatingNovelBookBody(
         onHeaderScrolledOutChanged(scrolledPastHeader)
     }
     val activeHighlightBg = if (isDark) {
-        palette.primarySoft.copy(alpha = 0.16f)
+        Color.White.copy(alpha = 0.09f)
     } else {
-        palette.primary.copy(alpha = 0.09f)
+        Color.Black.copy(alpha = 0.06f)
     }
 
     val pullToDismissConnection = remember(listState) {
@@ -336,7 +336,7 @@ internal fun StatsFloatingNovelBookBody(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                     )
                                     Text(
                                         text = "· ${item.chapterTitle}",
@@ -344,7 +344,7 @@ internal fun StatsFloatingNovelBookBody(
                                         fontSize = 11.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))

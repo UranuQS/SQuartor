@@ -108,7 +108,7 @@ internal fun ComicUpdatesSectionHeader(
                     color = palette.text,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 )
                 Text(
                     text = "$count 本",
@@ -116,6 +116,7 @@ internal fun ComicUpdatesSectionHeader(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     style = TextStyle(
+                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                         fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
@@ -127,7 +128,7 @@ internal fun ComicUpdatesSectionHeader(
                     color = trailingStatusColor,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 )
             }
         }
@@ -364,7 +365,7 @@ internal fun ComicUpdateListRow(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 )
                 if (statusSubtitle.isNotBlank()) {
                     Text(
@@ -379,6 +380,7 @@ internal fun ComicUpdateListRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
@@ -393,6 +395,7 @@ internal fun ComicUpdateListRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
@@ -408,15 +411,16 @@ internal fun ComicUpdateListRow(
                     modifier = Modifier
                         .height(26.dp)
                         .clip(CircleShape)
-                        .background(accentText.copy(alpha = if (isDark) 0.20f else 0.12f))
+                        .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark))
                         .padding(horizontal = 11.dp),
                 ) {
                     Text(
                         text = "+$delta $unit",
-                        color = accentText,
+                        color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),

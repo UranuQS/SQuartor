@@ -213,7 +213,7 @@ internal fun ReadingNowTopBar(
                 text = "在读",
                 color = palette.text,
                 fontSize = titleFontSp,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.4).sp,
             )
@@ -236,7 +236,7 @@ internal fun ReadingNowTopBar(
                             text = badgeText,
                             color = palette.text.copy(alpha = if (isLight) 0.66f else 0.72f),
                             fontSize = 12.sp,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -381,10 +381,13 @@ internal fun TopReadingFootprintCard(
     val labHeroTinted = com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode ==
         com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent
     val useWashGlassInk = isLight &&
+        readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         labWaterfallVisible &&
         !labHeroTinted
     // 浅色「水洗色（Color Wash）」舞台：液态玻璃/毛玻璃采用通透水洗白字；纯净质感瓷白卡改用深色高对比墨色。
     val wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
+    val crispAccentInk = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, !isLight)
+    val solidAccentFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight)
     val primaryText = if (useWashGlassInk) wash.inkPrimary else palette.text
     val secondaryText = when {
         useWashGlassInk -> wash.inkSecondary
@@ -393,13 +396,12 @@ internal fun TopReadingFootprintCard(
     }
     val tileBg = when {
         useWashGlassInk -> Color.White.copy(alpha = 0.14f)
-        isLight -> lerpColor(Color(0xFFF2F3F7), palette.primary, 0.06f).copy(alpha = 0.92f)
+        isLight -> Color.White.copy(alpha = 0.54f)
         else -> Color.White.copy(alpha = 0.085f)
     }
     val accentOnGlass = when {
         useWashGlassInk -> wash.accentHighlight
-        isLight -> palette.accentText
-        else -> accentColor
+        else -> crispAccentInk
     }
     val glassTextHalo = remember(useWashGlassInk, isLight, wash) {
         when {
@@ -525,6 +527,7 @@ internal fun TopReadingFootprintCard(
                     fontWeight = FontWeight.Medium,
                     lineHeight = (14f * scale).sp,
                     style = TextStyle(
+                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         shadow = subtleTextHalo,
                     ),
@@ -536,6 +539,7 @@ internal fun TopReadingFootprintCard(
                     fontSize = weekDurationFontSp,
                     lineHeight = (24.5f * compactScale).sp,
                     style = TextStyle(
+                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                         fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         shadow = glassTextHalo,
@@ -551,18 +555,10 @@ internal fun TopReadingFootprintCard(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(
-                            if (todaySeconds > 0) {
-                                when {
-                                    useWashGlassInk -> Color.White.copy(alpha = 0.20f)
-                                    isLight -> palette.primary.copy(alpha = 0.14f)
-                                    else -> accentOnGlass.copy(alpha = 0.13f)
-                                }
-                            } else {
-                                when {
-                                    useWashGlassInk -> Color.White.copy(alpha = 0.14f)
-                                    isLight -> palette.text.copy(alpha = 0.065f)
-                                    else -> Color.White.copy(alpha = 0.09f)
-                                }
+                            when {
+                                useWashGlassInk -> Color.White.copy(alpha = if (todaySeconds > 0) 0.20f else 0.14f)
+                                isLight -> Color.Black.copy(alpha = 0.055f)
+                                else -> Color.White.copy(alpha = 0.095f)
                             },
                         )
                         .padding(
@@ -596,6 +592,7 @@ internal fun TopReadingFootprintCard(
                         fontSize = (10.5f * scale).coerceIn(9f, 11.5f).sp,
                         lineHeight = (12.5f * scale).sp,
                         style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                             fontFeatureSettings = "tnum",
                         ),
@@ -670,11 +667,7 @@ internal fun TopReadingFootprintCard(
                                     .clip(CircleShape)
                                     .background(
                                         if (isToday) {
-                                            when {
-                                                useWashGlassInk -> Color.White.copy(alpha = 0.24f)
-                                                isLight -> palette.primary.copy(alpha = 0.16f)
-                                                else -> accentOnGlass.copy(alpha = 0.24f)
-                                            }
+                                            if (useWashGlassInk) Color.White.copy(alpha = 0.24f) else solidAccentFill
                                         } else {
                                             Color.Transparent
                                         },
@@ -684,13 +677,14 @@ internal fun TopReadingFootprintCard(
                                 Text(
                                     text = weekLabels[i],
                                     color = if (isToday) {
-                                        if (useWashGlassInk) Color.White else accentOnGlass
+                                        Color.White
                                     } else {
                                         secondaryText
                                     },
                                     fontSize = (9.5f * scale).coerceIn(8.5f, 10.5f).sp,
                                     lineHeight = (11f * scale).sp,
                                     style = TextStyle(
+                                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         shadow = subtleTextHalo,
                                     ),
@@ -772,6 +766,7 @@ internal fun FootprintSoftTile(
             fontSize = (13.5f * scale).coerceIn(11.5f, 14.5f).sp,
             lineHeight = (15.5f * scale).sp,
             style = TextStyle(
+                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 fontFeatureSettings = "tnum",
                 shadow = textShadow,
@@ -789,6 +784,7 @@ internal fun FootprintSoftTile(
             fontWeight = FontWeight.Medium,
             lineHeight = (12.5f * scale).sp,
             style = TextStyle(
+                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 shadow = textShadow,
             ),

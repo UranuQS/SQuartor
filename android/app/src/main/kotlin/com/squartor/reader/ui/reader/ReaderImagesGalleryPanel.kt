@@ -51,7 +51,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -208,8 +208,8 @@ internal fun ReaderImagesGallerySheet(
     val glass = remember(palette, readerPalette, style.readerOverlayOpacity) {
         ReaderGlassColors.from(palette, readerPalette, style.readerOverlayOpacity)
     }
-    val selectedAccent = remember(glass.dark, palette.primarySoft, palette.accentText) {
-        if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
+    val selectedAccent = remember(glass.dark, palette.primary) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
     var activeFilter by remember { mutableStateOf(GalleryFilterTab.All) }
     val gridState = rememberLazyStaggeredGridState()
@@ -271,9 +271,8 @@ internal fun ReaderImagesGallerySheet(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                CircularProgressIndicator(
+                                LiquidGlassActivityIndicator(
                                     color = selectedAccent,
-                                    strokeWidth = 2.4.dp,
                                     modifier = Modifier.size(26.dp),
                                 )
                                 Text(
@@ -316,6 +315,7 @@ internal fun ReaderImagesGallerySheet(
                         LazyVerticalStaggeredGrid(
                             columns = StaggeredGridCells.Fixed(2),
                             state = gridState,
+                            flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topClearanceDp, bottom = 22.dp),
                             horizontalArrangement = Arrangement.spacedBy(11.dp),
                             verticalItemSpacing = 11.dp,
@@ -335,7 +335,6 @@ internal fun ReaderImagesGallerySheet(
                                 GalleryWaterfallCard(
                                     item = item,
                                     glass = glass,
-                                    accent = selectedAccent,
                                     onOpen = { rect -> onOpenImage(item, origIndex, rect) },
                                     onJump = { onJumpToImageLocation(item) },
                                     modifier = Modifier.animateItem(
@@ -377,12 +376,11 @@ internal fun ReaderImagesGallerySheet(
                                         color = selectedAccent,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                     )
                                     if (isLoading) {
-                                        CircularProgressIndicator(
+                                        LiquidGlassActivityIndicator(
                                             color = selectedAccent,
-                                            strokeWidth = 1.8.dp,
                                             modifier = Modifier.size(12.dp),
                                         )
                                         Text(
@@ -441,7 +439,7 @@ internal fun ReaderImagesGallerySheet(
                                         .height(32.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (selected) glass.solidAccentCard(selectedAccent) else glass.solidCard,
+                                            if (selected) glass.solidSelectedFill else glass.solidCard,
                                         )
                                         .glassPressable(
                                             onClick = { activeFilter = tab },
@@ -454,7 +452,7 @@ internal fun ReaderImagesGallerySheet(
                                 ) {
                                     Text(
                                         text = tab.label,
-                                        color = if (selected) selectedAccent else glass.muted,
+                                        color = if (selected) glass.solidSelectedInk else glass.muted,
                                         fontSize = 12.5.sp,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     )
@@ -472,7 +470,6 @@ internal fun ReaderImagesGallerySheet(
 private fun GalleryWaterfallCard(
     item: BookImageItem,
     glass: ReaderGlassColors,
-    accent: Color,
     onOpen: (Rect?) -> Unit,
     onJump: () -> Unit,
     modifier: Modifier = Modifier,
@@ -653,7 +650,9 @@ private fun GalleryWaterfallCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = if (glass.dark) 0.18f else 0.11f))
+                    .background(
+                        if (glass.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f),
+                    )
                     .glassPressable(
                         onClick = onJump,
                         shape = CircleShape,
@@ -666,14 +665,14 @@ private fun GalleryWaterfallCard(
             ) {
                 Text(
                     text = "原文",
-                    color = accent,
+                    color = glass.text,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Icon(
                     imageVector = SquartorIcons.ChevronRight,
                     contentDescription = null,
-                    tint = accent,
+                    tint = glass.text.copy(alpha = 0.78f),
                     modifier = Modifier.size(13.dp),
                 )
             }
@@ -744,7 +743,9 @@ internal fun ReaderWebComicChaptersSheet(
     val glass = remember(palette, readerPalette) {
         ReaderGlassColors.from(palette, readerPalette, 1f)
     }
-    val accent = if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
+    val accent = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
+    }
     val chipBg = glass.solidCard
 
     val groups = remember(chapters) { partitionReaderWebComicChapters(chapters) }
@@ -872,12 +873,12 @@ internal fun ReaderWebComicChaptersSheet(
                     androidx.compose.runtime.key(group.id) {
                         val selected = gIdx == safeGroupIdx
                         val pillBg by animateColorAsState(
-                            targetValue = if (selected) glass.solidAccentCard(accent) else chipBg,
+                            targetValue = if (selected) glass.solidSelectedFill else chipBg,
                             animationSpec = tween(180, easing = FastOutSlowInEasing),
                             label = "readerTocGroupBg",
                         )
                         val pillText by animateColorAsState(
-                            targetValue = if (selected) accent else glass.text.copy(alpha = 0.84f),
+                            targetValue = if (selected) glass.solidSelectedInk else glass.text.copy(alpha = 0.84f),
                             animationSpec = tween(180, easing = FastOutSlowInEasing),
                             label = "readerTocGroupText",
                         )
@@ -1053,6 +1054,7 @@ internal fun ReaderWebComicChaptersSheet(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 state = chunkGridState,
+                flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
@@ -1076,7 +1078,7 @@ internal fun ReaderWebComicChaptersSheet(
                             .clip(pillShape)
                             .background(
                                 if (isCurrent) {
-                                    glass.solidAccentCard(accent)
+                                    glass.solidSelectedFill
                                 } else {
                                     chipBg
                                 },
@@ -1092,7 +1094,7 @@ internal fun ReaderWebComicChaptersSheet(
                     ) {
                         Text(
                             text = ch.title,
-                            color = if (isCurrent) accent else glass.text,
+                            color = if (isCurrent) glass.solidSelectedInk else glass.text,
                             fontSize = 12.5.sp,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,

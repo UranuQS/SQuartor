@@ -280,6 +280,8 @@ internal class SharedPreBlurredVitroBackdrop(
         private set
     var hasBaked: Boolean = false
         private set
+    var isFullFrameBaked: Boolean = false
+        private set
     val readyTickState: androidx.compose.runtime.MutableIntState =
         androidx.compose.runtime.mutableIntStateOf(0)
 
@@ -361,6 +363,7 @@ internal class SharedPreBlurredVitroBackdrop(
         lastCompositedWaterfallVersion = -1L
         lastCompositeWasTab0 = false
         hasBaked = false
+        isFullFrameBaked = false
         hasBakedBottom = false
         directImageBitmap = null
         directImageSize = IntSize.Zero
@@ -598,7 +601,8 @@ internal class SharedPreBlurredVitroBackdrop(
                 }
             }
         }
-        val notifyReady = !hasBaked || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
+        val wasFullFrame = isFullFrameBaked
+        val notifyReady = !hasBaked || !wasFullFrame || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
         bakedFullWidthPx = wPx
         bakedRegionHeightPx = hPx
         bakedInvSx = invSx
@@ -615,6 +619,7 @@ internal class SharedPreBlurredVitroBackdrop(
         lastCompositeWasTab0 = false
         lastCompositedWaterfallVersion = -1L
         hasBaked = true
+        isFullFrameBaked = true
         bakedHeroPatchSignature = 0L
         bakeVersion++
         updateCoords(null, targetBackdrop, sourceCoords)
@@ -624,8 +629,75 @@ internal class SharedPreBlurredVitroBackdrop(
     }
 
     /**
-     * Self-contained offscreen bake directly from an in-memory [ImageBitmap] (e.g. cached
-     * `SettingsAtmosphereGlowBitmapCache` bitmap). Never references a transient `GlassBackdrop`
+     * Copies an already-composited [sourceLayer] directly into [outputLayer] with ZERO extra
+     * Gaussian blur pass. Used when [sourceLayer] already merges a 1x pre-blurred outer backdrop
+     * with an overlay scrim/card for popovers that apply their own progressive thick-glass blur
+     * (`computePopoverThickGlassExtraBlurDp`) when expanded, preserving 1:1 sharpness & luminance
+     * parity at resting anchor handoff (zero double-blur snap).
+     */
+    fun copyDirectFromLayer(
+        drawScope: DrawScope,
+        sourceLayer: GraphicsLayer,
+        sourceCoords: LayoutCoordinates? = null,
+        minBakeIntervalMs: Long = 0L,
+        contentSignature: Long = Long.MIN_VALUE,
+    ) {
+        val targetBackdrop = backdrop ?: return
+        val wPx = drawScope.size.width.roundToInt()
+        val hPx = drawScope.size.height.roundToInt()
+        if (wPx <= 4 || hPx <= 4) return
+
+        val nowMs = if (minBakeIntervalMs > 0L) SystemClock.uptimeMillis() else 0L
+        if (minBakeIntervalMs > 0L &&
+            hasBaked &&
+            !lastCompositeWasTab0 &&
+            bakedFullWidthPx == wPx &&
+            bakedRegionHeightPx == hPx &&
+            bakedFullResBlurPx == 0f &&
+            bakedDownsampleScale == 1f &&
+            contentSignature == lastContentSig &&
+            (nowMs - lastBakeUptimeMs) in 0L until minBakeIntervalMs
+        ) {
+            updateCoords(null, targetBackdrop, sourceCoords)
+            return
+        }
+
+        outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        with(drawScope) {
+            outputLayer.record(size = IntSize(wPx, hPx)) {
+                drawLayer(sourceLayer)
+            }
+        }
+        val wasFullFrame = isFullFrameBaked
+        val notifyReady = !hasBaked || !wasFullFrame || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
+        bakedFullWidthPx = wPx
+        bakedRegionHeightPx = hPx
+        bakedInvSx = 1f
+        bakedInvSy = 1f
+        directImageBitmap = null
+        directImageSize = IntSize.Zero
+        bakedFullResBlurPx = 0f
+        bakedDownsampleScale = 1f
+        lastBakeUptimeMs = if (minBakeIntervalMs > 0L) nowMs else SystemClock.uptimeMillis()
+        lastContentSig = contentSignature
+        cachedBottomSig = Long.MIN_VALUE
+        cachedBottomBaseSig = Long.MIN_VALUE
+        hasBakedBottom = false
+        lastCompositeWasTab0 = false
+        lastCompositedWaterfallVersion = -1L
+        hasBaked = true
+        isFullFrameBaked = true
+        bakedHeroPatchSignature = 0L
+        bakeVersion++
+        updateCoords(null, targetBackdrop, sourceCoords)
+        if (notifyReady) {
+            readyTickState.intValue++
+        }
+    }
+
+    /**
+     * Self-contained offscreen bake directly from an in-memory [ImageBitmap] (e.g. a cached
+     * in-memory pre-blurred or radial gradient bitmap). Never references a transient `GlassBackdrop`
      * `GraphicsLayer`, so `outputLayer` stays 100% valid even when never drawn onscreen until a
      * SubPage opens later (completely prevents disposed/empty black `srcLayer` in Light Mode!).
      */
@@ -658,7 +730,7 @@ internal class SharedPreBlurredVitroBackdrop(
 
         // Release any stale auxiliary Offscreen FBOs so Android 16 HWUI can never evict an
         // unreferenced Offscreen backdrop to transparent black (0,0,0) during mid-close subpage
-        // switches. `bitmap` (e.g. 270×600 SettingsAtmosphereGlowBitmapCache radial blobs) is
+        // switches. `bitmap` (e.g. a cached pre-blurred or radial gradient bitmap) is
         // already far smoother than a screen-space Gaussian blur; recording `drawImage(bitmap)`
         // directly into `outputLayer` (LayerCompositingStrategy.Auto) is permanently backed by
         // the cached ImageBitmap, 100% immune to FBO eviction, and saves ~2.6MB VRAM + flush cost.
@@ -688,7 +760,8 @@ internal class SharedPreBlurredVitroBackdrop(
                 )
             }
         }
-        val notifyReady = !hasBaked || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
+        val wasFullFrame = isFullFrameBaked
+        val notifyReady = !hasBaked || !wasFullFrame || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
         bakedFullWidthPx = wPx
         bakedRegionHeightPx = hPx
         bakedInvSx = 1f
@@ -705,6 +778,7 @@ internal class SharedPreBlurredVitroBackdrop(
         lastCompositeWasTab0 = false
         lastCompositedWaterfallVersion = -1L
         hasBaked = true
+        isFullFrameBaked = true
         bakedHeroPatchSignature = 0L
         bakeVersion++
         if (notifyReady) {
@@ -830,7 +904,11 @@ internal class SharedPreBlurredVitroBackdrop(
                 }
             }
         }
-        val notifyReady = !hasBaked || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
+        val fullFrameNow = regionHPx >= hPx
+        val wasFullFrame = isFullFrameBaked
+        val notifyReady = !hasBaked ||
+            (fullFrameNow && !wasFullFrame) ||
+            (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
         bakedFullWidthPx = wPx
         bakedRegionHeightPx = regionHPx
         bakedInvSx = invSx
@@ -847,6 +925,7 @@ internal class SharedPreBlurredVitroBackdrop(
         lastCompositeWasTab0 = false
         lastCompositedWaterfallVersion = activeTopReuse?.bakeVersion ?: -1L
         hasBaked = true
+        isFullFrameBaked = fullFrameNow
         bakedHeroPatchSignature = heroPatchSignature
         bakeVersion++
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
@@ -974,6 +1053,7 @@ internal class SharedPreBlurredVitroBackdrop(
         lastCompositeWasTab0 = true
         lastCompositedWaterfallVersion = waterfallSource.bakeVersion
         hasBaked = true
+        isFullFrameBaked = false
         bakedHeroPatchSignature = heroPatchSignature
         bakeVersion++
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
@@ -1044,6 +1124,7 @@ internal class SharedPreBlurredVitroBackdrop(
             cachedBottomSig = Long.MIN_VALUE
             hasBakedBottom = false
             hasBaked = true
+            isFullFrameBaked = false
             bakeVersion++
             updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
             return
@@ -1238,6 +1319,7 @@ internal class SharedPreBlurredVitroBackdrop(
         lastTopOverrideIdentity = topOverrideId
         lastCompositeWasTab0 = false
         hasBaked = true
+        isFullFrameBaked = false
         bakedHeroPatchSignature = heroPatchSignature
         bakeVersion++
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
@@ -1348,6 +1430,7 @@ internal class SharedPreBlurredVitroBackdrop(
         lastCompositeWasTab0 = false
         lastCompositedWaterfallVersion = -1L
         hasBaked = true
+        isFullFrameBaked = false
         bakeVersion++
         updateCoords(null, targetBackdrop, sourceCoords)
         if (notifyReady) {
@@ -1359,4 +1442,28 @@ internal class SharedPreBlurredVitroBackdrop(
         needsReadyNotifyOnNextBake = true
         lastBakeUptimeMs = 0L
     }
+}
+
+/**
+ * Decides whether the root shared pre-blur pass should execute on the current frame.
+ *
+ * Even when a hero/modal backdrop freeze is active (`heroFreezeCapturing == true`), if a
+ * middle-of-screen overlay (such as the Bookshelf Series modal or a popover) opens while
+ * `rootPreBlur` only holds dual-band (`top + bottom`) strips (`!isFullFrameBaked`), we MUST
+ * upgrade to one full-frame `bakeFrom` pass immediately so Liquid Glass controls in the middle
+ * band never refract unbaked `(0, 0, 0, 0)` black void.
+ */
+internal fun shouldRunRootSharedPreBlurBake(
+    useSharedPreBlur: Boolean,
+    needRootBackdrop: Boolean,
+    heroFreezeCapturing: Boolean,
+    hasBaked: Boolean,
+    isFullFrameBaked: Boolean,
+    matchesBlurConfig: Boolean,
+    heroPatchDirty: Boolean,
+    anyMiddleOverlayOpen: Boolean,
+): Boolean {
+    if (!useSharedPreBlur || !needRootBackdrop) return false
+    val needsFullFrameUpgrade = anyMiddleOverlayOpen && (!isFullFrameBaked || !matchesBlurConfig)
+    return !(heroFreezeCapturing && hasBaked) || heroPatchDirty || needsFullFrameUpgrade
 }

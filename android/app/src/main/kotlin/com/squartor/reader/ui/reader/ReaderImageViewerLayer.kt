@@ -30,7 +30,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -121,12 +121,16 @@ internal fun MangaSpreadHalfCell(
 ) {
     val view = LocalView.current
     val coordsHolder = remember(imageSrc) { arrayOfNulls<LayoutCoordinates>(1) }
-    val latestBmp by rememberUpdatedState(bitmap)
+    val renderBmp = rememberEnhancedMangaBitmap(
+        sourceKey = imageSrc,
+        sourceBitmap = bitmap,
+        preset = enhancePreset,
+    )
+    val latestBmp by rememberUpdatedState(renderBmp)
     val latestAllowed by rememberUpdatedState(isLoupeAllowed)
     val latestOnTap by rememberUpdatedState(onImageTapRootX)
     val latestOnLongPress by rememberUpdatedState(onImageLongPress)
     val isHidden = imageSrc != null && hiddenImageSrc == imageSrc
-    val enhanceEnabled = enhancePreset != MangaEnhancePreset.Off
 
     Box(
         contentAlignment = Alignment.Center,
@@ -154,22 +158,16 @@ internal fun MangaSpreadHalfCell(
                 },
             ),
     ) {
-        if (bitmap != null) {
+        if (renderBmp != null) {
             Image(
-                bitmap = bitmap,
+                bitmap = renderBmp,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .mangaRealtimeEnhance(
-                        enabled = enhanceEnabled,
-                        strength = enhancePreset.strength,
-                    ),
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
-            CircularProgressIndicator(
+            LiquidGlassActivityIndicator(
                 color = mutedColor.copy(alpha = 0.45f),
-                strokeWidth = 2.dp,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -680,7 +678,7 @@ internal fun FullscreenReaderImageViewer(
                                     )
                                 }
                             } else {
-                                CircularProgressIndicator(
+                                LiquidGlassActivityIndicator(
                                     color = Color.White,
                                     modifier = Modifier
                                         .align(Alignment.Center)
@@ -753,7 +751,7 @@ internal fun FullscreenReaderImageViewer(
                             }
                         }
                         !loadDone -> {
-                            CircularProgressIndicator(
+                            LiquidGlassActivityIndicator(
                                 color = Color.White,
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -893,6 +891,7 @@ internal fun FullscreenReaderImageViewer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),

@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -117,140 +118,205 @@ internal fun ReaderSettingsLayoutSubpage(
             }
         }
 
-        // 2. Font Weight slider (moved here so all 5 precision typography sliders sit cleanly together)
-        ReaderSheetSliderRow(
-            label = "字重",
-            valueLabel = fontWeightLabel,
-            value = displayStyle.fontWeightValue.toFloat(),
-            min = 100f,
-            max = 900f,
-            step = 100f,
-            palette = palette,
-            glass = glass,
-            enabled = isInteractive,
-            isActivelyDragging = activeDraggingControl == ReaderLensControlId.FontWeight,
-            continuousWhileDragging = true,
-            onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.FontWeight, dragging) },
-            onDragValueChange = { raw ->
-                val quant = ReaderTypographyDragDraft.quantizeDragWeight(raw.roundToInt())
-                updateTypographyDraft { it.copy(fontWeightValue = quant) }
-            },
-            onValueChange = { next ->
-                val stepped = ((next / 100f).roundToInt() * 100).coerceIn(100, 900)
-                updateOverridableStyle { it.copy(fontWeightValue = stepped) }
-            },
-            modifier = Modifier.graphicsLayer {
-                alpha = if (activeDraggingControl == ReaderLensControlId.FontWeight) 1f else ghostOthersAlpha
-            },
-        )
+        // 2-6. All 5 precision typography sliders grouped inside one L1-Inset solid card
+        // (drawn via drawBehind without clip so lifted droplets & endpoint stretch never clip,
+        // and fading cleanly with ghostOthersAlpha during live drag preview over book text).
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 3.dp)
+                .drawBehind {
+                    if (ghostOthersAlpha > 0.005f) {
+                        val r = 18.dp.toPx()
+                        drawRoundRect(
+                            color = glass.solidCard.copy(alpha = glass.solidCard.alpha * ghostOthersAlpha),
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                    }
+                }
+                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
+        ) {
+            // 2. Font Weight slider
+            ReaderSheetSliderRow(
+                label = "字重",
+                valueLabel = fontWeightLabel,
+                value = displayStyle.fontWeightValue.toFloat(),
+                min = 100f,
+                max = 900f,
+                step = 100f,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                isActivelyDragging = activeDraggingControl == ReaderLensControlId.FontWeight,
+                ghostOthersAlpha = ghostOthersAlpha,
+                compactSliderHeight = true,
+                continuousWhileDragging = true,
+                onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.FontWeight, dragging) },
+                onDragValueChange = { raw ->
+                    val quant = ReaderTypographyDragDraft.quantizeDragWeight(raw.roundToInt())
+                    updateTypographyDraft { it.copy(fontWeightValue = quant) }
+                },
+                onValueChange = { next ->
+                    val stepped = ((next / 100f).roundToInt() * 100).coerceIn(100, 900)
+                    updateOverridableStyle { it.copy(fontWeightValue = stepped) }
+                },
+                modifier = Modifier.graphicsLayer {
+                    alpha = if (activeDraggingControl == ReaderLensControlId.FontWeight) 1f else ghostOthersAlpha
+                },
+            )
 
-        // 3. Line Height slider
-        ReaderSheetSliderRow(
-            label = "行距",
-            valueLabel = String.format(Locale.US, "%.2f", displayStyle.lineHeight),
-            value = displayStyle.lineHeight,
-            min = 1.2f,
-            max = 2.6f,
-            step = 0.05f,
-            palette = palette,
-            glass = glass,
-            enabled = isInteractive,
-            isActivelyDragging = activeDraggingControl == ReaderLensControlId.LineHeight,
-            continuousWhileDragging = true,
-            onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.LineHeight, dragging) },
-            onDragValueChange = { raw ->
-                val clamped = raw.coerceIn(1.2f, 2.6f)
-                updateTypographyDraft { it.copy(lineHeight = clamped) }
-            },
-            onValueChange = { next ->
-                val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(1.2f, 2.6f)
-                updateOverridableStyle { it.copy(lineHeight = stepped) }
-            },
-            modifier = Modifier.graphicsLayer {
-                alpha = if (activeDraggingControl == ReaderLensControlId.LineHeight) 1f else ghostOthersAlpha
-            },
-        )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 5.dp)
+                    .height(0.5.dp)
+                    .graphicsLayer { alpha = ghostOthersAlpha }
+                    .background(glass.solidHairline),
+            )
 
-        // 4. Paragraph Spacing slider
-        ReaderSheetSliderRow(
-            label = "段距",
-            valueLabel = "${displayStyle.paragraphSpacing.roundToInt()}",
-            value = displayStyle.paragraphSpacing,
-            min = 0f,
-            max = 30f,
-            step = 2f,
-            palette = palette,
-            glass = glass,
-            enabled = isInteractive,
-            isActivelyDragging = activeDraggingControl == ReaderLensControlId.ParagraphSpacing,
-            continuousWhileDragging = true,
-            onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.ParagraphSpacing, dragging) },
-            onDragValueChange = { raw ->
-                val clamped = raw.coerceIn(0f, 30f)
-                updateTypographyDraft { it.copy(paragraphSpacing = clamped) }
-            },
-            onValueChange = { next ->
-                val stepped = ((next / 2f).roundToInt() * 2).toFloat().coerceIn(0f, 30f)
-                updateOverridableStyle { it.copy(paragraphSpacing = stepped) }
-            },
-            modifier = Modifier.graphicsLayer {
-                alpha = if (activeDraggingControl == ReaderLensControlId.ParagraphSpacing) 1f else ghostOthersAlpha
-            },
-        )
+            // 3. Line Height slider
+            ReaderSheetSliderRow(
+                label = "行距",
+                valueLabel = String.format(Locale.US, "%.2f", displayStyle.lineHeight),
+                value = displayStyle.lineHeight,
+                min = 1.2f,
+                max = 2.6f,
+                step = 0.05f,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                isActivelyDragging = activeDraggingControl == ReaderLensControlId.LineHeight,
+                ghostOthersAlpha = ghostOthersAlpha,
+                compactSliderHeight = true,
+                continuousWhileDragging = true,
+                onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.LineHeight, dragging) },
+                onDragValueChange = { raw ->
+                    val clamped = raw.coerceIn(1.2f, 2.6f)
+                    updateTypographyDraft { it.copy(lineHeight = clamped) }
+                },
+                onValueChange = { next ->
+                    val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(1.2f, 2.6f)
+                    updateOverridableStyle { it.copy(lineHeight = stepped) }
+                },
+                modifier = Modifier.graphicsLayer {
+                    alpha = if (activeDraggingControl == ReaderLensControlId.LineHeight) 1f else ghostOthersAlpha
+                },
+            )
 
-        // 5. Letter Spacing slider
-        ReaderSheetSliderRow(
-            label = "字距",
-            valueLabel = String.format(Locale.US, "%.1f", displayStyle.letterSpacing),
-            value = displayStyle.letterSpacing,
-            min = 0f,
-            max = 2f,
-            step = 0.1f,
-            palette = palette,
-            glass = glass,
-            enabled = isInteractive,
-            isActivelyDragging = activeDraggingControl == ReaderLensControlId.LetterSpacing,
-            continuousWhileDragging = true,
-            onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.LetterSpacing, dragging) },
-            onDragValueChange = { raw ->
-                val clamped = raw.coerceIn(0f, 2f)
-                updateTypographyDraft { it.copy(letterSpacing = clamped) }
-            },
-            onValueChange = { next ->
-                val stepped = ((next * 10f).roundToInt() / 10f).coerceIn(0f, 2f)
-                updateOverridableStyle { it.copy(letterSpacing = stepped) }
-            },
-            modifier = Modifier.graphicsLayer {
-                alpha = if (activeDraggingControl == ReaderLensControlId.LetterSpacing) 1f else ghostOthersAlpha
-            },
-        )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 5.dp)
+                    .height(0.5.dp)
+                    .graphicsLayer { alpha = ghostOthersAlpha }
+                    .background(glass.solidHairline),
+            )
 
-        // 6. Page Margin slider
-        ReaderSheetSliderRow(
-            label = "页边距",
-            valueLabel = "${displayStyle.pageMargin.roundToInt()}",
-            value = displayStyle.pageMargin,
-            min = 0f,
-            max = 52f,
-            step = 2f,
-            palette = palette,
-            glass = glass,
-            enabled = isInteractive,
-            isActivelyDragging = activeDraggingControl == ReaderLensControlId.PageMargin,
-            continuousWhileDragging = true,
-            onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.PageMargin, dragging) },
-            onDragValueChange = { raw ->
-                val clamped = raw.coerceIn(0f, 52f)
-                updateTypographyDraft { it.copy(pageMargin = clamped) }
-            },
-            onValueChange = { next ->
-                val stepped = ((next / 2f).roundToInt() * 2).toFloat().coerceIn(0f, 52f)
-                updateOverridableStyle { it.copy(pageMargin = stepped) }
-            },
-            modifier = Modifier.graphicsLayer {
-                alpha = if (activeDraggingControl == ReaderLensControlId.PageMargin) 1f else ghostOthersAlpha
-            },
-        )
+            // 4. Paragraph Spacing slider
+            ReaderSheetSliderRow(
+                label = "段距",
+                valueLabel = "${displayStyle.paragraphSpacing.roundToInt()}",
+                value = displayStyle.paragraphSpacing,
+                min = 0f,
+                max = 30f,
+                step = 2f,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                isActivelyDragging = activeDraggingControl == ReaderLensControlId.ParagraphSpacing,
+                ghostOthersAlpha = ghostOthersAlpha,
+                compactSliderHeight = true,
+                continuousWhileDragging = true,
+                onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.ParagraphSpacing, dragging) },
+                onDragValueChange = { raw ->
+                    val clamped = raw.coerceIn(0f, 30f)
+                    updateTypographyDraft { it.copy(paragraphSpacing = clamped) }
+                },
+                onValueChange = { next ->
+                    val stepped = ((next / 2f).roundToInt() * 2).toFloat().coerceIn(0f, 30f)
+                    updateOverridableStyle { it.copy(paragraphSpacing = stepped) }
+                },
+                modifier = Modifier.graphicsLayer {
+                    alpha = if (activeDraggingControl == ReaderLensControlId.ParagraphSpacing) 1f else ghostOthersAlpha
+                },
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 5.dp)
+                    .height(0.5.dp)
+                    .graphicsLayer { alpha = ghostOthersAlpha }
+                    .background(glass.solidHairline),
+            )
+
+            // 5. Letter Spacing slider
+            ReaderSheetSliderRow(
+                label = "字距",
+                valueLabel = String.format(Locale.US, "%.1f", displayStyle.letterSpacing),
+                value = displayStyle.letterSpacing,
+                min = 0f,
+                max = 2f,
+                step = 0.1f,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                isActivelyDragging = activeDraggingControl == ReaderLensControlId.LetterSpacing,
+                ghostOthersAlpha = ghostOthersAlpha,
+                compactSliderHeight = true,
+                continuousWhileDragging = true,
+                onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.LetterSpacing, dragging) },
+                onDragValueChange = { raw ->
+                    val clamped = raw.coerceIn(0f, 2f)
+                    updateTypographyDraft { it.copy(letterSpacing = clamped) }
+                },
+                onValueChange = { next ->
+                    val stepped = ((next * 10f).roundToInt() / 10f).coerceIn(0f, 2f)
+                    updateOverridableStyle { it.copy(letterSpacing = stepped) }
+                },
+                modifier = Modifier.graphicsLayer {
+                    alpha = if (activeDraggingControl == ReaderLensControlId.LetterSpacing) 1f else ghostOthersAlpha
+                },
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 5.dp)
+                    .height(0.5.dp)
+                    .graphicsLayer { alpha = ghostOthersAlpha }
+                    .background(glass.solidHairline),
+            )
+
+            // 6. Page Margin slider
+            ReaderSheetSliderRow(
+                label = "页边距",
+                valueLabel = "${displayStyle.pageMargin.roundToInt()}",
+                value = displayStyle.pageMargin,
+                min = 0f,
+                max = 52f,
+                step = 2f,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                isActivelyDragging = activeDraggingControl == ReaderLensControlId.PageMargin,
+                ghostOthersAlpha = ghostOthersAlpha,
+                compactSliderHeight = true,
+                continuousWhileDragging = true,
+                onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.PageMargin, dragging) },
+                onDragValueChange = { raw ->
+                    val clamped = raw.coerceIn(0f, 52f)
+                    updateTypographyDraft { it.copy(pageMargin = clamped) }
+                },
+                onValueChange = { next ->
+                    val stepped = ((next / 2f).roundToInt() * 2).toFloat().coerceIn(0f, 52f)
+                    updateOverridableStyle { it.copy(pageMargin = stepped) }
+                },
+                modifier = Modifier.graphicsLayer {
+                    alpha = if (activeDraggingControl == ReaderLensControlId.PageMargin) 1f else ghostOthersAlpha
+                },
+            )
+        }
 
         // 7. Paired toggles: [首行缩进] + [文字竖排]
         Row(
@@ -321,7 +387,7 @@ internal fun ReaderSettingsPrefsSubpage(
     ) {
         if (isMangaMode) {
             ReaderSettingsSectionHeader(title = "背景与外观", glass = glass)
-            ReaderPaperSwatchesRow(
+            ReaderPaperAndAutoNightCard(
                 effectiveStyle = effectiveStyle,
                 palette = palette,
                 themeSwatchColor = themeSwatchColor,
@@ -329,17 +395,6 @@ internal fun ReaderSettingsPrefsSubpage(
                 glass = glass,
                 isInteractive = isInteractive,
                 updateOverridableStyle = updateOverridableStyle,
-            )
-            ReaderMiniToggleChip(
-                title = "日夜纸张自动联动",
-                checked = effectiveStyle.autoNightPaper,
-                palette = palette,
-                glass = glass,
-                enabled = isInteractive,
-                onCheckedChange = { checked ->
-                    updateOverridableStyle { it.copy(autoNightPaper = checked) }
-                },
-                modifier = Modifier.fillMaxWidth(),
             )
             ReaderOverlayOpacitySliderRow(
                 globalStyle = globalStyle,
@@ -360,7 +415,7 @@ internal fun ReaderSettingsPrefsSubpage(
                     .clip(groupCardShape)
                     .background(glass.solidCard),
             ) {
-                ReaderInlineSegmentedRow(
+                ReaderInlinePickerRow(
                     title = "繁简转换",
                     options = listOf(
                         ChineseScriptConversionMode.Original to "原文",
@@ -368,6 +423,7 @@ internal fun ReaderSettingsPrefsSubpage(
                         ChineseScriptConversionMode.ToTraditional to "繁体",
                     ),
                     selected = activeScriptMode,
+                    palette = palette,
                     accentTint = accentTint,
                     glass = glass,
                     enabled = isInteractive,
@@ -384,10 +440,11 @@ internal fun ReaderSettingsPrefsSubpage(
                         .height(0.5.dp)
                         .background(glass.solidHairline),
                 )
-                ReaderInlineSegmentedRow(
+                ReaderInlinePickerRow(
                     title = "双语日文",
                     options = JapaneseTextDisplayMode.entries.map { it to it.label },
                     selected = effectiveStyle.japaneseTextDisplayMode,
+                    palette = palette,
                     accentTint = accentTint,
                     glass = glass,
                     enabled = isInteractive,
@@ -411,7 +468,7 @@ internal fun ReaderSettingsPrefsSubpage(
         ) {
             ReaderCompactSwitchPill(
                 title = "点击翻页",
-                subtitle = "轻点屏幕左右两侧快速翻页",
+                subtitle = "",
                 checked = globalStyle.tapPageTurnEnabled,
                 palette = palette,
                 glass = glass,
@@ -437,11 +494,7 @@ internal fun ReaderSettingsPrefsSubpage(
                     )
                     ReaderCompactSwitchPill(
                         title = "反转点击翻页",
-                        subtitle = if (effectiveStyle.verticalWriting || (isMangaMode && globalStyle.mangaRtlEnabled)) {
-                            "当前已启用右起左翻，开启此项将再次互换左右区"
-                        } else {
-                            "左右翻页区域互换，方便单手握持"
-                        },
+                        subtitle = "",
                         checked = globalStyle.reverseTapPageTurn,
                         palette = palette,
                         glass = glass,
@@ -465,7 +518,7 @@ internal fun ReaderSettingsPrefsSubpage(
 
             ReaderCompactSwitchPill(
                 title = "音量键翻页",
-                subtitle = "使用手机音量加/减键翻页",
+                subtitle = "",
                 checked = globalStyle.volumeKeyPageTurn,
                 palette = palette,
                 glass = glass,
@@ -491,7 +544,7 @@ internal fun ReaderSettingsPrefsSubpage(
                     )
                     ReaderCompactSwitchPill(
                         title = "反转音量键方向",
-                        subtitle = "音量+设为下一页、音量-设为上一页",
+                        subtitle = "",
                         checked = globalStyle.reverseVolumeKeyPageTurn,
                         palette = palette,
                         glass = glass,
@@ -530,24 +583,50 @@ internal fun ReaderSettingsPrefsSubpage(
 
         if (!isMangaMode) {
             ReaderSettingsSectionHeader(title = "阅读环境", glass = glass)
-            ReaderMiniToggleChip(
-                title = "阅读时屏幕常亮",
-                checked = globalStyle.keepScreenOn,
-                palette = palette,
-                glass = glass,
-                enabled = isInteractive,
-                onCheckedChange = { checked ->
-                    updateGlobalOnlyStyle { it.copy(keepScreenOn = checked) }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            ReaderOverlayOpacitySliderRow(
-                globalStyle = globalStyle,
-                palette = palette,
-                glass = glass,
-                isInteractive = isInteractive,
-                updateGlobalOnlyStyle = updateGlobalOnlyStyle,
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        val r = 18.dp.toPx()
+                        drawRoundRect(
+                            color = glass.solidCard,
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                    },
+            ) {
+                ReaderMiniToggleChip(
+                    title = "阅读时屏幕常亮",
+                    checked = globalStyle.keepScreenOn,
+                    palette = palette,
+                    glass = glass,
+                    enabled = isInteractive,
+                    insideGroupedCard = true,
+                    onCheckedChange = { checked ->
+                        updateGlobalOnlyStyle { it.copy(keepScreenOn = checked) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .height(0.5.dp)
+                        .background(glass.solidHairline),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp),
+                ) {
+                    ReaderOverlayOpacitySliderRow(
+                        globalStyle = globalStyle,
+                        palette = palette,
+                        glass = glass,
+                        isInteractive = isInteractive,
+                        updateGlobalOnlyStyle = updateGlobalOnlyStyle,
+                    )
+                }
+            }
         }
     }
 }
@@ -589,6 +668,7 @@ internal fun ReaderOverlayOpacitySliderRow(
         palette = palette,
         glass = glass,
         enabled = isInteractive,
+        compactSliderHeight = true,
         onValueChange = { next ->
             val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
             liveOpacityState?.floatValue = Float.NaN
@@ -661,9 +741,11 @@ private fun ReaderPresetGlyphCard(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(16.dp)
-    val fill = if (selected) glass.solidAccentCard(accentTint) else glass.solidCard
-    val lineColor = if (selected) accentTint else glass.muted.copy(alpha = 0.72f)
-    val labelColor = if (selected) accentTint else glass.text.copy(alpha = 0.86f)
+    val fill = if (selected) glass.solidSelectedFill else glass.solidCard
+    val lineColor = if (selected) glass.solidSelectedInk else glass.muted.copy(alpha = 0.72f)
+    val labelColor = if (selected) glass.solidSelectedInk else glass.text.copy(alpha = 0.86f)
+    @Suppress("UNUSED_EXPRESSION")
+    accentTint
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -732,14 +814,25 @@ private fun ReaderPageTurnIllustrationCard(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(16.dp)
-    val fill = if (selected) glass.solidAccentCard(accentTint) else glass.solidCard
-    val strokeColor = if (selected) accentTint else glass.muted.copy(alpha = 0.76f)
-    val pageFill = if (glass.dark) {
-        if (selected) Color(0xFF3A3A44) else Color(0xFF2F2F36)
+    val fill = if (selected) glass.solidSelectedFill else glass.solidCard
+    val strokeColor = if (selected) glass.solidSelectedInk else glass.muted.copy(alpha = 0.76f)
+    val pageFill = if (selected) {
+        Color.White.copy(alpha = 0.16f)
     } else {
-        if (selected) Color.White else Color(0xFFF6F6F9)
+        if (glass.dark) Color(0xFF2F2F36) else Color(0xFFF6F6F9)
     }
-    val backPageFill = if (glass.dark) Color(0xFF1D1D22) else Color(0xFFEBEBF0)
+    val backPageFill = if (selected) {
+        Color.Black.copy(alpha = 0.18f)
+    } else {
+        if (glass.dark) Color(0xFF1D1D22) else Color(0xFFEBEBF0)
+    }
+    val curlFoldColor = if (selected) {
+        Color.White.copy(alpha = 0.34f)
+    } else {
+        if (glass.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
+    }
+    @Suppress("UNUSED_EXPRESSION")
+    accentTint
 
     // One-shot micro-demonstration animation triggered once when this mode becomes selected
     val demoProgress = remember { Animatable(0f) }
@@ -880,7 +973,7 @@ private fun ReaderPageTurnIllustrationCard(
                         lineTo(brX, brY)
                         close()
                     }
-                    drawPath(foldPath, color = accentTint.copy(alpha = if (selected) 0.34f else 0.16f))
+                    drawPath(foldPath, color = curlFoldColor)
                     val curlLip = Path().apply {
                         moveTo(brX - curlAmt, brY)
                         quadraticTo(brX - curlAmt * 0.72f, brY - curlAmt * 0.72f, brX, brY - curlAmt)
@@ -924,7 +1017,7 @@ private fun ReaderPageTurnIllustrationCard(
 
         Text(
             text = label,
-            color = if (selected) accentTint else glass.text.copy(alpha = 0.86f),
+            color = if (selected) glass.solidSelectedInk else glass.text.copy(alpha = 0.86f),
             fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,

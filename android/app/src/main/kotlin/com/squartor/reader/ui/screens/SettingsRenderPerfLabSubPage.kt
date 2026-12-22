@@ -1,12 +1,10 @@
 package com.squartor.reader.ui.screens
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.LabHeroCardRenderMode
@@ -14,10 +12,6 @@ import com.squartor.reader.ui.glass.LabPreBlurResolution
 import com.squartor.reader.ui.glass.LabWaterfallMode
 import com.squartor.reader.ui.glass.RenderPerfLabState
 
-/**
- * 临时「渲染与性能实验室」子页（统一视觉语言重构版）：
- * 全部切换为统一 `SubPageScaffold` + 午夜蓝/玉瓷玻璃分组卡 + 冰蓝 `Ios27GlassToggle` + 下拉选项。
- */
 @Composable
 internal fun RenderPerfLabSubPage(
     @Suppress("UNUSED_PARAMETER") style: ReadingStyle,
@@ -30,16 +24,13 @@ internal fun RenderPerfLabSubPage(
     val preBlurResOptions = remember { LabPreBlurResolution.entries.map { it to it.label } }
     val waterfallOptions = remember { LabWaterfallMode.entries.map { it to it.label } }
     val heroCardOptions = remember { LabHeroCardRenderMode.entries.map { it to it.label } }
-    val topRowShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
-    val bottomRowShape = remember { RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp) }
 
     SubPageScaffold(
         title = "渲染与性能实验室",
         palette = palette,
         onBack = onBack,
     ) {
-        // 分组 1：性能观测与快捷预设
-        IosSettingsSection(
+        SettingsTonalSection(
             header = "观测与快捷预设",
             footer = "开启 FPS 浮窗后可在不同预设间切换，直观对比书架与在读页流畅度。",
             palette = palette,
@@ -49,7 +40,6 @@ internal fun RenderPerfLabSubPage(
                 subtitle = "显示实时帧率与单帧最大耗时（绿 ≥130 / 黄 85–129 / 红 <85）",
                 checked = RenderPerfLabState.showFpsHud,
                 palette = palette,
-                rowShape = topRowShape,
                 onCheckedChange = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     RenderPerfLabState.updateShowFpsHud(context, it)
@@ -69,7 +59,6 @@ internal fun RenderPerfLabSubPage(
             SettingsActionRow(
                 title = "还原上一版基线",
                 palette = palette,
-                rowShape = bottomRowShape,
                 onClick = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     RenderPerfLabState.resetToBaseline(context)
@@ -77,8 +66,7 @@ internal fun RenderPerfLabSubPage(
             )
         }
 
-        // 分组 2：185Hz 液态玻璃渲染加速（P1）
-        IosSettingsSection(
+        SettingsTonalSection(
             header = "185Hz 渲染加速（P1）",
             palette = palette,
         ) {
@@ -88,7 +76,6 @@ internal fun RenderPerfLabSubPage(
                 options = preBlurResOptions,
                 selected = RenderPerfLabState.preBlurResolution,
                 palette = palette,
-                rowShape = topRowShape,
                 onSelect = { next ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     RenderPerfLabState.updatePreBlurResolution(context, next)
@@ -100,7 +87,6 @@ internal fun RenderPerfLabSubPage(
                 subtitle = "液态玻璃与毛玻璃下点按切页同步抬起放大折射液滴",
                 checked = RenderPerfLabState.tapLiftsDockDroplet,
                 palette = palette,
-                rowShape = bottomRowShape,
                 onCheckedChange = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     RenderPerfLabState.updateTapLiftsDockDroplet(context, it)
@@ -108,8 +94,7 @@ internal fun RenderPerfLabSubPage(
             )
         }
 
-        // 分组 3：界面与视觉策略（P2 & P3）
-        IosSettingsSection(
+        SettingsTonalSection(
             header = "界面与视觉策略（P2 & P3）",
             palette = palette,
         ) {
@@ -119,7 +104,6 @@ internal fun RenderPerfLabSubPage(
                 options = waterfallOptions,
                 selected = RenderPerfLabState.waterfallMode,
                 palette = palette,
-                rowShape = topRowShape,
                 onSelect = { next ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     RenderPerfLabState.updateWaterfallMode(context, next)
@@ -132,7 +116,6 @@ internal fun RenderPerfLabSubPage(
                 options = heroCardOptions,
                 selected = RenderPerfLabState.heroCardMode,
                 palette = palette,
-                rowShape = bottomRowShape,
                 onSelect = { next ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     RenderPerfLabState.updateHeroCardMode(context, next)

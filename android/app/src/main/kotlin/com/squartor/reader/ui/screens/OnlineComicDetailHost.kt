@@ -612,6 +612,10 @@ internal fun OnlineComicDetailCloseFreezeStage(
                         }
                     }
 
+                    if (!isPredictiveBackActive && detailPredictiveFreezeRecorded[0]) {
+                        detailPredictiveFreezeRecorded[0] = false
+                        detailPredictiveFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    }
                     if (isClosing && originContainer != null && !suppressCloseHeroFlight) {
                         if (closeFreezeReadyState.value) {
                             // Sibling A is already displaying the frozen layer; skip live draw completely.

@@ -143,6 +143,86 @@ internal fun convertReaderBlocksForScript(
     return if (anyChanged) out else blocks
 }
 
+internal fun buildSingleDirectMangaScrollStreamItem(
+    chapterIndex: Int,
+    pages: List<ComposedPage>?,
+    isChapterPaginated: Boolean,
+    contentWidthPx: Int,
+    contentHeightPx: Int,
+    density: Float,
+    defaultAspect: Float = 0.72f,
+    cachedChapterHeights: MutableMap<Int, Int>? = null,
+    aspectRatioProvider: ((String) -> Float)? = null,
+    onLearnedAspect: ((Float) -> Unit)? = null,
+): ScrollStreamItem {
+    val minHeightPx = (64f * density).roundToInt().coerceAtLeast(1)
+    val safeDefaultAspect = defaultAspect.coerceIn(0.06f, 6.0f)
+    val defaultPlaceholderHeightPx = (contentWidthPx.toFloat() / safeDefaultAspect)
+        .roundToInt()
+        .coerceAtLeast(minHeightPx)
+    if (pages == null) {
+        return ScrollStreamItem.MangaPlaceholder(
+            chapterIndex = chapterIndex,
+            naturalHeightPx = cachedChapterHeights?.get(chapterIndex) ?: defaultPlaceholderHeightPx,
+        )
+    }
+    if (pages.isEmpty()) {
+        val h = if (isChapterPaginated) 0 else (cachedChapterHeights?.get(chapterIndex) ?: defaultPlaceholderHeightPx)
+        return ScrollStreamItem.MangaPlaceholder(chapterIndex = chapterIndex, naturalHeightPx = h)
+    }
+    val resolveAspect: (String) -> Float = aspectRatioProvider ?: { src ->
+        val resolved = NativeStaticLayoutPager.getCachedImageDimensions(src)
+            ?.takeIf { it.first > 0 && it.second > 0 }
+            ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.06f, 6.0f) }
+            ?: NativeStaticLayoutPager.getCachedAspectRatio(src)
+            ?: ReaderImageCache.getBitmap(src)?.takeIf { it.width > 0 && it.height > 0 }?.let {
+                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.06f, 6.0f)
+            }
+        if (resolved != null) {
+            onLearnedAspect?.invoke(resolved)
+            resolved
+        } else {
+            safeDefaultAspect
+        }
+    }
+    val p = pages.first()
+    return if (p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice }) {
+        var cursorY = 0f
+        val stitchedElements = ArrayList<PageElement>(p.elements.size)
+        for (el in p.elements) {
+            if (el is PageElement.ImageSlice) {
+                val aspect = resolveAspect(el.imageSrc).coerceIn(0.06f, 6.0f)
+                val imgHeightPx = (contentWidthPx.toFloat() / aspect)
+                    .roundToInt()
+                    .coerceAtLeast(minHeightPx)
+                    .toFloat()
+                stitchedElements.add(el.copy(yOffset = cursorY, height = imgHeightPx))
+                cursorY += imgHeightPx
+            }
+        }
+        val naturalPx = cursorY.roundToInt().coerceAtLeast(minHeightPx)
+        cachedChapterHeights?.set(chapterIndex, naturalPx)
+        ScrollStreamItem.PageBlock(
+            chapterIndex = chapterIndex,
+            pageIndexInChapter = 0,
+            pageCountInChapter = 1,
+            page = p.copy(elements = stitchedElements),
+            naturalHeightPx = naturalPx,
+        )
+    } else {
+        val maxBottom = p.elements.maxOfOrNull { it.yOffset + it.height } ?: contentHeightPx.toFloat()
+        val naturalPx = maxBottom.roundToInt().coerceIn(minHeightPx, contentHeightPx.coerceAtLeast(minHeightPx))
+        cachedChapterHeights?.set(chapterIndex, naturalPx)
+        ScrollStreamItem.PageBlock(
+            chapterIndex = chapterIndex,
+            pageIndexInChapter = 0,
+            pageCountInChapter = 1,
+            page = p,
+            naturalHeightPx = naturalPx,
+        )
+    }
+}
+
 /**
  * 漫画全书直通滚动流：为全书 0 until chapterCount 每一页保留稳定索引（index == chapterIndex），
  * 已分页章节直接输出等比 PageBlock，未分页章节输出同 key 占位块，已分页空白页输出 0px 占位。
@@ -159,7 +239,6 @@ internal fun buildDirectMangaScrollStreamItems(
     aspectRatioProvider: ((String) -> Float)? = null,
 ): List<ScrollStreamItem> {
     if (chapterCount <= 0) return emptyList()
-    val minHeightPx = (64f * density).roundToInt().coerceAtLeast(1)
     var learnedAspect: Float? = null
     if (aspectRatioProvider == null) {
         outer@ for (ch in 0 until chapterCount) {
@@ -184,77 +263,21 @@ internal fun buildDirectMangaScrollStreamItems(
         }
     }
     val defaultAspect = (learnedAspect ?: 0.72f).coerceIn(0.06f, 6.0f)
-    val defaultPlaceholderHeightPx = (contentWidthPx.toFloat() / defaultAspect)
-        .roundToInt()
-        .coerceAtLeast(minHeightPx)
-    val resolveAspect: (String) -> Float = aspectRatioProvider ?: { src ->
-        NativeStaticLayoutPager.getCachedImageDimensions(src)
-            ?.takeIf { it.first > 0 && it.second > 0 }
-            ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.06f, 6.0f) }
-            ?: NativeStaticLayoutPager.getCachedAspectRatio(src)
-            ?: ReaderImageCache.getBitmap(src)?.takeIf { it.width > 0 && it.height > 0 }?.let {
-                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.06f, 6.0f)
-            }
-            ?: defaultAspect
-    }
-
     val out = ArrayList<ScrollStreamItem>(chapterCount)
     for (ch in 0 until chapterCount) {
-        val pages = chapterPagesLookup(ch)
-        if (pages == null) {
-            out.add(
-                ScrollStreamItem.MangaPlaceholder(
-                    chapterIndex = ch,
-                    naturalHeightPx = cachedChapterHeights?.get(ch) ?: defaultPlaceholderHeightPx,
-                ),
-            )
-            continue
-        }
-        if (pages.isEmpty()) {
-            val h = if (isChapterPaginated(ch)) 0 else (cachedChapterHeights?.get(ch) ?: defaultPlaceholderHeightPx)
-            out.add(ScrollStreamItem.MangaPlaceholder(chapterIndex = ch, naturalHeightPx = h))
-            continue
-        }
-        val p = pages.first()
-        if (p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice }) {
-            var cursorY = 0f
-            val stitchedElements = ArrayList<PageElement>(p.elements.size)
-            for (el in p.elements) {
-                if (el is PageElement.ImageSlice) {
-                    val aspect = resolveAspect(el.imageSrc).coerceIn(0.06f, 6.0f)
-                    val imgHeightPx = (contentWidthPx.toFloat() / aspect)
-                        .roundToInt()
-                        .coerceAtLeast(minHeightPx)
-                        .toFloat()
-                    stitchedElements.add(el.copy(yOffset = cursorY, height = imgHeightPx))
-                    cursorY += imgHeightPx
-                }
-            }
-            val naturalPx = cursorY.roundToInt().coerceAtLeast(minHeightPx)
-            cachedChapterHeights?.set(ch, naturalPx)
-            out.add(
-                ScrollStreamItem.PageBlock(
-                    chapterIndex = ch,
-                    pageIndexInChapter = 0,
-                    pageCountInChapter = 1,
-                    page = p.copy(elements = stitchedElements),
-                    naturalHeightPx = naturalPx,
-                ),
-            )
-        } else {
-            val maxBottom = p.elements.maxOfOrNull { it.yOffset + it.height } ?: contentHeightPx.toFloat()
-            val naturalPx = maxBottom.roundToInt().coerceIn(minHeightPx, contentHeightPx.coerceAtLeast(minHeightPx))
-            cachedChapterHeights?.set(ch, naturalPx)
-            out.add(
-                ScrollStreamItem.PageBlock(
-                    chapterIndex = ch,
-                    pageIndexInChapter = 0,
-                    pageCountInChapter = 1,
-                    page = p,
-                    naturalHeightPx = naturalPx,
-                ),
-            )
-        }
+        out.add(
+            buildSingleDirectMangaScrollStreamItem(
+                chapterIndex = ch,
+                pages = chapterPagesLookup(ch),
+                isChapterPaginated = isChapterPaginated(ch),
+                contentWidthPx = contentWidthPx,
+                contentHeightPx = contentHeightPx,
+                density = density,
+                defaultAspect = defaultAspect,
+                cachedChapterHeights = cachedChapterHeights,
+                aspectRatioProvider = aspectRatioProvider,
+            ),
+        )
     }
     return out
 }

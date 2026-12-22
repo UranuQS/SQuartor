@@ -40,7 +40,6 @@ import com.squartor.reader.ui.glass.DockContextualAction
 import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import com.squartor.reader.ui.screens.ShelfBatchActions
-import com.squartor.reader.ui.screens.SettingsHeroTheme
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -243,15 +242,7 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
         }
     }
     // Keep palette & contextualAction composition-stable across Tab 0/1/2 <-> Tab 3 so switching
-    // to/from Settings triggers ZERO full-Dock recompositions; Settings accent tint & `+` orb hide
-    // are resolved inside LiquidNavigationDock in draw-phase / snapshotFlow.
-    val settingsHeroPrimary = SettingsHeroTheme.primary
-    val settingsAccentPalette = remember(palette, settingsHeroPrimary) {
-        palette.copy(
-            primary = SettingsHeroTheme.accent(palette.isLight, settingsHeroPrimary),
-            primarySoft = SettingsHeroTheme.dockSoft(palette.isLight, settingsHeroPrimary),
-        )
-    }
+    // to/from Settings triggers ZERO full-Dock recompositions; Settings follows global palette accent.
     val hideContextualActionOnSettingsTab = !importInProgress && !importJustCompleted
     val sharedTopChromeHostForDock = sharedTopChromeHost ?: LocalSharedTopChromeHost.current
     val statsPureShowcaseActiveState = remember(statsAdaptiveChrome, selectedTabState, isAnyBatchDockActive) {
@@ -299,7 +290,7 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
         selectedIndex = 0,
         selectedIndexState = selectedTabState,
         palette = palette,
-        settingsAccentPalette = settingsAccentPalette,
+        settingsAccentPalette = null,
         hideContextualActionOnSettingsTab = hideContextualActionOnSettingsTab,
         adaptivePhotoOverlayMode = false,
         adaptiveSurfaceIsLightOverride = null,

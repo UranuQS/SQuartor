@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -71,6 +72,7 @@ import kotlinx.coroutines.launch
 internal fun VitroGlassPopoverMenuCore(
     visible: Boolean,
     anchorBoundsInRoot: Rect?,
+    initialOverlayOriginInRoot: Offset = Offset.Zero,
     items: List<VitroGlassPopoverItem>,
     palette: AppPalette,
     readingStyle: ReadingStyle,
@@ -87,6 +89,7 @@ internal fun VitroGlassPopoverMenuCore(
     anchorTintOverride: Color = Color.Unspecified,
     isDockAnchorOverride: Boolean? = null,
     saturationOverride: Float = Float.NaN,
+    brightnessOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
@@ -109,7 +112,8 @@ internal fun VitroGlassPopoverMenuCore(
     val currentOnTargetBoundsChanged by rememberUpdatedState(onTargetBoundsChanged)
     val currentOnNearRestChanged by rememberUpdatedState(onNearRestChanged)
 
-    var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var overlayOriginInRoot by remember { mutableStateOf(initialOverlayOriginInRoot) }
+    val overlayCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var overlaySizePx by remember { mutableStateOf(Size.Zero) }
     var lastValidAnchorBounds by remember { mutableStateOf<Rect?>(null) }
     if (anchorBoundsInRoot != null && anchorBoundsInRoot != Rect.Zero) {
@@ -162,13 +166,13 @@ internal fun VitroGlassPopoverMenuCore(
         !hasItemsState.value -> 1f
         keepRealAnchorInStretchFallback -> 1f
         visible -> 0f
-        arrivedAtStart -> 1f
+        !visible && driver.isSettledClosed -> 1f
         else -> 0f
     }
 
     fun resolveSurfaceAlpha(): Float = when {
         !hasItemsState.value -> 0f
-        arrivedAtStart -> 0f
+        !visible && driver.isSettledClosed -> 0f
         isDetachedMode -> {
             @Suppress("UNUSED_EXPRESSION")
             driver.frameTickState.intValue
@@ -226,6 +230,7 @@ internal fun VitroGlassPopoverMenuCore(
             .fillMaxSize()
             .zIndex(69f)
             .onGloballyPositioned { coords ->
+                overlayCoordsRef[0] = coords
                 val pos = coords.positionInRoot()
                 if (pos != overlayOriginInRoot) {
                     overlayOriginInRoot = pos
@@ -365,7 +370,8 @@ internal fun VitroGlassPopoverMenuCore(
 
         val marginPx = with(density) { 12.dp.toPx() }
         val textMeasurer = rememberTextMeasurer()
-        val targetWidthPx = remember(items, width, density, textMeasurer) {
+        val popoverUiFontFamily = androidx.compose.material3.LocalTextStyle.current.fontFamily
+        val targetWidthPx = remember(items, width, density, textMeasurer, popoverUiFontFamily) {
             val minWidthPx = with(density) { 124.dp.toPx() }
             val maxWidthPx = with(density) { maxOf(width, 240.dp).toPx() }
             val rowBasePadPx = with(density) { 32.dp.toPx() } // 6.dp*2 outer + 10.dp*2 inner
@@ -374,6 +380,7 @@ internal fun VitroGlassPopoverMenuCore(
             val trailingBreathPx = with(density) { 14.dp.toPx() }
             val plainBreathPx = with(density) { 12.dp.toPx() }
             val measureStyle = TextStyle(
+                fontFamily = popoverUiFontFamily,
                 fontSize = 14.5.sp,
                 lineHeight = 19.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -649,6 +656,7 @@ internal fun VitroGlassPopoverMenuCore(
                         },
                         panelTintOverride = tintOverride,
                         anchorTintOverride = if (anchorTintOverride.isSpecified) anchorTintOverride else tintOverride,
+                        brightnessOverride = brightnessOverride,
                         pointerOverlayProvider = { Offset.Unspecified },
                         pointerPressedProvider = { false },
                         reserveRectProvider = { resolveCascadedTargetRect() },
@@ -786,6 +794,7 @@ internal fun VitroGlassPopoverMenuCore(
                         backdrop = backdrop,
                         stableTint = stablePopoverTint,
                         saturationOverride = saturationOverride,
+                        brightnessOverride = brightnessOverride,
                         disableLightCenterVeil = tintOverride.isSpecified,
                         glassState = glassState,
                         fingerPointerProvider = parentLocalPointerProvider,
@@ -840,6 +849,7 @@ internal fun VitroGlassPopoverMenuCore(
                         backdrop = backdrop,
                         stableChildTint = stableChildTint,
                         saturationOverride = saturationOverride,
+                        brightnessOverride = brightnessOverride,
                         disableLightCenterVeil = tintOverride.isSpecified,
                         childGlassState = childGlassState,
                         childLocalPointerProvider = childLocalPointerProvider,
@@ -889,6 +899,7 @@ internal fun VitroGlassPopoverMenuCore(
                         snapshotProvider = { evaluateSnapshot() },
                         surfaceAlphaProvider = { resolveSurfaceAlpha() },
                         hasBorderlessAnchor = hasBorderlessAnchor,
+                        anchorOverlayActiveProvider = { resolveOrbVisibility() < 0.5f },
                     )
                 } else if (anchorContent != null && !keepRealAnchorInStretchFallback) {
                     VitroPopoverAnchorContentOverlay(
@@ -896,6 +907,7 @@ internal fun VitroGlassPopoverMenuCore(
                         anchorRectProvider = { anchorRectRef[0] },
                         surfaceAlphaProvider = { resolveSurfaceAlpha() },
                         hasBorderlessAnchor = hasBorderlessAnchor,
+                        anchorOverlayActiveProvider = { resolveOrbVisibility() < 0.5f },
                         content = anchorContent,
                     )
                 } else if (anchorIcon != null && !keepRealAnchorInStretchFallback) {
@@ -907,12 +919,21 @@ internal fun VitroGlassPopoverMenuCore(
                         anchorRectProvider = { anchorRectRef[0] },
                         surfaceAlphaProvider = { resolveSurfaceAlpha() },
                         hasBorderlessAnchor = hasBorderlessAnchor,
+                        anchorOverlayActiveProvider = { resolveOrbVisibility() < 0.5f },
                     )
                 }
             },
         ) { measurables, constraints ->
-            val overlayW = constraints.maxWidth.coerceAtLeast(1)
-            val overlayH = constraints.maxHeight.coerceAtLeast(1)
+            val overlayW = if (constraints.hasBoundedWidth) {
+                constraints.maxWidth.coerceAtLeast(1)
+            } else {
+                (targetWidthPx + (marginPx * 2f).roundToInt()).coerceAtLeast(320)
+            }
+            val overlayH = if (constraints.hasBoundedHeight) {
+                constraints.maxHeight.coerceAtLeast(1)
+            } else {
+                with(density) { 640.dp.roundToPx() }.coerceAtLeast(480)
+            }
             val overlayWf = overlayW.toFloat()
             val overlayHf = overlayH.toFloat()
 
@@ -929,6 +950,10 @@ internal fun VitroGlassPopoverMenuCore(
                     maxHeight = maxMenuHeightPx,
                 ),
             )
+            val liveOverlayOrigin = overlayCoordsRef[0]
+                ?.takeIf { it.isAttached }
+                ?.positionInRoot()
+                ?: overlayOriginInRoot
             val targetGeo = resolvePopoverTargetGeometry(
                 overlayWf = overlayWf,
                 overlayHf = overlayHf,
@@ -937,19 +962,19 @@ internal fun VitroGlassPopoverMenuCore(
                 effectiveWidthPx = effectiveWidthPx,
                 contentHeightPx = contentPlaceable.height,
                 rawAnchor = anchorBoundsInRoot ?: lastValidAnchorBounds,
-                overlayOriginInRoot = overlayOriginInRoot,
+                overlayOriginInRoot = liveOverlayOrigin,
                 placement = placement,
                 opening = opening,
                 anchorGapPx = with(density) { anchorGapDp.toPx() },
                 bottomClearancePx = with(density) { bottomClearanceDp.toPx() },
-                neckAnchorCenterX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x },
+                neckAnchorCenterX = neckAnchorCenterXInRoot?.let { it - liveOverlayOrigin.x },
             )
             val resolvedTargetRect = if (!visible && targetRectRef[0] != null) targetRectRef[0]!! else targetGeo.targetRect
             val targetRectChanged = targetRectRef[0] != resolvedTargetRect
             anchorRectRef[0] = targetGeo.anchorRect
             targetRectRef[0] = resolvedTargetRect
             if (targetRectChanged && visible && !resolvedTargetRect.isEmpty) {
-                currentOnTargetBoundsChanged?.invoke(resolvedTargetRect.translate(overlayOriginInRoot))
+                currentOnTargetBoundsChanged?.invoke(resolvedTargetRect.translate(liveOverlayOrigin))
             }
 
             // Always sync Glasmio settled bounds inside Layout whenever targetRect resizes (e.g. armed-delete label

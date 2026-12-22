@@ -158,14 +158,23 @@ internal fun OnlineComicDetailFullScreenContent(
     val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat()
         .takeIf { it > 0f } ?: with(density) { 844.dp.toPx() }
 
-    val heroCoverWidthDp = 138.dp
+    val windowWidthDp = with(density) { windowWidthPx.toDp() }
+    val windowHeightDp = with(density) { windowHeightPx.toDp() }
+    val heroCoverWidthDp = (windowWidthDp * 0.347f).coerceIn(126.dp, 144.dp)
     val heroCoverHeightDp = heroCoverWidthDp / 0.71f
-    val predictedTargetRect = remember(topInset, density, windowWidthPx) {
+    val headerMetrics = remember(windowHeightDp, topInset, heroCoverWidthDp) {
+        computeDetailLayout1HeaderMetrics(
+            windowHeightDp = windowHeightDp,
+            topInset = topInset,
+            heroCoverWidthDp = heroCoverWidthDp,
+        )
+    }
+    val predictedTargetRect = remember(headerMetrics, heroCoverWidthDp, density) {
         with(density) {
             val w = heroCoverWidthDp.toPx()
             val h = heroCoverHeightDp.toPx()
-            val left = (windowWidthPx - w) * 0.5f
-            val top = (topInset + 10.dp + 44.dp + 12.dp).toPx()
+            val left = 16.dp.toPx()
+            val top = headerMetrics.coverTopDp.toPx()
             Rect(left, top, left + w, top + h)
         }
     }
@@ -196,6 +205,12 @@ internal fun OnlineComicDetailFullScreenContent(
     }
     DisposableEffect(detailTransitionFreezeLayer, summaryKey) {
         onDispose { detailTransitionFreezeState.release() }
+    }
+    DisposableEffect(flipHost, summaryKey) {
+        flipHost?.let { it.activeDetailOverlayCountState.intValue += 1 }
+        onDispose {
+            flipHost?.let { it.activeDetailOverlayCountState.intValue = (it.activeDetailOverlayCountState.intValue - 1).coerceAtLeast(0) }
+        }
     }
     // Keep the Detail Compose tree & freeze FBO alive until the close spring reaches 0f
     // (onDismissFinished). Disposing 61 chapter pills or releasing the Offscreen FBO at tAvg=0.46
@@ -1021,7 +1036,7 @@ internal fun OnlineComicDetailFullScreenContent(
         loading = false
     }
 
-    val collapseThresholdPx = with(density) { 210.dp.toPx() }
+    val collapseThresholdPx = with(density) { headerMetrics.collapseThresholdDp.toPx() }
     val showCollapsedBarTitle by remember(collapseThresholdPx) {
         derivedStateOf {
             lazyListState.firstVisibleItemIndex > 0 ||
@@ -1103,7 +1118,7 @@ internal fun OnlineComicDetailFullScreenContent(
             primarySoft = accentOnGlass,
         )
     }
-    val chipGlassBg = if (isDark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.72f)
+    val chipGlassBg = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFF1F2F6)
     val rimCol = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.085f)
 
     val loadedDetails = details
@@ -1275,7 +1290,7 @@ internal fun OnlineComicDetailFullScreenContent(
                 launch.sourceSlotKind == HeroLandingSlotKind.SeriesGrid -> 12.dp.toPx()
             launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList ||
                 launch.sourceSlotKind == HeroLandingSlotKind.UpdatesList -> 8.dp.toPx()
-            launch.sourceSlotKind == HeroLandingSlotKind.SeriesList -> 7.dp.toPx()
+            launch.sourceSlotKind == HeroLandingSlotKind.SeriesList -> 12.dp.toPx()
             else -> 10.dp.toPx()
         }
     }
@@ -2091,11 +2106,19 @@ internal fun OnlineComicDetailFullScreenContent(
             layer2Scratch = layer2Scratch,
             resolveCoverBoxState = resolveCoverBoxState,
         ) {
-        // ── Layer 1: Full-Screen Detail Canvas with Blurred Cover Header (strict sibling of Layer 2 for Vitro backdrop!) ──
+        // ── Layer 1: Full-Screen Detail Canvas with Waterfall-Synced Cover Header (strict sibling of Layer 2 for Vitro backdrop!) ──
         // OnlineComicDetailPage is the Hero destination (not the origin list), so `useHeroPatchFreeze`
         // MUST stay false; otherwise the origin card's cover patch would stamp into Detail's top-left
-        // backdrop under the Back orb! Also refresh the pre-blur once Hero open settles / cover loads.
-        LaunchedEffect(heroOpenSettled, coverBmp != null) {
+        // backdrop under the Back orb! Refresh pre-blur once Hero open settles, cover loads, or filter/seed changes.
+        val activeDetailWaterfallFilter = readingStyle.activeWaterfallFilter(!isDark)
+        val activeDetailTransitionStyle = readingStyle.activeWaterfallTransitionStyle(!isDark)
+        LaunchedEffect(
+            heroOpenSettled,
+            coverBmp != null,
+            auraPrimary,
+            activeDetailWaterfallFilter,
+            activeDetailTransitionStyle,
+        ) {
             if (heroOpenSettled) {
                 androidx.compose.runtime.withFrameNanos { }
                 detailPreBlurBundle.requestRefresh()
@@ -2253,11 +2276,12 @@ internal fun OnlineComicDetailFullScreenContent(
             displayTitle = displayTitle,
             topInset = topInset,
             navBottom = navBottom,
-            palette = palette,
+            palette = comicPalette,
             effectiveDetailBackdrop = detailBackdrop,
             suspendDetailGlass = suspendDetailGlass,
             showCollapsedBarTitle = showCollapsedBarTitle,
             isClosing = isClosing,
+            isPredictiveBackActive = isPredictiveBackActive,
             heroProgressProvider = { heroProgress.value },
             copiedTagToast = copiedTagToast,
             onBackClick = { triggerClose() },
@@ -2392,9 +2416,10 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
         isDark,
     ) {
         if (landingBottomFadeHeightPx > 1f && landingBottomFadePeakAlpha > 0.002f) {
+            val positions = if (!isDark) UNIFIED_BOTTOM_FADE_LIGHT_POSITIONS else UNIFIED_BOTTOM_FADE_POSITIONS
             val weights = if (!isDark) UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS else UNIFIED_BOTTOM_FADE_DARK_WEIGHTS
-            val stops = Array(UNIFIED_BOTTOM_FADE_POSITIONS.size) { i ->
-                UNIFIED_BOTTOM_FADE_POSITIONS[i] to landingBottomFadeColor.copy(
+            val stops = Array(positions.size) { i ->
+                positions[i] to landingBottomFadeColor.copy(
                     alpha = (landingBottomFadePeakAlpha * weights[i]).coerceIn(0f, 1f),
                 )
             }

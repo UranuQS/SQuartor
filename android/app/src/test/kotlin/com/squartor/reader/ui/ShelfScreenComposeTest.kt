@@ -18,8 +18,10 @@ import androidx.compose.ui.test.down
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -336,7 +338,8 @@ class ShelfScreenComposeTest {
         composeRule.onNodeWithText("魔女之旅").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("白石定规 · 2 卷 · 平均 17%").assertIsDisplayed()
+        composeRule.onAllNodesWithText("2 本").onLast().assertIsDisplayed()
+        composeRule.onAllNodesWithText("白石定规 · 2 本").assertCountEquals(0)
         composeRule.onAllNodesWithText("第01卷").assertCountEquals(0)
         composeRule.onAllNodesWithText("第02卷").assertCountEquals(0)
         composeRule.onAllNodesWithText("魔女之旅 01").onFirst().assertIsDisplayed()
@@ -358,7 +361,7 @@ class ShelfScreenComposeTest {
         composeRule.onNodeWithContentDescription("关闭").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("白石定规 · 2 卷 · 平均 17%").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("系列更多操作").assertCountEquals(0)
     }
 
     @Test
@@ -951,6 +954,7 @@ class ShelfScreenComposeTest {
         composeRule.onNodeWithText("魔女之旅").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertTrue(sheetOpen)
+        // Series Bento grid displays full 2-line volume titles with progress below (no prefix stripping)
         composeRule.onNodeWithText("魔女之旅 02").assertIsDisplayed()
 
         accelerateClose = true

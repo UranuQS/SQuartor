@@ -132,6 +132,8 @@ internal class SharedTopChromeHost {
     var tab1IsSelectionMode by mutableStateOf(false)
     var tab1WaterfallTopActive by mutableStateOf(false)
     var tab1WaterfallTopFracProvider by mutableStateOf<(() -> Float)?>(null)
+    var tab1ScrollToTopReady by mutableStateOf(false)
+    var tab1OnScrollToTop by mutableStateOf<(() -> Unit)?>(null)
     var tab1WashSeedColor by mutableStateOf(Color.Unspecified)
     var tab1SelectedCount by mutableIntStateOf(0)
     var tab1OnExitSelection by mutableStateOf<(() -> Unit)?>(null)
@@ -169,6 +171,8 @@ internal class SharedTopChromeHost {
     val mainDockScrollHintState = mutableFloatStateOf(0f)
     var mainDockScrollTracking by mutableStateOf(false)
     var tab1SeriesModalContent by mutableStateOf<(@Composable () -> Unit)?>(null)
+    val tab1SeriesModalDepthState = mutableFloatStateOf(0f)
+    val tab1SeriesModalSessionIdState = mutableIntStateOf(0)
     var tab1DialogsContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1HasActiveDialog by mutableStateOf(false)
 

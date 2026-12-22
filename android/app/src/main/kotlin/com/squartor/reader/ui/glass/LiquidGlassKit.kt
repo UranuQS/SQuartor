@@ -265,6 +265,7 @@ fun rememberIos27Glass(
     isInteractive: Boolean = false,
     appearanceOverride: GlassAppearance = GlassAppearance.Automatic,
     saturationOverride: Float = Float.NaN,
+    brightnessOverride: Float = Float.NaN,
 ): Glass {
     // Resolve Automatic to an explicit Dark/Light appearance so Vitro does not spawn per-frame
     // ToneReader + ImageReader GPU->CPU readbacks for known app themes.
@@ -282,6 +283,7 @@ fun rememberIos27Glass(
         isInteractive = isInteractive,
         appearanceOverride = resolvedAppearance,
         saturationOverride = saturationOverride,
+        brightnessOverride = brightnessOverride,
     )
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
     return remember(raw, blurLevel, variant, density) {
@@ -324,6 +326,7 @@ private fun rememberRawIos27Glass(
     isInteractive: Boolean = false,
     appearanceOverride: GlassAppearance = GlassAppearance.Automatic,
     saturationOverride: Float = Float.NaN,
+    brightnessOverride: Float = Float.NaN,
 ): Glass {
     val envDarkTheme = LocalGlassDarkTheme.current
     val isDark = when (appearanceOverride) {
@@ -344,26 +347,27 @@ private fun rememberRawIos27Glass(
         isInteractive,
         appearanceOverride,
         saturationOverride,
+        brightnessOverride,
     ) {
         // Always base on Glass.Regular so sliding across 35% never triggers a hidden preset jump.
         val basePreset = Glass.Regular
 
-        // Calibrate Light & Dark Mode directly to Vitro's iOS 26 nonlinear AGSL tone pipeline:
+        // Calibrate Light & Dark Mode directly to Vitro 0.1.0's iOS 26 hardware-calibrated `Glass.Regular`
+        // nonlinear AGSL tone pipeline (`brightness = 0.50f`, `saturation = 1.10f` at default `blur = 0.5f`):
         // In GlassShaders.Material, `pale`/`deep` (driven by `brightness`) and the specular rim (`edge`)
-        // run BEFORE `mix(color, tint.rgb, tint.a)`. Letting Vitro's nonlinear `brightness` curve lift
-        // harsh dark ink in Light Mode (`0.06 -> 0.32 -> 0.58`) and deepen bright content in Dark Mode
-        // (`0.36 -> 0.50 -> 0.64`) while keeping outer flat `tint` light (`0% -> 24%/28%`) ensures crisp
-        // foreground legibility WITHOUT smothering edge refraction or specular rim highlights.
-        val baseBrightness = if (isDark) {
-            0.36f + blur * 0.28f
-        } else {
-            0.06f + blur * 0.52f
+        // run BEFORE `mix(color, tint.rgb, tint.a)`. Anchoring both Light (`0.30 -> 0.50 -> 0.70`) and Dark
+        // (`0.36 -> 0.50 -> 0.64`) on Vitro's calibrated `0.50f` midpoint with `1.10f` Light saturation
+        // lifts dark covers into airy luminous frost without blowing out vivid yellow/magenta artwork.
+        val baseBrightness = when {
+            brightnessOverride.isFinite() -> brightnessOverride
+            isDark -> 0.36f + blur * 0.28f
+            else -> ios27LightGlassBrightness(blur)
         }
         val baseDimming = 0f
         val baseSaturation = when {
             saturationOverride.isFinite() -> saturationOverride
             isDark -> 1.12f
-            else -> 1.24f + blur * 0.14f
+            else -> IOS27_LIGHT_GLASS_SATURATION
         }
         val baseHighlight = if (isDark) {
             0.94f + blur * 0.14f
@@ -388,13 +392,14 @@ private fun rememberRawIos27Glass(
             Ios27GlassVariant.ReaderSheet -> (baseHighlight * 1.25f).coerceAtMost(1.25f)
             else -> baseHighlight
         }
-        val brightness = when (variant) {
-            Ios27GlassVariant.ReaderSheet -> if (isDark) {
+        val brightness = when {
+            brightnessOverride.isFinite() -> brightnessOverride
+            variant == Ios27GlassVariant.ReaderSheet -> if (isDark) {
                 (baseBrightness * 0.82f).coerceIn(0.28f, 0.52f)
             } else {
                 (baseBrightness * 0.88f).coerceIn(0.18f, 0.44f)
             }
-            Ios27GlassVariant.AccentPill -> if (isDark) {
+            variant == Ios27GlassVariant.AccentPill -> if (isDark) {
                 (baseBrightness * 0.94f).coerceIn(0.36f, 0.60f)
             } else {
                 (baseBrightness * 0.72f).coerceIn(0.04f, 0.44f)
@@ -484,6 +489,17 @@ fun ios27ContrastBorderColor(
     }
 }
 
+/**
+ * Vitro 0.1.0 iOS 26 hardware-calibrated Light Mode `Glass.Regular` tone baseline:
+ * - `brightness = 0.50f` at default `blur = 0.5f` (`0.30f -> 0.50f -> 0.70f` across `0..1`),
+ *   matching Dark Mode's `0.36f -> 0.50f -> 0.64f` anchor on Vitro's calibrated `0.50f` midpoint;
+ * - `saturation = 1.10f` (exact Vitro `Glass.Regular` constant, preventing neon-yellow cover blowout).
+ */
+internal const val IOS27_LIGHT_GLASS_SATURATION: Float = 1.10f
+
+internal fun ios27LightGlassBrightness(blurLevel: Float): Float =
+    0.30f + blurLevel.coerceIn(0f, 1f) * 0.40f
+
 internal fun ios27BaseTintAlpha(
     blur: Float,
     isDark: Boolean,
@@ -528,11 +544,8 @@ internal fun ios27ReaderSheetTint(baseTintAlpha: Float, isDark: Boolean): Color 
  * Unified theme-color indicator dot shared identically by `• 在读`, `• 最近阅读`, `• 书架`, and light `• 统计`
  * top-bar capsules so switching tabs never shifts dot hue or relies on per-book cover accents.
  */
-fun ios27TopBarIndicatorDotColor(palette: AppPalette): Color = if (palette.isLight) {
-    lerpColor(palette.accentText, Color.Black, 0.18f)
-} else {
-    lerpColor(palette.primary, palette.primarySoft, 0.32f)
-}
+fun ios27TopBarIndicatorDotColor(palette: AppPalette): Color =
+    resolveAppleCrispAccentInk(palette, !palette.isLight)
 
 private fun ios27AccentPillTint(
     palette: AppPalette,
@@ -540,12 +553,12 @@ private fun ios27AccentPillTint(
     blurLevel: Float,
     isDark: Boolean,
 ): Color = if (isDark) {
-    val jewelTint = lerpColor(palette.primary, palette.primarySoft, 0.28f)
+    val jewelTint = resolveAppleSolidAccentFill(palette, true)
     val accentAlpha = (0.26f + blurLevel.coerceIn(0f, 1f) * 0.20f).coerceIn(0.26f, 0.48f)
     jewelTint.copy(alpha = accentAlpha)
 } else {
     val accentAlpha = (baseTintAlpha * 0.65f + 0.08f).coerceIn(0.14f, 0.58f)
-    palette.primary.copy(alpha = accentAlpha)
+    resolveAppleSolidAccentFill(palette, false).copy(alpha = accentAlpha)
 }
 
 /**
@@ -605,13 +618,46 @@ data class LightColorWashPalette(
         val b = blurLevel.coerceIn(0f, 1f)
         val ease = 0.35f * b + 0.65f * b * b
         val baseFloor = when (filter) {
-            com.squartor.reader.model.LightWaterfallFilter.cinema -> 0.16f
-            else -> 0.14f
+            com.squartor.reader.model.LightWaterfallFilter.cinema -> 0.22f
+            else -> 0.20f
         }
-        val alpha = (baseFloor + ease * 0.13f).coerceIn(0.14f, 0.28f)
+        val alpha = (baseFloor + ease * 0.13f).coerceIn(0.20f, 0.34f)
         return glassTintBase.copy(alpha = alpha)
     }
 }
+
+/**
+ * Single source of truth for AGSL glass tint-alpha attenuation (`SinglePassAgslLiquidGlass`),
+ * shared by resting orbs/capsules and popover close-handoff anchor tints so screens never
+ * hand-write raw `* 0.85f` magic multipliers or suffer dismiss brightness jumps.
+ */
+internal const val AGSL_GLASS_TINT_ALPHA_SCALE: Float = 0.85f
+
+/**
+ * Converts a resting `LiquidGlassOrb` / `LiquidGlassCapsule` `tintOverride` (unscaled RGBA)
+ * into the exact AGSL `uAnchorTint` expected by [VitroGlassPopoverMenu] / [LiquidGlassMorphingPanel]
+ * for 0.00 RGB brightness delta on close handoff.
+ */
+fun resolveGlassOrbAnchorTint(orbTintOverride: Color): Color =
+    if (orbTintOverride.isSpecified) {
+        orbTintOverride.copy(alpha = (orbTintOverride.alpha * AGSL_GLASS_TINT_ALPHA_SCALE).coerceIn(0f, 1f))
+    } else {
+        Color.Unspecified
+    }
+
+/**
+ * Computes the exact resting Chrome AGSL anchor tint for [VitroGlassPopoverMenu] /
+ * [LiquidGlassMorphingPanel] matching `SinglePassAgslLiquidGlass` bit-for-bit at any blur level.
+ */
+fun resolveChromeAnchorTint(
+    isDark: Boolean,
+    blurLevel: Float,
+): Color = resolveGlassOrbAnchorTint(
+    ios27ChromeTint(
+        baseTintAlpha = ios27BaseTintAlpha(blur = blurLevel, isDark = isDark),
+        isDark = isDark,
+    ),
+)
 
 /**
  * Computes the exact single-tint composite equivalent to `SinglePassAgslLiquidGlass` (Chrome frost
@@ -624,14 +670,9 @@ fun composeChromeVeilAnchorTint(
     blurLevel: Float,
     veilColor: Color,
 ): Color {
-    val b = blurLevel.coerceIn(0f, 1f)
-    val ease = 0.25f * b + 0.75f * b * b
-    val baseColor = if (appIsLight) Color.White else Color(0xFF1E1E28)
-    val aBase = if (appIsLight) {
-        (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f
-    } else {
-        (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f
-    }
+    val baseTint = resolveChromeAnchorTint(isDark = !appIsLight, blurLevel = blurLevel)
+    val baseColor = baseTint.copy(alpha = 1f)
+    val aBase = baseTint.alpha
     val aVeil = veilColor.alpha.coerceIn(0f, 0.85f)
     val aEq = (aBase + aVeil - aBase * aVeil).coerceIn(0f, 0.96f)
     if (aEq <= 0.001f) return baseColor.copy(alpha = 0f)
@@ -686,8 +727,9 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
             auroraOrb3 = Color(0xFF8BB2D2),
         )
     }
+    val isBrownYellow = h0 in 46.0..118.0
     val refinedHue = when {
-        h0 in 82.0..118.0 && l0 >= 0.70 -> 70.0
+        isBrownYellow -> 56.0 // Refined editorial warm champagne-linen / mocha-taupe (0 poop-brown!)
         h0 in 118.0..132.0 && l0 >= 0.80 -> (h0 + 12.0).coerceAtLeast(134.0)
         l0 >= 0.76 && h0 in 315.0..352.0 -> 352.0
         else -> h0
@@ -699,12 +741,16 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
     val rawHueDiff = kotlin.math.abs(refinedHue - 348.0) % 360.0
     val redMagentaDist = minOf(rawHueDiff, 360.0 - rawHueDiff)
     val redMagentaWeight = (1.0 - redMagentaDist / 48.0).coerceIn(0.0, 1.0)
-    val clearCScale = 1.0 - 0.12 * redMagentaWeight
-    val clearLLift = 0.025 * redMagentaWeight
+    // Strictly restrain chroma inside the brown/yellow danger zone (`46°..118°`) into luxury warm
+    // champagne-linen (`0.42x`), leaving blue/cyan/purple/pink/red/green 100.0% untouched!
+    val brownChromaScale = if (isBrownYellow) 0.42 else 1.0
+    val clearCScale = (1.0 - 0.12 * redMagentaWeight) * brownChromaScale
+    val yellowWarmLift = if (isBrownYellow) 0.035 else 0.0
+    val clearLLift = 0.025 * redMagentaWeight + yellowWarmLift
 
     val warmHighHue = if (refinedHue in 15.0..85.0) 58.0 else 72.0
     val shadow = OklabSpace.oklchToColor(
-        (0.50 + clearLLift).coerceAtMost(0.54),
+        (0.50 + clearLLift).coerceAtMost(0.56),
         (c0 * 0.96).coerceIn(0.092, 0.118) * clearCScale,
         refinedHue,
     )
@@ -714,17 +760,17 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
         refinedHue,
     )
     val backdropTop = OklabSpace.oklchToColor(
-        (0.66 + clearLLift).coerceAtMost(0.70),
+        (0.66 + clearLLift).coerceAtMost(0.72),
         (c0 * 0.98).coerceIn(0.095, 0.122) * clearCScale,
         refinedHue,
     )
     val backdropMid = OklabSpace.oklchToColor(
-        (0.70 + clearLLift).coerceAtMost(0.74),
+        (0.70 + clearLLift).coerceAtMost(0.76),
         (c0 * 1.02).coerceIn(0.098, 0.128) * clearCScale,
         refinedHue,
     )
     val backdropBottom = OklabSpace.oklchToColor(
-        (0.76 + clearLLift * 0.5).coerceAtMost(0.79),
+        (0.76 + clearLLift * 0.5).coerceAtMost(0.80),
         (c0 * 0.88).coerceIn(0.082, 0.106) * clearCScale,
         refinedHue,
     )
@@ -739,7 +785,7 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
     // keeps crystal clarity & clean theme hue from 0% to 100% blur with zero dirty grey smog,
     // while grounding crisp white ink over sunlit pastel waterfalls.
     val glassTintBase = OklabSpace.oklchToColor(
-        (0.46 + clearLLift * 0.5).coerceAtMost(0.49),
+        (0.46 + clearLLift * 0.65).coerceAtMost(0.52),
         (c0 * 0.92).coerceIn(0.088, 0.115) * clearCScale,
         refinedHue,
     )
@@ -748,24 +794,24 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
     val ctaInk = OklabSpace.oklchToColor(0.38, (c0 * 1.08).coerceIn(0.095, 0.135), refinedHue)
 
     val duotoneShadow = OklabSpace.oklchToColor(
-        (0.50 + clearLLift).coerceAtMost(0.54),
+        (0.50 + clearLLift).coerceAtMost(0.56),
         (c0 * 0.96).coerceIn(0.092, 0.118) * clearCScale,
         (refinedHue + 5.0) % 360.0,
     )
     val duotoneMid = OklabSpace.oklchToColor(
-        (0.70 + clearLLift).coerceAtMost(0.74),
+        (0.70 + clearLLift).coerceAtMost(0.76),
         (c0 * 1.02).coerceIn(0.098, 0.128) * clearCScale,
         refinedHue,
     )
     val duotoneHighlight = OklabSpace.oklchToColor(0.92, 0.044, warmHighHue)
 
     val tritoneShadow = OklabSpace.oklchToColor(
-        (0.46 + clearLLift).coerceAtMost(0.50),
+        (0.46 + clearLLift).coerceAtMost(0.53),
         (c0 * 1.00).coerceIn(0.096, 0.124) * clearCScale,
         (refinedHue + 10.0) % 360.0,
     )
     val tritoneMid = OklabSpace.oklchToColor(
-        (0.71 + clearLLift).coerceAtMost(0.75),
+        (0.71 + clearLLift).coerceAtMost(0.77),
         (c0 * 1.08).coerceIn(0.104, 0.136) * clearCScale,
         (refinedHue - 10.0 + 360.0) % 360.0,
     )
@@ -931,6 +977,7 @@ fun Modifier.ios27GlassSurface(
     fingerPointerProvider: (() -> Offset)? = null,
     glassOverride: Glass? = null,
     saturationOverride: Float = Float.NaN,
+    brightnessOverride: Float = Float.NaN,
     forceNativeFrostedBlit: Boolean = false,
     visibleWidthPxProvider: (() -> Float)? = null,
     alignVisibleWidthRight: Boolean = false,
@@ -956,6 +1003,7 @@ fun Modifier.ios27GlassSurface(
         isInteractive = isInteractive,
         appearanceOverride = appearanceOverride,
         saturationOverride = saturationOverride,
+        brightnessOverride = brightnessOverride,
     )
     val glass = remember(baseGlass, showRim) {
         if (showRim) baseGlass else baseGlass.copy(highlightIntensity = 0f)

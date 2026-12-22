@@ -231,7 +231,7 @@ internal fun OfflineDictionaryPanel(
                 modifier = Modifier
                     .size(30.dp)
                     .clip(CircleShape)
-                    .background(glass.pill)
+                    .background(glass.solidOrb)
                     .glassPressable(
                         onClick = onBack,
                         shape = CircleShape,
@@ -382,7 +382,7 @@ internal fun OfflineDictionaryPanel(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(selectedAccent.copy(alpha = if (glass.dark) 0.18f else 0.11f))
+                                .background(glass.solidOrb)
                                 .glassPressable(
                                     onClick = { onSearchInBook(word) },
                                     shape = CircleShape,
@@ -394,15 +394,15 @@ internal fun OfflineDictionaryPanel(
                         ) {
                             Text(
                                 text = "书中出现 ${bookCtx.occurrenceCount} 次",
-                                color = selectedAccent,
+                                color = glass.text,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                             )
                             Icon(
                                 imageVector = SquartorIcons.ChevronRight,
                                 contentDescription = null,
-                                tint = selectedAccent,
+                                tint = glass.muted,
                                 modifier = Modifier.size(13.dp),
                             )
                         }
@@ -431,7 +431,7 @@ internal fun OfflineDictionaryPanel(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(glass.pill)
+                            .background(glass.solidCard)
                             .glassPressable(
                                 onClick = { onLaunchExternalApp(app) },
                                 shape = CircleShape,
@@ -454,7 +454,7 @@ internal fun OfflineDictionaryPanel(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(glass.pill)
+                            .background(glass.solidCard)
                             .glassPressable(
                                 onClick = onOpenCharacterEditor,
                                 shape = CircleShape,
@@ -468,14 +468,14 @@ internal fun OfflineDictionaryPanel(
                             text = "设为人物",
                             color = selectedAccent,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(glass.pill)
+                        .background(glass.solidCard)
                         .glassPressable(
                             onClick = { onWebLookup(word) },
                             shape = CircleShape,
@@ -568,7 +568,7 @@ internal fun CharacterNoteEditorPanel(
                 value = nameDraft,
                 onValueChange = { if (it.length <= 20) onNameChange(it) },
                 singleLine = true,
-                textStyle = TextStyle(color = glass.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                textStyle = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, color = glass.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                 cursorBrush = SolidColor(selectedAccent),
                 decorationBox = { inner ->
                     if (nameDraft.isEmpty()) Text("人物名（全书自动轻标点划线）", color = glass.subtle, fontSize = 13.sp)
@@ -589,7 +589,7 @@ internal fun CharacterNoteEditorPanel(
             BasicTextField(
                 value = noteDraft,
                 onValueChange = onNoteChange,
-                textStyle = TextStyle(color = glass.text, fontSize = 13.sp, lineHeight = 18.sp),
+                textStyle = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, color = glass.text, fontSize = 13.sp, lineHeight = 18.sp),
                 cursorBrush = SolidColor(selectedAccent),
                 decorationBox = { inner ->
                     if (noteDraft.isEmpty()) Text("身份、关系或伏笔备忘…", color = glass.subtle, fontSize = 12.5.sp)
@@ -632,13 +632,13 @@ internal fun CharacterNoteEditorPanel(
                 modifier = Modifier
                     .height(28.dp)
                     .clip(CircleShape)
-                    .background(selectedAccent.copy(alpha = if (glass.dark) 0.24f else 0.14f))
+                    .background(glass.solidSelectedFill)
                     .clickable { onSave() }
                     .padding(horizontal = 14.dp),
             ) {
                 Text(
                     text = "保存",
-                    color = selectedAccent,
+                    color = glass.solidSelectedInk,
                     style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.5.sp, FontWeight.SemiBold),
                     maxLines = 1,
                 )
@@ -1045,8 +1045,8 @@ internal fun ReaderRecapFloatingCard(
             FontFamily(NativeStaticLayoutPager.resolveTypeface(context, style.fontPath, style.fontWeightValue))
         }.getOrDefault(FontFamily.Default)
     }
-    val accent = remember(glass.dark, palette.primarySoft, palette.accentText) {
-        if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
+    val accent = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
     val cardShape = RoundedCornerShape(22.dp)
     val tint = remember(glass.dark) {

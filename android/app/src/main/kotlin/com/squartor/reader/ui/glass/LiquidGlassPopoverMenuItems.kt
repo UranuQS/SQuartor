@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -63,6 +64,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -106,6 +108,7 @@ data class VitroGlassPopoverItem(
     val selected: Boolean = false,
     val icon: ImageVector? = null,
     val leadingThumbnail: ImageBitmap? = null,
+    val leadingSwatchColor: Color = Color.Unspecified,
     val tint: Color = Color.Unspecified,
     val subItems: List<VitroGlassPopoverItem> = emptyList(),
     val closeParentOnClick: Boolean = false,
@@ -647,7 +650,7 @@ internal fun VitroPopoverParentMenuContent(
                 ) {
                     val armedFill by animateColorAsState(
                         targetValue = if (item.armedHighlight) {
-                            itemColor.copy(alpha = if (isLight) 0.13f else 0.22f)
+                            if (isLight) Color.Black.copy(alpha = 0.075f) else Color.White.copy(alpha = 0.12f)
                         } else {
                             Color.Transparent
                         },
@@ -671,6 +674,20 @@ internal fun VitroPopoverParentMenuContent(
                                 modifier = Modifier
                                     .size(width = 18.dp, height = 24.dp)
                                     .clip(RoundedCornerShape(4.dp)),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                        } else if (item.leadingSwatchColor != Color.Unspecified) {
+                            val swatchRim = if (item.leadingSwatchColor.luminance() > 0.72f) {
+                                Color.Black.copy(alpha = 0.22f)
+                            } else {
+                                Color.White.copy(alpha = 0.30f)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(item.leadingSwatchColor, CircleShape)
+                                    .border(0.6.dp, swatchRim, CircleShape),
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                         } else if (item.icon != null) {
@@ -715,6 +732,7 @@ internal fun VitroPopoverParentMenuContent(
                                 lineHeight = 19.sp,
                                 fontWeight = if (item.selected || isArmed) FontWeight.SemiBold else FontWeight.Medium,
                                 style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     shadow = textShadow,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),
@@ -778,6 +796,7 @@ internal fun VitroPopoverChildSubmenuGlassPane(
     backdrop: GlassBackdrop?,
     stableChildTint: Color,
     saturationOverride: Float,
+    brightnessOverride: Float = Float.NaN,
     disableLightCenterVeil: Boolean,
     childGlassState: GlassEffectState?,
     childLocalPointerProvider: () -> Offset,
@@ -870,6 +889,7 @@ internal fun VitroPopoverChildSubmenuGlassPane(
             backdrop = backdrop,
             stableTint = stableChildTint,
             saturationOverride = saturationOverride,
+            brightnessOverride = brightnessOverride,
             disableLightCenterVeil = disableLightCenterVeil,
             glassState = childGlassState,
             fingerPointerProvider = childLocalPointerProvider,
@@ -1031,6 +1051,7 @@ internal fun VitroPopoverChildSubmenuContent(
                             FontWeight.Medium
                         },
                         style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             shadow = textShadow,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
@@ -1118,6 +1139,7 @@ internal fun VitroPopoverChildSubmenuContent(
                                 lineHeight = 19.sp,
                                 fontWeight = if (subItem.selected) FontWeight.SemiBold else FontWeight.Medium,
                                 style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     shadow = textShadow,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),
@@ -1163,13 +1185,15 @@ internal fun VitroPopoverAnchorIconOverlay(
     anchorRectProvider: () -> Rect?,
     surfaceAlphaProvider: () -> Float,
     hasBorderlessAnchor: Boolean = false,
+    anchorOverlayActiveProvider: () -> Boolean = { true },
 ) {
     VitroPopoverAnchorContentOverlay(
         snapshotProvider = snapshotProvider,
         anchorRectProvider = anchorRectProvider,
         surfaceAlphaProvider = surfaceAlphaProvider,
         hasBorderlessAnchor = hasBorderlessAnchor,
-        modifier = Modifier.size(anchorIconSize + 6.dp),
+        anchorOverlayActiveProvider = anchorOverlayActiveProvider,
+        modifier = Modifier.size(anchorIconSize),
     ) {
         Icon(
             imageVector = anchorIcon,
@@ -1186,6 +1210,7 @@ internal fun VitroPopoverAnchorContentOverlay(
     anchorRectProvider: () -> Rect?,
     surfaceAlphaProvider: () -> Float,
     hasBorderlessAnchor: Boolean = false,
+    anchorOverlayActiveProvider: () -> Boolean = { true },
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -1232,6 +1257,11 @@ internal fun VitroPopoverAnchorContentOverlay(
                 }
             }
             .graphicsLayer {
+                if (!anchorOverlayActiveProvider()) {
+                    alpha = 0f
+                    renderEffect = null
+                    return@graphicsLayer
+                }
                 val snap = snapshotProvider()
                 val surfaceA = surfaceAlphaProvider().coerceIn(0f, 1f)
                 if (snap != null && snap.opening == LiquidGlassPopupOpening.Stretch) {
@@ -1241,6 +1271,32 @@ internal fun VitroPopoverAnchorContentOverlay(
                     scaleY = snap.anchorSwaySy
                     alpha = surfaceA
                     renderEffect = null
+                } else if (snap != null && hasBorderlessAnchor && snap.contentUsesLiveBoundsScale) {
+                    // Borderless plain-text/inline anchors track the jitter-free monotonic rebound
+                    // center (`borderlessAnchorCenter`, preserving the full Glasmio elastic rebound
+                    // without `sourceKick`/`merge^3` mid-flight reversal) and scale isotropically
+                    // by height so CJK/Latin glyphs never squash horizontally during morph.
+                    val baseAnchor = anchorRectProvider()
+                    val sourceLobe = snap.anchorBodyRect
+                    transformOrigin = TransformOrigin.Center
+                    if (baseAnchor != null && baseAnchor.width > 1f && baseAnchor.height > 1f) {
+                        translationX = sourceLobe.center.x - baseAnchor.center.x
+                        translationY = sourceLobe.center.y - baseAnchor.center.y
+                        val isoScale = (sourceLobe.height / baseAnchor.height) * snap.anchorLabelZoom
+                        scaleX = isoScale
+                        scaleY = isoScale
+                    } else {
+                        translationX = 0f
+                        translationY = 0f
+                        scaleX = snap.anchorLabelZoom
+                        scaleY = snap.anchorLabelZoom
+                    }
+                    alpha = snap.anchorLabelAlpha.coerceIn(0f, 1f)
+                    renderEffect = anchorBlurCache.resolveBlurEffect(
+                        blurDp = snap.anchorLabelBlurDp,
+                        densityVal = this.density,
+                        enabled = true,
+                    )
                 } else if (snap != null && snap.contentUsesLiveBoundsScale) {
                     val baseAnchor = anchorRectProvider()
                     val sourceLobe = snap.anchorBodyRect
@@ -1295,6 +1351,7 @@ internal fun VitroPopoverAnchorPortalOverlay(
     snapshotProvider: () -> LiquidPopupFrameSnapshot?,
     surfaceAlphaProvider: () -> Float,
     hasBorderlessAnchor: Boolean = false,
+    anchorOverlayActiveProvider: () -> Boolean = { true },
 ) {
     val sourceContents = rememberGraphicsLayer()
     val blurCache = remember { PopoverBlurEffectCache() }
@@ -1310,6 +1367,7 @@ internal fun VitroPopoverAnchorPortalOverlay(
         modifier = Modifier
             .fillMaxSize()
             .drawBehind {
+                if (!anchorOverlayActiveProvider()) return@drawBehind
                 val snap = snapshotProvider() ?: return@drawBehind
                 val surfaceA = surfaceAlphaProvider().coerceIn(0f, 1f)
                 val gate = if (hasBorderlessAnchor) 1f else surfaceA

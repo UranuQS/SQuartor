@@ -1,11 +1,8 @@
 package com.squartor.reader.ui.screens
 
-import com.squartor.reader.ui.icons.SquartorIcons
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,7 +19,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,12 +26,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -44,27 +40,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -72,33 +66,36 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.squartor.reader.R
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.components.PredictiveBackSubpageHost
 import com.squartor.reader.ui.components.computeUnderlyingParallaxScrimAlpha
 import com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX
-import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
-import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LiquidGlassOrb
-import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
-import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
+import com.squartor.reader.ui.glass.LiquidGlassSheet
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import com.squartor.reader.ui.glass.appleOpticalTracking
-import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
+import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassSceneBackdrop
-import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
+import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
+import com.squartor.reader.ui.glass.resolveAppleCrispAccentInk
+import com.squartor.reader.ui.glass.resolveAppleSolidAccentFill
+import com.squartor.reader.ui.glass.scrollEdgeVeil
+import com.squartor.reader.ui.icons.SquartorIcons
+import com.squartor.reader.ui.theme.SquartorDimensions
+import com.squartor.reader.ui.theme.SquartorIconSizes
+import com.squartor.reader.ui.theme.SquartorRadius
+import com.squartor.reader.ui.theme.SquartorSpacing
+import com.squartor.reader.ui.theme.SquartorSurfaces
+import com.squartor.reader.ui.theme.SquartorTypography
+import com.squartor.reader.ui.theme.SquartorTypography.tabularNumbers
+import com.squartor.reader.ui.theme.SquartorZLayer
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -112,11 +109,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * 「关于 SQuartor」严格对齐 V2 方案 2 SVG：
- * - 上半 ~42% 呈现轻景深虚化（10.dp DoF）樱花插画光幕，C2 平滑渐隐融入设置页统一净底；
- * - 居中大图标（72.dp）+ SQuartor + 版本串 + 检查新版本胶囊；
- * - 下方 3 组 YumeBox 风格极简分组玻璃卡（复用 HyperOsUnifiedGlassSheet，克制中性微光边）；
- * - 三级子页全部采用 Option B 标准 iOS 横向 Push (`PredictiveBackSubpageHost`)。
+ * 「关于 SQuartor」子页（统一 `SubPageScaffold` + L1-Tonal 单轨 + Option B 水平 Push 三级页）：
+ * - 居中品牌标识卡（图标 + `SQuartor` + 版本徽章）+ 双等宽动作按钮；
+ * - 3 组 L1-Tonal 分组卡（源码/反馈、自动更新/性能实验室/日志与配置、开源许可）；
+ * - 更新下载面板迁至 `LiquidGlassSheet` + 0 描边 L1-Inset 卡片 + 安全 `scrollEdgeVeil`（无 `Offscreen + DstIn`）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -132,14 +128,13 @@ internal fun AboutSubPage(
     val scope = rememberCoroutineScope()
     val style = LocalReadingStyle.current
     val canvasBg = iosSettingsCanvasBackground(palette)
-    val heroPrimary = SettingsHeroTheme.primary
-    val accentColor = SettingsHeroTheme.accent(palette.isLight, heroPrimary)
     val isLight = palette.isLight
+    val accentColor = resolveAppleSolidAccentFill(palette, !isLight)
+    val crispAccentInk = resolveAppleCrispAccentInk(palette, !isLight)
 
     val statusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val cutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
     val topInset = maxOf(statusTopInset, cutoutTopInset)
-    val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
 
     val aboutVersionName = remember(context) {
         com.squartor.reader.resolveAppVersionName(context)
@@ -147,11 +142,10 @@ internal fun AboutSubPage(
     val aboutVersionCode = remember(context) {
         resolveAppVersionCode(context)
     }
-    val materialPipelineLabel = "单趟 AGSL 液态光学"
     val materialShortLabel = "液态光学"
-    val brandTitle = remember(accentColor, palette.text) {
+    val brandTitle = remember(crispAccentInk, palette.text) {
         buildAnnotatedString {
-            withStyle(SpanStyle(color = accentColor)) {
+            withStyle(SpanStyle(color = crispAccentInk)) {
                 append("SQ")
             }
             withStyle(SpanStyle(color = palette.text)) {
@@ -160,7 +154,6 @@ internal fun AboutSubPage(
         }
     }
 
-    // Transient floating feedback capsule
     var feedbackBanner by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(feedbackBanner) {
         if (feedbackBanner != null) {
@@ -169,14 +162,12 @@ internal fun AboutSubPage(
         }
     }
 
-    // Auto-clean stale cached update APKs on About entry so updates never bloat app storage
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             cleanupStaleUpdateApks(context)
         }
     }
 
-    // Inline Check-Update pill state (up-to-date morphs in-place; new release/error opens Sheet ①)
     var updatePillState by remember { mutableStateOf(UpdatePillState.Idle) }
     var updateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
     var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
@@ -187,8 +178,6 @@ internal fun AboutSubPage(
         }
     }
 
-    // Child sub-pages driven by unified Option B PredictiveBackSubpageHost (iOS horizontal Push)
-    val aboutCatalogGlassEnv = remember { SettingsCatalogGlassEnv() }
     var activeChild by remember { mutableStateOf<AboutChildPage?>(null) }
     var retainedChild by remember { mutableStateOf<AboutChildPage?>(null) }
     val childPresenceState = remember { mutableFloatStateOf(0f) }
@@ -202,19 +191,22 @@ internal fun AboutSubPage(
     var changelogEntries by remember { mutableStateOf(BuiltInReleaseNotes) }
     var isFetchingChangelog by remember { mutableStateOf(false) }
 
-    val hasNestedChild = activeChild != null || retainedChild != null || updateSheetResult != null
-    LaunchedEffect(hasNestedChild) {
-        onNestedChildActiveChanged(hasNestedChild)
+    // Only active L3 children or open modal sheets own Back above L2; never disable L2's
+    // predictive back during L3's exit tail (retainedChild != null), and publish synchronously
+    // via SideEffect to eliminate any frame gap between child dismiss and L2 back re-enable.
+    val hasNestedChild = activeChild != null || updateSheetResult != null
+    val latestOnNestedChildActiveChanged by rememberUpdatedState(onNestedChildActiveChanged)
+    SideEffect {
+        latestOnNestedChildActiveChanged(hasNestedChild)
     }
     DisposableEffect(Unit) {
-        onDispose { onNestedChildActiveChanged(false) }
+        onDispose { latestOnNestedChildActiveChanged(false) }
     }
 
     BackHandler(enabled = updateSheetResult != null) {
         updateSheetResult = null
     }
 
-    // SAF Launchers for Diagnostic Log Export & Settings JSON Export/Import
     val exportDiagnosticLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri ->
@@ -288,22 +280,15 @@ internal fun AboutSubPage(
         }
     }
 
-    // Full-page opaque backdrop ONLY while the update modal sheet is actually open; keeping
-    // Modifier.glassBackdrop attached unconditionally breaks Android 16 HWUI Offscreen capture
-    // when SettingsScreen records subPageFrozenLayer on close (producing a solid black frame).
     val sheetPageBackdrop = rememberGlassSceneBackdrop()
     val useUpdateSheetBackdrop = updateSheetResult != null
     val resolvedSheetBackdrop = if (useUpdateSheetBackdrop) sheetPageBackdrop else null
+    val badgeContainerColor = if (isLight) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.08f)
+    val badgeIconTint = settingsMonochromeIconTint(palette)
+    val neutralTagBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.095f)
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        SettingsUnifiedGlassBackdropHost(
-            palette = palette,
-            heroPrimaryColor = heroPrimary,
-            useSharedSubPagePreBlur = true,
-            drawAtmosphereBackground = true,
-            catalogGlassEnv = aboutCatalogGlassEnv,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (activeChild != null) Modifier.clearAndSetSemantics {} else Modifier)
@@ -336,173 +321,137 @@ internal fun AboutSubPage(
                 .then(if (useUpdateSheetBackdrop) Modifier.glassSceneBackdrop(sheetPageBackdrop) else Modifier)
                 .background(canvasBg),
         ) {
-            val aboutOrbPreBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
-                readingStyle = style,
-                isLight = isLight,
-                enabled = true,
-            )
-            val aboutOrbBackdrop = aboutOrbPreBlurBundle.effectiveBackdrop
-
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxSize(),
+            SubPageScaffold(
+                title = "关于 SQuartor",
+                palette = palette,
+                onBack = onBack,
             ) {
-            // Dynamic Liquid Mesh Orbs ambient canopy (Scheme B) dissolving seamlessly into canvasBg
-            val canopyHeight = (maxHeight * 0.42f).coerceIn(280.dp, 380.dp)
-            val brandTopPadding = (maxHeight * 0.19f).coerceIn(topInset + 86.dp, 204.dp)
-            val aboutScrollState = rememberScrollState()
-            val badgeContainerColor = if (isLight) Color(0xFF10131C).copy(alpha = 0.05f) else Color.White.copy(alpha = 0.08f)
-            val badgeIconTint = settingsMonochromeIconTint(palette)
-
-            // ===== LAYER 0 + 1: SCROLLABLE EDITORIAL ABOUT LAYOUT WITH LIVE LIQUID MESH ORBS =====
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .subpageGlassSceneBackdrop(
-                        bundle = aboutOrbPreBlurBundle,
-                        topOnly = true,
-                        topOnlyFraction = 0.26f,
-                        useHeroPatchFreeze = false,
-                    )
-                    .background(canvasBg)
-                    .verticalScroll(aboutScrollState),
-            ) {
-                AboutLiquidMeshOrbsCanopy(
-                    isLight = isLight,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(canopyHeight),
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = brandTopPadding,
-                            bottom = bottomInset + 24.dp,
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                // Brand Identity Header Card
+                SettingsTonalGroupCard(
+                    palette = palette,
+                    cornerRadius = SquartorRadius.SettingsGroup,
+                    contentPadding = PaddingValues(SquartorSpacing.Md),
                 ) {
-                    // Horizontal Brand Identity Row (App Icon Left + Wordmark & Subtitle Right)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(
-                                    ClipData.newPlainText(
-                                        "SQuartor Version",
-                                        "SQuartor v$aboutVersionName (Build $aboutVersionCode)",
-                                    ),
-                                )
-                                feedbackBanner = "已复制版本信息 v$aboutVersionName (Build $aboutVersionCode)"
-                            }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(58.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isLight) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.20f),
-                                    shape = RoundedCornerShape(16.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_squartor_about_icon),
-                                contentDescription = "SQuartor 应用图标",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = brandTitle,
-                                fontSize = 27.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = appleOpticalTracking(27.sp, isCjk = false),
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = "v$aboutVersionName (Build $aboutVersionCode) · 本地轻阅读器",
-                                color = palette.muted,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                style = TabularNumStyle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    // Dual Equal-Width Action Cards unified with HyperOsUnifiedGlassSheet below: [ 检查更新 ] | [ 更新日志 ]
-                    Row(
+                    val iconShape = RoundedCornerShape(16.dp)
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
                     ) {
-                        // Left Action: Check Update
-                        HyperOsUnifiedGlassSheet(
-                            palette = palette,
-                            heroAccentColor = heroPrimary,
-                            cornerRadius = 22.dp,
-                            interactiveDrag = false,
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp),
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .settingsSolidRowPressFeedback(
+                                    enabled = true,
+                                    palette = palette,
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(
+                                            ClipData.newPlainText(
+                                                "SQuartor Version",
+                                                "SQuartor v$aboutVersionName (Build $aboutVersionCode)",
+                                            ),
+                                        )
+                                        feedbackBanner = "已复制版本信息 v$aboutVersionName (Build $aboutVersionCode)"
+                                    },
+                                )
+                                .padding(SquartorSpacing.Xxs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .clickable {
-                                        if (updatePillState == UpdatePillState.Checking) return@clickable
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        updatePillState = UpdatePillState.Checking
-                                        scope.launch {
-                                            val result = withContext(Dispatchers.IO) {
-                                                fetchLatestGithubRelease(aboutVersionName)
+                                    .size(56.dp)
+                                    .clip(iconShape)
+                                    .border(
+                                        width = SquartorSurfaces.HairlineWidth,
+                                        color = SquartorSurfaces.hairline(isLight),
+                                        shape = iconShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_squartor_about_icon),
+                                    contentDescription = "SQuartor 应用图标",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = brandTitle,
+                                    style = SquartorTypography.TopBarTitle,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = "v$aboutVersionName (Build $aboutVersionCode) · 本地轻阅读器",
+                                    color = palette.muted,
+                                    style = SquartorTypography.Caption.tabularNumbers(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(SquartorDimensions.MinTouchTarget)
+                                    .clip(CircleShape)
+                                    .background(badgeContainerColor, CircleShape)
+                                    .settingsSolidRowPressFeedback(
+                                        enabled = updatePillState != UpdatePillState.Checking,
+                                        palette = palette,
+                                        tintOnPress = false,
+                                        onClick = {
+                                            updatePillState = UpdatePillState.Checking
+                                            scope.launch {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    fetchLatestGithubRelease(aboutVersionName)
+                                                }
+                                                if (result.errorMessage == null && !result.hasUpdate) {
+                                                    updatePillState = UpdatePillState.UpToDate
+                                                } else {
+                                                    updatePillState = UpdatePillState.Idle
+                                                    updateSheetResult = result
+                                                }
                                             }
-                                            if (result.errorMessage == null && !result.hasUpdate) {
-                                                updatePillState = UpdatePillState.UpToDate
-                                            } else {
-                                                updatePillState = UpdatePillState.Idle
-                                                updateSheetResult = result
-                                            }
-                                        }
-                                    },
+                                        },
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 AnimatedContent(
                                     targetState = updatePillState,
                                     transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                    label = "aboutV2UpdatePill",
+                                    label = "aboutUpdatePill",
                                 ) { state ->
                                     when (state) {
                                         UpdatePillState.Idle -> {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
                                                     imageVector = SquartorIcons.SystemUpdateAlt,
                                                     contentDescription = null,
                                                     tint = badgeIconTint,
-                                                    modifier = Modifier.size(17.dp),
+                                                    modifier = Modifier.size(SquartorIconSizes.Inline),
                                                 )
                                                 Text(
                                                     text = "检查更新",
-                                                    color = badgeIconTint,
-                                                    style = opticalCenteredButtonTextStyle(14.5.sp, FontWeight.SemiBold),
+                                                    color = palette.text,
+                                                    style = opticalCenteredButtonTextStyle(
+                                                        SquartorTypography.Subhead.fontSize,
+                                                        FontWeight.SemiBold,
+                                                    ),
                                                     maxLines = 1,
                                                 )
                                             }
@@ -510,17 +459,19 @@ internal fun AboutSubPage(
                                         UpdatePillState.Checking -> {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
-                                                CircularProgressIndicator(
+                                                LiquidGlassActivityIndicator(
                                                     modifier = Modifier.size(14.dp),
-                                                    strokeWidth = 1.8.dp,
-                                                    color = badgeIconTint,
+                                                    color = palette.accentText,
                                                 )
                                                 Text(
                                                     text = "正在检查...",
-                                                    color = badgeIconTint,
-                                                    style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                                    color = palette.muted,
+                                                    style = opticalCenteredButtonTextStyle(
+                                                        SquartorTypography.Subhead.fontSize,
+                                                        FontWeight.SemiBold,
+                                                    ),
                                                     maxLines = 1,
                                                 )
                                             }
@@ -533,13 +484,16 @@ internal fun AboutSubPage(
                                                 Icon(
                                                     imageVector = SquartorIcons.Check,
                                                     contentDescription = null,
-                                                    tint = badgeIconTint,
-                                                    modifier = Modifier.size(16.dp),
+                                                    tint = SquartorSurfaces.success(isLight),
+                                                    modifier = Modifier.size(SquartorIconSizes.Inline),
                                                 )
                                                 Text(
                                                     text = "已是最新",
-                                                    color = badgeIconTint,
-                                                    style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                                    color = palette.text,
+                                                    style = opticalCenteredButtonTextStyle(
+                                                        SquartorTypography.Subhead.fontSize,
+                                                        FontWeight.SemiBold,
+                                                    ),
                                                     maxLines = 1,
                                                 )
                                             }
@@ -547,26 +501,18 @@ internal fun AboutSubPage(
                                     }
                                 }
                             }
-                        }
 
-                        // Right Action: Changelog (Option B horizontal Push)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp),
-                        ) {
-                            HyperOsUnifiedGlassSheet(
-                                palette = palette,
-                                heroAccentColor = heroPrimary,
-                                cornerRadius = 22.dp,
-                                interactiveDrag = false,
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(SquartorDimensions.MinTouchTarget)
+                                    .clip(CircleShape)
+                                    .background(badgeContainerColor, CircleShape)
+                                    .settingsSolidRowPressFeedback(
+                                        enabled = true,
+                                        palette = palette,
+                                        tintOnPress = false,
+                                        onClick = {
                                             openChildPage(AboutChildPage.Changelog)
                                             if (!isFetchingChangelog) {
                                                 isFetchingChangelog = true
@@ -581,392 +527,310 @@ internal fun AboutSubPage(
                                                 }
                                             }
                                         },
-                                    contentAlignment = Alignment.Center,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = SquartorIcons.History,
-                                            contentDescription = null,
-                                            tint = palette.text,
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                        Text(
-                                            text = "更新日志",
-                                            color = palette.text,
-                                            style = opticalCenteredButtonTextStyle(14.5.sp, FontWeight.SemiBold),
-                                            maxLines = 1,
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = SquartorIcons.History,
+                                        contentDescription = null,
+                                        tint = badgeIconTint,
+                                        modifier = Modifier.size(SquartorIconSizes.Inline),
+                                    )
+                                    Text(
+                                        text = "更新日志",
+                                        color = palette.text,
+                                        style = opticalCenteredButtonTextStyle(
+                                            SquartorTypography.Subhead.fontSize,
+                                            FontWeight.SemiBold,
+                                        ),
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }
                     }
-
-                    // Group 1: 项目源码 / 问题反馈
-                    HyperOsUnifiedGlassSheet(
-                        palette = palette,
-                        heroAccentColor = heroPrimary,
-                        cornerRadius = 22.dp,
-                        interactiveDrag = false,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            AboutIconDetailRow(
-                                icon = SquartorIcons.Code,
-                                title = "项目源码",
-                                subtitle = "github.com/UranuQS/SQuartor",
-                                badgeContainerColor = badgeContainerColor,
-                                badgeIconTint = badgeIconTint,
-                                palette = palette,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (!openExternalUrl(context, SQUARTOR_GITHUB_REPO_URL)) {
-                                        feedbackBanner = "无法打开浏览器"
-                                    }
-                                },
-                            )
-                            SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 18.dp)
-                            AboutIconDetailRow(
-                                icon = SquartorIcons.BugReport,
-                                title = "问题反馈",
-                                subtitle = "GitHub Issues · 缺陷汇报与功能建议",
-                                badgeContainerColor = badgeContainerColor,
-                                badgeIconTint = badgeIconTint,
-                                palette = palette,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (!openExternalUrl(context, SQUARTOR_GITHUB_ISSUES_URL)) {
-                                        feedbackBanner = "无法打开浏览器"
-                                    }
-                                },
-                            )
-                        }
-                    }
-
-                    // Group 2: 进入应用自动检测更新 / 渲染与性能实验室 / 日志与配置
-                    HyperOsUnifiedGlassSheet(
-                        palette = palette,
-                        heroAccentColor = heroPrimary,
-                        cornerRadius = 22.dp,
-                        interactiveDrag = false,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            SettingsToggleRow(
-                                title = "进入应用自动检测更新",
-                                checked = style.autoCheckUpdatesOnStartup,
-                                palette = palette.copy(primary = accentColor),
-                                onCheckedChange = { enabled ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onApplyImportedStyle?.invoke(style.copy(autoCheckUpdatesOnStartup = enabled))
-                                },
-                            )
-                            SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 16.dp)
-                            AboutIconDetailRow(
-                                icon = SquartorIcons.Tune,
-                                title = "渲染与性能实验室",
-                                subtitle = "当前材质：$materialPipelineLabel",
-                                badgeContainerColor = badgeContainerColor,
-                                badgeIconTint = badgeIconTint,
-                                palette = palette,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    openChildPage(AboutChildPage.RenderPerfLab)
-                                },
-                            )
-                            SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 16.dp)
-                            AboutIconDetailRow(
-                                icon = SquartorIcons.Description,
-                                title = "日志与配置",
-                                subtitle = "导出诊断日志 · 导入 / 导出设置 JSON",
-                                badgeContainerColor = badgeContainerColor,
-                                badgeIconTint = badgeIconTint,
-                                palette = palette,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    openChildPage(AboutChildPage.LogsAndConfig)
-                                },
-                            )
-                        }
-                    }
-
-                    // Group 3: 引用库与开源许可
-                    HyperOsUnifiedGlassSheet(
-                        palette = palette,
-                        heroAccentColor = heroPrimary,
-                        cornerRadius = 22.dp,
-                        interactiveDrag = false,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        AboutIconDetailRow(
-                            icon = SquartorIcons.MenuBook,
-                            title = "引用库与开源许可",
-                            subtitle = "Jetpack Compose · Vitro · Backdrop · …",
-                            badgeContainerColor = badgeContainerColor,
-                            badgeIconTint = badgeIconTint,
-                            palette = palette,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                openChildPage(AboutChildPage.Licenses)
-                            },
-                        )
-                    }
                 }
-            }
 
-            // ===== LAYER 2: TOP-LEFT FLOATING INTERACTIVE LIQUID GLASS BACK ORB =====
-            com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur(aboutOrbPreBlurBundle) {
-                LiquidGlassOrb(
-                    onTap = { onBack() },
+                // Group 1: Repository & Feedback
+                SettingsTonalSection(
+                    header = "项目与反馈",
                     palette = palette,
-                    size = 44.dp,
-                    style = style,
-                    variant = Ios27GlassVariant.Chrome,
-                    backdrop = aboutOrbBackdrop,
-                    tintOverride = Color.Unspecified,
-                    maxPullX = 16.dp,
-                    maxPullY = 16.dp,
-                    contentDescription = "返回",
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 16.dp, top = topInset + 10.dp),
                 ) {
-                    Icon(
-                        imageVector = SquartorIcons.ChevronLeft,
-                        contentDescription = null,
-                        tint = if (isLight) Color(0xFF1D1721) else Color.White,
-                        modifier = Modifier.size(20.dp),
+                    AboutIconDetailRow(
+                        icon = SquartorIcons.Code,
+                        title = "项目源码",
+                        badgeContainerColor = badgeContainerColor,
+                        badgeIconTint = badgeIconTint,
+                        palette = palette,
+                        onClick = {
+                            if (!openExternalUrl(context, SQUARTOR_GITHUB_REPO_URL)) {
+                                feedbackBanner = "无法打开浏览器"
+                            }
+                        },
+                    )
+                    SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
+                    AboutIconDetailRow(
+                        icon = SquartorIcons.BugReport,
+                        title = "问题反馈",
+                        badgeContainerColor = badgeContainerColor,
+                        badgeIconTint = badgeIconTint,
+                        palette = palette,
+                        onClick = {
+                            if (!openExternalUrl(context, SQUARTOR_GITHUB_ISSUES_URL)) {
+                                feedbackBanner = "无法打开浏览器"
+                            }
+                        },
+                    )
+                }
+
+                // Group 2: Updates, Render Lab & Diagnostics
+                SettingsTonalSection(
+                    header = "工具与诊断",
+                    palette = palette,
+                ) {
+                    SettingsToggleRow(
+                        title = "进入应用自动检测更新",
+                        checked = style.autoCheckUpdatesOnStartup,
+                        palette = palette,
+                        onCheckedChange = { enabled ->
+                            onApplyImportedStyle?.invoke(style.copy(autoCheckUpdatesOnStartup = enabled))
+                        },
+                    )
+                    SettingsRowDivider(palette)
+                    AboutIconDetailRow(
+                        icon = SquartorIcons.Tune,
+                        title = "渲染与性能实验室",
+                        badgeContainerColor = badgeContainerColor,
+                        badgeIconTint = badgeIconTint,
+                        palette = palette,
+                        onClick = { openChildPage(AboutChildPage.RenderPerfLab) },
+                    )
+                    SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
+                    AboutIconDetailRow(
+                        icon = SquartorIcons.Description,
+                        title = "日志与配置",
+                        badgeContainerColor = badgeContainerColor,
+                        badgeIconTint = badgeIconTint,
+                        palette = palette,
+                        onClick = { openChildPage(AboutChildPage.LogsAndConfig) },
+                    )
+                }
+
+                // Group 3: Licenses
+                SettingsTonalSection(
+                    header = "致谢",
+                    palette = palette,
+                ) {
+                    AboutIconDetailRow(
+                        icon = SquartorIcons.MenuBook,
+                        title = "引用库与开源许可",
+                        badgeContainerColor = badgeContainerColor,
+                        badgeIconTint = badgeIconTint,
+                        palette = palette,
+                        onClick = { openChildPage(AboutChildPage.Licenses) },
                     )
                 }
             }
         }
-        }
 
-        // =========================================================================
-        // FULL-SCREEN SETTINGS-STYLE CHILD SUB-PAGES (Option B: PredictiveBackSubpageHost)
-        // =========================================================================
-        val accentPalette = rememberSettingsAccentPalette(palette)
-        val badgeBg = accentColor.copy(alpha = if (isLight) 0.12f else 0.19f)
-        val neutralTagBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.095f)
-
+        // Third-level child subpages (Option B: PredictiveBackSubpageHost)
         val childPageContent: @Composable (AboutChildPage) -> Unit = { childPage ->
             when (childPage) {
-                        AboutChildPage.Changelog -> {
-                            SubPageScaffold(
-                                title = "版本更新日志",
+                AboutChildPage.Changelog -> {
+                    SubPageScaffold(
+                        title = "版本更新日志",
+                        palette = palette,
+                        onBack = { activeChild = null },
+                    ) {
+                        changelogEntries.forEachIndexed { idx, entry ->
+                            SettingsTonalSection(
+                                header = if (entry.date.isNotBlank()) "${entry.version} · ${entry.date}" else entry.version,
                                 palette = palette,
-                                onBack = { activeChild = null },
+                                contentPadding = PaddingValues(SquartorSpacing.Md),
                             ) {
-                                changelogEntries.forEachIndexed { idx, entry ->
-                                    IosSettingsSection(
-                                        header = if (entry.date.isNotBlank()) "${entry.version} · ${entry.date}" else entry.version,
-                                        palette = palette,
-                                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 15.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Xs),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (idx == 0) accentColor else neutralTagBg)
+                                            .padding(horizontal = 10.dp, vertical = 3.dp),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.weight(1f),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(if (idx == 0) badgeBg else neutralTagBg)
-                                                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                                                ) {
-                                                    Text(
-                                                        text = if (idx == 0) "${entry.version} · 最新" else entry.version,
-                                                        color = if (idx == 0) accentColor else palette.text,
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        style = TabularNumStyle,
-                                                    )
-                                                }
-                                                if (entry.title.isNotBlank() &&
-                                                    !entry.title.equals(entry.version, ignoreCase = true) &&
-                                                    !entry.title.removePrefix("v").equals(entry.version.removePrefix("v"), ignoreCase = true)
-                                                ) {
-                                                    Text(
-                                                        text = entry.title,
-                                                        color = palette.text,
-                                                        fontSize = 14.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        val formattedNotes = remember(entry.notes, palette.text, accentColor) {
-                                            formatReleaseMarkdown(
-                                                raw = entry.notes,
-                                                textColor = palette.text,
-                                                accentColor = accentColor,
-                                            )
-                                        }
                                         Text(
-                                            text = formattedNotes,
-                                            fontSize = 13.5.sp,
-                                            lineHeight = 21.sp,
+                                            text = if (idx == 0) "${entry.version} · 最新" else entry.version,
+                                            color = if (idx == 0) Color.White else palette.text,
+                                            style = SquartorTypography.MicroBadge.copy(fontWeight = FontWeight.Bold),
+                                        )
+                                    }
+                                    if (entry.title.isNotBlank() &&
+                                        !entry.title.equals(entry.version, ignoreCase = true) &&
+                                        !entry.title.removePrefix("v").equals(entry.version.removePrefix("v"), ignoreCase = true)
+                                    ) {
+                                        Text(
+                                            text = entry.title,
+                                            color = palette.text,
+                                            style = SquartorTypography.Subhead.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
-
-                                Ios27GlassCapsuleButton(
-                                    text = "在 GitHub 查看全部版本",
-                                    icon = SquartorIcons.OpenInNew,
-                                    palette = accentPalette,
-                                    prominent = false,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        openExternalUrl(context, SQUARTOR_GITHUB_RELEASES_URL)
-                                    },
+                                Spacer(modifier = Modifier.height(10.dp))
+                                val formattedNotes = remember(entry.notes, palette.text, palette.accentText) {
+                                    formatReleaseMarkdown(
+                                        raw = entry.notes,
+                                        textColor = palette.text,
+                                        accentColor = palette.accentText,
+                                    )
+                                }
+                                Text(
+                                    text = formattedNotes,
+                                    style = SquartorTypography.Subhead.copy(fontWeight = FontWeight.Normal),
                                 )
                             }
                         }
 
-                        AboutChildPage.LogsAndConfig -> {
-                            SubPageScaffold(
-                                title = "日志与配置",
-                                palette = palette,
-                                onBack = { activeChild = null },
-                            ) {
-                                IosSettingsSection(
-                                    header = "诊断日志",
-                                    footer = "导出设备型号、系统版本、渲染材质状态与近期进程日志，不包含任何个人书籍正文内容。",
-                                    palette = palette,
-                                ) {
-                                    AboutSubPageActionRow(
-                                        icon = SquartorIcons.Description,
-                                        title = "导出诊断日志 (.txt)",
-                                        subtitle = "保存设备参数、渲染状态与近期运行日志",
-                                        palette = palette,
-                                        accentColor = accentColor,
-                                        badgeBg = badgeBg,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            val stamp = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")
-                                                .withZone(ZoneId.systemDefault())
-                                                .format(Instant.now())
-                                            exportDiagnosticLauncher.launch("squartor_diag_v${aboutVersionName}_$stamp.txt")
-                                        },
-                                    )
-                                    SettingsRowDivider(palette, startIndent = 64.dp, endIndent = 18.dp)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 18.dp, vertical = 13.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = "当前运行环境",
-                                            color = palette.muted,
-                                            fontSize = 13.sp,
-                                        )
-                                        Text(
-                                            text = "v$aboutVersionName · $materialShortLabel · $bookCount 本",
-                                            color = palette.text.copy(alpha = 0.85f),
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            style = TabularNumStyle,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(start = 12.dp),
-                                        )
-                                    }
-                                }
+                        Ios27GlassCapsuleButton(
+                            text = "在 GitHub 查看全部版本",
+                            icon = SquartorIcons.OpenInNew,
+                            palette = palette,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { openExternalUrl(context, SQUARTOR_GITHUB_RELEASES_URL) },
+                        )
+                    }
+                }
 
-                                IosSettingsSection(
-                                    header = "配置备份与恢复",
-                                    footer = "导入后将立即应用字体大小、行距、主题配色、液态玻璃模糊度与排版偏好。",
-                                    palette = palette,
-                                ) {
-                                    AboutSubPageActionRow(
-                                        icon = SquartorIcons.Upload,
-                                        title = "导出当前设置 (.json)",
-                                        subtitle = "备份字号、行距、主题配色与液态玻璃偏好",
-                                        palette = palette,
-                                        accentColor = accentColor,
-                                        badgeBg = badgeBg,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            val stamp = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")
-                                                .withZone(ZoneId.systemDefault())
-                                                .format(Instant.now())
-                                            exportSettingsLauncher.launch("squartor_settings_$stamp.json")
-                                        },
-                                    )
-                                    SettingsRowDivider(palette, startIndent = 64.dp, endIndent = 18.dp)
-                                    AboutSubPageActionRow(
-                                        icon = SquartorIcons.Download,
-                                        title = "导入设置配置 (.json)",
-                                        subtitle = "选择之前导出的 SQuartor 配置并立即生效",
-                                        palette = palette,
-                                        accentColor = accentColor,
-                                        badgeBg = badgeBg,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            importSettingsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                        },
-                                    )
-                                }
+                AboutChildPage.LogsAndConfig -> {
+                    SubPageScaffold(
+                        title = "日志与配置",
+                        palette = palette,
+                        onBack = { activeChild = null },
+                    ) {
+                        SettingsTonalSection(
+                            header = "诊断日志",
+                            footer = "包含设备参数与运行日志，不含个人书籍正文。",
+                            palette = palette,
+                        ) {
+                            AboutSubPageActionRow(
+                                icon = SquartorIcons.Description,
+                                title = "导出诊断日志 (.txt)",
+                                palette = palette,
+                                accentColor = badgeIconTint,
+                                badgeBg = badgeContainerColor,
+                                onClick = {
+                                    val stamp = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")
+                                        .withZone(ZoneId.systemDefault())
+                                        .format(Instant.now())
+                                    exportDiagnosticLauncher.launch("squartor_diag_v${aboutVersionName}_$stamp.txt")
+                                },
+                            )
+                            SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = SquartorSpacing.Md, vertical = SquartorSpacing.Sm),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "当前运行环境",
+                                    color = settingsSecondaryTextColor(palette),
+                                    style = SquartorTypography.Subhead.copy(fontWeight = FontWeight.Normal),
+                                )
+                                Text(
+                                    text = "v$aboutVersionName · $materialShortLabel · $bookCount 本",
+                                    color = palette.text.copy(alpha = 0.85f),
+                                    style = SquartorTypography.Subhead.tabularNumbers(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = SquartorSpacing.Sm),
+                                )
                             }
                         }
 
-                        AboutChildPage.RenderPerfLab -> {
-                            RenderPerfLabSubPage(
-                                style = style,
+                        SettingsTonalSection(
+                            header = "配置备份与恢复",
+                            footer = "备份或恢复字体、主题配色与阅读排版偏好。",
+                            palette = palette,
+                        ) {
+                            AboutSubPageActionRow(
+                                icon = SquartorIcons.Upload,
+                                title = "导出当前设置 (.json)",
                                 palette = palette,
-                                onBack = { activeChild = null },
+                                accentColor = badgeIconTint,
+                                badgeBg = badgeContainerColor,
+                                onClick = {
+                                    val stamp = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")
+                                        .withZone(ZoneId.systemDefault())
+                                        .format(Instant.now())
+                                    exportSettingsLauncher.launch("squartor_settings_$stamp.json")
+                                },
+                            )
+                            SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
+                            AboutSubPageActionRow(
+                                icon = SquartorIcons.Download,
+                                title = "导入设置配置 (.json)",
+                                palette = palette,
+                                accentColor = badgeIconTint,
+                                badgeBg = badgeContainerColor,
+                                onClick = {
+                                    importSettingsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
                             )
                         }
+                    }
+                }
 
-                        AboutChildPage.Licenses -> {
-                            SubPageScaffold(
-                                title = "引用库",
-                                palette = palette,
-                                onBack = { activeChild = null },
-                            ) {
-                                IosSettingsSection(
-                                    header = "第三方开源项目与字体",
-                                    footer = "点击任意条目可在浏览器中查看对应的开源仓库与许可证详情。",
-                                    palette = palette,
-                                ) {
+                AboutChildPage.RenderPerfLab -> {
+                    RenderPerfLabSubPage(
+                        style = style,
+                        palette = palette,
+                        onBack = { activeChild = null },
+                    )
+                }
+
+                AboutChildPage.Licenses -> {
+                    SubPageScaffold(
+                        title = "引用库",
+                        palette = palette,
+                        onBack = { activeChild = null },
+                    ) {
+                        SettingsTonalSection(
+                            header = "第三方开源项目与字体",
+                            palette = palette,
+                        ) {
                             OpenSourceLibraries.forEachIndexed { idx, lib ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            openExternalUrl(context, lib.url)
-                                        }
-                                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                                        .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+                                        .settingsSolidRowPressFeedback(
+                                            enabled = true,
+                                            palette = palette,
+                                            onClick = { openExternalUrl(context, lib.url) },
+                                        )
+                                        .padding(horizontal = SquartorSpacing.Md, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(SquartorSpacing.Xxs),
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Xs),
                                         ) {
                                             Text(
                                                 text = lib.name,
                                                 color = palette.text,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                                style = SquartorTypography.Body.copy(fontWeight = FontWeight.SemiBold),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false),
@@ -974,34 +838,32 @@ internal fun AboutSubPage(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(CircleShape)
-                                                    .background(badgeBg)
-                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                    .background(neutralTagBg)
+                                                    .padding(horizontal = SquartorSpacing.Xs, vertical = 2.dp),
                                             ) {
                                                 Text(
                                                     text = lib.license,
-                                                    color = accentColor,
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = palette.muted,
+                                                    style = SquartorTypography.MicroBadge,
                                                 )
                                             }
                                         }
                                         Text(
                                             text = "${lib.version} · ${lib.description}",
                                             color = palette.muted,
-                                            fontSize = 12.sp,
-                                            lineHeight = 18.sp,
+                                            style = SquartorTypography.Caption.tabularNumbers(),
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Icon(
                                         imageVector = SquartorIcons.OpenInNew,
                                         contentDescription = null,
-                                        tint = palette.muted.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(16.dp),
+                                        tint = palette.text.copy(alpha = 0.34f),
+                                        modifier = Modifier.size(SquartorIconSizes.Inline),
                                     )
                                 }
                                 if (idx < OpenSourceLibraries.lastIndex) {
-                                    SettingsRowDivider(palette, startIndent = 18.dp, endIndent = 18.dp)
+                                    SettingsRowDivider(palette)
                                 }
                             }
                         }
@@ -1022,6 +884,7 @@ internal fun AboutSubPage(
                     retainedChild = null
                 }
             },
+            absorbBackDuringExit = false,
             modifier = Modifier.fillMaxSize(),
         ) {
             val child = overlayChild ?: return@PredictiveBackSubpageHost
@@ -1034,53 +897,41 @@ internal fun AboutSubPage(
             }
         }
 
-        // Floating toast overlay above both AboutSubPage and child sub-pages
+        // Transient floating feedback toast
         AnimatedVisibility(
             visible = feedbackBanner != null,
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
             exit = fadeOut() + scaleOut(targetScale = 0.92f),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = topInset + 15.dp),
+                .padding(top = topInset + SquartorDimensions.TopBarOffset + 4.dp),
         ) {
             feedbackBanner?.let { msg ->
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(
-                            if (isLight) Color.White.copy(alpha = 0.92f) else Color(0xFF211B28).copy(alpha = 0.94f),
+                            if (isLight) SquartorSurfaces.TonalCardLight.copy(alpha = 0.96f)
+                            else SquartorSurfaces.InsetCardDark.copy(alpha = 0.96f),
                         )
                         .border(
-                            width = 0.7.dp,
-                            color = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f),
+                            width = SquartorSurfaces.HairlineWidth,
+                            color = SquartorSurfaces.hairline(isLight),
                             shape = CircleShape,
                         )
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = SquartorSpacing.Md, vertical = SquartorSpacing.Xs),
                 ) {
                     Text(
                         text = msg,
                         color = palette.text,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = SquartorTypography.Caption.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                     )
                 }
             }
         }
 
-        // =========================================================================
-        // LIGHTWEIGHT UPDATE MODAL (ONLY SHOWN ON NEW RELEASE OR NETWORK ERROR)
-        // Uses opaque full-page sheetPageBackdrop for authentic frosted glass like 图2
-        // =========================================================================
-        val sheetHairline = if (isLight) Color.Black.copy(alpha = 0.075f) else Color.White.copy(alpha = 0.095f)
-        val updateNotesFadeMask = remember {
-            Brush.verticalGradient(
-                0.00f to Color.Transparent,
-                0.06f to Color.Black,
-                0.92f to Color.Black,
-                1.00f to Color.Transparent,
-            )
-        }
+        // Update / Release Notes LiquidGlassSheet
         val updateResult = updateSheetResult
         fun dismissUpdateSheet() {
             updateDownloadJob?.cancel()
@@ -1136,20 +987,21 @@ internal fun AboutSubPage(
                 }
             }
         }
-        InWindowVitroBottomSheet(
+
+        LiquidGlassSheet(
             visible = updateResult != null,
             onDismissRequest = { dismissUpdateSheet() },
             palette = palette,
             backdrop = resolvedSheetBackdrop,
-            zIndex = 62f,
-            bottomPadding = 12.dp,
+            zIndex = SquartorZLayer.RootModal,
+            bottomPadding = SquartorSpacing.Sm,
             showGrabber = true,
-            horizontalPadding = 18.dp,
-            verticalPadding = 14.dp,
-            preferOpaqueIosSheet = false,
+            horizontalPadding = SquartorSpacing.ScreenHorizontal,
+            verticalPadding = SquartorSpacing.Md,
         ) {
             if (updateResult != null) {
                 val dlState = updateDownloadState
+                val insetShape = RoundedCornerShape(SquartorRadius.InsetGroup)
                 val headerActionLabel = when {
                     !updateResult.hasUpdate -> "Releases"
                     dlState is UpdateDownloadState.Downloading -> "取消"
@@ -1198,26 +1050,21 @@ internal fun AboutSubPage(
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(SquartorSpacing.Xs),
                 ) {
-                    Box(
-                        modifier = Modifier.size(64.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_squartor_about_icon),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(RoundedCornerShape(14.dp)),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_squartor_about_icon),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(14.dp)),
+                    )
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(badgeBg)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .background(neutralTagBg)
+                            .padding(horizontal = SquartorSpacing.Sm, vertical = SquartorSpacing.Xxs),
                     ) {
                         Text(
                             text = if (updateResult.errorMessage != null) {
@@ -1225,14 +1072,11 @@ internal fun AboutSubPage(
                             } else {
                                 "v$aboutVersionName  →  ${updateResult.latestVersion}"
                             },
-                            color = accentColor,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TabularNumStyle,
+                            color = crispAccentInk,
+                            style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Bold),
                         )
                     }
                     if (updateResult.publishedDate.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(5.dp))
                         val sizeSuffix = if (updateResult.apkSizeBytes > 0L) {
                             " · ${formatUpdateTransferSize(updateResult.apkSizeBytes)}"
                         } else {
@@ -1241,25 +1085,19 @@ internal fun AboutSubPage(
                         Text(
                             text = "发布于 ${updateResult.publishedDate}$sizeSuffix · GitHub Release",
                             color = palette.muted,
-                            fontSize = 11.5.sp,
-                            style = TabularNumStyle,
+                            style = SquartorTypography.MicroBadge,
                         )
                     }
                 }
 
                 if (dlState !is UpdateDownloadState.Idle) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    val statusCardBg = if (isLight) {
-                        Color.Black.copy(alpha = 0.045f)
-                    } else {
-                        Color.White.copy(alpha = 0.065f)
-                    }
+                    Spacer(modifier = Modifier.height(SquartorSpacing.Sm))
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(statusCardBg)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .clip(insetShape)
+                            .background(SquartorSurfaces.insetCard(isLight), insetShape)
+                            .padding(horizontal = SquartorSpacing.Md, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         when (dlState) {
@@ -1283,16 +1121,12 @@ internal fun AboutSubPage(
                                     Text(
                                         text = "正在下载安装包 · $bytesText",
                                         color = palette.text,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        style = TabularNumStyle,
+                                        style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Medium),
                                     )
                                     Text(
                                         text = pctText,
-                                        color = accentColor,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        style = TabularNumStyle,
+                                        color = palette.accentText,
+                                        style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Bold),
                                     )
                                 }
                                 Box(
@@ -1319,8 +1153,7 @@ internal fun AboutSubPage(
                                         "安装包已下载完成，如未自动弹出安装界面请点击右上角「安装」。"
                                     },
                                     color = palette.text,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
+                                    style = SquartorTypography.Caption,
                                 )
                             }
                             is UpdateDownloadState.Failed -> {
@@ -1332,18 +1165,16 @@ internal fun AboutSubPage(
                                     Text(
                                         text = dlState.message,
                                         color = palette.muted,
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp,
+                                        style = SquartorTypography.Caption,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(SquartorSpacing.Xs))
                                     Text(
                                         text = "浏览器打开",
-                                        color = accentColor,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.accentText,
+                                        style = SquartorTypography.Caption.copy(fontWeight = FontWeight.SemiBold),
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(SquartorSpacing.Xs))
                                             .clickable {
                                                 openExternalUrl(context, updateResult.releaseUrl)
                                             }
@@ -1356,37 +1187,28 @@ internal fun AboutSubPage(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.5.dp)
-                        .background(sheetHairline),
-                )
+                Spacer(modifier = Modifier.height(SquartorSpacing.Sm))
 
-                val formattedUpdateNotes = remember(updateResult.errorMessage, updateResult.releaseNotes, palette.text, accentColor) {
+                val formattedUpdateNotes = remember(updateResult.errorMessage, updateResult.releaseNotes, palette.text, palette.accentText) {
                     formatReleaseMarkdown(
                         raw = updateResult.errorMessage ?: updateResult.releaseNotes,
                         textColor = palette.text,
-                        accentColor = accentColor,
+                        accentColor = palette.accentText,
                     )
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 260.dp)
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(brush = updateNotesFadeMask, blendMode = BlendMode.DstIn)
-                        }
+                        .clip(insetShape)
+                        .background(SquartorSurfaces.insetCard(isLight), insetShape)
+                        .scrollEdgeVeil(spec = ScrollEdgeTokens.SheetTop)
                         .verticalScroll(rememberScrollState())
-                        .padding(vertical = 12.dp),
+                        .padding(SquartorSpacing.Md),
                 ) {
                     Text(
                         text = formattedUpdateNotes,
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.5.sp,
+                        style = SquartorTypography.Subhead.copy(fontWeight = FontWeight.Normal),
                     )
                 }
             }

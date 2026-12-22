@@ -108,7 +108,11 @@ internal fun BookRepositoryImportAndStorage.calculateStorageStatsImpl(
                         coversAndFontsBytes += fLen
                         thisBookPrivateBytes += fLen
                     }
-                    nameLower == "book.epub" || nameLower == "book.txt" || nameLower == "book.pdf" -> {
+                    nameLower == "book.epub" ||
+                        nameLower == "book.txt" ||
+                        nameLower == "book.pdf" ||
+                        nameLower == "book.cbz" ||
+                        nameLower == "book.mobi" -> {
                         bookFilesBytes += fLen
                         thisBookPrivateBytes += fLen
                     }

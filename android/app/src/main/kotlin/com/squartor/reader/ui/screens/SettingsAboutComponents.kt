@@ -1,8 +1,6 @@
 package com.squartor.reader.ui.screens
 
-import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,25 +21,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
+import com.squartor.reader.ui.icons.SquartorIcons
+import com.squartor.reader.ui.theme.SquartorDimensions
+import com.squartor.reader.ui.theme.SquartorIconSizes
+import com.squartor.reader.ui.theme.SquartorSpacing
+import com.squartor.reader.ui.theme.SquartorSurfaces
+import com.squartor.reader.ui.theme.SquartorTypography
 
 @Composable
 internal fun AboutIconDetailRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
-    badgeContainerColor: Color,
+    subtitle: String? = null,
+    @Suppress("UNUSED_PARAMETER") badgeContainerColor: Color,
     badgeIconTint: Color,
     palette: AppPalette,
     onClick: () -> Unit,
@@ -50,23 +49,27 @@ internal fun AboutIconDetailRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+            .settingsSolidRowPressFeedback(
+                enabled = true,
+                palette = palette,
+                scaleOnPress = false,
+                tintOnPress = true,
+                onClick = onClick,
+            )
+            .padding(horizontal = SquartorSpacing.Md, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
     ) {
         Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(badgeContainerColor),
+            modifier = Modifier.size(24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = badgeIconTint,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(21.dp),
             )
         }
         Column(
@@ -76,31 +79,32 @@ internal fun AboutIconDetailRow(
             Text(
                 text = title,
                 color = palette.text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = subtitle,
-                color = palette.muted,
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = settingsSecondaryTextColor(palette),
+                    style = SquartorTypography.Caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Icon(
             imageVector = SquartorIcons.ChevronRight,
             contentDescription = null,
-            tint = palette.muted.copy(alpha = 0.62f),
-            modifier = Modifier.size(19.dp),
+            tint = settingsChevronTint(palette),
+            modifier = Modifier.size(SquartorIconSizes.Menu),
         )
     }
 }
 
 /**
- * Apple iOS 26 Three-Part Bottom Sheet Header (strictly matching docs/UI_DESIGN_SPEC.md §1):
- * Left: 34.dp circular neutral glass [×] | Center: 17.sp Bold title | Right: optional 34.dp pill.
+ * Three-part Liquid Glass sheet header:
+ * Left: `34.dp` neutral circular `[×]` | Center: `SheetTitle` | Right: optional `34.dp` action pill.
  */
 @Composable
 internal fun AboutIos26SheetHeader(
@@ -113,38 +117,38 @@ internal fun AboutIos26SheetHeader(
     onTrailingClick: (() -> Unit)? = null,
 ) {
     val isLight = palette.isLight
-    val neutralOrbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+    val neutralOrbBg = if (isLight) Color.Black.copy(alpha = 0.06f) else SquartorSurfaces.InsetOrbDark
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp),
+            .height(SquartorDimensions.SheetTopBarHeight),
     ) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .size(34.dp)
-                .glassPressable(
-                    onClick = onClose,
-                    shape = CircleShape,
-                    tier = GlassPressTier.CapsuleItem,
-                    isDarkSurface = !isLight,
-                )
+                .size(SquartorDimensions.SheetActionOrbSize)
                 .clip(CircleShape)
-                .background(neutralOrbBg),
+                .background(neutralOrbBg)
+                .settingsSolidRowPressFeedback(
+                    enabled = true,
+                    palette = palette,
+                    tintOnPress = false,
+                    onClick = onClose,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = SquartorIcons.Close,
                 contentDescription = "关闭",
-                tint = palette.text.copy(alpha = 0.78f),
-                modifier = Modifier.size(16.dp),
+                tint = palette.text,
+                modifier = Modifier.size(SquartorIconSizes.Inline),
             )
         }
 
         Text(
             text = title,
             color = palette.text,
-            style = opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
+            style = opticalCenteredButtonTextStyle(SquartorTypography.SheetTitle.fontSize, FontWeight.Bold),
             maxLines = 1,
             modifier = Modifier.align(Alignment.Center),
         )
@@ -153,28 +157,28 @@ internal fun AboutIos26SheetHeader(
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .height(34.dp)
-                    .glassPressable(
-                        onClick = onTrailingClick,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = !isLight,
-                    )
+                    .height(SquartorDimensions.SheetActionOrbSize)
                     .clip(CircleShape)
                     .background(
                         if (trailingIsPrimary) {
-                            accentColor.copy(alpha = if (isLight) 0.94f else 0.90f)
+                            accentColor
                         } else {
-                            accentColor.copy(alpha = if (isLight) 0.12f else 0.18f)
+                            if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
                         },
+                    )
+                    .settingsSolidRowPressFeedback(
+                        enabled = true,
+                        palette = palette,
+                        tintOnPress = !trailingIsPrimary,
+                        onClick = onTrailingClick,
                     )
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = trailingLabel,
-                    color = if (trailingIsPrimary) Color.White else accentColor,
-                    style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                    color = if (trailingIsPrimary) Color.White else palette.accentText,
+                    style = opticalCenteredButtonTextStyle(SquartorTypography.Subhead.fontSize, FontWeight.SemiBold),
                     maxLines = 1,
                 )
             }
@@ -186,35 +190,38 @@ internal fun AboutIos26SheetHeader(
 internal fun AboutSubPageActionRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     palette: AppPalette,
     accentColor: Color,
-    badgeBg: Color,
+    @Suppress("UNUSED_PARAMETER") badgeBg: Color,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 13.dp),
+            .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+            .settingsSolidRowPressFeedback(
+                enabled = true,
+                palette = palette,
+                scaleOnPress = false,
+                tintOnPress = true,
+                onClick = onClick,
+            )
+            .padding(horizontal = SquartorSpacing.Md, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(badgeBg),
+            modifier = Modifier.size(24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = accentColor,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(21.dp),
             )
         }
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(SquartorSpacing.Sm))
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -222,24 +229,25 @@ internal fun AboutSubPageActionRow(
             Text(
                 text = title,
                 color = palette.text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = subtitle,
-                color = palette.muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = settingsSecondaryTextColor(palette),
+                    style = SquartorTypography.Caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Icon(
             imageVector = SquartorIcons.ChevronRight,
             contentDescription = null,
-            tint = palette.muted.copy(alpha = 0.65f),
-            modifier = Modifier.size(19.dp),
+            tint = settingsChevronTint(palette),
+            modifier = Modifier.size(SquartorIconSizes.Menu),
         )
     }
 }

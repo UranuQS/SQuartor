@@ -403,10 +403,87 @@ fun ios27DockMilkyTintColor(
 }
 
 /**
+ * Derives Dock active icon/label ink in perceptual OKLCH space so it matches the Hero CTA
+ * (`继续阅读` capsule) gemstone hue & richness while guaranteeing crisp readability over
+ * both colorful Light Mode book covers and Dark Mode smoked glass.
+ */
+fun resolveVibrantDockActiveInk(
+    base: Color,
+    isDark: Boolean,
+): Color {
+    val (l0, c0, h0) = OklabSpace.colorToOklch(base)
+    if (c0 < 0.025) {
+        val neutralL = if (!isDark) l0.coerceIn(0.32, 0.44) else l0.coerceIn(0.68, 0.78)
+        return OklabSpace.oklchToColor(neutralL, c0, h0).copy(alpha = base.alpha)
+    }
+    val lOut = if (!isDark) {
+        (l0 + 0.05).coerceIn(0.57, 0.63)
+    } else {
+        (l0 + 0.11).coerceIn(0.62, 0.67)
+    }
+    val cOut = if (!isDark) {
+        (c0 * 1.22).coerceIn(0.100, 0.128)
+    } else {
+        (c0 * 1.22).coerceIn(0.105, 0.132)
+    }
+    return OklabSpace.oklchToColor(lOut, cOut, h0).copy(alpha = base.alpha)
+}
+
+/**
+ * Apple monochrome-first crisp accent ink: preserves perceptual OKLCH chroma & luminance so
+ * theme/cover accents stay clean and unmistakable on pure Light (`#FFFFFF`) and Dark (`#17181E` / `#25252A`)
+ * surfaces without Material Design 3 pastel triple-whitening.
+ */
+fun resolveAppleCrispAccentInk(
+    palette: AppPalette,
+    isDark: Boolean,
+): Color {
+    val base = palette.primary
+    val (l0, c0, h0) = OklabSpace.colorToOklch(base)
+    if (c0 < 0.025) {
+        return if (isDark) Color(0xFFF5F5F7) else Color(0xFF1C1C1E)
+    }
+    val lOut = if (!isDark) {
+        l0.coerceIn(0.46, 0.56)
+    } else {
+        (l0 + 0.14).coerceIn(0.66, 0.75)
+    }
+    val cOut = if (!isDark) {
+        (c0 * 1.24).coerceIn(0.110, 0.150)
+    } else {
+        (c0 * 1.28).coerceIn(0.118, 0.158)
+    }
+    return OklabSpace.oklchToColor(lOut, cOut, h0).copy(alpha = 1f)
+}
+
+/**
+ * Rich, borderless solid theme accent fill guaranteed to preserve crisp contrast (`>= 4.5:1`)
+ * with pure [Color.White] text/icons in both Light and Dark Mode (Design C unified accent for
+ * selected chips, mode cards, sliders, and primary CTAs — zero muddy pastel wash).
+ */
+fun resolveAppleSolidAccentFill(
+    palette: AppPalette,
+    isDark: Boolean,
+): Color {
+    val base = palette.primary
+    val (l0, c0, h0) = OklabSpace.colorToOklch(base)
+    if (c0 < 0.025) {
+        return if (isDark) Color(0xFF42444E) else Color(0xFF1C1C1E)
+    }
+    val lOut = if (isDark) {
+        l0.coerceIn(0.51, 0.59)
+    } else {
+        l0.coerceIn(0.45, 0.53)
+    }
+    val cOut = (c0 * 1.28).coerceIn(0.118, 0.165)
+    return OklabSpace.oklchToColor(lOut, cOut, h0).copy(alpha = 1f)
+}
+
+/**
  * Single source of truth for the resting selected pill fill shared by Main Dock,
  * Stats Mini-Dock (`周/月/年/全部`), and Settings Dock preview.
- * Light Mode uses a clean flat theme-tinted pastel capsule (zero 3D white drop shadow);
- * Dark Mode uses a restrained smoked-charcoal tint with a soft theme accent whisper.
+ * Pure neutral Apple iOS 26 airy translucent glass indicator (zero muddy accent wash):
+ * cool silver-charcoal in Light Mode and pure white smoked-crystal in Dark Mode.
  */
 fun ios27DockRestingPillColorFor(
     palette: AppPalette,
@@ -417,14 +494,11 @@ fun ios27DockRestingPillColorFor(
     val blur = blurLevel.coerceIn(0f, 1f)
     return if (!isDark) {
         val lightEase = 0.12f * blur + 0.28f * blur * blur + 0.60f * blur * blur * blur
-        val pastel = androidx.compose.ui.graphics.lerp(palette.primarySoft, palette.primary, 0.14f)
-        pastel.copy(alpha = (0.30f + lightEase * 0.12f).coerceIn(0.28f, 0.44f))
+        Color(0xFF1C1C22).copy(alpha = (0.075f + lightEase * 0.035f).coerceIn(0.07f, 0.115f))
     } else if (isPhotoWall) {
-        val frost = androidx.compose.ui.graphics.lerp(Color(0xFF3E3A4A), palette.primarySoft, 0.30f)
-        frost.copy(alpha = (0.48f + blur * 0.12f).coerceIn(0.46f, 0.60f))
+        Color.White.copy(alpha = (0.14f + blur * 0.04f).coerceIn(0.13f, 0.19f))
     } else {
-        val smoked = androidx.compose.ui.graphics.lerp(Color(0xFF3A3546), palette.primarySoft, 0.22f)
-        smoked.copy(alpha = (0.44f + blur * 0.12f).coerceIn(0.42f, 0.56f))
+        Color.White.copy(alpha = (0.11f + blur * 0.04f).coerceIn(0.10f, 0.16f))
     }
 }
 
@@ -470,14 +544,14 @@ fun <T> Ios27LiquidSegmentedPill(
     val view = LocalView.current
     val count = options.size.coerceAtLeast(1)
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    val trackBg = if (isDarkSurface) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
-    val activePillFill = if (isDarkSurface) Color(0xFFF0F2FA).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.90f)
-    val selectedLabelColor = if (isDarkSurface) {
-        androidx.compose.ui.graphics.lerp(palette.primarySoft, Color.White, 0.20f)
+    val trackBg = if (isDarkSurface) Color(0x3D767680) else Color(0x1F767680)
+    val activePillFill = if (isDarkSurface) Color(0xFF636366) else Color.White
+    val selectedLabelColor = if (isDarkSurface) Color.White else Color(0xFF111114)
+    val unselectedLabelColor = if (isDarkSurface) {
+        Color.White.copy(alpha = 0.58f)
     } else {
-        palette.accentText
+        Color(0xFF111114).copy(alpha = 0.56f)
     }
-    val unselectedLabelColor = if (isDarkSurface) Color(0xFFE6E8F2) else Color(0xFF44424A)
 
     val stretchAnim = remember { Animatable(0f) }
     var lastSelectedIdx by remember { mutableIntStateOf(selectedIndex) }

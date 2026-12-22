@@ -458,6 +458,7 @@ internal fun StatsTodayNovelHeroCollapsedCaption(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
+                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 shadow = HeroTitleShadow,
             ),
@@ -471,6 +472,7 @@ internal fun StatsTodayNovelHeroCollapsedCaption(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
+                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 shadow = HeroTitleShadow,
             ),
@@ -484,6 +486,7 @@ internal fun StatsTodayNovelHeroCollapsedCaption(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = TextStyle(
+                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                     shadow = HeroTitleShadow,
                 ),
@@ -570,6 +573,7 @@ internal fun StatsTodayMangaHeroCollapsedCaption(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
+                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 shadow = HeroTitleShadow,
             ),

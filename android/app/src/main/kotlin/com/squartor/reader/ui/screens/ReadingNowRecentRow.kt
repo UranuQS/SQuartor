@@ -241,7 +241,7 @@ internal fun RecentVerticalBookCard(
                 color = palette.text,
                 fontSize = 12.sp,
                 lineHeight = 15.sp,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 fontWeight = FontWeight.Medium,
                 letterSpacing = (-0.1).sp,
                 textAlign = TextAlign.Center,

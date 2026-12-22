@@ -246,14 +246,15 @@ class GlassDockComposeTest {
         assertTrue("Light mid-blur tint should stay restrained (<0.12) so specular rim stays bright: ${midBlurGlass.tint.alpha}", midBlurGlass.tint.alpha < 0.12f)
         assertTrue("Light glass nonlinear brightness should ramp with slider: low=${lowBlurGlass.brightness}, mid=${midBlurGlass.brightness}, full=${fullBlurGlass.brightness}",
             lowBlurGlass.brightness < midBlurGlass.brightness && midBlurGlass.brightness < fullBlurGlass.brightness && fullBlurGlass.brightness >= 0.55f)
-        assertTrue("Light glass should apply iOS-style saturation compensation (>=1.22): ${lowBlurGlass.saturation}", lowBlurGlass.saturation >= 1.22f)
+        assertEquals(0.50f, midBlurGlass.brightness, 0.001f)
+        assertEquals(1.10f, lowBlurGlass.saturation, 0.001f)
         assertTrue("Light tint alpha should ramp smoothly with blur: low=${lowBlurGlass.tint.alpha}, mid=${midBlurGlass.tint.alpha}, full=${fullBlurGlass.tint.alpha}",
             lowBlurGlass.tint.alpha < midBlurGlass.tint.alpha && midBlurGlass.tint.alpha < fullBlurGlass.tint.alpha)
         assertTrue("Light full-blur auxiliary tint should stay translucent (0.20..0.30) without smothering refraction: ${fullBlurGlass.tint.alpha}",
             fullBlurGlass.tint.alpha in 0.20f..0.30f)
 
         val lightDockGlass = lowBlurGlass.withCleanDockFrostedLook(isLight = true, blurLevel = 0.09f)
-        assertTrue("Light Dock glass must preserve saturation compensation (>=1.22): ${lightDockGlass.saturation}", lightDockGlass.saturation >= 1.22f)
+        assertEquals(1.10f, lightDockGlass.saturation, 0.001f)
         val darkDockGlass = lowBlurGlass.withCleanDockFrostedLook(isLight = false, blurLevel = 0.09f)
         assertEquals(1.04f, darkDockGlass.saturation, 0.001f)
     }

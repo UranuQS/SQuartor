@@ -136,6 +136,65 @@ class SharedPreBlurredBackdropTest {
         assertSame(holder, findPreBlurredBackdrop(isolatedCopy, holders))
         assertNull(findPreBlurredBackdrop(unrelatedBackdrop, holders))
         assertNull(findPreBlurredBackdrop(null, holders))
+        assertFalse(holder.isFullFrameBaked)
+    }
+
+    @Test
+    fun shouldRunRootSharedPreBlurBake_upgradesDualBandToFullFrameDuringHeroFreezeOnce() {
+        // Resting Tab 1 dual-band bake (top+bottom only) + Series modal opens under hero freeze:
+        // MUST trigger one immediate full-frame bake so middle-screen Liquid Glass orbs never
+        // sample unbaked (0, 0, 0, 0) black void.
+        assertTrue(
+            shouldRunRootSharedPreBlurBake(
+                useSharedPreBlur = true,
+                needRootBackdrop = true,
+                heroFreezeCapturing = true,
+                hasBaked = true,
+                isFullFrameBaked = false,
+                matchesBlurConfig = true,
+                heroPatchDirty = false,
+                anyMiddleOverlayOpen = true,
+            ),
+        )
+        // Once full-frame is baked with matching blur config, stay frozen (0 redundant bakes).
+        assertFalse(
+            shouldRunRootSharedPreBlurBake(
+                useSharedPreBlur = true,
+                needRootBackdrop = true,
+                heroFreezeCapturing = true,
+                hasBaked = true,
+                isFullFrameBaked = true,
+                matchesBlurConfig = true,
+                heroPatchDirty = false,
+                anyMiddleOverlayOpen = true,
+            ),
+        )
+        // Normal book Hero launch (no middle overlay) preserves zero-rebake freeze.
+        assertFalse(
+            shouldRunRootSharedPreBlurBake(
+                useSharedPreBlur = true,
+                needRootBackdrop = true,
+                heroFreezeCapturing = true,
+                hasBaked = true,
+                isFullFrameBaked = false,
+                matchesBlurConfig = true,
+                heroPatchDirty = false,
+                anyMiddleOverlayOpen = false,
+            ),
+        )
+        // Blur config change while middle overlay is open re-bakes full-frame cleanly.
+        assertTrue(
+            shouldRunRootSharedPreBlurBake(
+                useSharedPreBlur = true,
+                needRootBackdrop = true,
+                heroFreezeCapturing = true,
+                hasBaked = true,
+                isFullFrameBaked = true,
+                matchesBlurConfig = false,
+                heroPatchDirty = false,
+                anyMiddleOverlayOpen = true,
+            ),
+        )
     }
 
     private fun allocateStubGraphicsLayer(): GraphicsLayer {

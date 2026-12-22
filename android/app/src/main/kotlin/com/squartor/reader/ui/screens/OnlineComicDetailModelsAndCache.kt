@@ -380,7 +380,8 @@ internal fun computeCoverlessCurtainTopPx(
 }
 
 internal val UNIFIED_BOTTOM_FADE_POSITIONS = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-internal val UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS = floatArrayOf(0.00f, 0.02f, 0.06f, 0.14f, 0.26f, 0.44f, 0.66f, 0.86f, 1.00f)
+internal val UNIFIED_BOTTOM_FADE_LIGHT_POSITIONS = com.squartor.reader.ui.glass.VITRO_LIGHT_SCROLL_EDGE_POSITIONS
+internal val UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS = com.squartor.reader.ui.glass.VITRO_LIGHT_SCROLL_EDGE_EASE
 internal val UNIFIED_BOTTOM_FADE_DARK_WEIGHTS = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
 internal val UNIFIED_BOTTOM_FADE_DARK_COOL_BLACK = Color(0xFF0C0C11)
 
@@ -395,17 +396,21 @@ internal fun resolveUnifiedBottomDockFadeSpec(
     isLight: Boolean,
     unifiedCanvasBackground: Color,
     miniDockOnly: Boolean = false,
+    hasMiniDock: Boolean = !useShelfSpec,
 ): Triple<Color, Float, Float> {
-    return if (!isLight) {
+    if (!isLight) {
         // Dark Mode uses cool midnight black (#0C0C11) @ 0.96f across 188dp (Main Dock) or 136dp (Mini-Dock only)
         // so Hero landing cards match MainListBottomScrollEdgeFadeHost & BottomMiniDockScrollEdgeFade 1:1
         // with zero bottom-band veil pop on unmount.
-        Triple(UNIFIED_BOTTOM_FADE_DARK_COOL_BLACK, 0.96f, if (miniDockOnly) 136f else 188f)
-    } else if (useShelfSpec) {
-        Triple(unifiedCanvasBackground, 0.44f, if (miniDockOnly) 72f else 84f)
-    } else {
-        Triple(Color.White, 0.44f, if (miniDockOnly) 72f else 84f)
+        return Triple(UNIFIED_BOTTOM_FADE_DARK_COOL_BLACK, 0.96f, if (miniDockOnly) 136f else 188f)
     }
+    val extraDp = when {
+        miniDockOnly -> com.squartor.reader.ui.glass.VITRO_LIGHT_MINI_DOCK_ONLY_EXTRA_DP
+        hasMiniDock -> com.squartor.reader.ui.glass.VITRO_LIGHT_WITH_MINI_DOCK_EXTRA_DP
+        else -> com.squartor.reader.ui.glass.VITRO_LIGHT_MAIN_DOCK_EXTRA_DP
+    }
+    val lightColor = if (useShelfSpec) unifiedCanvasBackground else Color.White
+    return Triple(lightColor, com.squartor.reader.ui.glass.VITRO_LIGHT_SCROLL_EDGE_STRENGTH, extraDp)
 }
 
 /**
@@ -444,7 +449,7 @@ internal fun computeUnifiedBottomDockFadeAlphaAtY(
     if (yPx <= scrimTop) return 0f
     val u = ((yPx - scrimTop) / scrimHeightPx).coerceIn(0f, 1f)
     val weights = if (isLight) UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS else UNIFIED_BOTTOM_FADE_DARK_WEIGHTS
-    val pos = UNIFIED_BOTTOM_FADE_POSITIONS
+    val pos = if (isLight) UNIFIED_BOTTOM_FADE_LIGHT_POSITIONS else UNIFIED_BOTTOM_FADE_POSITIONS
     for (i in 0 until pos.lastIndex) {
         if (u <= pos[i + 1]) {
             val span = (pos[i + 1] - pos[i]).coerceAtLeast(1e-5f)

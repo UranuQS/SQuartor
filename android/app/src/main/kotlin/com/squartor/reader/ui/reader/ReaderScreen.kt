@@ -825,7 +825,7 @@ fun ReaderScreen(
         }
 
         fun startTtsFromOffset(targetChapter: Int, startCharOffset: Int) {
-            if (detectedImageBook) return
+            if (!com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED || detectedImageBook) return
             val pages = pagination.chapterPagesMap[targetChapter].orEmpty()
             val chapterText = if (pages.isNotEmpty()) buildLogicalChapterTextForTts(pages) else null
             if (audiobookHost != null) {
@@ -841,7 +841,7 @@ fun ReaderScreen(
         }
 
         fun openListenPageFromStrip(@Suppress("UNUSED_PARAMETER") anchorBoundsInRoot: Rect?) {
-            if (detectedImageBook) return
+            if (!com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED || detectedImageBook) return
             val pages = pagination.chapterPagesMap[pagination.displayChapterIndex].orEmpty()
             val chapterText = if (pages.isNotEmpty()) buildLogicalChapterTextForTts(pages) else null
             val startOff = pagination.currentActivePageObj?.startCharOffset?.coerceAtLeast(0) ?: 0
@@ -863,7 +863,7 @@ fun ReaderScreen(
         }
 
         fun startOrToggleTts() {
-            if (detectedImageBook) return
+            if (!com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED || detectedImageBook) return
             if (audiobookHost != null) {
                 if (ttsState.active) {
                     audiobookHost.onTogglePlayPause()
@@ -1108,6 +1108,11 @@ fun ReaderScreen(
         val readerBackdropLayer = remember(readerBackdrop) {
             com.squartor.reader.extractVitroBackdropLayer(readerBackdrop)
         }
+        val readerPageKyantBackdrop = com.squartor.reader.ui.glass.rememberGlassSceneLayerBackdropAdapter(
+            sourceBackdrop = persistentReaderBackdrop,
+            sourceCoordsProvider = { readerRootCoordsHolder[0] },
+            fallbackBackgroundColor = readerPaper.background,
+        )
         val labReaderPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
         val readerPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
             blurLevel = style.glassBlurLevel,
@@ -1231,6 +1236,7 @@ fun ReaderScreen(
             com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides readerPreBlurredLayers,
             com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides readerPreBlurredHolders,
             LocalKyantBackdrop provides null,
+            com.squartor.reader.ui.glass.LocalReaderPageKyantBackdrop provides readerPageKyantBackdrop,
             LocalReadingStyle provides style,
             LocalReaderMangaMode provides isMangaUiMode,
             LocalSuspendMangaEnhanceShader provides (!immersiveReady || isClosing),

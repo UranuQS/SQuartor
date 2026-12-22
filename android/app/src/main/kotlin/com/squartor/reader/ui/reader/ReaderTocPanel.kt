@@ -15,6 +15,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -258,7 +260,7 @@ internal fun ReaderTocFloatingPanel(
     colorSemantics: Map<Int, String> = emptyMap(),
     onSelectAnnotation: ((ReaderAnnotation) -> Unit)? = null,
     onDeleteAnnotation: ((String) -> Unit)? = null,
-    onExportMarkdown: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onExportMarkdown: (() -> Unit)? = null,
     isMangaMode: Boolean = false,
     bookImages: List<BookImageItem> = emptyList(),
     resolveChapterThumbSrc: (suspend (Int) -> String?)? = null,
@@ -500,10 +502,8 @@ internal fun ReaderTocFloatingPanel(
         }
     }
 
-    val selectedAccent = if (glass.dark) {
-        lerpColor(palette.primarySoft, Color.White, 0.22f)
-    } else {
-        palette.accentText
+    val selectedAccent = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
     val totalAnnotationsCount = book.bookmarks.size + annotations.size
     var activeAnnotationFilter by remember(book.id) { mutableStateOf(TocAnnotationFilter.All) }
@@ -513,12 +513,11 @@ internal fun ReaderTocFloatingPanel(
     }
     val activeBookmarksListState = annotationFilterListStates[activeAnnotationFilter] ?: bookmarksListState
 
-    val activeScrollState = if (showBookmarks) activeBookmarksListState else listState
-    val scrollFadeMaskModifier = Modifier.scrollEdgeVeil(
-        spec = ScrollEdgeTokens.TocSheet,
-        enableTop = if (isMangaGridActive) mangaGridState.canScrollBackward else activeScrollState.canScrollBackward,
-        enableBottom = if (isMangaGridActive) mangaGridState.canScrollForward else activeScrollState.canScrollForward,
-        enabled = true,
+    val mangaGridScrollVeil = Modifier.scrollEdgeVeil(
+        spec = ScrollEdgeTokens.Footnote,
+        enableTop = mangaGridState.canScrollBackward,
+        enableBottom = mangaGridState.canScrollForward,
+        enabled = isMangaGridActive,
     )
 
     val filteredUnifiedItems = remember(book.bookmarks, annotations, activeAnnotationFilter, activeColorFilterArgb) {
@@ -530,12 +529,181 @@ internal fun ReaderTocFloatingPanel(
         )
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(28.dp)),
     ) {
-        if (showBookmarks) {
+        // 1. Pinned Top Header (always cleanly separated above TOC / Annotations / Manga Grid — zero card bleed)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp),
+            ) {
+                val selectedTabIndex = if (showBookmarks) 1 else 0
+                val trackBg = glass.solidTrack
+                // Unified iOS 26 opaque segmented track + elevated solid white/charcoal thumb + crisp monochrome labels
+                val activePillFill = glass.solidActiveThumb
+                val selectedLabelColor = if (glass.dark) Color.White else Color(0xFF111114)
+                val unselectedLabelColor = if (glass.dark) {
+                    Color.White.copy(alpha = 0.56f)
+                } else {
+                    Color(0xFF111114).copy(alpha = 0.54f)
+                }
+
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .width(184.dp)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(trackBg)
+                        .padding(3.dp),
+                ) {
+                    val segmentWidth = maxWidth / 2f
+                    val indicatorOffset by animateDpAsState(
+                        targetValue = segmentWidth * selectedTabIndex,
+                        animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
+                        label = "tocHeaderPillOffset",
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .offset(x = indicatorOffset)
+                            .width(segmentWidth)
+                            .fillMaxHeight()
+                            .then(
+                                if (!glass.dark) {
+                                    Modifier.shadow(
+                                        elevation = 1.5.dp,
+                                        shape = CircleShape,
+                                        ambientColor = Color.Black.copy(alpha = 0.08f),
+                                        spotColor = Color.Black.copy(alpha = 0.12f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clip(CircleShape)
+                            .background(activePillFill),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf(false to "目录", true to "标注").forEach { (isBmTab, label) ->
+                            val active = showBookmarks == isBmTab
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .glassPressable(
+                                        onClick = {
+                                            if (showBookmarks != isBmTab) {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                onToggleBookmarks(isBmTab)
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        tier = GlassPressTier.CapsuleItem,
+                                        enabled = isInteractive,
+                                        haptic = null,
+                                        isDarkSurface = glass.dark,
+                                    )
+                                    .vitroFingerSpotlight(
+                                        shape = CircleShape,
+                                        accentColor = palette.accentText,
+                                        isDarkSurface = glass.dark,
+                                        maxRadiusDp = 50.dp,
+                                        intensity = 0.90f,
+                                    ),
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) selectedLabelColor else unselectedLabelColor,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                val closeFill = glass.solidOrb
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .glassPressable(
+                            onClick = onClosePanel,
+                            shape = CircleShape,
+                            tier = GlassPressTier.Orb,
+                            enabled = isInteractive,
+                            haptic = HapticFeedbackType.TextHandleMove,
+                            isDarkSurface = glass.dark,
+                            contentDescription = "关闭",
+                        )
+                        .vitroFingerSpotlight(
+                            shape = CircleShape,
+                            accentColor = palette.accentText,
+                            isDarkSurface = glass.dark,
+                            maxRadiusDp = 38.dp,
+                            intensity = 0.95f,
+                        )
+                        .clip(CircleShape)
+                        .background(closeFill),
+                ) {
+                    Icon(
+                        imageVector = SquartorIcons.Close,
+                        contentDescription = null,
+                        tint = glass.text,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        // 2. Bounded Content Stage with smooth directional slide + fade between 目录 and 标注
+        AnimatedContent(
+            targetState = showBookmarks,
+            transitionSpec = {
+                val dir = if (targetState) 1 else -1
+                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { w -> dir * (w / 5) } +
+                    fadeIn(tween(200, easing = FastOutSlowInEasing)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { w -> -dir * (w / 6) } +
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)),
+                    )
+                    .using(SizeTransform(clip = true))
+            },
+            label = "tocPanelRootTabSlide",
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clipToBounds(),
+        ) { targetShowBookmarks ->
+            val targetIsWebComicPageGrid = book.format == com.squartor.reader.model.BookFormat.webComic &&
+                isMangaMode &&
+                !targetShowBookmarks &&
+                currentChapterPageImageSrcs.isNotEmpty() &&
+                onSelectPageInCurrentChapter != null
+            val targetIsMangaGridActive = isMangaMode &&
+                !targetShowBookmarks &&
+                (targetIsWebComicPageGrid || (book.format != com.squartor.reader.model.BookFormat.webComic && book.chapters.isNotEmpty()))
+
+            Box(modifier = Modifier.fillMaxSize()) {
+            if (targetShowBookmarks) {
             val context = LocalContext.current
             val readingStyle = LocalReadingStyle.current
             val bookExcerptFontFamily = remember(context, readingStyle.fontPath, readingStyle.fontWeightValue) {
@@ -555,7 +723,7 @@ internal fun ReaderTocFloatingPanel(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 14.dp, end = 14.dp, top = 60.dp, bottom = 14.dp),
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -575,68 +743,54 @@ internal fun ReaderTocFloatingPanel(
                     }
                 }
             } else {
-                // Direction-aware sliding stage: color-dot strip + list slide together per filter tab
-                // so switching to "书签" never causes a vertical jump.
-                AnimatedContent(
-                    targetState = activeAnnotationFilter,
-                    transitionSpec = {
-                        val dir = resolveTocAnnotationFilterSlideDirection(
-                            initialOrdinal = initialState.ordinal,
-                            targetOrdinal = targetState.ordinal,
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Option A: Single flat borderless filter row (inline text tabs + right-aligned highlight color dots)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    ) {
+                        TocAnnotationFilterTextTabs(
+                            selectedFilter = activeAnnotationFilter,
+                            onSelectFilter = { filter ->
+                                if (activeAnnotationFilter != filter) {
+                                    revealedItemKey = null
+                                    renamingBookmarkId = null
+                                    activeAnnotationFilter = filter
+                                    if (filter == TocAnnotationFilter.Bookmarks) {
+                                        activeColorFilterArgb = null
+                                    }
+                                }
+                            },
+                            glass = glass,
+                            enabled = isInteractive,
                         )
-                        val enterDur = 210
-                        val exitDur = 160
-                        (slideInHorizontally(tween(enterDur, easing = FastOutSlowInEasing)) { w ->
-                            dir * (w / 4)
-                        } + fadeIn(tween(enterDur, easing = FastOutSlowInEasing)))
-                            .togetherWith(
-                                slideOutHorizontally(tween(exitDur, easing = FastOutSlowInEasing)) { w ->
-                                    -dir * (w / 4)
-                                } + fadeOut(tween(exitDur, easing = FastOutSlowInEasing)),
-                            )
-                            .using(SizeTransform(clip = false))
-                    },
-                    label = "tocAnnotationFilterSlide",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 92.dp),
-                ) { targetFilter ->
-                    val pageShowColorDots = annotations.isNotEmpty() && targetFilter != TocAnnotationFilter.Bookmarks
-                    val pageItems = remember(book.bookmarks, annotations, targetFilter, activeColorFilterArgb) {
-                        buildUnifiedAnnotationItems(
-                            bookmarks = book.bookmarks,
-                            annotations = annotations,
-                            filter = targetFilter,
-                            colorFilterArgb = activeColorFilterArgb,
-                        )
-                    }
-                    val pageListState = annotationFilterListStates[targetFilter] ?: bookmarksListState
-                    val pageScrollVeil = Modifier.scrollEdgeVeil(
-                        spec = ScrollEdgeTokens.TocSheet,
-                        enableTop = pageListState.canScrollBackward,
-                        enableBottom = pageListState.canScrollForward,
-                        enabled = true,
-                    )
 
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (pageShowColorDots) {
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        AnimatedVisibility(
+                            visible = annotations.isNotEmpty() && activeAnnotationFilter != TocAnnotationFilter.Bookmarks,
+                            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.86f, animationSpec = tween(180, easing = FastOutSlowInEasing)),
+                            exit = fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                scaleOut(targetScale = 0.86f, animationSpec = tween(130, easing = FastOutSlowInEasing)),
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(bottom = 2.dp),
                             ) {
                                 SquartorHighlightPalette.forEach { swatch ->
                                     val active = activeColorFilterArgb == swatch.argb
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .size(19.dp)
+                                            .size(15.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 Color(swatch.argb).copy(
-                                                    alpha = if (activeColorFilterArgb == null || active) 1f else 0.36f,
+                                                    alpha = if (activeColorFilterArgb == null || active) 1f else 0.34f,
                                                 ),
                                             )
                                             .clickable(enabled = isInteractive) {
@@ -649,39 +803,84 @@ internal fun ReaderTocFloatingPanel(
                                                 imageVector = SquartorIcons.Check,
                                                 contentDescription = null,
                                                 tint = Color.White,
-                                                modifier = Modifier.size(11.dp),
+                                                modifier = Modifier.size(9.5.dp),
                                             )
                                         }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        if (pageItems.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "当前筛选下暂无标注",
-                                    color = glass.muted,
-                                    fontSize = 13.sp,
+                    // Direction-aware sliding stage across filter tabs with rock-solid vertical baseline
+                    AnimatedContent(
+                        targetState = activeAnnotationFilter,
+                        transitionSpec = {
+                            val dir = resolveTocAnnotationFilterSlideDirection(
+                                initialOrdinal = initialState.ordinal,
+                                targetOrdinal = targetState.ordinal,
+                            )
+                            val enterDur = 210
+                            val exitDur = 160
+                            (slideInHorizontally(tween(enterDur, easing = FastOutSlowInEasing)) { w ->
+                                dir * (w / 4)
+                            } + fadeIn(tween(enterDur, easing = FastOutSlowInEasing)))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(exitDur, easing = FastOutSlowInEasing)) { w ->
+                                        -dir * (w / 4)
+                                    } + fadeOut(tween(exitDur, easing = FastOutSlowInEasing)),
                                 )
-                            }
-                        } else {
-                            LazyColumn(
-                                state = pageListState,
-                                userScrollEnabled = isInteractive,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .then(pageScrollVeil),
-                                contentPadding = PaddingValues(start = 12.dp, end = 14.dp, top = 4.dp, bottom = 24.dp),
-                            ) {
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "tocAnnotationFilterSlide",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) { targetFilter ->
+                        val pageItems = remember(book.bookmarks, annotations, targetFilter, activeColorFilterArgb) {
+                            buildUnifiedAnnotationItems(
+                                bookmarks = book.bookmarks,
+                                annotations = annotations,
+                                filter = targetFilter,
+                                colorFilterArgb = activeColorFilterArgb,
+                            )
+                        }
+                        val pageListState = annotationFilterListStates[targetFilter] ?: bookmarksListState
+                        val pageScrollVeil = Modifier.scrollEdgeVeil(
+                            spec = ScrollEdgeTokens.Footnote,
+                            enableTop = pageListState.canScrollBackward,
+                            enableBottom = pageListState.canScrollForward,
+                            enabled = true,
+                        )
+
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (pageItems.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "当前筛选下暂无标注",
+                                        color = glass.muted,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = pageListState,
+                                    flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
+                                    userScrollEnabled = isInteractive,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(bottom = 12.dp)
+                                        .then(pageScrollVeil),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 2.dp, bottom = 4.dp),
+                                ) {
                                 itemsIndexed(pageItems, key = { _, item -> item.key }) { _, item ->
                                     when (item) {
                                         is UnifiedAnnotationItem.BookmarkItem -> {
@@ -773,136 +972,75 @@ internal fun ReaderTocFloatingPanel(
                         }
                     }
                 }
-
-                // Stationary borderless annotation filter pill + Export Markdown light button
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+            }
+        }
+            } else if (targetIsMangaGridActive) {
+                // 2-column manga thumbnail TOC grid: fast visual jump across tankobon pages with active-page badge.
+                val thumbPlaceholderBg = glass.solidCard
+                val tileShape = RoundedCornerShape(10.dp)
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 56.dp),
+                        .fillMaxSize()
+                        .padding(bottom = 12.dp)
+                        .then(mangaGridScrollVeil),
                 ) {
-                    TocAnnotationFilterSegmentedPill(
-                        selectedFilter = activeAnnotationFilter,
-                        onSelectFilter = { filter ->
-                            if (activeAnnotationFilter != filter) {
-                                revealedItemKey = null
-                                renamingBookmarkId = null
-                                activeAnnotationFilter = filter
-                                if (filter == TocAnnotationFilter.Bookmarks) {
-                                    activeColorFilterArgb = null
+                    val gridItemCount = if (targetIsWebComicPageGrid) currentChapterPageImageSrcs.size else book.chapters.size
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        state = mangaGridState,
+                        flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
+                        userScrollEnabled = isInteractive,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 0.dp, bottom = 4.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(count = gridItemCount, key = { it }) { idx ->
+                            val selected = if (targetIsWebComicPageGrid) idx == currentPageIndex else idx == currentChapterIndex
+                            val knownSrc = if (targetIsWebComicPageGrid) {
+                                currentChapterPageImageSrcs.getOrNull(idx)
+                            } else {
+                                bookImageByChapter[idx]
+                            }
+                            val resolvedSrc by produceState<String?>(initialValue = knownSrc, idx, knownSrc, targetIsWebComicPageGrid) {
+                                if (knownSrc != null) {
+                                    value = knownSrc
+                                } else if (!targetIsWebComicPageGrid && resolveChapterThumbSrc != null) {
+                                    value = resolveChapterThumbSrc.invoke(idx)
                                 }
                             }
-                        },
-                        selectedAccent = selectedAccent,
-                        palette = palette,
-                        glass = glass,
-                        enabled = isInteractive,
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    if (onExportMarkdown != null) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(CircleShape)
-                                .background(glass.solidOrb)
-                                .glassPressable(
-                                    onClick = onExportMarkdown,
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.CapsuleItem,
-                                    enabled = isInteractive,
-                                    haptic = HapticFeedbackType.TextHandleMove,
-                                    isDarkSurface = glass.dark,
-                                    contentDescription = "导出 Markdown 书摘",
-                                )
-                                .padding(horizontal = 9.dp),
-                        ) {
-                            Icon(
-                                imageVector = SquartorIcons.Share,
-                                contentDescription = null,
-                                tint = glass.text,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = "导出 MD",
-                                color = glass.text,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-        } else if (isMangaGridActive) {
-            // 3-column manga thumbnail TOC grid: fast visual jump across tankobon pages with active-page badge.
-            val thumbPlaceholderBg = glass.solidCard
-            val tileShape = RoundedCornerShape(10.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(scrollFadeMaskModifier),
-            ) {
-                val gridItemCount = if (isWebComicPageGrid) currentChapterPageImageSrcs.size else book.chapters.size
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    state = mangaGridState,
-                    userScrollEnabled = isInteractive,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 66.dp, bottom = 24.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(count = gridItemCount, key = { it }) { idx ->
-                        val selected = if (isWebComicPageGrid) idx == currentPageIndex else idx == currentChapterIndex
-                        val knownSrc = if (isWebComicPageGrid) {
-                            currentChapterPageImageSrcs.getOrNull(idx)
-                        } else {
-                            bookImageByChapter[idx]
-                        }
-                        val resolvedSrc by produceState<String?>(initialValue = knownSrc, idx, knownSrc, isWebComicPageGrid) {
-                            if (knownSrc != null) {
-                                value = knownSrc
-                            } else if (!isWebComicPageGrid && resolveChapterThumbSrc != null) {
-                                value = resolveChapterThumbSrc.invoke(idx)
+                            val thumbBmp by produceState<ImageBitmap?>(
+                                initialValue = resolvedSrc?.let { ReaderGalleryThumbCache.get(it) },
+                                resolvedSrc,
+                            ) {
+                                val src = resolvedSrc ?: return@produceState
+                                value = ReaderGalleryThumbCache.get(src) ?: ReaderGalleryThumbCache.load(src)
                             }
-                        }
-                        val thumbBmp by produceState<ImageBitmap?>(
-                            initialValue = resolvedSrc?.let { ReaderGalleryThumbCache.get(it) },
-                            resolvedSrc,
-                        ) {
-                            val src = resolvedSrc ?: return@produceState
-                            value = ReaderGalleryThumbCache.get(src) ?: ReaderGalleryThumbCache.load(src)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(0.69f)
-                                .clip(tileShape)
-                                .background(thumbPlaceholderBg)
-                                .border(
-                                    width = if (selected) 2.dp else 0.6.dp,
-                                    color = if (selected) {
-                                        selectedAccent
-                                    } else if (glass.dark) {
-                                        Color.White.copy(alpha = 0.12f)
-                                    } else {
-                                        Color.Black.copy(alpha = 0.08f)
-                                    },
-                                    shape = tileShape,
-                                )
-                                .glassPressable(
-                                    onClick = {
-                                        if (isWebComicPageGrid) {
-                                            onSelectPageInCurrentChapter(idx)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(0.69f)
+                                    .clip(tileShape)
+                                    .background(thumbPlaceholderBg)
+                                    .border(
+                                        width = if (selected) 2.dp else 0.6.dp,
+                                        color = if (selected) {
+                                            selectedAccent
+                                        } else if (glass.dark) {
+                                            Color.White.copy(alpha = 0.12f)
                                         } else {
-                                            onSelectChapter(idx)
-                                        }
-                                    },
+                                            Color.Black.copy(alpha = 0.08f)
+                                        },
+                                        shape = tileShape,
+                                    )
+                                    .glassPressable(
+                                        onClick = {
+                                            if (targetIsWebComicPageGrid) {
+                                                onSelectPageInCurrentChapter(idx)
+                                            } else {
+                                                onSelectChapter(idx)
+                                            }
+                                        },
                                     shape = tileShape,
                                     tier = GlassPressTier.Row,
                                     enabled = isInteractive,
@@ -925,7 +1063,7 @@ internal fun ReaderTocFloatingPanel(
                                     color = glass.subtle,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                     modifier = Modifier.align(Alignment.Center),
                                 )
                             }
@@ -950,7 +1088,7 @@ internal fun ReaderTocFloatingPanel(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                 )
                             }
                         }
@@ -1076,7 +1214,7 @@ internal fun ReaderTocFloatingPanel(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                     )
                                 }
                             }
@@ -1087,7 +1225,7 @@ internal fun ReaderTocFloatingPanel(
                         var chapterTitleOverflow by remember(row.title) { mutableStateOf(false) }
                         Text(
                             text = row.title,
-                            color = if (selected) selectedAccent else glass.text.copy(alpha = 0.92f),
+                            color = if (selected) glass.text else glass.text.copy(alpha = 0.88f),
                             fontSize = if (isParent && depth == 0) 14.5.sp else 14.sp,
                             fontWeight = when {
                                 selected -> FontWeight.SemiBold
@@ -1127,10 +1265,13 @@ internal fun ReaderTocFloatingPanel(
                 }
             }
 
+            // Bounded 20.dp rounded-card viewport below the pinned header: keeps both top and bottom
+            // card corners razor-clean at every scroll position with zero header bleed or foggy bottom smear.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(scrollFadeMaskModifier),
+                    .padding(start = 14.dp, end = 18.dp, bottom = 14.dp)
+                    .clip(cardFullShape),
             ) {
                 val totalBlocks = tocTopLevelBlocks.size
                 val curtainEnter = remember {
@@ -1147,10 +1288,11 @@ internal fun ReaderTocFloatingPanel(
                 }
                 LazyColumn(
                     state = listState,
+                    flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                     userScrollEnabled = isInteractive,
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 66.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(0.dp),
                 ) {
                     tocTopLevelBlocks.forEachIndexed { blockIdx, (header, descendants) ->
                         val isFirstBlock = blockIdx == 0
@@ -1259,10 +1401,10 @@ internal fun ReaderTocFloatingPanel(
         }
 
         // Draggable right-edge fast scrollbar thumb (#11a)
-        if (isMangaGridActive) {
+        if (targetIsMangaGridActive) {
             ReaderPanelGridFastScrollbar(
                 gridState = mangaGridState,
-                totalCount = if (isWebComicPageGrid) currentChapterPageImageSrcs.size else book.chapters.size,
+                totalCount = if (targetIsWebComicPageGrid) currentChapterPageImageSrcs.size else book.chapters.size,
                 columns = 2,
                 palette = palette,
                 glass = glass,
@@ -1270,161 +1412,22 @@ internal fun ReaderTocFloatingPanel(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(top = 66.dp, bottom = 24.dp),
+                    .padding(top = 4.dp, bottom = 18.dp, end = 3.dp),
             )
         } else {
             ReaderPanelFastScrollbar(
-                listState = if (showBookmarks) activeBookmarksListState else listState,
-                totalCount = if (showBookmarks) filteredUnifiedItems.size else lazyTocItemCount,
+                listState = if (targetShowBookmarks) activeBookmarksListState else listState,
+                totalCount = if (targetShowBookmarks) filteredUnifiedItems.size else lazyTocItemCount,
                 palette = palette,
                 glass = glass,
                 enabled = isInteractive,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(top = if (showBookmarks) 96.dp else 60.dp, bottom = 16.dp, end = 3.dp),
+                    .padding(top = if (targetShowBookmarks) 40.dp else 8.dp, bottom = 22.dp, end = 3.dp),
             )
         }
-
-        // Floating header (relies cleanly on ScrollChrome edge veil — no redundant double-mask scrim)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 11.dp, bottom = 18.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp),
-            ) {
-                val selectedTabIndex = if (showBookmarks) 1 else 0
-                val trackBg = glass.solidTrack
-                // Unified iOS 26 opaque segmented track + elevated solid white/charcoal thumb
-                val activePillFill = glass.solidActiveThumb
-                val selectedLabelColor = if (glass.dark) {
-                    lerpColor(palette.primarySoft, Color.White, 0.20f)
-                } else {
-                    palette.accentText
-                }
-                val unselectedLabelColor = if (glass.dark) Color(0xFFE6E8F2) else Color(0xFF44424A)
-
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .width(184.dp)
-                        .height(38.dp)
-                        .clip(CircleShape)
-                        .background(trackBg)
-                        .padding(3.dp),
-                ) {
-                    val segmentWidth = maxWidth / 2f
-                    val indicatorOffset by animateDpAsState(
-                        targetValue = segmentWidth * selectedTabIndex,
-                        animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
-                        label = "tocHeaderPillOffset",
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .offset(x = indicatorOffset)
-                            .width(segmentWidth)
-                            .fillMaxHeight()
-                            .then(
-                                if (!glass.dark) {
-                                    Modifier.shadow(
-                                        elevation = 1.5.dp,
-                                        shape = CircleShape,
-                                        ambientColor = Color.Black.copy(alpha = 0.08f),
-                                        spotColor = Color.Black.copy(alpha = 0.12f),
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .clip(CircleShape)
-                            .background(activePillFill),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        listOf(false to "目录", true to "标注 ($totalAnnotationsCount)").forEach { (isBmTab, label) ->
-                            val active = showBookmarks == isBmTab
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .glassPressable(
-                                        onClick = {
-                                            if (showBookmarks != isBmTab) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                onToggleBookmarks(isBmTab)
-                                            }
-                                        },
-                                        shape = CircleShape,
-                                        tier = GlassPressTier.CapsuleItem,
-                                        enabled = isInteractive,
-                                        haptic = null,
-                                        isDarkSurface = glass.dark,
-                                    )
-                                    .vitroFingerSpotlight(
-                                        shape = CircleShape,
-                                        accentColor = palette.accentText,
-                                        isDarkSurface = glass.dark,
-                                        maxRadiusDp = 50.dp,
-                                        intensity = 0.90f,
-                                    ),
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (active) selectedLabelColor else unselectedLabelColor,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                val closeFill = glass.solidOrb
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .glassPressable(
-                            onClick = onClosePanel,
-                            shape = CircleShape,
-                            tier = GlassPressTier.Orb,
-                            enabled = isInteractive,
-                            haptic = HapticFeedbackType.TextHandleMove,
-                            isDarkSurface = glass.dark,
-                            contentDescription = "关闭",
-                        )
-                        .vitroFingerSpotlight(
-                            shape = CircleShape,
-                            accentColor = palette.accentText,
-                            isDarkSurface = glass.dark,
-                            maxRadiusDp = 38.dp,
-                            intensity = 0.95f,
-                        )
-                        .clip(CircleShape)
-                        .background(closeFill),
-                ) {
-                    Icon(
-                        imageVector = SquartorIcons.Close,
-                        contentDescription = null,
-                        tint = glass.text,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
+        }
         }
     }
 }

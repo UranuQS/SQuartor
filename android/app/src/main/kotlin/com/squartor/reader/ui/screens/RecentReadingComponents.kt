@@ -345,7 +345,7 @@ internal fun RecentReadingGridCard(
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             lineHeight = 15.sp,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

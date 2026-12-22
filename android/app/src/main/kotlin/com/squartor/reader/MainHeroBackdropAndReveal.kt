@@ -882,16 +882,13 @@ internal fun HeroBackdropPaperFillLeaf(
 }
 
 /**
- * [2.5] Landing border, Stats poster vignette & crisp frame, series progress bar,
+ * [2.5] Landing border, Stats poster vignette & crisp frame,
  * and 6dp skeuomorphic spine crease decoration layer (zIndex 2f).
  */
 @Composable
 internal fun HeroLandingChromeDecorationLayer(
     effectiveLandingBook: BookEntry,
     effectiveLandingSlotKind: HeroLandingSlotKind,
-    landingPalette: AppPalette,
-    landingProgressProvider: () -> Double,
-    landingFinishedProvider: () -> Boolean,
     isLight: Boolean,
     screenW: Float,
     screenH: Float,
@@ -905,12 +902,11 @@ internal fun HeroLandingChromeDecorationLayer(
     resolveCoverBoxState: (FloatArray) -> Boolean,
     resolveHeroSeriesClipRect: () -> Rect?,
 ) {
-    val seriesClipCornerPx = with(rootDensity) { 28.dp.toPx() }
-    val heroSeriesProgressHPx = with(rootDensity) { 3.dp.toPx() }
+    val seriesClipCornerPx = with(rootDensity) { 26.dp.toPx() }
     val heroRimStrokeNormalPx = with(rootDensity) { 0.7.dp.toPx() }
     val heroRimStrokeSeriesPx = with(rootDensity) { 0.5.dp.toPx() }
     val seriesClipPath = remember { Path() }
-    val heroProgressClipPath = remember { Path() }
+    val heroChromeClipPath = remember { Path() }
     val scratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
 
     Box(
@@ -932,16 +928,19 @@ internal fun HeroLandingChromeDecorationLayer(
                 val isSeriesGridLanding = slotKind == HeroLandingSlotKind.SeriesGrid &&
                     launchedFromSeriesSheetState.value &&
                     shelfSeriesSheetOpenState.value
+                val isSeriesListLanding = slotKind == HeroLandingSlotKind.SeriesList &&
+                    launchedFromSeriesSheetState.value &&
+                    shelfSeriesSheetOpenState.value
                 val isShelfListLanding = slotKind == HeroLandingSlotKind.ShelfList
                 val isShelfGrid3Landing = slotKind == HeroLandingSlotKind.ShelfGrid3
                 val isRecentReadingLanding = slotKind == HeroLandingSlotKind.RecentReadingGrid ||
                     slotKind == HeroLandingSlotKind.RecentReadingList
                 val isReadingNowRecentLanding = slotKind == HeroLandingSlotKind.ReadingNowRecent
                 val isStatsPosterLanding = slotKind == HeroLandingSlotKind.StatsPosterTile
-                if (!isSeriesGridLanding && !isShelfListLanding && !isShelfGrid3Landing && !isRecentReadingLanding && !isReadingNowRecentLanding && !isStatsPosterLanding) {
+                if (!isSeriesGridLanding && !isSeriesListLanding && !isShelfListLanding && !isShelfGrid3Landing && !isRecentReadingLanding && !isReadingNowRecentLanding && !isStatsPosterLanding) {
                     return@drawBehind
                 }
-                // 描边/进度条跟随“有效封面框”：seamless 取封面框，否则取 card（二者均来自 HeroFrameGeometry 同一帧结果，无重算）。
+                // 描边与书脊压痕跟随“有效封面框”：seamless 取封面框，否则取 card（二者均来自 HeroFrameGeometry 同一帧结果，无重算）。
                 val hasSeamlessBox = resolveCoverBoxState(scratch)
                 val curLeft = if (hasSeamlessBox) scratch[0] else scratch[HeroGeo.CARD_LEFT]
                 val curTop = if (hasSeamlessBox) scratch[1] else scratch[HeroGeo.CARD_TOP]
@@ -957,12 +956,12 @@ internal fun HeroLandingChromeDecorationLayer(
                     scratch[HeroGeo.CARD_CORNER]
                 }
 
-                fun drawLandingRimAndBar() {
+                fun drawLandingRimAndSpine() {
                     if (isStatsPosterLanding) {
                         // Exact 1:1 handoff with StatsScreen's focused uncropped cover:
                         // subtle perimeter radial vignette + bottom cushion + crisp 2dp white / 1dp dark frame!
-                        heroProgressClipPath.rewind()
-                        heroProgressClipPath.addRoundRect(
+                        heroChromeClipPath.rewind()
+                        heroChromeClipPath.addRoundRect(
                             RoundRect(
                                 left = curLeft,
                                 top = curTop,
@@ -971,7 +970,7 @@ internal fun HeroLandingChromeDecorationLayer(
                                 cornerRadius = CornerRadius(curCornerPx, curCornerPx),
                             ),
                         )
-                        clipPath(heroProgressClipPath) {
+                        clipPath(heroChromeClipPath) {
                             val rad = hypot(curW, curH) * 0.56f
                             drawRect(
                                 brush = Brush.radialGradient(
@@ -1009,42 +1008,14 @@ internal fun HeroLandingChromeDecorationLayer(
                         )
                         return
                     }
-                    val landingProgress = landingProgressProvider()
-                    val landingFinished = landingFinishedProvider()
-                    if (isSeriesGridLanding && (landingProgress > 0.0 || landingFinished)) {
-                        heroProgressClipPath.rewind()
-                        heroProgressClipPath.addRoundRect(
-                            RoundRect(
-                                left = curLeft,
-                                top = curTop,
-                                right = curLeft + curW,
-                                bottom = curTop + curH,
-                                cornerRadius = CornerRadius(curCornerPx, curCornerPx),
-                            ),
-                        )
-                        val progFrac = if (landingFinished) 1f else landingProgress.toFloat().coerceIn(0.06f, 1f)
-                        val barTop = curTop + curH - heroSeriesProgressHPx
-                        clipPath(heroProgressClipPath) {
-                            drawRect(
-                                color = Color.Black.copy(alpha = 0.34f * chromeReveal),
-                                topLeft = Offset(curLeft, barTop),
-                                size = Size(curW, heroSeriesProgressHPx),
-                            )
-                            drawRect(
-                                color = landingPalette.primary.copy(alpha = chromeReveal),
-                                topLeft = Offset(curLeft, barTop),
-                                size = Size(curW * progFrac, heroSeriesProgressHPx),
-                            )
-                        }
-                    }
                     // Match BookCoverFrame's exact 6.dp left skeuomorphic spine crease so landing on
-                    // ShelfGrid3 / ShelfList / ReadingNow never pops the left spine shadow mask on handoff.
+                    // ShelfGrid3 / ShelfList / SeriesGrid / SeriesList / ReadingNow never pops on handoff.
                     if (!effectiveLandingBook.coverPath.isNullOrBlank() && chromeReveal > 0.005f && curW > 1f && curH > 1f) {
                         val creaseW = 6.dp.toPx().coerceAtMost(curW)
                         if (creaseW > 0.5f) {
                             val spineBmp = SpineCreaseBitmapCache.get(isLight)
-                            heroProgressClipPath.rewind()
-                            heroProgressClipPath.addRoundRect(
+                            heroChromeClipPath.rewind()
+                            heroChromeClipPath.addRoundRect(
                                 RoundRect(
                                     left = curLeft,
                                     top = curTop,
@@ -1053,7 +1024,7 @@ internal fun HeroLandingChromeDecorationLayer(
                                     cornerRadius = CornerRadius(curCornerPx, curCornerPx),
                                 ),
                             )
-                            clipPath(heroProgressClipPath) {
+                            clipPath(heroChromeClipPath) {
                                 drawImage(
                                     image = spineBmp,
                                     dstOffset = IntOffset(curLeft.roundToInt(), curTop.roundToInt()),
@@ -1076,15 +1047,23 @@ internal fun HeroLandingChromeDecorationLayer(
                         isSeriesGridLanding -> (
                             if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
                             ) to heroRimStrokeSeriesPx
+                        isSeriesListLanding -> (
+                            if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.16f)
+                            ) to with(rootDensity) { 0.6.dp.toPx() }
                         else -> (
                             if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.18f)
                             ) to heroRimStrokeNormalPx
                     }
+                    val rimHalf = rimWidth * 0.5f
+                    val innerCorner = (curCornerPx - rimHalf).coerceAtLeast(0f)
                     drawRoundRect(
                         color = rimColor.copy(alpha = rimColor.alpha * chromeReveal),
-                        topLeft = Offset(curLeft, curTop),
-                        size = Size(curW, curH),
-                        cornerRadius = CornerRadius(curCornerPx, curCornerPx),
+                        topLeft = Offset(curLeft + rimHalf, curTop + rimHalf),
+                        size = Size(
+                            (curW - rimWidth).coerceAtLeast(1f),
+                            (curH - rimWidth).coerceAtLeast(1f),
+                        ),
+                        cornerRadius = CornerRadius(innerCorner, innerCorner),
                         style = Stroke(width = rimWidth),
                     )
                 }
@@ -1108,10 +1087,10 @@ internal fun HeroLandingChromeDecorationLayer(
                         ),
                     )
                     clipPath(seriesClipPath) {
-                        drawLandingRimAndBar()
+                        drawLandingRimAndSpine()
                     }
                 } else {
-                    drawLandingRimAndBar()
+                    drawLandingRimAndSpine()
                 }
             },
     )

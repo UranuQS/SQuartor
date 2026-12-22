@@ -118,7 +118,6 @@ internal fun OnlineNovelTextOnlyRowBody(
     val tagTextColor = palette.text.copy(alpha = if (isLight) 0.54f else 0.56f)
     val statsTextColor = palette.text.copy(alpha = if (isLight) 0.50f else 0.52f)
     val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.46f)
-    val accent = if (isLight) palette.primary else palette.primarySoft
 
     val authorEyebrow = remember(comic.subtitle, comic.sourceName, showSourceBadge) {
         val rawAuthor = comic.subtitle.trim()
@@ -206,12 +205,12 @@ internal fun OnlineNovelTextOnlyRowBody(
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = if (isLight) 0.11f else 0.16f))
+                        .background(palette.text.copy(alpha = if (isLight) 0.06f else 0.09f))
                         .padding(horizontal = 7.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = if (progressPct > 0) "$progressPct%" else "在架",
-                        color = accent,
+                        color = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, !isLight),
                         fontSize = 10.sp,
                         lineHeight = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -258,11 +257,7 @@ internal fun OnlineNovelTextOnlyRowBody(
                 if (parsed.statusLabel != null) {
                     val isOngoing = parsed.statusLabel == "连载中"
                     val statusTint = if (isOngoing) emeraldTitle else palette.muted
-                    val statusBg = if (isOngoing) {
-                        emeraldTitle.copy(alpha = if (isLight) 0.11f else 0.14f)
-                    } else {
-                        palette.text.copy(alpha = if (isLight) 0.06f else 0.09f)
-                    }
+                    val statusBg = palette.text.copy(alpha = if (isLight) 0.06f else 0.09f)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -567,7 +562,7 @@ internal fun OnlineComicHorizontalSearchCard(
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             lineHeight = 15.sp,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -583,11 +578,12 @@ internal fun LiquidGlassEmptyStateCard(
     ctaLabel: String?,
     onCtaClick: (() -> Unit)?,
     palette: AppPalette,
-    accent: Color,
-    ctaInk: Color,
+    @Suppress("UNUSED_PARAMETER") accent: Color,
+    @Suppress("UNUSED_PARAMETER") ctaInk: Color,
     bottomClearance: Dp,
 ) {
     val isDark = !palette.isLight
+    val solidAccentFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -603,12 +599,7 @@ internal fun LiquidGlassEmptyStateCard(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.84f))
-                    .border(
-                        width = 0.8.dp,
-                        color = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.06f),
-                        shape = CircleShape,
-                    ),
+                    .background(if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.055f)),
             ) {
                 Icon(
                     imageVector = icon,
@@ -644,19 +635,15 @@ internal fun LiquidGlassEmptyStateCard(
                         onClick = onCtaClick,
                         shape = CircleShape,
                         tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = isDark,
+                        isDarkSurface = true,
                     )
-                    .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f), CircleShape)
-                    .border(
-                        width = 0.8.dp,
-                        color = accent.copy(alpha = if (isDark) 0.42f else 0.28f),
-                        shape = CircleShape,
-                    )
+                    .clip(CircleShape)
+                    .background(solidAccentFill, CircleShape)
                     .padding(horizontal = 22.dp),
             ) {
                 Text(
                     text = ctaLabel,
-                    color = ctaInk,
+                    color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )

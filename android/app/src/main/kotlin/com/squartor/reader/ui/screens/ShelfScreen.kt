@@ -4,6 +4,7 @@ import com.squartor.reader.ui.icons.SquartorIcons
 import android.os.Build
 import android.util.LruCache
 import com.squartor.reader.ui.glass.glassLayerBackdrop
+import com.squartor.reader.ui.glass.glassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassLayerBackdrop
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.MINI_DOCK_HEIGHT
@@ -69,6 +70,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -84,6 +87,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -774,6 +778,15 @@ fun ShelfScreen(
         { ids, name ->
             val activeKey = activeSeriesBlockKeyState.value ?: retainedSeriesBlockState.value?.key
             val fullIds = activeKey?.let { latestAllBlocksByKeyState.value[it]?.books?.map { b -> b.id }?.toSet() }
+            val trimmedName = name.trim()
+            if (activeKey != null && trimmedName.isNotEmpty()) {
+                val nextKey = "series::${normalizeSeriesKey(normalizeSeriesBaseTitle(trimmedName))}"
+                if (nextKey != activeKey) {
+                    frozenOuterOrderKeysRef[0]?.let { frozen ->
+                        frozenOuterOrderKeysRef[0] = frozen.map { if (it == activeKey) nextKey else it }
+                    }
+                }
+            }
             onGroupSeries(if (fullIds != null && ids.all { it in fullIds }) fullIds else ids, name)
         }
     }
@@ -1266,6 +1279,20 @@ fun ShelfScreen(
                 readShelfWaterfallTopFrac() >= 0.45f
             }
         }
+        // Trigger right-orb `+ -> ↑` strictly after the cover waterfall has visually faded out
+        // (`progress >= 0.92` -> waterfall alpha < 0.018 — completely gone on screen, never on initial drag).
+        val isShelfScrollToTopReady by remember(
+            headerScrollState,
+            collapseDistancePx,
+            searchExpanded,
+            isSelectionMode,
+        ) {
+            derivedStateOf {
+                if (searchExpanded || isSelectionMode) return@derivedStateOf false
+                val liveScrollPx = (headerScrollState.activeScrollPxProvider?.invoke() ?: 0f).coerceAtLeast(0f)
+                liveScrollPx >= collapseDistancePx.coerceAtLeast(1f) * 0.92f
+            }
+        }
         val shelfWaterfallFlowBakeBucketState = remember { mutableIntStateOf(0) }
         SideEffect {
             headerScrollState.collapsibleHeaderEnabledState.value = true
@@ -1294,6 +1321,12 @@ fun ShelfScreen(
             }
         }
         val latestIsSelectionMode by rememberUpdatedState(isSelectionMode)
+        val latestLaunchBook by rememberUpdatedState { book: BookEntry, bounds: Rect? ->
+            launchBook(book, bounds)
+        }
+        val latestToggleBlockSelection by rememberUpdatedState { block: ShelfBookBlock ->
+            toggleBlockSelection(block)
+        }
         val currentOnSeriesSheetOpenChanged by rememberUpdatedState(onSeriesSheetOpenChanged)
         val currentOnSeriesSheetRenderedChanged by rememberUpdatedState(onSeriesSheetRenderedChanged)
         val gridOnBlockPlaced = remember {
@@ -1304,14 +1337,18 @@ fun ShelfScreen(
                 }
             }
         }
-        val gridOnBlockClick = remember(haptics) {
+        val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+        val gridOnBlockClick = remember(haptics, sharedTopChromeHost) {
             { block: ShelfBookBlock, bounds: Rect? ->
                 if (latestIsSelectionMode) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    toggleBlockSelection(block)
+                    latestToggleBlockSelection(block)
                 } else if (block.books.size > 1) {
                     // Frame-0 atomic hollowing + synchronous MainShelfSeriesModalSlot mount:
                     // hide tapped stack & arm open/rendered callbacks immediately (no 1-frame SideEffect lag).
+                    sharedTopChromeHost?.let { host ->
+                        host.tab1SeriesModalSessionIdState.intValue += 1
+                    }
                     activeSeriesSlotAlpha.floatValue = 0f
                     activeSeriesBoundsT.floatValue = 0f
                     seriesLiveState.collapsedToGrid = false
@@ -1329,7 +1366,7 @@ fun ShelfScreen(
                     currentOnSeriesSheetOpenChanged(true)
                     currentOnSeriesSheetRenderedChanged(true)
                 } else {
-                    launchBook(block.books.first(), bounds)
+                    latestLaunchBook(block.books.first(), bounds)
                 }
             }
         }
@@ -1337,10 +1374,34 @@ fun ShelfScreen(
             { block: ShelfBookBlock ->
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 forceSelectionMode = true
-                toggleBlockSelection(block)
+                latestToggleBlockSelection(block)
             }
         }
-        val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+        val activeShelfListRowMetrics = remember(
+            shelfRootHeightDp,
+            hasWaterfallHeader,
+            stickyTopEdgeClearance,
+            topEdgeClearance,
+            collapsedBookTopSpacerDp,
+            effectiveDockPillTopFromBottom,
+            browseMode,
+            headerBookTopSpacerDp,
+        ) {
+            val isContinuous = browseMode == ShelfBrowseMode.ContinuousScroll
+            val listTopClearance = if (hasWaterfallHeader) {
+                if (isContinuous) stickyTopEdgeClearance else topEdgeClearance
+            } else {
+                collapsedBookTopSpacerDp
+            }
+            computeShelfListRowMetrics(
+                containerHeightDp = shelfRootHeightDp,
+                topEdgeClearance = listTopClearance,
+                dockPillTopFromBottom = effectiveDockPillTopFromBottom,
+                isContinuousScroll = isContinuous,
+                hasHeaderSpacer = hasWaterfallHeader,
+                headerSpacerHeightDp = if (hasWaterfallHeader) headerBookTopSpacerDp else 0.dp,
+            )
+        }
         val renderSeriesModal: @Composable (GlassSceneBackdrop?) -> Unit = { modalBackdrop ->
             ShelfSeriesModalOverlay(
                 activeSeriesBlockState = activeSeriesBlockState,
@@ -1349,6 +1410,7 @@ fun ShelfScreen(
                 seriesOriginRect = null,
                 seriesOriginRectState = seriesOriginRectState,
                 isFromCompactList = viewMode == ShelfViewMode.ListView,
+                listRowMetrics = activeShelfListRowMetrics,
                 onClearSeriesOriginRect = { seriesOriginRectState.value = null },
                 activeSeriesBoundsT = activeSeriesBoundsT,
                 activeSeriesSlotAlpha = activeSeriesSlotAlpha,
@@ -1372,6 +1434,8 @@ fun ShelfScreen(
                 onGroupSeries = mergedGroupSeries,
                 onLaunchBook = { b, r, k -> launchBook(b, r, k) },
                 onEditBook = { editingBook = it },
+                onUpdateBookMeta = onUpdateBookMeta,
+                onMarkBookFinished = onMarkBookFinished,
                 seriesDrawerGridModeState = seriesDrawerGridModeState,
                 onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
             )
@@ -1404,6 +1468,7 @@ fun ShelfScreen(
                     selectedBookIds = emptySet()
                 },
                 books = books,
+                displayBlocks = sortedBlocks,
                 customShelves = customShelves,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
@@ -1465,6 +1530,50 @@ fun ShelfScreen(
                 enabled = useShelfTopPreBlur,
             )
             val shelfStageCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+            val waterfallVitroBackdrop = rememberGlassSceneBackdrop()
+            val waterfallKyantBackdrop = rememberGlassLayerBackdrop()
+            val waterfallTopPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
+                enabled = useShelfTopPreBlur,
+            )
+            val waterfallStageCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+            val waterfallChromeVitroBackdrop = if (useShelfTopPreBlur && waterfallTopPreBlur.backdrop != null) {
+                waterfallTopPreBlur.backdrop
+            } else {
+                waterfallVitroBackdrop
+            }
+            val waterfallPreBlurredHolders = remember(useShelfTopPreBlur, waterfallTopPreBlur, parentPreBlurredHolders) {
+                if (useShelfTopPreBlur && waterfallTopPreBlur.backdrop != null) {
+                    parentPreBlurredHolders + waterfallTopPreBlur
+                } else {
+                    parentPreBlurredHolders
+                }
+            }
+            val waterfallPreBlurredLayers = remember(useShelfTopPreBlur, waterfallTopPreBlur, parentPreBlurredLayers) {
+                if (useShelfTopPreBlur && waterfallTopPreBlur.backdrop != null) {
+                    parentPreBlurredLayers + waterfallTopPreBlur.outputLayer
+                } else {
+                    parentPreBlurredLayers
+                }
+            }
+            val straddlePillFadeSpanPx = with(shelfDensity) { SHELF_FILTER_FADE_SPAN_DP.toPx() }
+            val straddlePillCollapseSpanPx = maxOf(collapseDistancePx, straddlePillFadeSpanPx)
+            val hideStraddleForBottomDock = sharedTopChromeHost != null && !hasWaterfallHeader
+            val isStraddlePillVisibleOnScroll: () -> Boolean = {
+                if (!headerScrollState.collapsibleHeaderEnabledState.value) {
+                    true
+                } else {
+                    headerScrollState.readScrollYPx(straddlePillCollapseSpanPx) < straddlePillFadeSpanPx
+                }
+            }
+            val shouldRelayCoversAbovePill: () -> Boolean = {
+                !shelfIsRobolectric &&
+                    hasWaterfallHeader &&
+                    !hideStraddleForBottomDock &&
+                    !effectiveStraddleFlightFromBottomActive &&
+                    isStraddlePillVisibleOnScroll()
+            }
+            val coversRelayLayer = rememberGraphicsLayer()
+            val coversRelayedRef = remember { booleanArrayOf(false) }
             val shelfRootPagerTransState = LocalPagerTransitioningState.current
             val shelfChromeVitroBackdrop = if (useShelfTopPreBlur && shelfTopPreBlur.backdrop != null) {
                 shelfTopPreBlur.backdrop
@@ -1516,11 +1625,7 @@ fun ShelfScreen(
                         if (useShelfTopPreBlur) {
                             val searchOpenFrac = searchExpandAnim.value.coerceIn(0f, 1f)
                             val searchBackdropActive = targetSearchVisible || searchOpenFrac > 0.004f
-                            val topRegionFraction = when {
-                                effectiveStraddleFlightFromBottomActive -> 1.0f
-                                searchBackdropActive -> 0.54f
-                                else -> 0.48f
-                            }
+                            val topRegionFraction = if (searchBackdropActive) 0.34f else 0.24f
                             val scrollTick = headerScrollState.scrollBakeTickPx.floatValue.roundToInt().toLong()
                             val scrollPxNow = headerScrollState.readScrollYPx(collapseDistancePx)
                             val waterfallVisibleNow = hasWaterfallHeader &&
@@ -1562,45 +1667,25 @@ fun ShelfScreen(
                             )
                         }
                     },
-                renderAmbientBackground = true,
-                ambientBackground = {
-                    // Clean unified paper canvas + canonical Dark Mode top cool midnight black (#0C0C11)
-                    // matching MainChromeAndDockHost & OnlineBrowseFeedStageLayer 1:1 (explicit endY prevents
-                    // Brush.verticalGradient from stretching to full screen height and hard-chopping at coolH!).
-                    val darkTopCoolBlackHeightPx = with(shelfDensity) { (topInset + 148.dp).toPx() }
-                    val darkTopCoolBlackBrush = remember(palette.isLight, darkTopCoolBlackHeightPx) {
-                        if (palette.isLight || darkTopCoolBlackHeightPx <= 1f) {
-                            null
-                        } else {
-                            val coolBlack = Color(0xFF0C0C11)
-                            Brush.verticalGradient(
-                                0.00f to coolBlack,
-                                0.42f to coolBlack.copy(alpha = 0.94f),
-                                0.72f to coolBlack.copy(alpha = 0.42f),
-                                1.00f to Color.Transparent,
-                                startY = 0f,
-                                endY = darkTopCoolBlackHeightPx,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawBehind {
-                                drawRect(color = shelfCanvasBackground)
-                                if (darkTopCoolBlackBrush != null) {
-                                    val coolH = darkTopCoolBlackHeightPx.coerceAtMost(size.height)
-                                    if (coolH > 1f) {
-                                        drawRect(
-                                            brush = darkTopCoolBlackBrush,
-                                            size = androidx.compose.ui.geometry.Size(size.width, coolH),
-                                        )
-                                    }
-                                }
-                            },
-                    )
-                },
+                renderAmbientBackground = false,
+                ambientBackground = {},
             ) {
+            val darkTopCoolBlackHeightPx = with(shelfDensity) { (topInset + 148.dp).toPx() }
+            val darkTopCoolBlackBrush = remember(palette.isLight, darkTopCoolBlackHeightPx) {
+                if (palette.isLight || darkTopCoolBlackHeightPx <= 1f) {
+                    null
+                } else {
+                    val coolBlack = Color(0xFF0C0C11)
+                    Brush.verticalGradient(
+                        0.00f to coolBlack,
+                        0.42f to coolBlack.copy(alpha = 0.94f),
+                        0.72f to coolBlack.copy(alpha = 0.42f),
+                        1.00f to Color.Transparent,
+                        startY = 0f,
+                        endY = darkTopCoolBlackHeightPx,
+                    )
+                }
+            }
             val shelfSwitchTransition = updateTransition(
                 targetState = shelfSwitchKey,
                 label = "shelfTabContentSwitch",
@@ -1660,7 +1745,10 @@ fun ShelfScreen(
             }
             val isLightTheme = palette.isLight
             Box(modifier = Modifier.fillMaxSize()) {
-                // Layer 1: Adaptive Flowing Bookshelf Parallax Header (Plan A: auto-collapses when usable covers < 4)
+                // Layer 1 (z = 0.05f): Unified canvas + Adaptive Flowing Bookshelf Parallax Header.
+                // Records its own acyclic `waterfallVitroBackdrop` / `waterfallKyantBackdrop` +
+                // `waterfallTopPreBlur` so the straddling Mini-Dock refracts ONLY the waterfall & canvas
+                // while visually sitting STRICTLY BELOW the rising book covers (zero RenderNode cycle!).
                 val lastWaterfallSnapshotRef = remember {
                     object {
                         var shelf: String = selectedShelf
@@ -1673,95 +1761,264 @@ fun ShelfScreen(
                     lastWaterfallSnapshotRef.books = shelfScopedBooks
                     lastWaterfallSnapshotRef.seedColor = rawShelfSeedColor
                 }
-                AnimatedVisibility(
-                    visible = hasWaterfallHeader,
-                    enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
-                    exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
-                    label = "shelfAdaptiveWaterfallVisibility",
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .zIndex(0.05f),
-                ) {
-                    val headerFlowActiveState = remember(
-                        isAmbientAnimatingState,
-                        resolvedIsVisibleState,
-                        shelfRootPagerTransState,
-                    ) {
-                        derivedStateOf {
-                            isAmbientAnimatingState.value &&
-                                resolvedIsVisibleState.value &&
-                                shelfRootPagerTransState?.value != true
+                        .fillMaxSize()
+                        .zIndex(0.05f)
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                waterfallStageCoordsRef[0] = coords
+                            }
                         }
+                        .drawWithContent {
+                            this@drawWithContent.drawContent()
+                            val bakeWaterfallPreBlur = useShelfTopPreBlur &&
+                                !hideStraddleForBottomDock &&
+                                (isStraddlePillVisibleOnScroll() || effectiveStraddleFlightFromBottomActive)
+                            if (bakeWaterfallPreBlur) {
+                                val searchOpenFrac = searchExpandAnim.value.coerceIn(0f, 1f)
+                                val searchBackdropActive = targetSearchVisible || searchOpenFrac > 0.004f
+                                val wfRegionFraction = when {
+                                    effectiveStraddleFlightFromBottomActive -> 1.0f
+                                    searchBackdropActive -> 0.54f
+                                    else -> 0.48f
+                                }
+                                val scrollTick = headerScrollState.scrollBakeTickPx.floatValue.roundToInt().toLong()
+                                val scrollPxNow = headerScrollState.readScrollYPx(collapseDistancePx)
+                                val waterfallVisibleNow = hasWaterfallHeader &&
+                                    scrollPxNow < collapseDistancePx * 0.96f
+                                val flowBakeBucket = if (waterfallVisibleNow) {
+                                    shelfWaterfallFlowBakeBucketState.intValue.toLong() and 0xFFFFL
+                                } else {
+                                    0L
+                                }
+                                val filterKey = shelfReadingStyle.activeWaterfallFilter(palette.isLight).ordinal.toLong()
+                                val wfSig = ((((((((if (palette.isLight) 1L else 0L) * 31L +
+                                    (if (hasWaterfallHeader) 1L else 0L)) * 31L +
+                                    palette.primary.toArgb().toLong()) * 31L +
+                                    shelfWaterfallSeedColor.toArgb().toLong()) * 31L +
+                                    (shelfPreBlurDp * 100f).roundToInt().toLong()) * 31L +
+                                    (wfRegionFraction * 100f).roundToInt().toLong()) * 31L +
+                                    (if (searchBackdropActive) 1L else 0L)) * 31L +
+                                    filterKey) * 31L +
+                                    ((scrollTick and 0xFFFFL) xor (flowBakeBucket shl 16))
+                                val forceImmediate = shelfRootPagerTransState?.value == true ||
+                                    !resolvedIsVisibleState.value ||
+                                    searchOpenFrac in 0.005f..0.995f ||
+                                    effectiveStraddleFlightFromBottomActive ||
+                                    !waterfallTopPreBlur.hasBaked
+                                val isScrollingNow = scrollPxNow > 1f
+                                waterfallTopPreBlur.bakeTopRegion(
+                                    drawScope = this,
+                                    sourceBackdrop = waterfallVitroBackdrop,
+                                    fullResBlurPx = shelfPreBlurDp.dp.toPx(),
+                                    downsampleScale = shelfPreBlurScale,
+                                    heightFraction = wfRegionFraction,
+                                    sourceCoords = waterfallStageCoordsRef[0],
+                                    minBakeIntervalMs = when {
+                                        forceImmediate -> 0L
+                                        isScrollingNow -> 16L
+                                        shelfFilterSlidingRef[0] -> 32L
+                                        else -> 84L
+                                    },
+                                    contentSignature = wfSig,
+                                )
+                            }
+                        }
+                        .glassSceneBackdrop(waterfallVitroBackdrop)
+                        .glassLayerBackdrop(waterfallKyantBackdrop)
+                        .drawBehind {
+                            drawRect(color = shelfCanvasBackground)
+                            if (darkTopCoolBlackBrush != null) {
+                                val coolH = darkTopCoolBlackHeightPx.coerceAtMost(size.height)
+                                if (coolH > 1f) {
+                                    drawRect(
+                                        brush = darkTopCoolBlackBrush,
+                                        size = Size(size.width, coolH),
+                                    )
+                                }
+                            }
+                        },
+                ) {
+                    AnimatedVisibility(
+                        visible = hasWaterfallHeader,
+                        enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
+                        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+                        label = "shelfAdaptiveWaterfallVisibility",
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    ) {
+                        val headerFlowActiveState = remember(
+                            isAmbientAnimatingState,
+                            resolvedIsVisibleState,
+                            shelfRootPagerTransState,
+                        ) {
+                            derivedStateOf {
+                                isAmbientAnimatingState.value &&
+                                    resolvedIsVisibleState.value &&
+                                    shelfRootPagerTransState?.value != true
+                            }
+                        }
+                        ShelfAdaptiveHeaderBackdrop(
+                            selectedShelf = lastWaterfallSnapshotRef.shelf,
+                            shelfScopedBooks = lastWaterfallSnapshotRef.books,
+                            palette = palette,
+                            shelfSeedColor = lastWaterfallSnapshotRef.seedColor,
+                            topInset = topInset,
+                            headerHeightDp = headerHeightDp,
+                            straddleBottomClearanceDp = straddleBottomClearanceDp,
+                            collapseDistancePx = collapseDistancePx,
+                            headerScrollState = headerScrollState,
+                            canvasBackgroundColor = shelfCanvasBackground,
+                            flowActiveState = headerFlowActiveState,
+                            auroraWaveStartDp = auroraWaveStartDp,
+                            onFlowBucketChanged = { bucket -> shelfWaterfallFlowBakeBucketState.intValue = bucket },
+                        )
                     }
-                    ShelfAdaptiveHeaderBackdrop(
-                        selectedShelf = lastWaterfallSnapshotRef.shelf,
-                        shelfScopedBooks = lastWaterfallSnapshotRef.books,
+                }
+
+                // Layer 2 (z = 0.20f): Borderless Books Content Stage.
+                // While the straddling Mini-Dock is visible near scroll top, records into a zero-FBO
+                // hardware RenderNode (`coversRelayLayer`) so Layer 2.5 draws the Mini-Dock FIRST and
+                // then composites book covers STRICTLY ON TOP of the fading Mini-Dock in the same frame,
+                // keeping full native touch/drag hit-testing on the Mini-Dock when uncovered.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(0.20f)
+                        .drawWithContent {
+                            val relayNow = shouldRelayCoversAbovePill()
+                            if (relayNow && size.width >= 1f && size.height >= 1f) {
+                                coversRelayedRef[0] = true
+                                coversRelayLayer.record(
+                                    size = IntSize(
+                                        size.width.toInt().coerceAtLeast(1),
+                                        size.height.toInt().coerceAtLeast(1),
+                                    ),
+                                ) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } else {
+                                coversRelayedRef[0] = false
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                ) {
+                    ShelfBooksContentStage(
+                        shelfSwitchTransition = shelfSwitchTransition,
+                        shelfSwitchKey = shelfSwitchKey,
+                        books = books,
+                        currentPagerHandle = currentPagerHandle,
+                        resolvedIsVisibleState = resolvedIsVisibleState,
+                        shelfHomeMorphState = shelfHomeMorphState,
+                        shelfDensity = shelfDensity,
+                        isLightTheme = isLightTheme,
+                        tabPagerHandles = tabPagerHandles,
+                        tabListPagerHandles = tabListPagerHandles,
+                        latestShelfSwitchKeyState = latestShelfSwitchKeyState,
+                        latestSortedBlocksState = latestSortedBlocksState,
+                        blocksByTabCache = blocksByTabCache,
+                        isBooksLoading = isBooksLoading,
                         palette = palette,
-                        shelfSeedColor = lastWaterfallSnapshotRef.seedColor,
+                        searchQuery = searchQuery,
+                        onClearSearch = { searchQuery = "" },
+                        onImportFilesClick = onImportFilesClick,
+                        onImportFolderClick = onImportFolderClick,
+                        shelfScopedBooks = shelfScopedBooks,
+                        onSwitchToAllTab = { selectedTab = DEFAULT_SHELF_NAME },
+                        topEdgeClearance = topEdgeClearance,
+                        bottomClearanceDp = effectiveBottomClearanceDp,
+                        searchSlotHeightDp = searchSlotHeightDp,
+                        searchExpandAnim = searchExpandAnim,
+                        shelfRootWidthDp = shelfRootWidthDp,
+                        shelfRootHeightDp = shelfRootHeightDp,
+                        shelfRootTopInRootPx = shelfRootTopInRootPx,
                         topInset = topInset,
-                        headerHeightDp = headerHeightDp,
-                        straddleBottomClearanceDp = straddleBottomClearanceDp,
-                        collapseDistancePx = collapseDistancePx,
+                        bottomInset = bottomInset,
+                        dockPillTopFromBottom = effectiveDockPillTopFromBottom,
+                        isSelectionMode = isSelectionMode,
+                        selectedBookIds = selectedBookIds,
+                        activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
+                        readSeriesSlotAlpha = readSeriesSlotAlpha,
+                        gridOnBlockPlaced = gridOnBlockPlaced,
+                        gridOnBlockClick = gridOnBlockClick,
+                        gridOnBlockLongClick = gridOnBlockLongClick,
+                        recentImportArrival = recentImportArrival,
+                        onEditMeta = { book -> editingBook = book },
+                        onVisualStateChanged = onVisualStateChanged,
+                        sortResetKey = sortMode to searchQuery,
                         headerScrollState = headerScrollState,
-                        canvasBackgroundColor = shelfCanvasBackground,
-                        flowActiveState = headerFlowActiveState,
-                        auroraWaveStartDp = auroraWaveStartDp,
-                        onFlowBucketChanged = { bucket -> shelfWaterfallFlowBakeBucketState.intValue = bucket },
+                        headerSpacerHeightDp = headerBookTopSpacerDp,
+                        collapseDistancePx = collapseDistancePx,
+                        stickyTopEdgeClearance = stickyTopEdgeClearance,
+                        hasWaterfallHeader = hasWaterfallHeader,
+                        collapsedBookTopSpacerDp = collapsedBookTopSpacerDp,
+                        allowStickyAutoTuck = false,
                     )
                 }
 
-                // Layer 2: Borderless Books Content Stage (flows behind sticky filter capsule & top dual pills)
-                ShelfBooksContentStage(
-                    shelfSwitchTransition = shelfSwitchTransition,
-                    shelfSwitchKey = shelfSwitchKey,
-                    books = books,
-                    currentPagerHandle = currentPagerHandle,
-                    resolvedIsVisibleState = resolvedIsVisibleState,
-                    shelfHomeMorphState = shelfHomeMorphState,
-                    shelfDensity = shelfDensity,
-                    isLightTheme = isLightTheme,
-                    tabPagerHandles = tabPagerHandles,
-                    tabListPagerHandles = tabListPagerHandles,
-                    latestShelfSwitchKeyState = latestShelfSwitchKeyState,
-                    latestSortedBlocksState = latestSortedBlocksState,
-                    blocksByTabCache = blocksByTabCache,
-                    isBooksLoading = isBooksLoading,
-                    palette = palette,
-                    searchQuery = searchQuery,
-                    onClearSearch = { searchQuery = "" },
-                    onImportFilesClick = onImportFilesClick,
-                    onImportFolderClick = onImportFolderClick,
-                    shelfScopedBooks = shelfScopedBooks,
-                    onSwitchToAllTab = { selectedTab = DEFAULT_SHELF_NAME },
-                    topEdgeClearance = topEdgeClearance,
-                    bottomClearanceDp = effectiveBottomClearanceDp,
-                    searchSlotHeightDp = searchSlotHeightDp,
-                    searchExpandAnim = searchExpandAnim,
-                    shelfRootWidthDp = shelfRootWidthDp,
-                    shelfRootHeightDp = shelfRootHeightDp,
-                    shelfRootTopInRootPx = shelfRootTopInRootPx,
-                    topInset = topInset,
-                    bottomInset = bottomInset,
-                    dockPillTopFromBottom = effectiveDockPillTopFromBottom,
-                    isSelectionMode = isSelectionMode,
-                    selectedBookIds = selectedBookIds,
-                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
-                    readSeriesSlotAlpha = readSeriesSlotAlpha,
-                    gridOnBlockPlaced = gridOnBlockPlaced,
-                    gridOnBlockClick = gridOnBlockClick,
-                    gridOnBlockLongClick = gridOnBlockLongClick,
-                    recentImportArrival = recentImportArrival,
-                    onEditMeta = { book -> editingBook = book },
-                    onVisualStateChanged = onVisualStateChanged,
-                    sortResetKey = sortMode to searchQuery,
-                    headerScrollState = headerScrollState,
-                    headerSpacerHeightDp = headerBookTopSpacerDp,
-                    collapseDistancePx = collapseDistancePx,
-                    stickyTopEdgeClearance = stickyTopEdgeClearance,
-                    hasWaterfallHeader = hasWaterfallHeader,
-                    collapsedBookTopSpacerDp = collapsedBookTopSpacerDp,
-                    allowStickyAutoTuck = false,
-                )
+                // Layer 2.5 (z = 0.30f): Straddling Liquid Glass Filter Mini-Dock + Ink Pet
+                // followed immediately by the relayed book covers layer so covers ALWAYS glide in front
+                // of the fading Mini-Dock on upward scroll, while uncovered taps/drags stay 100% native.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(0.30f)
+                        .drawWithContent {
+                            val relayNow = shouldRelayCoversAbovePill()
+                            this@drawWithContent.drawContent()
+                            if (relayNow && coversRelayedRef[0]) {
+                                drawLayer(coversRelayLayer)
+                            }
+                        },
+                ) {
+                    CompositionLocalProvider(
+                        LocalKyantBackdrop provides waterfallKyantBackdrop,
+                        LocalScreenPointerGazeState provides activeScreenGazeState,
+                        com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides waterfallPreBlurredHolders,
+                        com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides waterfallPreBlurredLayers,
+                    ) {
+                        ShelfStraddlingStickyFilterPill(
+                            tabs = tabs,
+                            selectedTab = selectedTab,
+                            onSelectTab = { tab ->
+                                selectedTab = tab
+                                if (!isSelectionMode) {
+                                    forceSelectionMode = false
+                                    selectedBookIds = emptySet()
+                                }
+                            },
+                            displayedBookCount = tabFilteredBooks.size,
+                            maxShelfBookCount = shelfScopedBooks.size,
+                            palette = shelfAccentPalette,
+                            washSeedColor = shelfWaterfallSeedColor,
+                            headerBackdrop = waterfallChromeVitroBackdrop,
+                            suspendBlurState = shelfEffectiveSuspendBlurState,
+                            headerScrollState = headerScrollState,
+                            expandedTopDp = expandedFilterPillTopDp,
+                            expandedTopDpProvider = { animatedFilterExpandedTopState.value },
+                            stickyTopDp = stickyFilterTopDp,
+                            topBarBottomDp = topBarBottomDp,
+                            searchSlotHeightDp = searchSlotHeightDp,
+                            searchExpandAnim = searchExpandAnim,
+                            isHidden = hideStraddleForBottomDock,
+                            snapVisibility = true,
+                            isPetHanging = !hasWaterfallHeader && sharedTopChromeHost == null,
+                            petReactionKey = Triple(selectedShelf, selectedTab, sortMode),
+                            petRelocationEpoch = straddleFlightFromBottomEpoch,
+                            flightFromBottomEpoch = straddleFlightFromBottomEpoch,
+                            flightFromBottomStartOffsetYPx = (-straddleToBottomDeltaYPx).coerceAtLeast(0f),
+                            onFlightFromBottomActiveChanged = { active ->
+                                straddleFlightFromBottomActive = active
+                            },
+                            onStraddleCapsuleTopInRoot = { topPx ->
+                                if (kotlin.math.abs(measuredStraddleTopInRootPx - topPx) > 0.25f) {
+                                    measuredStraddleTopInRootPx = topPx
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                    }
+                }
             }
 
             // 书架现已采用苹果风连续竖向滚动（直接滑至底部液态玻璃 Dock 后方），隐藏书架页翻页小箭头
@@ -1787,59 +2044,6 @@ fun ShelfScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .zIndex(1.1f),
-                )
-            }
-
-            // 1.8 骑跨式 → 瘦身吸顶液态玻璃筛选胶囊（独立 16dp 边距，实时折射上方瀑布羽化带与下方滚动书封；
-            //     多选模式下持续保留小 Dock 栏与宠物，不隐藏！）
-            val hideStraddleForBottomDock = sharedTopChromeHost != null && !hasWaterfallHeader
-            CompositionLocalProvider(
-                LocalKyantBackdrop provides effectiveShelfKyantBackdrop,
-                LocalScreenPointerGazeState provides activeScreenGazeState,
-                com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides shelfPreBlurredHolders,
-                com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides shelfPreBlurredLayers,
-            ) {
-                ShelfStraddlingStickyFilterPill(
-                    tabs = tabs,
-                    selectedTab = selectedTab,
-                    onSelectTab = { tab ->
-                        selectedTab = tab
-                        if (!isSelectionMode) {
-                            forceSelectionMode = false
-                            selectedBookIds = emptySet()
-                        }
-                    },
-                    displayedBookCount = tabFilteredBooks.size,
-                    maxShelfBookCount = shelfScopedBooks.size,
-                    palette = shelfAccentPalette,
-                    washSeedColor = shelfWaterfallSeedColor,
-                    headerBackdrop = shelfChromeVitroBackdrop,
-                    suspendBlurState = shelfEffectiveSuspendBlurState,
-                    headerScrollState = headerScrollState,
-                    expandedTopDp = expandedFilterPillTopDp,
-                    expandedTopDpProvider = { animatedFilterExpandedTopState.value },
-                    stickyTopDp = stickyFilterTopDp,
-                    topBarBottomDp = topBarBottomDp,
-                    searchSlotHeightDp = searchSlotHeightDp,
-                    searchExpandAnim = searchExpandAnim,
-                    isHidden = hideStraddleForBottomDock,
-                    snapVisibility = true,
-                    isPetHanging = !hasWaterfallHeader && sharedTopChromeHost == null,
-                    petReactionKey = Triple(selectedShelf, selectedTab, sortMode),
-                    petRelocationEpoch = straddleFlightFromBottomEpoch,
-                    flightFromBottomEpoch = straddleFlightFromBottomEpoch,
-                    flightFromBottomStartOffsetYPx = (-straddleToBottomDeltaYPx).coerceAtLeast(0f),
-                    onFlightFromBottomActiveChanged = { active ->
-                        straddleFlightFromBottomActive = active
-                    },
-                    onStraddleCapsuleTopInRoot = { topPx ->
-                        if (kotlin.math.abs(measuredStraddleTopInRootPx - topPx) > 0.25f) {
-                            measuredStraddleTopInRootPx = topPx
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .zIndex(1.9f),
                 )
             }
 
@@ -1950,7 +2154,9 @@ fun ShelfScreen(
                             showMoreMenu = true
                         }
                     }
+                    val lightWaterfallUsesWash = readingStyle.activeWaterfallFilter(true).usesLightColorWashStage
                     val useShelfWashInk = palette.isLight &&
+                        lightWaterfallUsesWash &&
                         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                         com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
                         isShelfWaterfallTopActive
@@ -1958,6 +2164,7 @@ fun ShelfScreen(
                         com.squartor.reader.ui.glass.computeLightColorWashPalette(shelfWaterfallSeedColor)
                     }
                     val topBarWashBlend = if (palette.isLight &&
+                        lightWaterfallUsesWash &&
                         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                         com.squartor.reader.ui.glass.LabWaterfallMode.Off
                     ) {
@@ -2061,6 +2268,8 @@ fun ShelfScreen(
                             straddleTopInRootPx = straddleTopInRootPx,
                             isWaterfallTopActive = isShelfWaterfallTopActive,
                             waterfallTopFracProvider = readShelfWaterfallTopFrac,
+                            scrollToTopReady = isShelfScrollToTopReady,
+                            onScrollToTop = { headerScrollState.activeScrollToTopAction?.invoke() },
                             washSeedColor = shelfWaterfallSeedColor,
                             searchExpanded = searchExpanded,
                             browseMode = browseMode,
@@ -2188,6 +2397,7 @@ fun ShelfScreen(
                 palette = palette,
                 activeScreenBackdrop = rootVitroBackdrop ?: activeScreenBackdrop,
                 useWashInk = palette.isLight &&
+                    readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
                     com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                     com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
                     isShelfWaterfallTopActive,

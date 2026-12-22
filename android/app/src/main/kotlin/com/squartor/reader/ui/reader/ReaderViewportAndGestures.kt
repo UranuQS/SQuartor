@@ -685,6 +685,7 @@ internal fun BoxScope.ReaderViewportStageLayer(
             scrollListState = pagination.scrollListState,
             curlController = pagination.curlController,
             scrollStreamItems = pagination.scrollStreamItems,
+            directMangaScrollItemLookup = pagination.directMangaScrollItemLookup,
             density = density,
             bodyPaint = bodyPaint,
             titlePaint = titlePaint,

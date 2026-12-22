@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -57,7 +58,16 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassToggle
+import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.LocalVitroPopoverHost
+import com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur
+import com.squartor.reader.ui.glass.ScrollEdgeTokens
+import com.squartor.reader.ui.glass.VitroPopoverHostState
+import com.squartor.reader.ui.glass.VitroPopoverOverlayHost
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle
+import com.squartor.reader.ui.glass.scrollEdgeVeil
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -390,18 +400,48 @@ internal fun ReaderSettingsFloatingPanel(
         }
     }
 
-    val accentTint = if (glass.dark) {
-        lerpColor(palette.primarySoft, Color.White, 0.18f)
-    } else {
-        palette.accentText
+    val accentTint = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
 
-    Column(
+    val sheetPopoverHost = remember { VitroPopoverHostState() }
+    val sheetHasPopover by remember {
+        derivedStateOf {
+            sheetPopoverHost.entries.isNotEmpty() || sheetPopoverHost.panelEntries.isNotEmpty()
+        }
+    }
+    val useSheetPopoverBackdrop = (activeRoute == ReaderSettingsRoute.Home || activeRoute == ReaderSettingsRoute.Prefs) &&
+        isInteractive &&
+        activeDraggingControl == null
+    val sheetBackdropBundle = rememberSubpageGlassPreBlurBundle(
+        readingStyle = effectiveStyle,
+        isLight = !glass.dark,
+        enabled = useSheetPopoverBackdrop,
+    )
+    val sheetRecordBackingColor = if (glass.dark) Color(0xFF151519) else Color(0xFFF3F3F7)
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(28.dp))
-            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+            .clip(RoundedCornerShape(28.dp)),
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (useSheetPopoverBackdrop) {
+                        Modifier.subpageGlassSceneBackdrop(
+                            bundle = sheetBackdropBundle,
+                            fullFrameBakeProvider = { sheetHasPopover },
+                            topOnly = false,
+                            recordBackingColor = sheetRecordBackingColor,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp),
+        ) {
         // 1. Compact Pinned Header: Home (「阅读版式」/「漫画设置」 + 「独立版式」) or Subpage (‹ Back + Title) + Close orb
         val isSubpage = activeRoute != ReaderSettingsRoute.Home
         val headerOrbFill = glass.solidOrb
@@ -563,6 +603,7 @@ internal fun ReaderSettingsFloatingPanel(
                                     palette = palette,
                                     enabled = isInteractive && (onEnableBookOverride != null || onResetBookOverride != null),
                                     isDarkOverride = glass.dark,
+                                    surfaceBackdropColor = sheetRecordBackingColor,
                                 )
                             }
                         }
@@ -635,11 +676,24 @@ internal fun ReaderSettingsFloatingPanel(
 
         // 2. Apple-Books style no-tab Home quick-controls + horizontal push/pop drill-down subpages
         val canScrollSettingsBody by remember { derivedStateOf { scrollState.maxValue > 0 } }
+        val settingsScrollVeil = Modifier.scrollEdgeVeil(
+            spec = ScrollEdgeTokens.Footnote,
+            enableTop = scrollState.canScrollBackward && !isDraggingSlider,
+            enableBottom = scrollState.canScrollForward && !isDraggingSlider,
+            enabled = canScrollSettingsBody && !isDraggingSlider,
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = true)
-                .verticalScroll(scrollState, enabled = isInteractive && !isDraggingSlider && canScrollSettingsBody),
+                .padding(bottom = 12.dp)
+                .then(settingsScrollVeil)
+                .verticalScroll(
+                    state = scrollState,
+                    enabled = isInteractive && !isDraggingSlider && canScrollSettingsBody,
+                    flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
+                )
+                .padding(bottom = 2.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             AnimatedContent(
@@ -676,29 +730,36 @@ internal fun ReaderSettingsFloatingPanel(
                 modifier = Modifier.fillMaxWidth(),
             ) { route ->
                 when (route) {
-                    ReaderSettingsRoute.Home -> ReaderSettingsHomePage(
-                        isMangaMode = isMangaMode,
-                        globalStyle = globalStyle,
-                        effectiveStyle = effectiveStyle,
-                        displayStyle = displayStyle,
-                        importedFonts = importedFonts,
-                        palette = palette,
-                        themeSwatchColor = themeSwatchColor,
-                        accentTint = accentTint,
-                        glass = glass,
-                        isInteractive = isInteractive,
-                        activeDraggingControl = activeDraggingControl,
-                        ghostOthersAlpha = ghostOthersAlpha,
-                        onImportFontClick = onImportFontClick,
-                        onNavigate = { target ->
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            activeRoute = target
-                        },
-                        updateOverridableStyle = { transform -> updateOverridableStyle(transform) },
-                        updateTypographyDraft = { transform -> updateTypographyDraft(transform) },
-                        setDraggingControl = { controlId, active -> setDraggingControl(controlId, active) },
-                        updateGlobalOnlyStyle = { transform -> updateGlobalOnlyStyle(transform) },
-                    )
+                    ReaderSettingsRoute.Home -> ProvideSubpageGlassPreBlur(sheetBackdropBundle) {
+                        CompositionLocalProvider(
+                            LocalVitroPopoverHost provides sheetPopoverHost,
+                            LocalVitroBackdrop provides if (useSheetPopoverBackdrop) sheetBackdropBundle.effectiveBackdrop else null,
+                        ) {
+                            ReaderSettingsHomePage(
+                                isMangaMode = isMangaMode,
+                                globalStyle = globalStyle,
+                                effectiveStyle = effectiveStyle,
+                                displayStyle = displayStyle,
+                                importedFonts = importedFonts,
+                                palette = palette,
+                                themeSwatchColor = themeSwatchColor,
+                                accentTint = accentTint,
+                                glass = glass,
+                                isInteractive = isInteractive,
+                                activeDraggingControl = activeDraggingControl,
+                                ghostOthersAlpha = ghostOthersAlpha,
+                                onImportFontClick = onImportFontClick,
+                                onNavigate = { target ->
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    activeRoute = target
+                                },
+                                updateOverridableStyle = { transform -> updateOverridableStyle(transform) },
+                                updateTypographyDraft = { transform -> updateTypographyDraft(transform) },
+                                setDraggingControl = { controlId, active -> setDraggingControl(controlId, active) },
+                                updateGlobalOnlyStyle = { transform -> updateGlobalOnlyStyle(transform) },
+                            )
+                        }
+                    }
 
                     ReaderSettingsRoute.Layout -> ReaderSettingsLayoutSubpage(
                         effectiveStyle = effectiveStyle,
@@ -714,20 +775,35 @@ internal fun ReaderSettingsFloatingPanel(
                         setDraggingControl = { controlId, active -> setDraggingControl(controlId, active) },
                     )
 
-                    ReaderSettingsRoute.Prefs -> ReaderSettingsPrefsSubpage(
-                        isMangaMode = isMangaMode,
-                        globalStyle = globalStyle,
-                        effectiveStyle = effectiveStyle,
-                        palette = palette,
-                        themeSwatchColor = themeSwatchColor,
-                        accentTint = accentTint,
-                        glass = glass,
-                        isInteractive = isInteractive,
-                        updateOverridableStyle = { transform -> updateOverridableStyle(transform) },
-                        updateGlobalOnlyStyle = { transform -> updateGlobalOnlyStyle(transform) },
-                    )
+                    ReaderSettingsRoute.Prefs -> ProvideSubpageGlassPreBlur(sheetBackdropBundle) {
+                        CompositionLocalProvider(
+                            LocalVitroPopoverHost provides sheetPopoverHost,
+                            LocalVitroBackdrop provides if (useSheetPopoverBackdrop) sheetBackdropBundle.effectiveBackdrop else null,
+                        ) {
+                            ReaderSettingsPrefsSubpage(
+                                isMangaMode = isMangaMode,
+                                globalStyle = globalStyle,
+                                effectiveStyle = effectiveStyle,
+                                palette = palette,
+                                themeSwatchColor = themeSwatchColor,
+                                accentTint = accentTint,
+                                glass = glass,
+                                isInteractive = isInteractive,
+                                updateOverridableStyle = { transform -> updateOverridableStyle(transform) },
+                                updateGlobalOnlyStyle = { transform -> updateGlobalOnlyStyle(transform) },
+                            )
+                        }
+                    }
                 }
             }
+        }
+        }
+
+        ProvideSubpageGlassPreBlur(sheetBackdropBundle) {
+            VitroPopoverOverlayHost(
+                hostState = sheetPopoverHost,
+                fallbackBackdrop = if (useSheetPopoverBackdrop) sheetBackdropBundle.effectiveBackdrop else null,
+            )
         }
     }
 }

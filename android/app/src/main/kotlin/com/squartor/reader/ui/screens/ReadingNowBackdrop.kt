@@ -330,13 +330,244 @@ half4 main(float2 fragCoord) {
 }
 """
 
-private class WaterfallObsidianSkylightEffectCache {
+internal const val WATERFALL_LIGHT_HALFTONE_AGSL = """
+uniform shader img;
+uniform float2 uSrcSize;
+uniform float uDensity;
+uniform float3 cShadow;
+uniform float3 cMid;
+uniform float3 cHigh;
+
+float sampleLum(float2 pt, float2 maxC) {
+    half4 p = img.eval(clamp(pt, float2(0.5), maxC));
+    float3 prgb = float3(p.rgb);
+    return clamp(dot(prgb, float3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+}
+
+half4 main(float2 fragCoord) {
+    float2 maxC = max(uSrcSize - 0.5, float2(0.5));
+    float2 fc = clamp(fragCoord, float2(0.5), maxC);
+
+    // 1. Pixel-exact luminance + 4-tap local DoG G-pen ink contour (unified 1:1 with Stats Poster Wall)
+    float origLum = sampleLum(fc, maxC);
+    float rDog = max(1.45 * uDensity, 1.8);
+    float localAvg = 0.25 * (
+        sampleLum(fc + float2(rDog, 0.0), maxC) +
+        sampleLum(fc + float2(-rDog, 0.0), maxC) +
+        sampleLum(fc + float2(0.0, rDog), maxC) +
+        sampleLum(fc + float2(0.0, -rDog), maxC)
+    );
+    float baseLuma = clamp((origLum - 0.46) * 1.20 + 0.48, 0.0, 1.0);
+    float dog = clamp((localAvg - origLum - 0.016) * 4.5, 0.0, 1.0);
+
+    // 2. Fine Japanese tankobon 45° AM manga screentone (~2.7dp pitch):
+    //    Variable dot diameter ("有大有小") while keeping faces, eyes & lineart razor-sharp!
+    float cellPx = max(2.7 * uDensity, 3.2);
+    float2 rot = float2(fc.x + fc.y, -fc.x + fc.y) * (0.70710678 / cellPx);
+    float2 cellUv = fract(rot) - 0.5;
+    float dist = length(cellUv);
+    float dotR = sqrt(clamp(1.0 - baseLuma, 0.0, 1.0)) * 0.52;
+    float aa = 0.76 / cellPx;
+    float dotCover = 1.0 - smoothstep(dotR - aa, dotR + aa, dist);
+
+    float grain = (fract(52.9829189 * fract(dot(floor(fc * 0.65), float2(0.06711056, 0.00583715)))) - 0.5) * 0.018;
+    float finalLuma = clamp(baseLuma * 0.56 + (1.0 - dotCover) * 0.44 - dog * 0.18 + grain, 0.0, 1.0);
+
+    // 3. Theme Duotone/Tritone Color-Wash print mapping with restrained highlight ceiling (zero whiteout blob!)
+    float3 cPaperHigh = mix(cMid, cHigh, 0.74);
+    float3 outCol;
+    if (finalLuma < 0.52) {
+        outCol = mix(cShadow, cMid, clamp(finalLuma / 0.52, 0.0, 1.0));
+    } else {
+        outCol = mix(cMid, cPaperHigh, clamp((finalLuma - 0.52) / 0.48, 0.0, 1.0));
+    }
+
+    float dither = (fract(52.9829189 * fract(dot(fc, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    return half4(half3(clamp(outCol + float3(dither), 0.0, 1.0)), 1.0);
+}
+"""
+
+internal const val WATERFALL_DARK_HALFTONE_SKYLIGHT_AGSL = """
+uniform shader img;
+uniform float2 iRes;
+uniform float2 uSrcSize;
+uniform float uDensity;
+uniform float3 uSkyLight;
+uniform float3 uSkyVeil;
+uniform float3 uFloor;
+
+float sampleLum(float2 pt, float2 maxC) {
+    half4 p = img.eval(clamp(pt, float2(0.5), maxC));
+    float3 prgb = float3(p.rgb);
+    return dot(prgb, float3(0.299, 0.587, 0.114));
+}
+
+half4 main(float2 fragCoord) {
+    float w = max(iRes.x, 1.0);
+    float h = max(iRes.y, 1.0);
+    float2 maxC = max(uSrcSize - 0.5, float2(0.5));
+    float2 fc = clamp(fragCoord, float2(0.5), maxC);
+    float u = fc.x / w;
+    float v = fc.y / h;
+
+    // 1. Unified Stats tankobon 45° AM manga screentone + G-pen DoG ink contour on raw covers
+    half4 s = img.eval(fc);
+    float3 rgb = float3(s.rgb);
+    float maxCVal = max(rgb.r, max(rgb.g, rgb.b));
+    float origLum = dot(rgb, float3(0.299, 0.587, 0.114));
+    float coverPresence = smoothstep(0.014, 0.068, maxCVal);
+
+    float rDog = max(1.45 * uDensity, 1.8);
+    float localAvg = 0.25 * (
+        sampleLum(fc + float2(rDog, 0.0), maxC) +
+        sampleLum(fc + float2(-rDog, 0.0), maxC) +
+        sampleLum(fc + float2(0.0, rDog), maxC) +
+        sampleLum(fc + float2(0.0, -rDog), maxC)
+    );
+    float baseLuma = clamp((origLum - 0.46) * 1.18 + 0.49, 0.0, 1.0);
+    float dog = clamp((localAvg - origLum - 0.016) * 4.5, 0.0, 1.0);
+
+    float cellPx = max(2.7 * uDensity, 3.2);
+    float2 rot = float2(fc.x + fc.y, -fc.x + fc.y) * (0.70710678 / cellPx);
+    float2 cellUv = fract(rot) - 0.5;
+    float dist = length(cellUv);
+    float dotR = sqrt(clamp(1.0 - baseLuma, 0.0, 1.0)) * 0.52;
+    float aa = 0.76 / cellPx;
+    float dotCover = 1.0 - smoothstep(dotR - aa, dotR + aa, dist);
+
+    float grain = (fract(52.9829189 * fract(dot(floor(fc * 0.65), float2(0.06711056, 0.00583715)))) - 0.5) * 0.016;
+    float finalLuma = clamp(baseLuma * 0.56 + (1.0 - dotCover) * 0.44 - dog * 0.18 + grain, 0.0, 1.0);
+
+    float t = pow(smoothstep(0.02, 0.96, finalLuma), 1.08);
+    float3 reliefDark = float3(0.024, 0.025, 0.030);
+    float3 reliefLight = float3(0.220, 0.226, 0.248);
+    float3 neutralRelief = mix(reliefDark, reliefLight, t) * coverPresence;
+
+    // 2. Exact `obsidianSkylight` silky diffused theme skylight grazing gently down from top edge
+    float vSky = exp(-v * v * 14.5) * smoothstep(0.47, 0.0, v);
+    float hArch = 0.72 + 0.28 * exp(-pow((u - 0.50) * 1.65, 2.0));
+    float silkFold = 0.92 + 0.08 * sin((u * 2.8 - v * 2.1) * 3.14159);
+    float sky = clamp(vSky * hArch * silkFold, 0.0, 1.0);
+
+    float3 coverSkylight = uSkyLight * (0.075 + 0.36 * pow(t, 1.15)) * coverPresence * sky;
+    float3 gapAirVeil = uSkyVeil * (0.145 * sky * sky);
+    float3 lit = neutralRelief + coverSkylight + gapAirVeil * (1.0 - neutralRelief * 1.4);
+
+    // 3. Soft safety edge near Layer 1 clip boundary (Layer 2 auroraWave/prismCloud owns the main dissolve)
+    float edgeGuard = 1.0 - smoothstep(0.585, 0.672, v);
+    float vMask = edgeGuard * edgeGuard * (3.0 - 2.0 * edgeGuard);
+    float3 outCol = mix(uFloor, lit, clamp(vMask, 0.0, 1.0));
+
+    float nonBlack = step(0.002, max(outCol.r, max(outCol.g, outCol.b)));
+    float dither = (fract(52.9829189 * fract(dot(fc, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    outCol = clamp(outCol + float3(dither * nonBlack), 0.0, 1.0);
+    return half4(half3(outCol), 1.0);
+}
+"""
+
+internal const val WATERFALL_STAGE_AGSL_OBSIDIAN = 1
+internal const val WATERFALL_STAGE_AGSL_DARK_HALFTONE = 2
+internal const val WATERFALL_STAGE_AGSL_LIGHT_HALFTONE = 3
+
+internal class WaterfallStageAgslEffectCache {
+    var modeKey: Int = 0
     var shader: RuntimeShader? = null
     var effect: RenderEffect? = null
     var w: Int = -1
+    var layerH: Int = -1
     var logicalH: Int = -1
     var seedArgb: Int = 0
     var floorArgb: Int = 0
+    var densityKey: Int = -1
+}
+
+internal fun WaterfallStageAgslEffectCache.resolveWaterfallStageAgslEffect(
+    modeKey: Int,
+    w: Int,
+    layerH: Int,
+    logicalH: Int,
+    density: Float,
+    seedColor: Color,
+    floorColor: Color,
+): RenderEffect? {
+    if (modeKey == 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+    val curW = w.coerceAtLeast(1)
+    val curLayerH = layerH.coerceAtLeast(1)
+    val curLogicalH = logicalH.coerceAtLeast(curLayerH)
+    val curSeed = seedColor.toArgb()
+    val curFloor = floorColor.toArgb()
+    val curDensityKey = (density * 100f).roundToInt()
+    val hit = effect != null &&
+        this.modeKey == modeKey &&
+        this.w == curW &&
+        this.layerH == curLayerH &&
+        this.logicalH == curLogicalH &&
+        this.seedArgb == curSeed &&
+        this.floorArgb == curFloor &&
+        this.densityKey == curDensityKey
+    if (hit) return effect
+
+    val rt = if (shader != null && this.modeKey == modeKey) {
+        shader!!
+    } else {
+        val src = when (modeKey) {
+            WATERFALL_STAGE_AGSL_DARK_HALFTONE -> WATERFALL_DARK_HALFTONE_SKYLIGHT_AGSL
+            WATERFALL_STAGE_AGSL_LIGHT_HALFTONE -> WATERFALL_LIGHT_HALFTONE_AGSL
+            else -> WATERFALL_OBSIDIAN_SKYLIGHT_AGSL
+        }
+        RuntimeShader(src).also { shader = it }
+    }
+
+    if (modeKey == WATERFALL_STAGE_AGSL_LIGHT_HALFTONE) {
+        val wash = computeWaterfallColorWashPalette(seedColor, isLight = true)
+        rt.setFloatUniform("uSrcSize", curW.toFloat(), curLayerH.toFloat())
+        rt.setFloatUniform("uDensity", density.coerceAtLeast(1f))
+        rt.setFloatUniform("cShadow", wash.tritoneShadow.red, wash.tritoneShadow.green, wash.tritoneShadow.blue)
+        rt.setFloatUniform("cMid", wash.duotoneMid.red, wash.duotoneMid.green, wash.duotoneMid.blue)
+        rt.setFloatUniform("cHigh", wash.duotoneHighlight.red, wash.duotoneHighlight.green, wash.duotoneHighlight.blue)
+    } else {
+        val (l0, c0, h0) = com.squartor.reader.ui.glass.OklabSpace.colorToOklch(seedColor)
+        val isAchromatic = c0 < 0.025
+        val refinedHue = when {
+            isAchromatic -> 250.0
+            h0 in 82.0..118.0 && l0 >= 0.70 -> 72.0
+            h0 in 118.0..132.0 && l0 >= 0.80 -> (h0 + 12.0).coerceAtLeast(134.0)
+            l0 >= 0.76 && h0 in 315.0..352.0 -> 352.0
+            else -> h0
+        }
+        val cScale = if (isAchromatic) 0.0 else 1.0
+        val cSkyLight = com.squartor.reader.ui.glass.OklabSpace.oklchToColor(
+            0.80,
+            (c0 * 0.72).coerceIn(0.042, 0.098) * cScale,
+            refinedHue,
+        )
+        val cSkyVeil = com.squartor.reader.ui.glass.OklabSpace.oklchToColor(
+            0.68,
+            (c0 * 0.66).coerceIn(0.036, 0.086) * cScale,
+            refinedHue,
+        )
+        rt.setFloatUniform("iRes", curW.toFloat(), curLogicalH.toFloat())
+        if (modeKey == WATERFALL_STAGE_AGSL_DARK_HALFTONE) {
+            rt.setFloatUniform("uSrcSize", curW.toFloat(), curLayerH.toFloat())
+            rt.setFloatUniform("uDensity", density.coerceAtLeast(1f))
+        }
+        rt.setFloatUniform("uSkyLight", cSkyLight.red, cSkyLight.green, cSkyLight.blue)
+        rt.setFloatUniform("uSkyVeil", cSkyVeil.red, cSkyVeil.green, cSkyVeil.blue)
+        rt.setFloatUniform("uFloor", floorColor.red, floorColor.green, floorColor.blue)
+    }
+
+    val built = AndroidRenderEffect
+        .createRuntimeShaderEffect(rt, "img")
+        .asComposeRenderEffect()
+    this.modeKey = modeKey
+    this.effect = built
+    this.w = curW
+    this.layerH = curLayerH
+    this.logicalH = curLogicalH
+    this.seedArgb = curSeed
+    this.floorArgb = curFloor
+    this.densityKey = curDensityKey
+    return built
 }
 
 @Composable
@@ -392,12 +623,14 @@ internal fun ReadingNowTopWaterfallAmbient(
             )
         }
     }
+    val isLightClearNoWash = isLight && !filterMode.usesLightColorWashStage
     val transitionShader = rememberWaterfallTransitionShader(
         transitionStyle = transitionStyle,
         wash = wash,
         isLight = isLight,
         enabled = true,
         darkFloorColor = palette.unifiedDarkCanvas,
+        neutralClearLight = isLightClearNoWash,
     )
     val brushCache = remember(
         isLight,
@@ -412,9 +645,9 @@ internal fun ReadingNowTopWaterfallAmbient(
     }
     // 17-stop C2 floor dissolve (used as base floor for `prismCloud` and clean API < 33 fallback for `auroraWave`)
     // Works identically for Light Mode (OKLAB-compensated into pure #FFFFFF) and Dark Mode (deep jewel into pure #000000).
-    val floorDissolveBrush = remember(isLight, wash, transitionStyle, palette.unifiedDarkCanvas) {
+    val floorDissolveBrush = remember(isLight, wash, transitionStyle, palette.unifiedDarkCanvas, isLightClearNoWash) {
         val floorColor = if (isLight) Color.White else palette.unifiedDarkCanvas
-        val bridge = wash.dissolveBridge
+        val bridge = if (isLightClearNoWash) Color.White else wash.dissolveBridge
         val isPrismBase = transitionStyle == LightWaterfallTransitionStyle.prismCloud
         val yStart = if (isPrismBase) 0.40f else 0.43f
         val yEnd = if (isPrismBase) 0.59f else 0.635f
@@ -445,8 +678,8 @@ internal fun ReadingNowTopWaterfallAmbient(
     }
     // `prismCloud`: 3 seam prism clouds + 2 subtle lower-stage ambient prism clouds (between recent covers & around Dock)
     // drifting continuously across X over pure #FFFFFF (Light) or #000000 (Dark). Only active when `prismCloud` is chosen!
-    val prismCloudBrushes = remember(isLight, wash, transitionStyle) {
-        if (transitionStyle != LightWaterfallTransitionStyle.prismCloud) {
+    val prismCloudBrushes = remember(isLight, wash, transitionStyle, isLightClearNoWash) {
+        if (transitionStyle != LightWaterfallTransitionStyle.prismCloud || isLightClearNoWash) {
             null
         } else if (isLight) {
             val c1 = lerpColor(wash.dissolveBridge, wash.backdropMid, 0.34f)
@@ -562,20 +795,28 @@ internal fun ReadingNowTopWaterfallAmbient(
     val useAgslObsidianSkylight = !isRobolectric &&
         !isLight &&
         filterMode == LightWaterfallFilter.obsidianSkylight
-    val obsidianEffectCache = remember { WaterfallObsidianSkylightEffectCache() }
+    val useAgslHalftone = !isRobolectric &&
+        filterMode == LightWaterfallFilter.halftone
+    val agslStageModeKey = when {
+        useAgslObsidianSkylight -> WATERFALL_STAGE_AGSL_OBSIDIAN
+        useAgslHalftone && !isLight -> WATERFALL_STAGE_AGSL_DARK_HALFTONE
+        useAgslHalftone && isLight -> WATERFALL_STAGE_AGSL_LIGHT_HALFTONE
+        else -> 0
+    }
+    val stageAgslCache = remember { WaterfallStageAgslEffectCache() }
     val obsidianFloorColor = palette.unifiedDarkCanvas
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Layer 1: Tilted HD book-cover waterfall — shades top 67.5% in BOTH Light & Dark.
-        // For Dark `obsidianSkylight` on Android 13+, runs a cached single-pass GPU AGSL
-        // RenderEffect directly over the sharp tilted cover waterfall at 144Hz (0 blur FBOs, 0 allocs).
+        // For Dark `obsidianSkylight` and Light/Dark `halftone` on Android 13+, runs a cached
+        // single-pass GPU AGSL RenderEffect directly over the flowing cover waterfall at 144Hz.
         val layer1HeightFrac = if (logicalHeightPx != null) 1f else 0.675f
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(layer1HeightFrac)
                 .graphicsLayer {
-                    if (!useAgslObsidianSkylight) {
+                    if (agslStageModeKey == 0) {
                         renderEffect = null
                         return@graphicsLayer
                     }
@@ -585,56 +826,15 @@ internal fun ReadingNowTopWaterfallAmbient(
                         ?: windowHeightPx.coerceAtLeast(size.height / layer1HeightFrac))
                         .roundToInt()
                         .coerceAtLeast(curLayerH)
-                    val curSeed = palette.primary.toArgb()
-                    val curFloor = obsidianFloorColor.toArgb()
-                    val hit = obsidianEffectCache.effect != null &&
-                        obsidianEffectCache.w == curW &&
-                        obsidianEffectCache.logicalH == curLogicalH &&
-                        obsidianEffectCache.seedArgb == curSeed &&
-                        obsidianEffectCache.floorArgb == curFloor
-                    if (!hit) {
-                        val (l0, c0, h0) = com.squartor.reader.ui.glass.OklabSpace.colorToOklch(palette.primary)
-                        val isAchromatic = c0 < 0.025
-                        val refinedHue = when {
-                            isAchromatic -> 250.0
-                            h0 in 82.0..118.0 && l0 >= 0.70 -> 72.0
-                            h0 in 118.0..132.0 && l0 >= 0.80 -> (h0 + 12.0).coerceAtLeast(134.0)
-                            l0 >= 0.76 && h0 in 315.0..352.0 -> 352.0
-                            else -> h0
-                        }
-                        val cScale = if (isAchromatic) 0.0 else 1.0
-                        val rt = obsidianEffectCache.shader
-                            ?: RuntimeShader(WATERFALL_OBSIDIAN_SKYLIGHT_AGSL).also {
-                                obsidianEffectCache.shader = it
-                            }
-                        val cSkyLight = com.squartor.reader.ui.glass.OklabSpace.oklchToColor(
-                            0.80,
-                            (c0 * 0.72).coerceIn(0.042, 0.098) * cScale,
-                            refinedHue,
-                        )
-                        val cSkyVeil = com.squartor.reader.ui.glass.OklabSpace.oklchToColor(
-                            0.68,
-                            (c0 * 0.66).coerceIn(0.036, 0.086) * cScale,
-                            refinedHue,
-                        )
-                        rt.setFloatUniform("iRes", curW.toFloat(), curLogicalH.toFloat())
-                        rt.setFloatUniform("uSkyLight", cSkyLight.red, cSkyLight.green, cSkyLight.blue)
-                        rt.setFloatUniform("uSkyVeil", cSkyVeil.red, cSkyVeil.green, cSkyVeil.blue)
-                        rt.setFloatUniform(
-                            "uFloor",
-                            obsidianFloorColor.red,
-                            obsidianFloorColor.green,
-                            obsidianFloorColor.blue,
-                        )
-                        obsidianEffectCache.effect = AndroidRenderEffect
-                            .createRuntimeShaderEffect(rt, "img")
-                            .asComposeRenderEffect()
-                        obsidianEffectCache.w = curW
-                        obsidianEffectCache.logicalH = curLogicalH
-                        obsidianEffectCache.seedArgb = curSeed
-                        obsidianEffectCache.floorArgb = curFloor
-                    }
-                    renderEffect = obsidianEffectCache.effect
+                    renderEffect = stageAgslCache.resolveWaterfallStageAgslEffect(
+                        modeKey = agslStageModeKey,
+                        w = curW,
+                        layerH = curLayerH,
+                        logicalH = curLogicalH,
+                        density = this.density,
+                        seedColor = palette.primary,
+                        floorColor = obsidianFloorColor,
+                    )
                 },
         ) {
             val currentFlowSeconds = resolveWaterfallFlowSeconds()
@@ -656,6 +856,7 @@ internal fun ReadingNowTopWaterfallAmbient(
                         useAgslGradientMap = isGradientMapMode,
                         skipScrimOverlay = true,
                         useAgslObsidianSkylight = useAgslObsidianSkylight,
+                        useAgslHalftone = useAgslHalftone,
                     )
                 }
             }
@@ -675,14 +876,17 @@ internal fun ReadingNowTopWaterfallAmbient(
             val pulse = 0.88f + 0.12f * ((sin(phase * 0.90f) + 1f) * 0.5f)
 
             // Draw scatter glow BEFORE dissolve curtain so upper highlights melt seamlessly into pure #FFFFFF / #000000
-            brushCache.centerGlowBrush?.let { brush ->
-                val r = brushCache.centerGlowRadius
-                if (r > 1f) {
-                    val cx = size.width * 0.68f + driftX1
-                    val cy = logicalH * 0.48f + driftY1
-                    clipRect(bottom = upperStageBottom) {
-                        withTransform({ translate(left = cx, top = cy) }) {
-                            drawCircle(brush = brush, radius = r, center = Offset.Zero, alpha = pulse)
+            // Skip theme-tinted scatter glow on Light clear filters (`split` / `cinema`) to keep pure colorless clarity.
+            if (!isLightClearNoWash) {
+                brushCache.centerGlowBrush?.let { brush ->
+                    val r = brushCache.centerGlowRadius
+                    if (r > 1f) {
+                        val cx = size.width * 0.68f + driftX1
+                        val cy = logicalH * 0.48f + driftY1
+                        clipRect(bottom = upperStageBottom) {
+                            withTransform({ translate(left = cx, top = cy) }) {
+                                drawCircle(brush = brush, radius = r, center = Offset.Zero, alpha = pulse)
+                            }
                         }
                     }
                 }

@@ -283,7 +283,7 @@ internal fun StatsIos27TopHeader(
                             fontSize = 19.5.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.4).sp,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
                         )
                         Spacer(Modifier.width(8.dp))
@@ -318,7 +318,7 @@ internal fun StatsIos27TopHeader(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Spacer(Modifier.width(7.dp))
@@ -351,7 +351,7 @@ internal fun StatsIos27TopHeader(
                             fontSize = 19.5.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.4).sp,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
                         )
                         Spacer(Modifier.width(8.dp))
@@ -497,7 +497,7 @@ internal fun StatsIos27TopHeader(
                                     color = primaryInk,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                     maxLines = 1,
                                 )
                             }
@@ -525,7 +525,7 @@ internal fun StatsIos27TopHeader(
                                         color = if (isSeries) Color.White else primaryInk,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                         maxLines = 1,
                                     )
                                 }

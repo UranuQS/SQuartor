@@ -1,8 +1,10 @@
 package com.squartor.reader.ui.screens
 
 import com.squartor.reader.ui.icons.SquartorIcons
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,14 +30,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -43,8 +48,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -60,6 +65,9 @@ import com.squartor.reader.ui.glass.AppleContinuousRoundedCornerShape
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.glassPressable
+import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 internal const val SCRAPBOOK_BENTO_WIDE_WEIGHT = 0.56f
 internal const val SCRAPBOOK_BENTO_NARROW_WEIGHT = 0.44f
@@ -253,6 +261,8 @@ internal fun StatsAnnotationScrapbookCard(
     onLongPress: (() -> Unit)? = null,
     onToggleSelect: (() -> Unit)? = null,
     dissolveProgressProvider: (() -> Float)? = null,
+    onCardOriginPlaced: ((String, Offset) -> Unit)? = null,
+    consumeFlipOrigin: ((String) -> Offset?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -293,6 +303,10 @@ internal fun StatsAnnotationScrapbookCard(
     }
 
     var cardRect by remember(item.key) { mutableStateOf<Rect?>(null) }
+    val flipScope = rememberCoroutineScope()
+    val flipOffsetX = remember(item.key) { mutableFloatStateOf(0f) }
+    val flipOffsetY = remember(item.key) { mutableFloatStateOf(0f) }
+    val flipAnimJobRef = remember(item.key) { arrayOfNulls<Job>(1) }
     val selectionBadgeVis by animateFloatAsState(
         targetValue = if (isSelectionMode) 1f else 0f,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -308,19 +322,56 @@ internal fun StatsAnnotationScrapbookCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            // Measure pre-translation layout origin so card-level FLIP spring reflow smoothly
+            // glides surviving cards across Bento row repacks starting on Frame 0 (0px teleport!).
+            .onGloballyPositioned { coords ->
+                if (!coords.isAttached) return@onGloballyPositioned
+                val layoutOrigin = coords.positionInRoot()
+                onCardOriginPlaced?.invoke(item.key, layoutOrigin)
+                val oldOrigin = consumeFlipOrigin?.invoke(item.key)
+                if (oldOrigin != null) {
+                    val dx = oldOrigin.x - layoutOrigin.x
+                    val dy = oldOrigin.y - layoutOrigin.y
+                    if ((abs(dx) > 1.5f || abs(dy) > 1.5f) && abs(dx) < 2000f && abs(dy) < 2000f) {
+                        flipOffsetX.floatValue = dx
+                        flipOffsetY.floatValue = dy
+                        flipAnimJobRef[0]?.cancel()
+                        flipAnimJobRef[0] = flipScope.launch {
+                            val ax = Animatable(dx)
+                            val ay = Animatable(dy)
+                            val glideSpec = spring<Float>(dampingRatio = 0.84f, stiffness = 360f)
+                            val jx = launch {
+                                if (abs(dx) > 1.5f) {
+                                    ax.animateTo(0f, glideSpec) { flipOffsetX.floatValue = value }
+                                }
+                                flipOffsetX.floatValue = 0f
+                            }
+                            val jy = launch {
+                                if (abs(dy) > 1.5f) {
+                                    ay.animateTo(0f, glideSpec) { flipOffsetY.floatValue = value }
+                                }
+                                flipOffsetY.floatValue = 0f
+                            }
+                            jx.join()
+                            jy.join()
+                        }
+                    }
+                }
+            }
             .graphicsLayer {
                 val dissolveP = dissolveProgressProvider?.invoke()?.coerceIn(0f, 1f) ?: 0f
                 val baseAlpha = if (isHiddenForZoom) 0f else slotAlphaProvider(item.key)
                 alpha = baseAlpha * (1f - dissolveP)
+                translationX = flipOffsetX.floatValue
                 if (dissolveP > 0.001f) {
                     val ds = 1f - 0.12f * dissolveP
                     scaleX = ds
                     scaleY = ds
-                    translationY = -10.dp.toPx() * dissolveP
+                    translationY = flipOffsetY.floatValue - 10.dp.toPx() * dissolveP
                 } else {
                     scaleX = 1f
                     scaleY = 1f
-                    translationY = 0f
+                    translationY = flipOffsetY.floatValue
                 }
             }
             .onGloballyPositioned { coords ->
@@ -552,7 +603,7 @@ internal fun StatsAnnotationScrapbookTextBody(
                                 lineHeight = 18.5.sp,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -566,7 +617,7 @@ internal fun StatsAnnotationScrapbookTextBody(
                         fontWeight = FontWeight.Bold,
                         maxLines = 5,
                         overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         modifier = if (item.excerptText.isBlank()) Modifier.padding(end = badgeEndPad) else Modifier,
                     )
                 }
@@ -594,7 +645,7 @@ internal fun StatsAnnotationScrapbookTextBody(
                             fontWeight = FontWeight.Medium,
                             maxLines = 6,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -623,7 +674,7 @@ internal fun StatsAnnotationScrapbookTextBody(
                             lineHeight = 19.sp,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         )
                     }
                 }
@@ -648,7 +699,7 @@ internal fun StatsAnnotationScrapbookTextBody(
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 modifier = Modifier.weight(1f),
             )
         }

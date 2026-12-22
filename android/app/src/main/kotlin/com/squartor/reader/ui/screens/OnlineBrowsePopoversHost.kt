@@ -1126,7 +1126,7 @@ internal fun OnlineBrowsePopoversLayer(
                             color = colors.textMuted,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 24.dp),
@@ -1188,7 +1188,7 @@ internal fun OnlineBrowsePopoversLayer(
                                     color = colors.accentTint,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 )
                             }
                         }
@@ -1197,7 +1197,7 @@ internal fun OnlineBrowsePopoversLayer(
                             color = colors.textPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             modifier = Modifier.align(Alignment.Center),
                         )
                         AppleSheetCloseButton(

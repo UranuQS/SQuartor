@@ -361,7 +361,7 @@ internal fun ShelfUnifiedTrayBookCell(
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.15).sp,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -381,6 +381,7 @@ internal fun ShelfUnifiedTrayBookCell(
                     lineHeight = 12.sp,
                     fontWeight = FontWeight.Medium,
                     style = TextStyle(
+                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                         fontFeatureSettings = if (showProgress) "tnum" else null,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),

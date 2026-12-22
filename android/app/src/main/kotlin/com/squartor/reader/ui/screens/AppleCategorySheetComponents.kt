@@ -216,7 +216,7 @@ internal fun AppleSheetSectionLabel(
         color = colors.textMuted,
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
-        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
         modifier = modifier.padding(start = 6.dp, bottom = 6.dp),
     )
 }
@@ -300,7 +300,7 @@ internal fun AppleSheetSegmentedControl(
                         color = txt,
                         fontSize = 13.5.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -420,7 +420,7 @@ internal fun AppleSheetScrollableTabBar(
                             color = txt,
                             fontSize = 13.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
                         )
                         if (hasDot) {
@@ -518,7 +518,7 @@ internal fun <T> AppleBinarySegmentedRow(
                         color = txt,
                         fontSize = 13.5.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -625,7 +625,7 @@ private fun AppleInsetListCell(
             },
             fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -702,7 +702,7 @@ internal fun <T> AppleCompactFilterPillRow(
                     color = txtColor,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -773,7 +773,7 @@ internal fun AppleQuickActionCard(
                     color = if (item.selected) colors.accentTint else colors.textPrimary,
                     fontSize = 13.5.sp,
                     fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),

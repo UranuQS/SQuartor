@@ -37,7 +37,7 @@ import androidx.compose.ui.util.lerp
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberGlasmioPressGlowDriver
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
@@ -148,6 +148,7 @@ internal fun SharedTopRightActionCapsule(
     val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
     val anyOnlineExtensionEnabled = homeSearchFlipHost?.anyOnlineExtensionEnabled == true
     val useTab0WashInk = isLight &&
+        readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val useTab1WashInk = useTab0WashInk && host.tab1WaterfallTopActive
@@ -157,14 +158,12 @@ internal fun SharedTopRightActionCapsule(
         label = "tab1TopRightWashFrac",
     )
     val hasPosterWallContent = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
-    val isStatsCleanCanvas = isStatsBackVisualActive || !hasPosterWallContent
-    // Discrete target polarity in composition eliminates 144Hz full-capsule recomposition during Stats wall flip;
-    // drawBehind still samples tab2LightFracAnim / annotationsWallFracAnim smoothly in GPU draw phase!
-    val tab2LightFrac = when {
-        isStatsCleanCanvas -> if (isLight) 1f else 0f
-        else -> if (host.tab2TopIsLightState.value) 1f else 0f
-    }
-    val tab2AnnotFrac = if (isStatsCleanCanvas) 1f else 0f
+    val (tab2LightFrac, tab2AnnotFrac) = rememberTab2CompositionInkFractions(
+        isLight = isLight,
+        isStatsBackVisualActive = isStatsBackVisualActive,
+        hasPosterWallContent = hasPosterWallContent,
+        tab2TopIsLight = host.tab2TopIsLightState.value,
+    )
     val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
     val tab1Wash = remember(host.tab1WashSeedColor, palette.primary, tab0Wash) {
         val seed = host.tab1WashSeedColor
@@ -887,30 +886,15 @@ internal fun SharedTopRightActionCapsule(
                             )
                         }
                     }
-                    val wallFlipTNow = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
-                    val isAnnotTargetNow = statsAdaptiveChrome?.wallFaceState?.value ==
-                        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-                    val wallBackActiveNow = wallFlipTNow != null && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipTNow)
-                    val isStatsFlipPendingOrActive = wallFlipTNow != null && (
-                        wallFlipTNow in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
-                            (isAnnotTargetNow && !wallBackActiveNow) ||
-                            (!isAnnotTargetNow && wallBackActiveNow)
-                        )
-                    val effectiveAnnotFrac = when {
-                        wallBackActiveNow || !hasPosterWallContent -> 1f
-                        wallFlipTNow != null -> 0f
-                        else -> annotationsWallFracAnim.value
-                    }
-                    val photoWallOverlayWeight = resolveTab2PhotoWallOverlayWeight(
-                        tab2Weight = w2,
-                        annotationsWallFraction = effectiveAnnotFrac,
+                    val (lf, photoWallOverlayWeight) = resolveTab2DrawBehindOverlayParams(
+                        statsAdaptiveChrome = statsAdaptiveChrome,
+                        host = host,
+                        isLight = isLight,
                         hasPosterWallContent = hasPosterWallContent,
+                        w2 = w2,
+                        tab2LightFracAnimValue = tab2LightFracAnim.value,
+                        annotationsWallFracAnimValue = annotationsWallFracAnim.value,
                     )
-                    val lf = when {
-                        wallBackActiveNow || !hasPosterWallContent -> if (isLight) 1f else 0f
-                        isStatsFlipPendingOrActive -> if (host.tab2TopIsLightState.value) 1f else 0f
-                        else -> tab2LightFracAnim.value.coerceIn(0f, 1f)
-                    }
                     val topLum = host.tab2TopLumState.floatValue
                     if (photoWallOverlayWeight > 0.008f && size.height > 2f) {
                         val r = size.height * 0.5f
@@ -1029,11 +1013,7 @@ internal fun SharedTopRightActionCapsule(
                 else -> 0
             }
             val tab0FrontNormalInk = if (useTab0WashInk) tab0Wash.inkPrimary else palette.text
-            val tab0UpdatesAccentInk = if (isLight) {
-                if (useTab0WashInk) com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette) else palette.primary
-            } else {
-                lerpColor(palette.primarySoft, Color.White, 0.10f)
-            }
+            val tab0UpdatesAccentInk = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, !isLight)
             val tab0UpdatesIconTint by animateColorAsState(
                 targetValue = if (tab0UpdatesCount > 0) tab0UpdatesAccentInk else tab0FrontNormalInk,
                 animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
@@ -1151,11 +1131,8 @@ internal fun SharedTopRightActionCapsule(
                         label = "tab0WebDavSyncIconMorph",
                     ) { syncState ->
                         when (syncState) {
-                            1 -> CircularProgressIndicator(
+                            1 -> LiquidGlassActivityIndicator(
                                 color = tab0WebDavIconTint,
-                                trackColor = tab0WebDavIconTint.copy(alpha = 0.22f),
-                                strokeWidth = 2.dp,
-                                strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                                 modifier = Modifier.size(17.dp),
                             )
                             2 -> Icon(

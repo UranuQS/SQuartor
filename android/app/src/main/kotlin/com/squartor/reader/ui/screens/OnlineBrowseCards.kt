@@ -39,16 +39,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -309,7 +305,7 @@ internal fun OnlineComicGridCard(
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.15).sp,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -318,7 +314,7 @@ internal fun OnlineComicGridCard(
                 color = mutedText,
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -450,7 +446,6 @@ internal fun OnlineComicListRow(
         0
     }
     val hasReadingProgress = existingBook != null && progressPct > 0
-    val progressFraction = (existingBook?.progress ?: 0.0).toFloat().coerceIn(0f, 1f)
     val novelFooterMeta = remember(isLightNovel, novelSummary?.wordCount, novelSummary?.updateDate) {
         if (!isLightNovel || novelSummary == null) {
             ""
@@ -601,7 +596,7 @@ internal fun OnlineComicListRow(
                             color = secondaryText,
                             fontSize = 11.5.sp,
                             lineHeight = 14.sp,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -616,7 +611,7 @@ internal fun OnlineComicListRow(
                         lineHeight = 22.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.3).sp,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -629,7 +624,7 @@ internal fun OnlineComicListRow(
                                 color = subtitleText,
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = if (descLine.isNotBlank()) 2 else 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -641,7 +636,7 @@ internal fun OnlineComicListRow(
                                 color = if (tagsLine.isNotBlank()) secondaryText else subtitleText,
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = if (tagsLine.isNotBlank()) 1 else 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -653,7 +648,7 @@ internal fun OnlineComicListRow(
                             color = subtitleText,
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -661,85 +656,56 @@ internal fun OnlineComicListRow(
                 }
 
                 if (hasReadingProgress) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = statusLabel,
-                                color = secondaryText,
-                                fontSize = 11.5.sp,
-                                lineHeight = 14.sp,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            if (showSourceBadge) {
-                                val pillTint = chromaticCoverAccent
-                                val pillBg = pillTint.copy(alpha = if (isLight) 0.10f else 0.15f)
-                                val pillFg = pillTint
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(pillBg)
-                                        .padding(horizontal = 7.5.dp, vertical = 2.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = comic.sourceName,
-                                        color = pillFg,
-                                        fontSize = 10.sp,
-                                        lineHeight = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                        maxLines = 1,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            color = secondaryText,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (showSourceBadge) {
+                            val pillTint = chromaticCoverAccent
+                            val pillBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.09f)
+                            val pillFg = pillTint
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(pillBg)
+                                    .padding(horizontal = 7.5.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = comic.sourceName,
+                                    color = pillFg,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                    maxLines = 1,
+                                )
                             }
-                            Text(
-                                text = "$progressPct%",
-                                color = rowAccent,
-                                fontSize = 12.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                style = TextStyle(
-                                    fontFeatureSettings = "tnum",
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                         }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        val trackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.13f)
-                        val progressStartColor = remember(rowAccent, isLight) {
-                            if (isLight) lerpColor(rowAccent, Color.White, 0.14f) else lerpColor(rowAccent, Color.White, 0.22f)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.5.dp)
-                                .drawBehind {
-                                    val r = size.height * 0.5f
-                                    val radius = CornerRadius(r, r)
-                                    drawRoundRect(color = trackColor, cornerRadius = radius)
-                                    val fillW = (size.width * progressFraction).coerceAtLeast(size.height)
-                                    drawRoundRect(
-                                        brush = Brush.horizontalGradient(
-                                            0.0f to progressStartColor,
-                                            1.0f to rowAccent,
-                                            startX = 0f,
-                                            endX = fillW,
-                                        ),
-                                        size = Size(fillW.coerceAtMost(size.width), size.height),
-                                        cornerRadius = radius,
-                                    )
-                                },
+                        Text(
+                            text = "$progressPct%",
+                            color = rowAccent,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(
+                                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
                 } else {
@@ -761,6 +727,7 @@ internal fun OnlineComicListRow(
                                 fontSize = 11.5.sp,
                                 lineHeight = 14.sp,
                                 style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     fontFeatureSettings = "tnum",
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),
@@ -771,7 +738,7 @@ internal fun OnlineComicListRow(
                             if (trailingBadgeText != null) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 val pillTint = chromaticCoverAccent
-                                val pillBg = pillTint.copy(alpha = if (isLight) 0.10f else 0.14f)
+                                val pillBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.09f)
                                 val pillFg = pillTint
                                 Box(
                                     modifier = Modifier
@@ -786,7 +753,7 @@ internal fun OnlineComicListRow(
                                         fontSize = 10.sp,
                                         lineHeight = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                         maxLines = 1,
                                     )
                                 }

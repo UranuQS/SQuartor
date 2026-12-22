@@ -123,9 +123,13 @@ internal fun resolveOnlineComicAccentTokens(
     if (rawCoverColor == null) {
         return resolveOnlineComicThemeAccentTokens(palette)
     }
+    // Pure B&W / monochrome manga covers (`OKLCH chroma < 0.025`) keep a sleek monochrome graphite
+    // palette instead of unexpectedly inheriting a pink/colored global app theme!
+    val (_, rawChroma, _) = com.squartor.reader.ui.glass.OklabSpace.colorToOklch(rawCoverColor)
+    val effectiveFallback = if (rawChroma < 0.025) Color(0xFF6E7176) else palette.primary
     val actionPalette = deriveHeroActionPalette(
         rawColor = rawCoverColor,
-        fallbackPrimary = palette.primary,
+        fallbackPrimary = effectiveFallback,
         isLight = palette.isLight,
     )
     return OnlineComicAccentTokens(

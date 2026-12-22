@@ -11,15 +11,20 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -29,6 +34,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -54,11 +61,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -71,11 +81,14 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.R
@@ -83,21 +96,29 @@ import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.AppThemeId
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.ImportedFont
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StatsEchoCoverFilter
 import com.squartor.reader.model.ThemeColorSource
 import com.squartor.reader.model.buildPaletteFromSeed
-import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.Ios27PrecisionSlider
+import com.squartor.reader.ui.glass.LiquidGlassSlider
+import com.squartor.reader.ui.glass.LiquidGlassStepper
+import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
-import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27ElevatedDockSurface
-import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
 import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.ios27ElevatedDockSurface
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
+import com.squartor.reader.ui.theme.SquartorDimensions
+import com.squartor.reader.ui.theme.SquartorIconSizes
+import com.squartor.reader.ui.theme.SquartorMotion
+import com.squartor.reader.ui.theme.SquartorRadius
+import com.squartor.reader.ui.theme.SquartorSpacing
+import com.squartor.reader.ui.theme.SquartorSurfaces
+import com.squartor.reader.ui.theme.SquartorTypography
+import com.squartor.reader.ui.theme.SquartorTypography.tabularNumbers
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -133,35 +154,56 @@ internal fun AppearanceAndGlassSubPage(
     onSetThemeColorSource: (ThemeColorSource) -> Unit,
     onSetCustomThemeColor: (Int) -> Unit,
     onBack: () -> Unit,
+    fonts: List<ImportedFont> = emptyList(),
+    onRegisterImportedFont: ((ImportedFont, Boolean, Boolean) -> Unit)? = null,
+    onDeleteFont: ((ImportedFont) -> Unit)? = null,
 ) {
     val currentStyle by rememberUpdatedState(style)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
-    val accentPalette = rememberSettingsAccentPalette(palette)
     var uiFontStatusHint by remember { mutableStateOf<String?>(null) }
+    var isImportingUiFont by remember { mutableStateOf(false) }
+    var pendingDeleteFont by remember { mutableStateOf<ImportedFont?>(null) }
+    val displayFonts = remember(fonts, style.appFontPath, style.appFontName) {
+        val activePath = style.appFontPath?.trim()?.takeIf { it.isNotEmpty() }
+        if (activePath != null && fonts.none { it.path == activePath }) {
+            val fallbackName = style.appFontName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: java.io.File(activePath).nameWithoutExtension.ifBlank { "已导入字体" }
+            fonts + ImportedFont(name = fallbackName, path = activePath)
+        } else {
+            fonts
+        }
+    }
     val uiFontPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        isImportingUiFont = true
+        uiFontStatusHint = null
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val imported = com.squartor.reader.ui.theme.importCustomUiFontFromUri(context, uri)
+            val imported = com.squartor.reader.ui.theme.importCustomUiFontsFromUris(context, uris)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                isImportingUiFont = false
                 if (imported != null) {
-                    val prevPath = currentStyle.appFontPath
-                    onUpdateStyle(
-                        currentStyle.copy(
-                            appFontName = imported.displayName,
-                            appFontPath = imported.filePath,
-                        ),
+                    val entry = ImportedFont(
+                        name = imported.displayName,
+                        path = imported.filePath,
                     )
-                    if (prevPath != null && prevPath != imported.filePath) {
-                        com.squartor.reader.ui.theme.deleteManagedUiFontFileIfOwned(context, prevPath)
+                    if (onRegisterImportedFont != null) {
+                        onRegisterImportedFont(entry, true, false)
+                    } else {
+                        onUpdateStyle(
+                            currentStyle.copy(
+                                appFontName = entry.name,
+                                appFontPath = entry.path,
+                            ),
+                        )
                     }
                     uiFontStatusHint = null
                 } else {
-                    uiFontStatusHint = "无法解析所选文件，请选择有效的 .ttf 或 .otf 字体"
+                    uiFontStatusHint = "无法解析所选文件，请选择有效的 .ttf / .otf 字体（支持多选字重）"
                 }
             }
         }
@@ -238,6 +280,33 @@ internal fun AppearanceAndGlassSubPage(
         sectionSpacing = 20.dp,
         headerGap = 14.dp,
         bottomPadding = 20.dp,
+        overlays = {
+            val targetFont = pendingDeleteFont
+            SettingsConfirmActionSheet(
+                visible = targetFont != null,
+                title = "删除已导入字体？",
+                message = "将从全局字体库移除「${targetFont?.name.orEmpty()}」并清理本地副本。",
+                detailNote = "若界面或阅读正文正在使用该字体，将自动恢复为默认字体。",
+                confirmText = "确认删除",
+                destructive = true,
+                palette = palette,
+                onDismiss = { pendingDeleteFont = null },
+                onConfirm = {
+                    val toDelete = pendingDeleteFont
+                    pendingDeleteFont = null
+                    if (toDelete != null) {
+                        if (onDeleteFont != null) {
+                            onDeleteFont(toDelete)
+                        } else {
+                            if (currentStyle.appFontPath == toDelete.path) {
+                                onUpdateStyle(currentStyle.copy(appFontName = null, appFontPath = null))
+                            }
+                            com.squartor.reader.ui.theme.deleteManagedUiFontFileIfOwned(context, toDelete.path)
+                        }
+                    }
+                },
+            )
+        },
     ) {
         // 顶部实景预览窗（使用与设置主页同源的日/夜占位图，实时呈现材质与模糊度变化；静置/滚动时自动烘焙为静态位图）
         HonestLiquidGlassLivePreview(
@@ -251,41 +320,45 @@ internal fun AppearanceAndGlassSubPage(
             },
         )
 
-        // 分组 1：材质与光学（L1 Tonal 分组容器）
-        SettingsTonalSection(
-            header = "材质与光学",
+        // 液态玻璃通透↔柔和单行胶囊调光条（对齐 iOS 26.4 Liquid Glass 设置页：左通透/右柔和图标 + 5 档微刻度点）
+        IosLiquidGlassClaritySliderCard(
+            value = localBlur,
+            valueLabel = "$sliderTierText $sliderPct%",
             palette = palette,
-        ) {
-            SettingsPillSliderRow(
-                title = sliderTitle,
-                value = localBlur,
-                valueRange = 0f..1f,
-                valueLabel = "$sliderTierText · $sliderPct%",
-                palette = palette,
-                sliderContentDescription = sliderTitle,
-                openCanvas = false,
-                onValueChange = { raw ->
-                    isScrubbingBlur = true
-                    val next = snapGlassLevel(raw)
-                    val prev = snapGlassLevel(localBlur)
-                    if (next != prev && (next == 0f || next == 0.5f || next == 1f)) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    }
-                    localBlur = next
-                },
-                onValueChangeFinished = {
-                    isScrubbingBlur = false
-                    val committed = snapGlassLevel(localBlur)
-                    if (committed != currentStyle.glassBlurLevel) {
-                        onUpdateStyle(
-                            currentStyle.copy(
-                                glassBlurLevel = committed,
-                            ),
-                        )
-                    }
-                },
-            )
-        }
+            sliderContentDescription = sliderTitle,
+            onValueChange = { raw ->
+                isScrubbingBlur = true
+                val next = snapGlassLevel(raw)
+                val prev = snapGlassLevel(localBlur)
+                if (next != prev && (next == 0f || next == 0.25f || next == 0.5f || next == 0.75f || next == 1f)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                localBlur = next
+            },
+            onValueChangeFinished = {
+                isScrubbingBlur = false
+                val committed = snapGlassLevel(localBlur)
+                if (committed != currentStyle.glassBlurLevel) {
+                    onUpdateStyle(
+                        currentStyle.copy(
+                            glassBlurLevel = committed,
+                        ),
+                    )
+                }
+            },
+            onJumpToPreset = { preset ->
+                isScrubbingBlur = false
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                localBlur = preset
+                if (preset != currentStyle.glassBlurLevel) {
+                    onUpdateStyle(
+                        currentStyle.copy(
+                            glassBlurLevel = preset,
+                        ),
+                    )
+                }
+            },
+        )
 
         // 分组 2：显示与配色（L1 Tonal 分组容器，行内边距 16.dp，零嵌套小框）
         SettingsTonalSection(
@@ -377,7 +450,7 @@ internal fun AppearanceAndGlassSubPage(
                         InlineHsvColorWheelPicker(
                             currentArgb = style.customThemeColorValue ?: AppThemeId.wine.seedColor.toArgb(),
                             recentColors = style.recentCustomColors,
-                            palette = accentPalette,
+                            palette = palette,
                             onColorPicked = onSetCustomThemeColor,
                         )
                     }
@@ -414,30 +487,43 @@ internal fun AppearanceAndGlassSubPage(
             )
             SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
             UiFontImportRow(
-                customFontName = style.appFontName,
-                hasCustomFont = !style.appFontPath.isNullOrBlank(),
+                fonts = displayFonts,
+                activeFontPath = style.appFontPath,
+                isImporting = isImportingUiFont,
                 errorHint = uiFontStatusHint,
                 palette = palette,
-                accentColor = accentPalette.accentText,
-                onPickFont = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    uiFontPickerLauncher.launch(
-                        arrayOf(
-                            "font/ttf",
-                            "font/otf",
-                            "application/x-font-ttf",
-                            "application/x-font-opentype",
-                            "application/octet-stream",
-                            "*/*",
-                        ),
-                    )
-                },
-                onResetDefault = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    val prevPath = currentStyle.appFontPath
-                    onUpdateStyle(currentStyle.copy(appFontName = null, appFontPath = null))
-                    com.squartor.reader.ui.theme.deleteManagedUiFontFileIfOwned(context, prevPath)
+                onSelectDefault = {
+                    if (!currentStyle.appFontPath.isNullOrBlank()) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onUpdateStyle(currentStyle.copy(appFontName = null, appFontPath = null))
+                    }
                     uiFontStatusHint = null
+                },
+                onSelectFont = { font ->
+                    if (currentStyle.appFontPath != font.path) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onUpdateStyle(currentStyle.copy(appFontName = font.name, appFontPath = font.path))
+                    }
+                    uiFontStatusHint = null
+                },
+                onRequestDeleteFont = { font ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    pendingDeleteFont = font
+                },
+                onPickFont = {
+                    if (!isImportingUiFont) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        uiFontPickerLauncher.launch(
+                            arrayOf(
+                                "font/ttf",
+                                "font/otf",
+                                "application/x-font-ttf",
+                                "application/x-font-opentype",
+                                "application/octet-stream",
+                                "*/*",
+                            ),
+                        )
+                    }
                 },
             )
             SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
@@ -467,107 +553,346 @@ internal fun AppearanceAndGlassSubPage(
 }
 
 @Composable
+private fun IosLiquidGlassClaritySliderCard(
+    value: Float,
+    valueLabel: String,
+    palette: AppPalette,
+    sliderContentDescription: String,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    onJumpToPreset: (Float) -> Unit,
+) {
+    val iconTint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.64f)
+    val cardSurface = settingsTonalSurfaceColor(palette)
+    SettingsTonalGroupCard(
+        palette = palette,
+        cornerRadius = 28.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "通透" }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onJumpToPreset(0f) },
+            ) {
+                IosLiquidGlassClarityIcon(
+                    tinted = false,
+                    tint = iconTint,
+                    cutoutColor = cardSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            LiquidGlassSlider(
+                value = value,
+                onValueChange = onValueChange,
+                onValueChangeFinished = onValueChangeFinished,
+                valueRange = 0f..1f,
+                palette = palette,
+                continuousWhileDragging = true,
+                compactTrackPadding = true,
+                sliderHeight = 48.dp,
+                belowTrackTickCount = 5,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics {
+                        contentDescription = sliderContentDescription
+                        stateDescription = valueLabel
+                    },
+            )
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "柔和" }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onJumpToPreset(1f) },
+            ) {
+                IosLiquidGlassClarityIcon(
+                    tinted = true,
+                    tint = iconTint,
+                    cutoutColor = cardSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IosLiquidGlassClarityIcon(
+    tinted: Boolean,
+    tint: Color,
+    cutoutColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = (w * 0.082f).coerceIn(1.3.dp.toPx(), 1.9.dp.toPx())
+        val pillW = w * 0.64f
+        val pillH = h * 0.50f
+        val corner = CornerRadius(pillH * 0.44f, pillH * 0.44f)
+        val backTopLeft = Offset(w * 0.08f, h * 0.14f)
+        val frontTopLeft = Offset(w - pillW - w * 0.08f, h - pillH - h * 0.14f)
+
+        if (!tinted) {
+            // Left icon (Clear): two crisp overlapping transparent outlined glass panes
+            drawRoundRect(
+                color = tint,
+                topLeft = backTopLeft,
+                size = Size(pillW, pillH),
+                cornerRadius = corner,
+                style = Stroke(width = strokePx),
+            )
+            drawRoundRect(
+                color = cutoutColor.copy(alpha = 0.72f),
+                topLeft = frontTopLeft,
+                size = Size(pillW, pillH),
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                color = tint,
+                topLeft = frontTopLeft,
+                size = Size(pillW, pillH),
+                cornerRadius = corner,
+                style = Stroke(width = strokePx),
+            )
+        } else {
+            // Right icon (Tinted / Frosted): back translucent pane + crisp cutout gap + solid front pane
+            drawRoundRect(
+                color = tint.copy(alpha = tint.alpha * 0.76f),
+                topLeft = backTopLeft,
+                size = Size(pillW, pillH),
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                color = cutoutColor,
+                topLeft = frontTopLeft,
+                size = Size(pillW, pillH),
+                cornerRadius = corner,
+                style = Stroke(width = strokePx * 1.95f),
+            )
+            drawRoundRect(
+                color = tint,
+                topLeft = frontTopLeft,
+                size = Size(pillW, pillH),
+                cornerRadius = corner,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun UiFontImportRow(
-    customFontName: String?,
-    hasCustomFont: Boolean,
+    fonts: List<ImportedFont>,
+    activeFontPath: String?,
+    isImporting: Boolean,
     errorHint: String?,
     palette: AppPalette,
-    accentColor: Color,
+    onSelectDefault: () -> Unit,
+    onSelectFont: (ImportedFont) -> Unit,
+    onRequestDeleteFont: (ImportedFont) -> Unit,
     onPickFont: () -> Unit,
-    onResetDefault: () -> Unit,
 ) {
-    val pillBg = if (palette.isLight) Color(0xFF131826).copy(alpha = 0.06f) else Color.White.copy(alpha = 0.09f)
+    val pillBg = if (palette.isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+    val selectedBg = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !palette.isLight)
+    val selectedInk = Color.White
+    val actionInk = palette.text.copy(alpha = 0.88f)
     Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+            .padding(horizontal = SquartorSpacing.Md, vertical = 12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
+            Text(
+                text = "应用界面字体",
+                color = palette.text,
+                style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
+                maxLines = 1,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "应用界面字体",
-                    color = palette.text,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-                Text(
-                    text = if (hasCustomFont && !customFontName.isNullOrBlank()) {
-                        customFontName
-                    } else {
-                        "默认 · Inter + 系统中文"
-                    },
-                    color = palette.muted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Text(
+                text = when {
+                    isImporting -> "导入中…"
+                    fonts.isNotEmpty() -> "与阅读共享 · 长按删除"
+                    else -> "跟随系统默认"
+                },
+                color = palette.muted,
+                style = SquartorTypography.Caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            contentPadding = PaddingValues(horizontal = 1.dp),
+        ) {
+            item(key = "ui_font_default") {
+                val selected = activeFontPath.isNullOrBlank()
+                UiFontChip(
+                    label = "默认",
+                    fontFamily = null,
+                    selected = selected,
+                    pillBg = pillBg,
+                    selectedBg = selectedBg,
+                    textColor = if (selected) selectedInk else palette.text.copy(alpha = 0.84f),
+                    contentDescription = "使用默认界面字体",
+                    onClick = onSelectDefault,
+                    onLongClick = null,
                 )
             }
-            if (hasCustomFont) {
-                Box(
-                    contentAlignment = Alignment.Center,
+            items(fonts, key = { it.path }) { font ->
+                val selected = activeFontPath == font.path
+                val previewFamily = remember(font.path) {
+                    com.squartor.reader.ui.theme.buildCustomUiFontFamilyOrNull(font.path)
+                        ?: FontFamily.Default
+                }
+                UiFontChip(
+                    label = font.name,
+                    fontFamily = previewFamily,
+                    selected = selected,
+                    pillBg = pillBg,
+                    selectedBg = selectedBg,
+                    textColor = if (selected) selectedInk else palette.text.copy(alpha = 0.88f),
+                    contentDescription = "切换界面字体 ${font.name}",
+                    onClick = { onSelectFont(font) },
+                    onLongClick = { onRequestDeleteFont(font) },
+                )
+            }
+            item(key = "ui_font_import_action") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(34.dp)
+                        .semantics { contentDescription = "导入本地字体" }
+                        .settingsSolidRowPressFeedback(
+                            enabled = !isImporting,
+                            palette = palette,
+                            onClick = onPickFont,
+                            pressedScale = 0.94f,
+                            tintOnPress = true,
+                            tintColor = if (palette.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f),
+                            clipShape = CircleShape,
+                            hapticType = null,
+                        )
                         .clip(CircleShape)
                         .background(pillBg, CircleShape)
-                        .glassPressable(
-                            onClick = onResetDefault,
-                            shape = CircleShape,
-                            tier = GlassPressTier.CapsuleItem,
-                            isDarkSurface = !palette.isLight,
-                            contentDescription = "恢复默认界面字体",
-                        )
-                        .padding(horizontal = 11.dp),
+                        .padding(horizontal = 12.dp),
                 ) {
+                    if (!isImporting) {
+                        Icon(
+                            imageVector = SquartorIcons.Add,
+                            contentDescription = null,
+                            tint = actionInk,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                     Text(
-                        text = "恢复默认",
-                        color = palette.text.copy(alpha = 0.82f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        text = if (isImporting) "导入中…" else "导入",
+                        color = actionInk,
+                        style = SquartorTypography.Caption.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                     )
                 }
-            }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .height(32.dp)
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = if (palette.isLight) 0.12f else 0.18f), CircleShape)
-                    .glassPressable(
-                        onClick = onPickFont,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = !palette.isLight,
-                        contentDescription = "导入本地界面字体",
-                    )
-                    .padding(horizontal = 12.dp),
-            ) {
-                Text(
-                    text = if (hasCustomFont) "更换" else "导入字体",
-                    color = accentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
             }
         }
         if (!errorHint.isNullOrBlank()) {
             Text(
                 text = errorHint,
-                color = com.squartor.reader.ui.theme.SquartorSurfaces.danger(palette.isLight),
-                fontSize = 12.sp,
+                color = SquartorSurfaces.danger(palette.isLight),
+                style = SquartorTypography.Caption,
                 maxLines = 2,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun UiFontChip(
+    label: String,
+    fontFamily: FontFamily?,
+    selected: Boolean,
+    pillBg: Color,
+    selectedBg: Color,
+    textColor: Color,
+    contentDescription: String,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) SquartorMotion.SolidRowPressScale else 1f,
+        animationSpec = SquartorMotion.SegmentedSwitch,
+        label = "uiFontChipPressScale",
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .height(34.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(if (selected) selectedBg else pillBg, CircleShape)
+            .semantics { this.contentDescription = contentDescription }
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 14.dp),
+    ) {
+        val chipText: @Composable () -> Unit = {
+            Text(
+                text = label,
+                color = textColor,
+                fontFamily = fontFamily,
+                style = SquartorTypography.Caption.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (fontFamily == null) {
+            com.squartor.reader.ui.theme.WithSystemDefaultFont {
+                chipText()
+            }
+        } else {
+            chipText()
         }
     }
 }
@@ -581,76 +906,36 @@ private fun ScheduledHourStepperRow(
     onHourChange: (Int) -> Unit,
 ) {
     val safeHour = hour.coerceIn(0, 23)
-    val pillBg = if (palette.isLight) Color(0xFF131826).copy(alpha = 0.06f) else Color.White.copy(alpha = 0.09f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 50.dp)
-            .padding(horizontal = if (openCanvas) 0.dp else 16.dp, vertical = 8.dp),
+            .defaultMinSize(minHeight = SquartorDimensions.RowCompact)
+            .padding(horizontal = if (openCanvas) 0.dp else SquartorSpacing.Md, vertical = SquartorSpacing.Xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
             color = palette.text,
-            fontSize = 14.5.sp,
-            fontWeight = FontWeight.Medium,
+            style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
             modifier = Modifier.weight(1f),
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(pillBg, CircleShape)
-                    .glassPressable(
-                        onClick = { onHourChange((safeHour + 23) % 24) },
-                        shape = CircleShape,
-                        tier = GlassPressTier.Orb,
-                        isDarkSurface = !palette.isLight,
-                        contentDescription = "减少$label",
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = SquartorIcons.Remove,
-                    contentDescription = "减少$label",
-                    tint = palette.text,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
             Text(
                 text = String.format(Locale.US, "%02d:00", safeHour),
-                color = palette.text,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                style = TabularNumStyle,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(48.dp),
+                color = settingsSecondaryTextColor(palette),
+                style = SquartorTypography.Body.tabularNumbers(),
+                textAlign = TextAlign.End,
             )
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(pillBg, CircleShape)
-                    .glassPressable(
-                        onClick = { onHourChange((safeHour + 1) % 24) },
-                        shape = CircleShape,
-                        tier = GlassPressTier.Orb,
-                        isDarkSurface = !palette.isLight,
-                        contentDescription = "增加$label",
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = SquartorIcons.Add,
-                    contentDescription = "增加$label",
-                    tint = palette.text,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+            LiquidGlassStepper(
+                onDecrease = { onHourChange((safeHour + 23) % 24) },
+                onIncrease = { onHourChange((safeHour + 1) % 24) },
+                palette = palette,
+                decreaseContentDescription = "减少$label",
+                increaseContentDescription = "增加$label",
+            )
         }
     }
 }
@@ -702,7 +987,7 @@ internal fun HonestLiquidGlassLivePreview(
             previewPreBlur.notifyReadyIfBaked()
         }
     }
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(SquartorRadius.SettingsGroup)
     val previewLight = !previewIsDark
     val previewHalo = remember(previewLight) {
         glassLegibleTextShadow(isLight = previewLight, subtle = true)
@@ -721,13 +1006,12 @@ internal fun HonestLiquidGlassLivePreview(
                 (!previewIsDark && nightBlendState.value <= 0.005f)
         }
     }
-    val previewRimHeroTint = SettingsHeroTheme.primary
-    val previewRimBrush = remember(previewIsDark, previewRimHeroTint) {
+    val previewRimBrush = remember(previewIsDark) {
         if (!previewIsDark) {
             Brush.verticalGradient(
                 listOf(
                     Color.White.copy(alpha = 0.84f),
-                    androidx.compose.ui.graphics.lerp(Color(0xFF8AA0C8), previewRimHeroTint, 0.75f).copy(alpha = 0.22f),
+                    Color.Black.copy(alpha = 0.10f),
                 ),
             )
         } else {
@@ -764,6 +1048,7 @@ internal fun HonestLiquidGlassLivePreview(
                             var recorded: Boolean = false
                             var w: Int = -1
                             var h: Int = -1
+                            var nightBucket: Int = -1
                         }
                     }
                     Box(
@@ -775,10 +1060,12 @@ internal fun HonestLiquidGlassLivePreview(
                                 if (usePreviewPreBlur && staticHeroSourceLayer != null) {
                                     val wPx = size.width.roundToInt()
                                     val hPx = size.height.roundToInt()
+                                    val curNightBucket = (nightBlendState.value * 32f).roundToInt()
                                     if (wPx > 4 && hPx > 4) {
                                         if (!staticHeroCache.recorded ||
                                             staticHeroCache.w != wPx ||
-                                            staticHeroCache.h != hPx
+                                            staticHeroCache.h != hPx ||
+                                            staticHeroCache.nightBucket != curNightBucket
                                         ) {
                                             staticHeroSourceLayer.record(
                                                 size = androidx.compose.ui.unit.IntSize(wPx, hPx),
@@ -788,6 +1075,7 @@ internal fun HonestLiquidGlassLivePreview(
                                             staticHeroCache.recorded = true
                                             staticHeroCache.w = wPx
                                             staticHeroCache.h = hPx
+                                            staticHeroCache.nightBucket = curNightBucket
                                         }
                                         val pSig = ((if (previewIsDark) 1L else 0L) * 31L +
                                             (previewPreBlurDp * 100f).roundToInt().toLong()) * 31L +
@@ -819,6 +1107,14 @@ internal fun HonestLiquidGlassLivePreview(
                             alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
                             modifier = Modifier.fillMaxSize(),
                         )
+                        val duskAlpha = (nightBlendState.value * 0.34f).coerceIn(0f, 0.34f)
+                        if (duskAlpha > 0.004f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFF0A0B10).copy(alpha = duskAlpha)),
+                            )
+                        }
                     }
 
                     // Layer 2A: Floating top-right Light/Dark preview toggle orb
@@ -829,13 +1125,16 @@ internal fun HonestLiquidGlassLivePreview(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 10.dp, end = 10.dp)
-                            .size(34.dp)
-                            .glassPressable(
+                            .size(SquartorDimensions.SheetActionOrbSize)
+                            .semantics {
+                                contentDescription = if (previewIsDark) "预览切换浅色" else "预览切换深色"
+                            }
+                            .settingsSolidRowPressFeedback(
+                                enabled = true,
+                                palette = previewPalette,
+                                interactionSource = previewToggleInteraction,
+                                tintOnPress = false,
                                 onClick = onTogglePreviewTheme,
-                                shape = CircleShape,
-                                tier = GlassPressTier.Orb,
-                                isDarkSurface = previewIsDark,
-                                contentDescription = if (previewIsDark) "预览切换浅色" else "预览切换深色",
                             )
                             .ios27ElevatedDockSurface(
                                 shape = CircleShape,
@@ -853,23 +1152,30 @@ internal fun HonestLiquidGlassLivePreview(
                             imageVector = if (previewIsDark) SquartorIcons.DarkMode else SquartorIcons.LightMode,
                             contentDescription = null,
                             tint = previewPalette.text.copy(alpha = 0.88f),
-                            modifier = Modifier.size(16.5.dp),
+                            modifier = Modifier.size(SquartorIconSizes.Inline),
                         )
                     }
 
                     // Layer 2B: Floating bottom live SQuartor Liquid Glass Dock (在读 / 书架 / 统计 / 设置) + Side Orb ([🔍])
                     val previewDockItems = remember {
                         listOf(
-                            SquartorIcons.MenuBook to "在读",
-                            SquartorIcons.CollectionsBookmark to "书架",
-                            SquartorIcons.BarChart to "统计",
-                            SquartorIcons.Settings to "设置",
+                            SquartorIcons.DockReadingNow to "在读",
+                            SquartorIcons.DockShelf to "书架",
+                            SquartorIcons.DockStats to "统计",
+                            SquartorIcons.DockSettings to "设置",
                         )
                     }
-                    val activePillBg = if (previewIsDark) {
-                        Color.White.copy(alpha = 0.16f)
-                    } else {
-                        Color.Black.copy(alpha = 0.085f)
+                    val activePillBg = com.squartor.reader.ui.glass.ios27DockRestingPillColorFor(
+                        palette = previewPalette,
+                        blurLevel = previewStyle.glassBlurLevel,
+                        isDark = previewIsDark,
+                        isPhotoWall = true,
+                    )
+                    val activeDockInk = remember(previewPalette.primary, previewIsDark) {
+                        com.squartor.reader.ui.glass.resolveVibrantDockActiveInk(
+                            base = previewPalette.primary,
+                            isDark = previewIsDark,
+                        )
                     }
                     Row(
                         modifier = Modifier
@@ -898,9 +1204,13 @@ internal fun HonestLiquidGlassLivePreview(
                             previewDockItems.forEachIndexed { idx, (icon, label) ->
                                 val selected = idx == 0
                                 val itemTint = if (selected) {
-                                    if (previewIsDark) Color.White else previewPalette.primary
+                                    activeDockInk
                                 } else {
-                                    previewPalette.text.copy(alpha = 0.72f)
+                                    if (previewIsDark) {
+                                        Color(0xFFF2F2F7).copy(alpha = 0.84f)
+                                    } else {
+                                        Color(0xFF14151A).copy(alpha = 0.82f)
+                                    }
                                 }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -915,15 +1225,16 @@ internal fun HonestLiquidGlassLivePreview(
                                         imageVector = icon,
                                         contentDescription = null,
                                         tint = itemTint,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(20.dp),
                                     )
                                     Spacer(modifier = Modifier.height(1.dp))
                                     Text(
                                         text = label,
                                         color = itemTint,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        style = TextStyle(shadow = previewHalo),
+                                        style = SquartorTypography.MicroBadge.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            shadow = previewHalo,
+                                        ),
                                         maxLines = 1,
                                     )
                                 }
@@ -945,7 +1256,7 @@ internal fun HonestLiquidGlassLivePreview(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = SquartorIcons.Search,
+                                imageVector = SquartorIcons.Explore,
                                 contentDescription = null,
                                 tint = previewPalette.text.copy(alpha = 0.88f),
                                 modifier = Modifier.size(21.dp),
@@ -1122,35 +1433,32 @@ internal fun InlineHsvColorWheelPicker(
                         Text(
                             text = "自定义色值",
                             color = palette.text,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = SquartorTypography.Subhead.copy(fontWeight = FontWeight.SemiBold),
                         )
                         val hexBg = if (palette.isLight) {
-                            Color(0xFF131826).copy(alpha = if (hexFocused) 0.08f else 0.05f)
+                            Color.Black.copy(alpha = if (hexFocused) 0.08f else 0.05f)
                         } else {
                             Color.White.copy(alpha = if (hexFocused) 0.12f else 0.07f)
                         }
                         val hexBorder = if (hexFocused) {
                             palette.primary.copy(alpha = 0.72f)
                         } else if (palette.isLight) {
-                            Color(0xFF131826).copy(alpha = 0.12f)
+                            Color.Black.copy(alpha = 0.10f)
                         } else {
                             Color.White.copy(alpha = 0.14f)
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(SquartorSpacing.Xs))
                                 .background(hexBg)
-                                .border(0.8.dp, hexBorder, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .border(SquartorSurfaces.HairlineWidth, hexBorder, RoundedCornerShape(SquartorSpacing.Xs))
+                                .padding(horizontal = SquartorSpacing.Xs, vertical = SquartorSpacing.Xxs),
                         ) {
                             Text(
                                 text = "#",
                                 color = palette.muted,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TabularNumStyle,
+                                style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.SemiBold),
                             )
                             BasicTextField(
                                 value = hexInput,
@@ -1172,9 +1480,8 @@ internal fun InlineHsvColorWheelPicker(
                                     }
                                 },
                                 singleLine = true,
-                                textStyle = TabularNumStyle.copy(
+                                textStyle = SquartorTypography.Caption.tabularNumbers().copy(
                                     color = palette.text,
-                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
                                 ),
                                 cursorBrush = SolidColor(palette.primary),
@@ -1220,13 +1527,13 @@ internal fun InlineHsvColorWheelPicker(
                 Text(
                     text = "明度",
                     color = palette.muted,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = SquartorTypography.Caption.copy(fontWeight = FontWeight.Medium),
                 )
-                Ios27PrecisionSlider(
+                LiquidGlassSlider(
                     value = brightness,
                     valueRange = 0.28f..1f,
                     palette = palette,
+                    compactTrackPadding = true,
                     onValueChange = { v ->
                         brightness = v.coerceIn(0.28f, 1f)
                         emitColor(hue, sat, brightness)
@@ -1278,11 +1585,11 @@ internal fun InlineHsvColorWheelPicker(
                                 .padding(if (selected) 3.dp else 0.dp)
                                 .clip(CircleShape)
                                 .background(Color(argb))
-                                .glassPressable(
+                                .settingsSolidRowPressFeedback(
+                                    enabled = true,
+                                    palette = palette,
+                                    tintOnPress = false,
                                     onClick = { onColorPicked(argb) },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.Orb,
-                                    isDarkSurface = !palette.isLight,
                                 ),
                         )
                     }

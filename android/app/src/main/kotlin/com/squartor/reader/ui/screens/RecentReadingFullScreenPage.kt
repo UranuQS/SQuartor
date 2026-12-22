@@ -428,7 +428,6 @@ fun RecentReadingFullScreenPage(
         selectedBookIds.filterTo(LinkedHashSet()) { it in visibleBookIds }
     }
     val allVisibleSelected = visibleBookIds.isNotEmpty() && selectedVisibleIds.size == visibleBookIds.size
-    val selectionChromeVisible = isSelectionMode && !showClearMenu && !clearMenuPresenting
     val selectionAccent = if (isLight) palette.primary else palette.accentText
 
     fun toggleSelection(bookId: String) {
@@ -528,6 +527,7 @@ fun RecentReadingFullScreenPage(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(cols),
                         state = gridState,
+                        flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                         contentPadding = PaddingValues(
                             top = topBarHeightDp + 16.dp + 56.dp * searchExpandAnim.value,
                             start = 16.dp,
@@ -597,7 +597,7 @@ fun RecentReadingFullScreenPage(
                                             color = palette.muted,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium,
-                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                         )
                                     }
                                 }
@@ -702,17 +702,17 @@ fun RecentReadingFullScreenPage(
                 visible = !searchExpanded && !isSelectionMode,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+            // Layer 1: 顶部软边缘渐隐置于 backdrop 内部，与底部渐隐对称（让顶栏玻璃实时折射柔化后的封面）
+            StatusBarEdgeVeil(
+                topInset = topInset,
+                palette = palette,
+                extraFadeDp = if (isLight) com.squartor.reader.ui.glass.VITRO_LIGHT_TOP_BAR_EXTRA_DP.dp else 36.dp,
+                surfaceColor = if (isLight) canvasBg else DarkCoolEdgeBlack,
+                peakAlphaOverride = if (isLight) com.squartor.reader.ui.glass.VITRO_LIGHT_SCROLL_EDGE_STRENGTH else 0.38f,
+                useVitroLightEase = isLight,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
         }
-
-        // Layer 1: 状态栏柔和渐隐遮罩（与书架 / 在读页同一条 StatusBarEdgeVeil）
-        StatusBarEdgeVeil(
-            topInset = topInset,
-            palette = palette,
-            extraFadeDp = 36.dp,
-            surfaceColor = if (isLight) canvasBg else DarkCoolEdgeBlack,
-            peakAlphaOverride = if (isLight) 0.42f else 0.38f,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
 
         // Layer 2: 与书架页完全一致的顶部液态玻璃控制栏（可拖动果冻位移 + 按压缩放 + 手指高光）
         //   [ ← 最近阅读 ]                       [ ⊞/☰  🔍  🗑 ]
@@ -733,7 +733,7 @@ fun RecentReadingFullScreenPage(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 RecentMorphingGlassCapsule(
-                    selectionMode = selectionChromeVisible,
+                    selectionMode = isSelectionMode,
                     palette = palette,
                     backdrop = isolatedHeaderBackdrop,
                     height = 44.dp,
@@ -867,15 +867,15 @@ fun RecentReadingFullScreenPage(
                                 .padding(horizontal = 4.dp),
                         ) {
                             ShelfUnifiedActionPillButton(
-                                icon = SquartorIcons.SelectAll,
-                                contentDescription = "全选",
+                                icon = if (allVisibleSelected) SquartorIcons.CheckCircle else SquartorIcons.SelectAll,
+                                contentDescription = if (allVisibleSelected) "取消全选" else "全选",
                                 tint = if (allVisibleSelected) accentText else palette.text,
                                 isLight = isLight,
                                 clickableEnabled = visibleBookIds.isNotEmpty(),
                                 onClick = {
                                     if (!isSelectionMode) return@ShelfUnifiedActionPillButton
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedBookIds = visibleBookIds
+                                    selectedBookIds = if (allVisibleSelected) emptySet() else visibleBookIds
                                 },
                             )
                             ShelfUnifiedActionPillButton(
@@ -985,7 +985,7 @@ fun RecentReadingFullScreenPage(
 
         // 清除阅读历史：点击右上垃圾桶后，整颗功能胶囊原位形变为液态玻璃列表做二次确认；
         // 菜单呈现期间整颗胶囊让位，关闭归位时按 DESIGN.md §4 执行无回弹平滑落位。
-        val clearItems = remember(allItems.size) {
+        val clearItems = remember(allItems.size, onClearTransientRecent) {
             listOf(
                 VitroGlassPopoverItem(
                     label = "清除未收藏",
@@ -1007,33 +1007,46 @@ fun RecentReadingFullScreenPage(
                 ),
             )
         }
-        VitroGlassPopoverMenu(
-            visible = showClearMenu,
-            anchorBoundsInRoot = clearAnchorRect,
-            items = clearItems,
-            palette = palette,
-            onDismiss = { showClearMenu = false },
-            backdrop = effectiveBackdrop,
-            width = 212.dp,
-            anchorCornerDp = 22.dp,
-            anchorIcon = null,
-            anchorContent = {
+        val clearAnchorContent: @Composable () -> Unit = remember(
+            isSelectionMode,
+            allVisibleSelected,
+            selectedVisibleIds.isEmpty(),
+            isListView,
+            searchExpanded,
+            searchQuery,
+            allItems.isEmpty(),
+            palette.text,
+            accentText,
+        ) {
+            {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .padding(horizontal = 4.dp),
                 ) {
-                    val anchorIcons = listOf(
-                        (if (isListView) SquartorIcons.GridView else SquartorIcons.ViewList) to palette.text,
-                        (if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search) to
-                            (if (searchExpanded || searchQuery.isNotBlank()) accentText else palette.text),
-                        SquartorIcons.DeleteOutline to
-                            (if (allItems.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text),
-                    )
+                    val anchorIcons = if (isSelectionMode) {
+                        listOf(
+                            (if (allVisibleSelected) SquartorIcons.CheckCircle else SquartorIcons.SelectAll) to
+                                (if (allVisibleSelected) accentText else palette.text),
+                            SquartorIcons.SwapHoriz to palette.text,
+                            SquartorIcons.Check to
+                                RecentDangerColor.copy(alpha = if (selectedVisibleIds.isEmpty()) 0.38f else 1f),
+                        )
+                    } else {
+                        listOf(
+                            (if (isListView) SquartorIcons.GridView else SquartorIcons.ViewList) to palette.text,
+                            (if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search) to
+                                (if (searchExpanded || searchQuery.isNotBlank()) accentText else palette.text),
+                            SquartorIcons.DeleteOutline to
+                                (if (allItems.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text),
+                        )
+                    }
                     anchorIcons.forEach { (icon, tint) ->
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
                                 imageVector = icon,
@@ -1044,8 +1057,25 @@ fun RecentReadingFullScreenPage(
                         }
                     }
                 }
+            }
+        }
+        VitroGlassPopoverMenu(
+            visible = showClearMenu,
+            anchorBoundsInRoot = clearAnchorRect,
+            items = clearItems,
+            palette = palette,
+            onDismiss = { showClearMenu = false },
+            backdrop = effectiveBackdrop,
+            width = 212.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            anchorContent = clearAnchorContent,
+            onPresentingChanged = { presenting ->
+                clearMenuPresenting = presenting
+                if (!presenting) {
+                    clearOrbVisibility = 1f
+                }
             },
-            onPresentingChanged = { clearMenuPresenting = it },
             onOrbVisibilityChanged = { clearOrbVisibility = it },
         )
 

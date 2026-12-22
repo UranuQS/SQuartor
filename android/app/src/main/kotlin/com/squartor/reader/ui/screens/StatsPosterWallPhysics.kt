@@ -131,6 +131,10 @@ internal class StatsPosterWallPhysicsState(
         pendingTransitionRequest: WallTransitionRequest?,
         layoutContextKey: String,
         restingCamera: RestingWallCamera,
+        incomingLayout: UncroppedPosterCanvasResult,
+        incomingUnitMap: Map<String, PosterWallBookUnit>,
+        incomingThumbs: Map<String, ImageBitmap?>,
+        incomingLabels: Map<String, PremeasuredTileLabels>,
     ) {
         if (pendingTransitionRequest != null && pendingTransitionRequest.nonce != handledTransitionNonce) {
             handledTransitionNonce = pendingTransitionRequest.nonce
@@ -156,6 +160,12 @@ internal class StatsPosterWallPhysicsState(
             panX = restingCamera.panX
             panY = restingCamera.panY
             userZoom = restingCamera.zoom
+            // Advance all snapshot fields atomically so interrupting a running transition (`周 -> 月 -> 周`)
+            // always freezes the exact live incoming layout + matching camera (0 stale layout / hybrid cam!).
+            lastStableLayerRef.layout = incomingLayout
+            lastStableLayerRef.unitMap = incomingUnitMap
+            lastStableLayerRef.thumbs = incomingThumbs
+            lastStableLayerRef.labels = incomingLabels
             lastStableLayerRef.panX = restingCamera.panX
             lastStableLayerRef.panY = restingCamera.panY
             lastStableLayerRef.zoom = restingCamera.zoom
@@ -398,7 +408,7 @@ internal class StatsPosterWallPhysicsState(
         focusAnimJob = scope.launch {
             focusProgressAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 1.0f, stiffness = 460f, visibilityThreshold = 0.00005f),
+                animationSpec = spring(dampingRatio = 1.0f, stiffness = 460f, visibilityThreshold = 0.0005f),
             )
             if (isReleasingFocus && activeFocus === f) {
                 panX = f.startPanX

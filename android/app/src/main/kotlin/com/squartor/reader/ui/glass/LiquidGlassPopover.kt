@@ -18,6 +18,9 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -90,7 +93,10 @@ class VitroPopoverHostState internal constructor() {
     private fun evictClosingAtSameAnchor(openingToken: Any, anchor: Rect?) {
         if (anchor == null || anchor.isEmpty) return
         val toRemoveEntries = entries.filter { other ->
-            other.token !== openingToken && !other.visible && rectsOverlap(other.anchorBoundsInRoot, anchor)
+            other.token !== openingToken && !other.visible && (
+                rectsOverlap(other.anchorBoundsInRoot, anchor) ||
+                    rectsOverlap(other.lastTargetBoundsInRoot, anchor)
+                )
         }
         toRemoveEntries.forEach { other ->
             other.onOrbVisibilityChanged?.invoke(1f)
@@ -127,6 +133,7 @@ class VitroPopoverHostState internal constructor() {
         anchorTintOverride: Color = Color.Unspecified,
         isDockAnchorOverride: Boolean? = null,
         saturationOverride: Float = Float.NaN,
+        brightnessOverride: Float = Float.NaN,
         textShadow: Shadow? = null,
         placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
         opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
@@ -163,6 +170,7 @@ class VitroPopoverHostState internal constructor() {
             existing.anchorTintOverride = anchorTintOverride
             existing.isDockAnchorOverride = isDockAnchorOverride
             existing.saturationOverride = saturationOverride
+            existing.brightnessOverride = brightnessOverride
             existing.textShadow = textShadow
             existing.placement = placement
             existing.opening = opening
@@ -210,6 +218,7 @@ class VitroPopoverHostState internal constructor() {
                     anchorTintOverride = anchorTintOverride,
                     isDockAnchorOverride = isDockAnchorOverride,
                     saturationOverride = saturationOverride,
+                    brightnessOverride = brightnessOverride,
                     textShadow = textShadow,
                     placement = placement,
                     opening = opening,
@@ -390,9 +399,19 @@ fun VitroPopoverOverlayHost(
     }
     val entries = hostState.entries
     val panelEntries = hostState.panelEntries
-    if (entries.isEmpty() && panelEntries.isEmpty()) return
+    val hostCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
-    Box(modifier = Modifier.fillMaxSize().zIndex(69f)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(69f)
+            .onGloballyPositioned { coords -> hostCoordsHolder[0] = coords },
+    ) {
+        if (entries.isEmpty() && panelEntries.isEmpty()) return@Box
+        val liveHostOriginInRoot = hostCoordsHolder[0]
+            ?.takeIf { it.isAttached }
+            ?.positionInRoot()
+            ?: Offset.Zero
         for (entry in entries) {
             key(entry.token) {
                 val rootPreBlurs = LocalPreBlurredVitroBackdrops.current
@@ -404,6 +423,7 @@ fun VitroPopoverOverlayHost(
                     VitroGlassPopoverMenuCore(
                         visible = entry.visible,
                         anchorBoundsInRoot = entry.anchorBoundsInRoot,
+                        initialOverlayOriginInRoot = liveHostOriginInRoot,
                         items = entry.items,
                         palette = entry.palette,
                         readingStyle = entry.style,
@@ -420,6 +440,7 @@ fun VitroPopoverOverlayHost(
                         anchorTintOverride = entry.anchorTintOverride,
                         isDockAnchorOverride = entry.isDockAnchorOverride,
                         saturationOverride = entry.saturationOverride,
+                        brightnessOverride = entry.brightnessOverride,
                         textShadow = entry.textShadow,
                         placement = entry.placement,
                         opening = entry.opening,
@@ -429,7 +450,10 @@ fun VitroPopoverOverlayHost(
                         animateOnEnter = true,
                         onPresentingChanged = entry.onPresentingChanged,
                         onOrbVisibilityChanged = entry.onOrbVisibilityChanged,
-                        onTargetBoundsChanged = entry.onTargetBoundsChanged,
+                        onTargetBoundsChanged = { rect ->
+                            entry.lastTargetBoundsInRoot = rect
+                            entry.onTargetBoundsChanged?.invoke(rect)
+                        },
                         onNearRestChanged = { entry.nearRestForEviction = it },
                         onSettled = { hostState.settleIfClosed(entry.token) },
                     )
@@ -504,6 +528,7 @@ fun VitroGlassPopoverMenu(
     anchorTintOverride: Color = Color.Unspecified,
     isDockAnchorOverride: Boolean? = null,
     saturationOverride: Float = Float.NaN,
+    brightnessOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
@@ -541,6 +566,7 @@ fun VitroGlassPopoverMenu(
                 anchorTintOverride = anchorTintOverride,
                 isDockAnchorOverride = isDockAnchorOverride,
                 saturationOverride = saturationOverride,
+                brightnessOverride = brightnessOverride,
                 textShadow = textShadow,
                 placement = placement,
                 opening = opening,
@@ -581,6 +607,7 @@ fun VitroGlassPopoverMenu(
         anchorTintOverride = anchorTintOverride,
         isDockAnchorOverride = isDockAnchorOverride,
         saturationOverride = saturationOverride,
+        brightnessOverride = brightnessOverride,
         textShadow = textShadow,
         placement = placement,
         opening = opening,

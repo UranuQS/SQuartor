@@ -14,7 +14,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -33,7 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -884,9 +883,8 @@ internal fun OnlineComicNextPageDeckCard(
     val isDark = !palette.isLight
     val isLight = palette.isLight
     val cardShape = remember { RoundedCornerShape(10.dp) }
-    val cardBg = palette.primary.copy(alpha = if (isLight) 0.085f else 0.14f)
-    val rimColor = palette.primary.copy(alpha = if (isLight) 0.18f else 0.28f)
-    val iconTint = if (isLight) palette.primary else palette.primarySoft
+    val cardBg = if (isLight) Color(0xFFF2F2F7) else Color(0xFF1C1D24)
+    val iconTint = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, isDark)
     val mutedText = palette.text.copy(alpha = if (isLight) 0.50f else 0.54f)
 
     val interaction = remember { MutableInteractionSource() }
@@ -918,13 +916,11 @@ internal fun OnlineComicNextPageDeckCard(
                     scaleY = pressScale
                 }
                 .clip(cardShape)
-                .background(cardBg)
-                .border(0.75.dp, rimColor, cardShape),
+                .background(cardBg),
         ) {
             if (isLoading) {
-                CircularProgressIndicator(
+                LiquidGlassActivityIndicator(
                     color = iconTint,
-                    strokeWidth = 2.dp,
                     modifier = Modifier.size(22.dp),
                 )
             } else {
@@ -950,7 +946,7 @@ internal fun OnlineComicNextPageDeckCard(
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.15).sp,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 maxLines = 1,
             )
             Text(
@@ -959,6 +955,7 @@ internal fun OnlineComicNextPageDeckCard(
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
                 style = TextStyle(
+                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                     fontFeatureSettings = "tnum",
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),

@@ -3,10 +3,17 @@ package com.squartor.reader.ui.glass
 import android.graphics.LinearGradient as AndroidLinearGradient
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Shader as AndroidShader
+import androidx.compose.animation.core.DecayAnimation
+import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.getVelocityFromNanos
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +22,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
@@ -27,9 +35,12 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 
 /**
  * Canonical edge-veil categories across Squartor:
@@ -135,6 +146,7 @@ fun StatusBarEdgeVeil(
     extraFadeDp: Dp = 10.dp,
     surfaceColor: Color = Color.Unspecified,
     peakAlphaOverride: Float? = null,
+    useVitroLightEase: Boolean = false,
 ) {
     val clampedAlpha = alpha.coerceIn(0f, 1f)
     if (clampedAlpha <= 0.005f) return
@@ -142,7 +154,7 @@ fun StatusBarEdgeVeil(
     val isLight = palette.isLight
     val baseColor = if (surfaceColor.isSpecified) surfaceColor else palette.background
     val totalHeight = topInset + extraFadeDp
-    val scrimBrush = remember(baseColor, isLight, topInset, extraFadeDp, peakAlphaOverride, density) {
+    val scrimBrush = remember(baseColor, isLight, topInset, extraFadeDp, peakAlphaOverride, useVitroLightEase, density) {
         val peakScale = if (peakAlphaOverride != null) {
             val defaultPeak = if (isLight) 0.96f else 0.94f
             (peakAlphaOverride.coerceIn(0f, 1f) / defaultPeak).coerceIn(0f, 1.04f)
@@ -150,15 +162,24 @@ fun StatusBarEdgeVeil(
             1f
         }
         val topA = ((if (isLight) 0.96f else 0.94f) * peakScale).coerceIn(0f, 1f)
-        Brush.verticalGradient(
-            0.00f to baseColor.copy(alpha = topA),
-            0.22f to baseColor.copy(alpha = topA * 0.86f),
-            0.42f to baseColor.copy(alpha = topA * 0.62f),
-            0.60f to baseColor.copy(alpha = topA * 0.36f),
-            0.76f to baseColor.copy(alpha = topA * 0.16f),
-            0.90f to baseColor.copy(alpha = topA * 0.045f),
-            1.00f to Color.Transparent,
-        )
+        if (useVitroLightEase) {
+            val stops = Array(VITRO_LIGHT_SCROLL_EDGE_POSITIONS.size) { i ->
+                VITRO_LIGHT_SCROLL_EDGE_POSITIONS[i] to baseColor.copy(
+                    alpha = (topA * VITRO_LIGHT_TOP_SCROLL_EDGE_EASE[i]).coerceIn(0f, 1f),
+                )
+            }
+            Brush.verticalGradient(colorStops = stops)
+        } else {
+            Brush.verticalGradient(
+                0.00f to baseColor.copy(alpha = topA),
+                0.22f to baseColor.copy(alpha = topA * 0.86f),
+                0.42f to baseColor.copy(alpha = topA * 0.62f),
+                0.60f to baseColor.copy(alpha = topA * 0.36f),
+                0.76f to baseColor.copy(alpha = topA * 0.16f),
+                0.90f to baseColor.copy(alpha = topA * 0.045f),
+                1.00f to Color.Transparent,
+            )
+        }
     }
     Box(
         modifier = modifier
@@ -188,6 +209,7 @@ fun UnifiedStatusBarEdgeVeil(
     colorProvider: () -> Color,
     peakAlphaProvider: () -> Float,
     extraFadeDpProvider: () -> Dp,
+    useVitroLightEaseProvider: () -> Boolean = { false },
     modifier: Modifier = Modifier,
 ) {
     val maxHeight = topInset + maxExtraFadeDp
@@ -196,13 +218,15 @@ fun UnifiedStatusBarEdgeVeil(
             var color: Color = Color.Unspecified
             var peak: Float = -1f
             var totalPx: Float = -1f
+            var usedVitroEase: Boolean? = null
             val paint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
                 isDither = true
                 style = AndroidPaint.Style.FILL
             }
-            val positions: FloatArray = floatArrayOf(0.00f, 0.22f, 0.42f, 0.60f, 0.76f, 0.90f, 1.00f)
-            val weights: FloatArray = floatArrayOf(1.00f, 0.86f, 0.62f, 0.36f, 0.16f, 0.045f, 0.00f)
-            val colors: IntArray = IntArray(7)
+            val defaultPositions: FloatArray = floatArrayOf(0.00f, 0.22f, 0.42f, 0.60f, 0.76f, 0.90f, 1.00f)
+            val defaultWeights: FloatArray = floatArrayOf(1.00f, 0.86f, 0.62f, 0.36f, 0.16f, 0.045f, 0.00f)
+            val defaultColors: IntArray = IntArray(7)
+            val vitroColors: IntArray = IntArray(VITRO_LIGHT_TOP_SCROLL_EDGE_EASE.size)
         }
     }
     Box(
@@ -213,29 +237,35 @@ fun UnifiedStatusBarEdgeVeil(
                 val peakAlpha = peakAlphaProvider().coerceIn(0f, 1f)
                 if (peakAlpha <= 0.005f) return@drawBehind
                 val baseColor = colorProvider()
+                val useVitro = useVitroLightEaseProvider()
                 val topInsetPx = topInset.toPx().coerceAtLeast(0f)
                 val extraPx = extraFadeDpProvider().toPx().coerceAtLeast(0f)
                 val totalPx = (topInsetPx + extraPx).coerceAtLeast(1f).coerceAtMost(size.height)
                 if (ditherCache.paint.shader == null ||
                     ditherCache.color != baseColor ||
+                    ditherCache.usedVitroEase != useVitro ||
                     kotlin.math.abs(ditherCache.peak - peakAlpha) >= 0.002f ||
                     kotlin.math.abs(ditherCache.totalPx - totalPx) >= 0.5f
                 ) {
-                    for (i in ditherCache.colors.indices) {
-                        ditherCache.colors[i] = baseColor.copy(alpha = peakAlpha * ditherCache.weights[i]).toArgb()
+                    val positions = if (useVitro) VITRO_LIGHT_SCROLL_EDGE_POSITIONS else ditherCache.defaultPositions
+                    val weights = if (useVitro) VITRO_LIGHT_TOP_SCROLL_EDGE_EASE else ditherCache.defaultWeights
+                    val colors = if (useVitro) ditherCache.vitroColors else ditherCache.defaultColors
+                    for (i in colors.indices) {
+                        colors[i] = baseColor.copy(alpha = peakAlpha * weights[i]).toArgb()
                     }
                     ditherCache.paint.shader = AndroidLinearGradient(
                         0f,
                         0f,
                         0f,
                         totalPx,
-                        ditherCache.colors,
-                        ditherCache.positions,
+                        colors,
+                        positions,
                         AndroidShader.TileMode.CLAMP,
                     )
                     ditherCache.color = baseColor
                     ditherCache.peak = peakAlpha
                     ditherCache.totalPx = totalPx
+                    ditherCache.usedVitroEase = useVitro
                 }
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRect(0f, 0f, size.width, totalPx, ditherCache.paint)
@@ -516,11 +546,63 @@ fun DarkTopCoolBlackHeaderBand(
 }
 
 /**
+ * Symmetric Dark Mode bottom cool-black (#0C0C11) atmospheric footer band matching
+ * [DarkTopCoolBlackHeaderBand] 1:1. Drawn beneath scrollable content so bottom floating
+ * chrome refracts cool obsidian without obscuring trailing rows. No-op in Light Mode.
+ */
+@Composable
+fun DarkBottomCoolBlackFooterBand(
+    bottomInset: Dp,
+    isLight: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (isLight) return
+    val brush = remember {
+        Brush.verticalGradient(
+            0.00f to Color.Transparent,
+            0.28f to DarkCoolEdgeBlack.copy(alpha = 0.42f),
+            0.58f to DarkCoolEdgeBlack.copy(alpha = 0.94f),
+            1.00f to DarkCoolEdgeBlack,
+        )
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(bottomInset + 148.dp)
+            .background(brush),
+    )
+}
+
+/**
  * 9-stop dithered bottom scroll edge fade for subpages with a single floating bottom Mini-Dock
  * (Recent Reading, Updates, etc.). Uses `AndroidPaint.DITHER_FLAG` (0 banding, 0 recomposition
  * per scroll frame) and dissolves scrolling covers/text into cool-black (#0C0C11) in Dark Mode
  * or `lightColor` (#FFFFFF) in Light Mode before passing beneath the floating Liquid Glass dock.
  */
+/**
+ * Vitro 0.1.0 (`ScrollEdgeNode.kt`) iOS 26 hardware-calibrated `.soft` Light Mode scroll-edge fade:
+ * - `Strength = 0.855f` peak page-canvas veil at bottom screen edge;
+ * - `Ease` = exact 11-stop Vitro curve `[0, 0.035, 0.105, 0.22, 0.40, 0.575, 0.73, 0.88, 0.96, 0.99, 1.0]`;
+ * - `Reach = 46.dp` above the highest bottom floating chrome bar:
+ *   - Main Dock only (`barTop ≈ bottomInset + 62.dp`) -> `116.dp` extra height;
+ *   - Main Dock + Mini-Dock (`barTop ≈ bottomInset + 118.dp`) -> `164.dp` extra height;
+ *   - Mini-Dock only subpages (`barTop ≈ bottomInset + 44.dp`) -> `96.dp` extra height.
+ */
+internal const val VITRO_LIGHT_SCROLL_EDGE_STRENGTH: Float = 0.855f
+internal const val VITRO_LIGHT_TOP_BAR_EXTRA_DP: Float = 92f
+internal const val VITRO_LIGHT_MAIN_DOCK_EXTRA_DP: Float = 116f
+internal const val VITRO_LIGHT_WITH_MINI_DOCK_EXTRA_DP: Float = 164f
+internal const val VITRO_LIGHT_MINI_DOCK_ONLY_EXTRA_DP: Float = 96f
+internal val VITRO_LIGHT_SCROLL_EDGE_POSITIONS: FloatArray = floatArrayOf(
+    0.00f, 0.10f, 0.20f, 0.30f, 0.40f, 0.50f, 0.60f, 0.70f, 0.80f, 0.90f, 1.00f,
+)
+internal val VITRO_LIGHT_SCROLL_EDGE_EASE: FloatArray = floatArrayOf(
+    0.00f, 0.035f, 0.105f, 0.22f, 0.40f, 0.575f, 0.73f, 0.88f, 0.96f, 0.99f, 1.00f,
+)
+internal val VITRO_LIGHT_TOP_SCROLL_EDGE_EASE: FloatArray = floatArrayOf(
+    1.00f, 0.99f, 0.96f, 0.88f, 0.73f, 0.575f, 0.40f, 0.22f, 0.105f, 0.035f, 0.00f,
+)
+
 @Composable
 fun BottomMiniDockScrollEdgeFade(
     bottomInset: Dp,
@@ -545,13 +627,13 @@ fun BottomMiniDockScrollEdgeFade(
                 isDither = true
                 style = AndroidPaint.Style.FILL
             }
-            val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-            val lightWeights: FloatArray = floatArrayOf(0.00f, 0.02f, 0.06f, 0.14f, 0.26f, 0.44f, 0.66f, 0.86f, 1.00f)
+            val darkPositions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
             val darkWeights: FloatArray = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
-            val colors: IntArray = IntArray(9)
+            val lightColors: IntArray = IntArray(VITRO_LIGHT_SCROLL_EDGE_EASE.size)
+            val darkColors: IntArray = IntArray(9)
         }
     }
-    val effectiveExtraDp = if (isLight) heightExtraDp.coerceAtMost(72.dp) else heightExtraDp
+    val effectiveExtraDp = if (isLight) heightExtraDp.coerceAtMost(VITRO_LIGHT_MINI_DOCK_ONLY_EXTRA_DP.dp) else heightExtraDp
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -560,24 +642,26 @@ fun BottomMiniDockScrollEdgeFade(
                 val vis = visibilityAlphaState.value.coerceIn(0f, 1f)
                 if (vis <= 0.004f || size.height <= 1f) return@drawBehind
                 val color = if (isLight) lightColor else DarkCoolEdgeBlack
-                val peak = (if (isLight) 0.44f else 0.96f) * vis
+                val peak = (if (isLight) VITRO_LIGHT_SCROLL_EDGE_STRENGTH else 0.96f) * vis
                 if (ditherCache.paint.shader == null ||
                     ditherCache.color != color ||
                     ditherCache.isLightMode != isLight ||
                     kotlin.math.abs(ditherCache.peak - peak) >= 0.002f ||
                     kotlin.math.abs(ditherCache.heightPx - size.height) >= 0.5f
                 ) {
-                    val weights = if (isLight) ditherCache.lightWeights else ditherCache.darkWeights
-                    for (i in ditherCache.colors.indices) {
-                        ditherCache.colors[i] = color.copy(alpha = peak * weights[i]).toArgb()
+                    val positions = if (isLight) VITRO_LIGHT_SCROLL_EDGE_POSITIONS else ditherCache.darkPositions
+                    val weights = if (isLight) VITRO_LIGHT_SCROLL_EDGE_EASE else ditherCache.darkWeights
+                    val colors = if (isLight) ditherCache.lightColors else ditherCache.darkColors
+                    for (i in colors.indices) {
+                        colors[i] = color.copy(alpha = peak * weights[i]).toArgb()
                     }
                     ditherCache.paint.shader = AndroidLinearGradient(
                         0f,
                         0f,
                         0f,
                         size.height,
-                        ditherCache.colors,
-                        ditherCache.positions,
+                        colors,
+                        positions,
                         AndroidShader.TileMode.CLAMP,
                     )
                     ditherCache.color = color
@@ -642,4 +726,63 @@ fun Modifier.glassSafeHorizontalEdgeFade(
             renderEffect = null
         }
     }
+}
+
+/**
+ * Glasmio PR #25 first-frame spline fling behavior:
+ * starts the decay clock at release so the very first display frame already advances along
+ * the exact Android spline (`playTime = now - firstFrame + framePeriodNanos`), preserving total
+ * fling distance and edge velocity handoff while eliminating Compose's 1-frame release stall
+ * (adapting dynamically to live LTPO 60/90/120/144Hz refresh rates).
+ */
+@Composable
+fun rememberGlasmioFlingBehavior(): FlingBehavior {
+    val decay = rememberSplineBasedDecay<Float>()
+    val view = LocalView.current
+    return remember(decay, view) {
+        GlasmioFirstFrameFlingBehavior(decay) {
+            val hz = (view.display?.refreshRate ?: 60f)
+                .takeIf { it.isFinite() && it >= 24f }
+                ?.coerceIn(30f, 240f)
+                ?: 60f
+            (1_000_000_000.0 / hz).toLong().coerceAtLeast(1L)
+        }
+    }
+}
+
+private class GlasmioFirstFrameFlingBehavior(
+    private val decay: DecayAnimationSpec<Float>,
+    private val framePeriodNanosProvider: () -> Long,
+) : FlingBehavior {
+    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float =
+        performGlasmioFirstFrameFling(decay, initialVelocity, framePeriodNanosProvider())
+}
+
+internal suspend fun ScrollScope.performGlasmioFirstFrameFling(
+    decay: DecayAnimationSpec<Float>,
+    initialVelocity: Float,
+    framePeriodNanos: Long,
+): Float {
+    if (!initialVelocity.isFinite() || abs(initialVelocity) <= 1f) return initialVelocity
+    val animation = DecayAnimation(decay, Float.VectorConverter, 0f, initialVelocity)
+    var firstFrame = Long.MIN_VALUE
+    var position = 0f
+    var velocity = initialVelocity
+    try {
+        do {
+            val finished = withFrameNanos { now ->
+                if (firstFrame == Long.MIN_VALUE) firstFrame = now
+                val playTime = (now - firstFrame).coerceAtLeast(0L) + framePeriodNanos
+                val next = animation.getValueFromNanos(playTime)
+                val delta = next - position
+                position = next
+                velocity = animation.getVelocityFromNanos(playTime)
+                val consumed = scrollBy(delta)
+                abs(delta - consumed) > 0.5f || animation.isFinishedFromNanos(playTime)
+            }
+        } while (!finished)
+    } catch (_: CancellationException) {
+        // Match Compose's velocity handoff when a scrollable detaches or is interrupted mid-fling.
+    }
+    return velocity
 }

@@ -1,17 +1,21 @@
 package com.squartor.reader.ui.screens
 
 import com.squartor.reader.ui.icons.SquartorIcons
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,10 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
@@ -37,34 +41,46 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
+import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LiquidGlassBackdropVignette
+import com.squartor.reader.ui.glass.LiquidGlassContactGroup
+import com.squartor.reader.ui.glass.LiquidGlassOrb
+import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.ios27BaseTintAlpha
+import com.squartor.reader.ui.glass.ios27ChromeTint
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
-import com.squartor.reader.ui.glass.GlassSceneBackdrop
-import kotlin.math.abs
+import com.squartor.reader.ui.theme.SquartorDimensions
+import com.squartor.reader.ui.theme.SquartorMotion
+import com.squartor.reader.ui.theme.SquartorSurfaces
+import com.squartor.reader.ui.theme.SquartorTypography
+import java.io.File
 
 /**
  * Shared UI state container for Series modal top controls, popover menus (`···` header menu and
@@ -76,42 +92,69 @@ internal class SeriesSubModalUiState {
     val seriesManageModeState: MutableState<Boolean> = mutableStateOf(false)
     val selectedVolumeIdsState: MutableState<Set<String>> = mutableStateOf(emptySet())
     val renamingSeriesBlockState: MutableState<ShelfBookBlock?> = mutableStateOf(null)
+    val renameMorphPresentingState: MutableState<Boolean> = mutableStateOf(false)
+    val renameMorphFromMenuState: MutableState<Boolean> = mutableStateOf(false)
+    val renameMorphOrbVisibilityState: MutableFloatState = mutableFloatStateOf(1f)
 
     val headerMoreMenuOpenState: MutableState<Boolean> = mutableStateOf(false)
     val headerMoreAnchorRectState: MutableState<Rect?> = mutableStateOf(null)
+    val headerMoreMenuRectState: MutableState<Rect?> = mutableStateOf(null)
     val headerMorePresentingState: MutableState<Boolean> = mutableStateOf(false)
     val headerMoreOrbVisibilityState: MutableFloatState = mutableFloatStateOf(1f)
 
     val volumeContextBookState: MutableState<BookEntry?> = mutableStateOf(null)
     val volumeContextActiveBookIdState: MutableState<String?> = mutableStateOf(null)
     val volumeContextAnchorRectState: MutableState<Rect?> = mutableStateOf(null)
+    val volumeContextMenuRectState: MutableState<Rect?> = mutableStateOf(null)
     val volumeContextPresentingState: MutableState<Boolean> = mutableStateOf(false)
     val volumeContextOrbVisibilityState: MutableFloatState = mutableFloatStateOf(1f)
+
+    val editingVolumeBookState: MutableState<BookEntry?> = mutableStateOf(null)
+    val editBookMorphPresentingState: MutableState<Boolean> = mutableStateOf(false)
+    val editBookMorphFromMenuState: MutableState<Boolean> = mutableStateOf(false)
+    val editBookMorphOrbVisibilityState: MutableFloatState = mutableFloatStateOf(1f)
 
     val backdropBakeRevisionState: MutableIntState = mutableIntStateOf(0)
 
     fun hasOpenPopover(): Boolean =
-        headerMoreMenuOpenState.value || volumeContextBookState.value != null
+        headerMoreMenuOpenState.value ||
+            volumeContextBookState.value != null ||
+            renamingSeriesBlockState.value != null ||
+            editingVolumeBookState.value != null
 
     fun isDialogBackdropActive(): Boolean =
         renamingSeriesBlockState.value != null ||
+            renameMorphPresentingState.value ||
             headerMoreMenuOpenState.value ||
             headerMorePresentingState.value ||
             volumeContextBookState.value != null ||
-            volumeContextPresentingState.value
+            volumeContextPresentingState.value ||
+            editingVolumeBookState.value != null ||
+            editBookMorphPresentingState.value
 
     fun headerMoreOrbAlpha(): Float =
-        headerMoreOrbVisibilityState.floatValue.coerceIn(0f, 1f)
+        minOf(
+            headerMoreOrbVisibilityState.floatValue,
+            renameMorphOrbVisibilityState.floatValue,
+        ).coerceIn(0f, 1f)
+
+    fun volumeContextOrbAlpha(): Float =
+        minOf(
+            volumeContextOrbVisibilityState.floatValue,
+            editBookMorphOrbVisibilityState.floatValue,
+        ).coerceIn(0f, 1f)
 
     fun volumeMoreOrbAlphaFor(bookId: String): Float =
         if (volumeContextActiveBookIdState.value != bookId) {
             1f
         } else {
-            volumeContextOrbVisibilityState.floatValue.coerceIn(0f, 1f)
+            volumeContextOrbAlpha()
         }
 
     fun openHeaderMoreMenu() {
         volumeContextBookState.value = null
+        editingVolumeBookState.value = null
+        renamingSeriesBlockState.value = null
         backdropBakeRevisionState.intValue++
         headerMoreMenuOpenState.value = true
     }
@@ -120,8 +163,23 @@ internal class SeriesSubModalUiState {
         headerMoreMenuOpenState.value = false
     }
 
+    fun openRenameSeries(block: ShelfBookBlock) {
+        volumeContextBookState.value = null
+        editingVolumeBookState.value = null
+        renameMorphFromMenuState.value = headerMoreMenuRectState.value != null
+        headerMoreMenuOpenState.value = false
+        backdropBakeRevisionState.intValue++
+        renamingSeriesBlockState.value = block
+    }
+
+    fun closeRenameSeries() {
+        renamingSeriesBlockState.value = null
+    }
+
     fun openVolumeContextMenu(book: BookEntry, anchorRect: Rect?) {
         headerMoreMenuOpenState.value = false
+        renamingSeriesBlockState.value = null
+        editingVolumeBookState.value = null
         volumeContextAnchorRectState.value = anchorRect
         volumeContextActiveBookIdState.value = book.id
         backdropBakeRevisionState.intValue++
@@ -132,9 +190,28 @@ internal class SeriesSubModalUiState {
         volumeContextBookState.value = null
     }
 
+    fun openEditVolumeBook(book: BookEntry, fromMenu: Boolean, fallbackAnchorRect: Rect? = null) {
+        headerMoreMenuOpenState.value = false
+        renamingSeriesBlockState.value = null
+        if (!fromMenu) {
+            volumeContextAnchorRectState.value = fallbackAnchorRect
+            volumeContextActiveBookIdState.value = book.id
+        }
+        editBookMorphFromMenuState.value = fromMenu && volumeContextMenuRectState.value != null
+        volumeContextBookState.value = null
+        backdropBakeRevisionState.intValue++
+        editingVolumeBookState.value = book
+    }
+
+    fun closeEditVolumeBook() {
+        editingVolumeBookState.value = null
+    }
+
     fun closeAllPopovers() {
         headerMoreMenuOpenState.value = false
         volumeContextBookState.value = null
+        renamingSeriesBlockState.value = null
+        editingVolumeBookState.value = null
     }
 
     fun enterManageMode(initialSelectedBookId: String? = null) {
@@ -195,285 +272,334 @@ internal fun rememberSeriesSubModalUiState(): SeriesSubModalUiState = remember {
     SeriesSubModalUiState()
 }
 
-internal fun seriesHeaderOrbFill(isLight: Boolean): Color =
-    if (isLight) Color.White.copy(alpha = 0.86f) else Color(0xFF2C2E3A).copy(alpha = 0.88f)
-
 internal fun seriesVolumeMoreIconTint(palette: AppPalette): Color =
     palette.text.copy(alpha = if (palette.isLight) 0.48f else 0.56f)
 
 @Composable
-private fun SeriesHeaderMoreOrbVisual(
-    orbFill: Color,
-    iconTint: Color,
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(32.dp)
-            .clip(CircleShape)
-            .background(orbFill),
-    ) {
-        Icon(
-            imageVector = SquartorIcons.MoreHoriz,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-@Composable
 internal fun SeriesVolumeMoreDotsVisual(
-    isGridMode: Boolean,
     iconTint: Color,
 ) {
     Box(
         contentAlignment = Alignment.CenterEnd,
-        modifier = Modifier.size(
-            width = if (isGridMode) 26.dp else 32.dp,
-            height = if (isGridMode) 20.dp else 32.dp,
-        ),
+        modifier = Modifier.size(width = 26.dp, height = 18.dp),
     ) {
         Icon(
             imageVector = SquartorIcons.MoreHoriz,
             contentDescription = null,
             tint = iconTint,
-            modifier = Modifier.size(if (isGridMode) 16.dp else 18.dp),
+            modifier = Modifier.size(16.dp),
         )
     }
 }
 
 /**
- * Minimal iOS 26 floating Series modal header:
- * - Normal mode: full-width title + subtitle on the left, ONLY two clean circular orbs (`···` + `×`) on the right.
- * - Reorder mode: single primary `完成` pill.
- * - Multi-select mode: `全选` + primary `完成` pill (zero redundant `×`).
+ * Direction A — iOS 26 Native Floating Folder Chrome:
+ * Floats cleanly OUTSIDE & BELOW the pure Book-Box card directly over the dimmed unblurred
+ * Bookshelf backdrop for effortless one-handed thumb reach:
+ * - Left: Non-clickable crisp white collection title + clean total-volume count (`N 本`),
+ *   keeping renaming strictly inside the `···` popover menu.
+ * - Right: Persistent 2-orb `LiquidGlassContactGroup` (`44.dp` fusing metaball `LiquidGlassOrb`s)
+ *   refracting the exact dimmed backdrop (zero overexposure) and switching icons smoothly in place
+ *   across Normal (`···` / `×`), Reorder (`×` cancel / `✓` save), and Batch Select (`SelectAll` / `✓` done).
  */
 @Composable
 internal fun ShelfSeriesModalHeader(
     drawerBlock: ShelfBookBlock,
+    seriesSessionKey: String = drawerBlock.key,
     isSeriesOpen: Boolean = true,
     morphState: SeriesMorphState,
     reorderState: SeriesDragReorderState,
-    headerRowHeightPxState: MutableFloatState,
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
+    activeScreenBackdrop: GlassSceneBackdrop?,
+    backdropScrimAlpha: Float,
+    backdropVignette: LiquidGlassBackdropVignette?,
+    chromeAlphaProvider: () -> Float = { 1f },
     palette: AppPalette,
     accentOnGlass: Color,
-    headerDragModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
-    val headerSlidePx = with(density) { 6.dp.toPx() }
     val isReorderMode = subModalUiState.seriesReorderModeState.value
     val isManageMode = subModalUiState.seriesManageModeState.value
     val selectedCount = subModalUiState.selectedVolumeIdsState.value.size
+    val workingBooks = reorderState.workingBooks
     val volumeCount by remember(reorderState) {
         derivedStateOf { reorderState.workingBooks.size }
     }
     val allSelected = volumeCount > 0 && selectedCount >= volumeCount
     val isLight = palette.isLight
-    val orbFill = seriesHeaderOrbFill(isLight)
-    val neutralPillFill = if (isLight) Color.White.copy(alpha = 0.84f) else Color(0xFF2C2E3A).copy(alpha = 0.86f)
+    val headerMoreCoordsHolder = remember(seriesSessionKey) { arrayOfNulls<LayoutCoordinates>(1) }
+    val orbSizeDp = SquartorDimensions.TopBarHeight
+    // Unified dark-stage Liquid Glass + pure white icons (matching iOS 26 Photos/Games HUD
+    // over dark/dimmed backdrops and aligning polarity 1:1 with the pure white left title).
+    val orbIconTint = Color.White.copy(alpha = 0.94f)
+    val orbAccentTint = if (isLight) palette.primarySoft else accentOnGlass
 
-    Box(
+    // Snapshot pre-reorder book order on entering Reorder mode so tapping `[×]` (or system Back)
+    // cleanly discards uncommitted draft changes and restores the exact original order, while `[✓]`
+    // stays dimmed/disabled until a cover is actually reordered and then blooms into `.glassProminent`!
+    var preReorderSnapshot by remember(seriesSessionKey) { mutableStateOf<List<BookEntry>?>(null) }
+    var reorderCommittedExit by remember(seriesSessionKey) { mutableStateOf(false) }
+    LaunchedEffect(isReorderMode) {
+        if (isReorderMode) {
+            reorderCommittedExit = false
+            preReorderSnapshot = reorderState.workingBooks.toList()
+        } else {
+            val snap = preReorderSnapshot
+            if (snap != null && !reorderCommittedExit) {
+                reorderState.discardDraftOrder(snap)
+            }
+            reorderCommittedExit = false
+            preReorderSnapshot = null
+        }
+    }
+    val preReorderIds = remember(preReorderSnapshot) { preReorderSnapshot?.map { it.id } }
+    val hasReorderChanges = isReorderMode &&
+        preReorderIds != null &&
+        reorderState.workingBooks.map { it.id } != preReorderIds
+
+    LaunchedEffect(morphState.settledOpenState.value, isSeriesOpen) {
+        if (isSeriesOpen && morphState.settledOpenState.value) {
+            headerMoreCoordsHolder[0]?.takeIf { it.isAttached }?.let { coords ->
+                subModalUiState.headerMoreAnchorRectState.value = coords.unclippedBoundsInRoot()
+            }
+        }
+    }
+
+    val headerMode = when {
+        isManageMode -> 1
+        isReorderMode -> 2
+        else -> 0
+    }
+    val subtitleText = when {
+        isManageMode && selectedCount > 0 -> "已选 $selectedCount 本"
+        isManageMode -> "轻点封面多选书籍"
+        isReorderMode -> "拖拽封面调整顺序"
+        else -> "${workingBooks.size} 本"
+    }
+    val titleInk = Color.White
+    val restingSubInk = Color.White.copy(alpha = 0.84f)
+    val modeSubInk = Color.White.copy(alpha = 0.94f)
+    val subtitleColor by animateColorAsState(
+        targetValue = if (isReorderMode || isManageMode) modeSubInk else restingSubInk,
+        animationSpec = tween(durationMillis = 180),
+        label = "seriesFloatingHeaderSubtitleColor",
+    )
+    val titleShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.52f),
+            offset = Offset(0f, 1.5f),
+            blurRadius = 10f,
+        )
+    }
+
+    val leftOrbDescription = when (headerMode) {
+        1 -> if (allSelected) "取消全选" else "全选"
+        2 -> "完成"
+        else -> "系列更多操作"
+    }
+    val rightOrbDescription = when (headerMode) {
+        1 -> "退出多选"
+        2 -> "取消排序"
+        else -> "关闭"
+    }
+    val leftOrbProminentProgress by animateFloatAsState(
+        targetValue = if (headerMode == 2 && hasReorderChanges) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "seriesLeftOrbProminent",
+    )
+    val readingStyle = LocalReadingStyle.current
+    val neutralLeftOrbGlassTint = remember(readingStyle.glassBlurLevel) {
+        ios27ChromeTint(
+            baseTintAlpha = ios27BaseTintAlpha(
+                blur = readingStyle.glassBlurLevel,
+                isDark = true,
+            ),
+            isDark = true,
+        )
+    }
+    // Unified OKLCH theme accent `.glassProminent` confirm orb for reorder commit (`✓`)
+    val prominentLeftOrbGlassTint = remember(palette.primary, isLight) {
+        com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight).copy(alpha = 0.96f)
+    }
+    val resolvedLeftOrbTint = if (leftOrbProminentProgress > 0.005f) {
+        lerpColor(neutralLeftOrbGlassTint, prominentLeftOrbGlassTint, leftOrbProminentProgress)
+    } else {
+        Color.Unspecified
+    }
+    val leftOrbIconAlpha by animateFloatAsState(
+        targetValue = if (headerMode == 2 && !hasReorderChanges) 0.34f else 1f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "seriesLeftOrbIconAlpha",
+    )
+
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(headerDragModifier)
-            .graphicsLayer {
-                val boundsT = if (morphState.settledOpenState.value) {
-                    1f
-                } else {
-                    maxOf(
-                        morphState.widthT.value.coerceIn(0f, 1f),
-                        morphState.heightT.value.coerceIn(0f, 1f),
-                    )
-                }
-                val headerAlpha = smoothstepSeries(((boundsT - 0.44f) / 0.36f).coerceIn(0f, 1f))
-                alpha = headerAlpha
-                translationY = (1f - headerAlpha) * headerSlidePx
-            }
-            .padding(top = 14.dp, start = 16.dp, end = 16.dp, bottom = 10.dp),
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .onSizeChanged { sz ->
-                    if (sz.height > 0 && abs(headerRowHeightPxState.floatValue - sz.height.toFloat()) > 0.5f) {
-                        headerRowHeightPxState.floatValue = sz.height.toFloat()
-                    }
+        // Pure non-interactive title & total volume count (rename lives cleanly in `···` menu)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = drawerBlock.title,
+                color = titleInk,
+                style = SquartorTypography.PageHero.copy(
+                    fontSize = 24.sp,
+                    lineHeight = 29.sp,
+                    shadow = titleShadow,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            AnimatedContent(
+                targetState = subtitleText,
+                transitionSpec = {
+                    (fadeIn(tween(170)) + slideInVertically(tween(170)) { it / 4 }) togetherWith
+                        fadeOut(tween(110))
                 },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+                label = "seriesFloatingHeaderSubtitleSwitch",
+            ) { textValue ->
                 Text(
-                    text = drawerBlock.title,
-                    color = palette.text,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = when {
-                        isManageMode && selectedCount > 0 -> "已选 $selectedCount 卷"
-                        isManageMode -> "轻点封面多选分卷"
-                        isReorderMode -> "拖拽封面调整顺序"
-                        else -> {
-                            val drawerAllFinished = drawerBlock.books.isNotEmpty() && drawerBlock.books.all { it.isFinished }
-                            "${drawerBlock.author} · $volumeCount 卷 · 平均 ${com.squartor.reader.model.formatReadingProgressPercent(drawerBlock.progress, drawerAllFinished)}%"
-                        }
-                    },
-                    color = if (isReorderMode || isManageMode) {
-                        accentOnGlass
-                    } else {
-                        palette.text.copy(alpha = if (isLight) 0.72f else 0.80f)
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = textValue,
+                    color = subtitleColor,
+                    style = SquartorTypography.Subhead.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                        shadow = titleShadow,
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        // Canonical single-pass AGSL Liquid Glass contact-fusion pair (true metaball fusion on drag!):
+        // always keeps 2 circular 44dp icon orbs with the right orb permanently anchored as `×`
+        // across Normal (`···` / `×`), Reorder (`✓` / `×`), and Batch Select (`SelectAll` / `×`).
+        LiquidGlassContactGroup(
+            palette = palette,
+            variant = Ios27GlassVariant.Chrome,
+            backdrop = activeScreenBackdrop,
+            darkPaperOverride = true,
+            tintOverride = Color.Unspecified,
+            fusionSpacing = 10.dp,
+            backdropScrimAlpha = backdropScrimAlpha,
+            backdropVignette = backdropVignette,
+        ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                when {
-                    isManageMode -> {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(CircleShape)
-                                .background(neutralPillFill)
-                                .glassPressable(
-                                    onClick = {
-                                        subModalUiState.toggleSelectAll(reorderState.workingBooks.map { it.id })
-                                    },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.CapsuleItem,
-                                    enabled = isSeriesOpen,
-                                    haptic = HapticFeedbackType.TextHandleMove,
-                                    isDarkSurface = !isLight,
-                                )
-                                .padding(horizontal = 12.dp),
-                        ) {
-                            Text(
-                                text = if (allSelected) "取消全选" else "全选",
-                                color = palette.text.copy(alpha = 0.90f),
-                                style = opticalCenteredButtonTextStyle(12.5.sp, FontWeight.Medium),
-                                maxLines = 1,
-                            )
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(CircleShape)
-                                .background(palette.primary)
-                                .glassPressable(
-                                    onClick = { subModalUiState.exitManageMode() },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.CapsuleItem,
-                                    enabled = isSeriesOpen,
-                                    haptic = HapticFeedbackType.TextHandleMove,
-                                    isDarkSurface = true,
-                                )
-                                .padding(horizontal = 14.dp),
-                        ) {
-                            Text(
-                                text = "完成",
-                                color = Color.White,
-                                style = opticalCenteredButtonTextStyle(12.5.sp, FontWeight.SemiBold),
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    isReorderMode -> {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(CircleShape)
-                                .background(palette.primary)
-                                .glassPressable(
-                                    onClick = { subModalUiState.toggleReorderMode() },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.CapsuleItem,
-                                    enabled = isSeriesOpen,
-                                    haptic = HapticFeedbackType.TextHandleMove,
-                                    isDarkSurface = true,
-                                )
-                                .padding(horizontal = 14.dp),
-                        ) {
-                            Text(
-                                text = "完成",
-                                color = Color.White,
-                                style = opticalCenteredButtonTextStyle(12.5.sp, FontWeight.SemiBold),
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    else -> {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .onGloballyPositioned { coords ->
-                                    if (isSeriesOpen && coords.isAttached) {
-                                        subModalUiState.headerMoreAnchorRectState.value = coords.unclippedBoundsInRoot()
-                                    }
+                LiquidGlassOrb(
+                    onTap = { liveRect ->
+                        when (headerMode) {
+                            1 -> subModalUiState.toggleSelectAll(reorderState.workingBooks.map { it.id })
+                            2 -> {
+                                if (hasReorderChanges) {
+                                    reorderCommittedExit = true
+                                    reorderState.commitDraftOrder()
+                                    subModalUiState.seriesReorderModeState.value = false
                                 }
-                                .graphicsLayer {
-                                    alpha = subModalUiState.headerMoreOrbAlpha()
+                            }
+                            else -> {
+                                // Prefer exact resting 44dp orb bounds over press-swollen liveRect so the
+                                // dual-lobe Glasmio popover opens from and lands back on the exact orb.
+                                val resolved = headerMoreCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+                                    ?: liveRect
+                                if (resolved != null) {
+                                    subModalUiState.headerMoreAnchorRectState.value = resolved
                                 }
-                                .glassPressable(
-                                    onClick = { subModalUiState.openHeaderMoreMenu() },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.Orb,
-                                    enabled = isSeriesOpen,
-                                    haptic = HapticFeedbackType.TextHandleMove,
-                                    isDarkSurface = !isLight,
-                                    contentDescription = "系列更多操作",
-                                ),
-                        ) {
-                            SeriesHeaderMoreOrbVisual(
-                                orbFill = orbFill,
-                                iconTint = palette.text.copy(alpha = 0.88f),
-                            )
+                                subModalUiState.openHeaderMoreMenu()
+                            }
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(orbFill)
-                                .glassPressable(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        activeSeriesBlockKeyState.value = null
-                                    },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.Orb,
-                                    enabled = isSeriesOpen,
-                                    haptic = null,
-                                    isDarkSurface = !isLight,
-                                    contentDescription = "关闭",
-                                ),
-                        ) {
-                            Icon(
-                                imageVector = SquartorIcons.Close,
-                                contentDescription = null,
-                                tint = palette.text.copy(alpha = 0.88f),
-                                modifier = Modifier.size(16.dp),
-                            )
+                    },
+                    palette = palette,
+                    size = orbSizeDp,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = activeScreenBackdrop,
+                    darkPaperOverride = true,
+                    tintOverride = resolvedLeftOrbTint,
+                    maxPullX = SquartorMotion.StandardGlassDragPull,
+                    maxPullY = SquartorMotion.StandardGlassDragPull,
+                    enabled = isSeriesOpen && (headerMode != 2 || hasReorderChanges),
+                    visibilityProvider = { (subModalUiState.headerMoreOrbAlpha() * chromeAlphaProvider()).coerceIn(0f, 1f) },
+                    onPlaced = { coords ->
+                        if (coords.isAttached) {
+                            headerMoreCoordsHolder[0] = coords
+                            if (isSeriesOpen && morphState.settledOpenState.value) {
+                                subModalUiState.headerMoreAnchorRectState.value = coords.unclippedBoundsInRoot()
+                            }
                         }
+                    },
+                    onBoundsChanged = { rect ->
+                        if (isSeriesOpen && morphState.settledOpenState.value) {
+                            subModalUiState.headerMoreAnchorRectState.value = rect
+                        }
+                    },
+                    hapticFeedback = HapticFeedbackType.TextHandleMove,
+                    contentDescription = leftOrbDescription,
+                ) {
+                    AnimatedContent(
+                        targetState = headerMode to allSelected,
+                        transitionSpec = {
+                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.84f, animationSpec = tween(150))) togetherWith
+                                (fadeOut(tween(100)) + scaleOut(targetScale = 0.84f, animationSpec = tween(100)))
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "seriesLeftOrbIcon",
+                    ) { (mode, isAllSel) ->
+                        val icon = when (mode) {
+                            1 -> if (isAllSel) SquartorIcons.CheckCircle else SquartorIcons.SelectAll
+                            2 -> SquartorIcons.Check
+                            else -> SquartorIcons.MoreHoriz
+                        }
+                        val tint = when {
+                            mode == 1 && isAllSel -> orbAccentTint
+                            mode == 2 && hasReorderChanges -> Color.White
+                            mode == 2 -> orbIconTint.copy(alpha = orbIconTint.alpha * leftOrbIconAlpha)
+                            else -> orbIconTint
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
+                }
+                LiquidGlassOrb(
+                    onTap = {
+                        when (headerMode) {
+                            1 -> subModalUiState.exitManageMode()
+                            2 -> {
+                                reorderCommittedExit = false
+                                reorderState.discardDraftOrder(preReorderSnapshot)
+                                subModalUiState.seriesReorderModeState.value = false
+                            }
+                            else -> activeSeriesBlockKeyState.value = null
+                        }
+                    },
+                    palette = palette,
+                    size = orbSizeDp,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = activeScreenBackdrop,
+                    darkPaperOverride = true,
+                    tintOverride = Color.Unspecified,
+                    maxPullX = SquartorMotion.StandardGlassDragPull,
+                    maxPullY = SquartorMotion.StandardGlassDragPull,
+                    enabled = isSeriesOpen,
+                    visibilityProvider = { chromeAlphaProvider().coerceIn(0f, 1f) },
+                    hapticFeedback = HapticFeedbackType.TextHandleMove,
+                    contentDescription = rightOrbDescription,
+                ) {
+                    Icon(
+                        imageVector = SquartorIcons.Close,
+                        contentDescription = null,
+                        tint = orbIconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }
@@ -481,8 +607,10 @@ internal fun ShelfSeriesModalHeader(
 }
 
 /**
- * Floating inset pill action bar for Series multi-select mode: nestled cleanly inside the Series
- * glass card's bottom margin instead of gluing an opaque slab across the bottom edge.
+ * Floating 100% opaque solid L1 action pills for Series multi-select mode (aligned with DESIGN.md §2.1 / §4.4):
+ * floats directly over the scrollable Series book card with zero opaque bottom slab, zero hairline divider,
+ * and zero outer stroke/border, relying strictly on solid surface contrast + subtle [PrebakedOuterShadow]
+ * elevation for the symmetric 2-pill batch actions (`从头阅读` / `移出`).
  */
 @Composable
 internal fun ShelfSeriesManageBottomBar(
@@ -491,7 +619,6 @@ internal fun ShelfSeriesManageBottomBar(
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
     palette: AppPalette,
-    onEditBook: (BookEntry) -> Unit,
     onRestartReading: (String) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -502,88 +629,46 @@ internal fun ShelfSeriesManageBottomBar(
         if (selectedIds.isEmpty()) emptyList() else workingBooks.filter { it.id in selectedIds }
     }
     val selectedCount = selectedBooks.size
-    val canEdit = selectedCount == 1
     val canBatchAct = selectedCount >= 1
 
-    val trayBg = if (isLight) Color.White.copy(alpha = 0.96f) else Color(0xFF252734).copy(alpha = 0.96f)
-    val neutralBtnBg = if (isLight) Color(0xFFF2F3F7) else Color(0xFF323546)
-    val dangerBtnBg = if (isLight) Color(0xFFDC2626).copy(alpha = 0.11f) else Color(0xFFFF6B72).copy(alpha = 0.18f)
-    val dangerFg = if (isLight) Color(0xFFDC2626) else Color(0xFFFF6B72)
-    val trayShape = RoundedCornerShape(22.dp)
+    val pillHeightDp = 42.dp
     val btnShape = CircleShape
-    val barInteraction = remember { MutableInteractionSource() }
+    val neutralSolidBg = if (isLight) SquartorSurfaces.InsetCardLight else SquartorSurfaces.InsetOrbDark
+    val dangerFg = SquartorSurfaces.danger(isLight)
+    val dangerSolidBg = if (isLight) Color(0xFFFDECEF) else Color(0xFF3C2327)
+    val floatingShadowAlpha = if (isLight) 0.14f else 0.38f
+
+    val batchLabelAlpha by animateFloatAsState(
+        targetValue = if (canBatchAct) 1f else SquartorSurfaces.DisabledAlpha,
+        animationSpec = tween(durationMillis = 180),
+        label = "seriesManageBatchLabelAlpha",
+    )
 
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
-            animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
-            initialOffsetY = { it + 24 },
-        ) + fadeIn(animationSpec = tween(durationMillis = 150)),
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+            initialOffsetY = { it },
+        ) + fadeIn(animationSpec = tween(durationMillis = 200)),
         exit = slideOutVertically(
-            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-            targetOffsetY = { it + 24 },
-        ) + fadeOut(animationSpec = tween(durationMillis = 110)),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+            targetOffsetY = { it },
+        ) + fadeOut(animationSpec = tween(durationMillis = 150)),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(
-                    elevation = if (isLight) 10.dp else 14.dp,
-                    shape = trayShape,
-                    ambientColor = Color.Black.copy(alpha = if (isLight) 0.08f else 0.28f),
-                    spotColor = Color.Black.copy(alpha = if (isLight) 0.12f else 0.34f),
-                )
-                .clip(trayShape)
-                .background(trayBg)
-                .clickable(
-                    interactionSource = barInteraction,
-                    indication = null,
-                    onClick = {},
-                )
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (canEdit) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(btnShape)
-                        .background(neutralBtnBg)
-                        .glassPressable(
-                            onClick = {
-                                val target = selectedBooks.firstOrNull() ?: return@glassPressable
-                                subModalUiState.exitManageMode()
-                                onEditBook(target)
-                            },
-                            shape = btnShape,
-                            tier = GlassPressTier.CapsuleItem,
-                            enabled = true,
-                            haptic = HapticFeedbackType.TextHandleMove,
-                            isDarkSurface = !isLight,
-                        ),
-                ) {
-                    Text(
-                        text = "编辑信息",
-                        color = palette.text,
-                        style = opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
-                        maxLines = 1,
-                    )
-                }
-            }
+            // Modifier order: `.glassPressable(...)` BEFORE `.drawBehind`/`.clip`/`.background` so the press scale
+            // and full-pill highlight halo cover 100% of the solid capsule edge-to-edge (zero unscaled outer rim).
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .height(38.dp)
-                    .clip(btnShape)
-                    .background(neutralBtnBg)
-                    .alpha(if (canBatchAct) 1f else 0.38f)
+                    .height(pillHeightDp)
                     .glassPressable(
                         onClick = {
                             selectedBooks.forEach { onRestartReading(it.id) }
@@ -594,23 +679,36 @@ internal fun ShelfSeriesManageBottomBar(
                         enabled = canBatchAct,
                         haptic = HapticFeedbackType.TextHandleMove,
                         isDarkSurface = !isLight,
-                    ),
+                    )
+                    .drawBehind {
+                        PrebakedOuterShadow.draw(
+                            scope = this,
+                            left = 0f,
+                            top = 0f,
+                            width = size.width,
+                            height = size.height,
+                            spreadPx = 7.dp.toPx(),
+                            tint = Color(0xFF0A0D18),
+                            alpha = floatingShadowAlpha,
+                            cornerRadiusPx = size.height * 0.5f,
+                        )
+                    }
+                    .clip(btnShape)
+                    .background(neutralSolidBg),
             ) {
                 Text(
                     text = "从头阅读",
-                    color = palette.text,
-                    style = opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
+                    color = palette.text.copy(alpha = batchLabelAlpha),
+                    style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
                     maxLines = 1,
                 )
             }
+            Spacer(modifier = Modifier.width(10.dp))
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .weight(1.1f)
-                    .height(38.dp)
-                    .clip(btnShape)
-                    .background(dangerBtnBg)
-                    .alpha(if (canBatchAct) 1f else 0.38f)
+                    .weight(1f)
+                    .height(pillHeightDp)
                     .glassPressable(
                         onClick = {
                             val willCollapse = workingBooks.size - selectedBooks.size <= 1
@@ -625,12 +723,29 @@ internal fun ShelfSeriesManageBottomBar(
                         enabled = canBatchAct,
                         haptic = HapticFeedbackType.TextHandleMove,
                         isDarkSurface = !isLight,
-                    ),
+                    )
+                    .drawBehind {
+                        PrebakedOuterShadow.draw(
+                            scope = this,
+                            left = 0f,
+                            top = 0f,
+                            width = size.width,
+                            height = size.height,
+                            spreadPx = 7.dp.toPx(),
+                            tint = Color(0xFF0A0D18),
+                            alpha = floatingShadowAlpha,
+                            cornerRadiusPx = size.height * 0.5f,
+                        )
+                    }
+                    .clip(btnShape)
+                    .background(dangerSolidBg),
             ) {
                 Text(
                     text = if (selectedCount > 0) "移出 ($selectedCount)" else "移出",
-                    color = dangerFg,
-                    style = opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
+                    color = dangerFg.copy(alpha = batchLabelAlpha),
+                    style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold).copy(
+                        fontFeatureSettings = "tnum",
+                    ),
                     maxLines = 1,
                 )
             }
@@ -647,6 +762,7 @@ internal fun ShelfSeriesManageBottomBar(
 internal fun ShelfSeriesSubModalsHost(
     subModalUiState: SeriesSubModalUiState,
     retainedSeriesBlock: ShelfBookBlock?,
+    isSeriesOpen: Boolean = true,
     seriesDrawerGridMode: Boolean,
     onToggleGridMode: () -> Unit,
     seriesDialogBackdropActive: Boolean,
@@ -655,9 +771,12 @@ internal fun ShelfSeriesSubModalsHost(
     activeSeriesBlockKeyState: MutableState<String?>,
     palette: AppPalette,
     onEditBook: (BookEntry) -> Unit,
+    onUpdateBookMeta: ((bookId: String, title: String, author: String, coverFile: File?) -> Unit)? = null,
+    onMarkBookFinished: ((String) -> Unit)? = null,
     onRestartReading: (String) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
     onGroupSeries: (Set<String>, String) -> Unit,
+    onRenameSeriesInPlace: ((newKey: String, newTitle: String) -> Unit)? = null,
 ) {
     val effectiveSeriesDialogBackdrop = if (seriesDialogBackdropActive && retainedSeriesBlock != null && seriesDialogCompositeBackdrop != null) {
         seriesDialogCompositeBackdrop
@@ -665,28 +784,81 @@ internal fun ShelfSeriesSubModalsHost(
         activeScreenBackdrop
     }
     val isLight = palette.isLight
-    val headerOrbFill = seriesHeaderOrbFill(isLight)
-    val headerIconTint = palette.text.copy(alpha = 0.88f)
+    // Unified dark-stage glass polarity matching the floating dark Liquid Glass `···` / `×` orbs
+    // over the dimmed Bookshelf scrim so opening/closing the `···` popover has 0 polarity or
+    // brightness jump in both Light and Dark themes.
+    val darkHeaderMenuPalette = remember(palette, isLight) {
+        if (!isLight) {
+            palette
+        } else {
+            palette.copy(
+                background = Color(0xFF000000),
+                surface = Color(0xFF121214),
+                card = Color(0xFF1C1C1E),
+                cardAlt = Color(0xFF2C2C2E),
+                line = Color(0xFF38383A),
+                primary = palette.primarySoft,
+                text = Color(0xFFF5F5F7),
+                muted = Color(0xFF98989D),
+                subtle = Color(0xFF636366),
+            )
+        }
+    }
+    val headerIconTint = Color.White.copy(alpha = 0.94f)
     val volumeMoreIconTint = seriesVolumeMoreIconTint(palette)
-    val dangerFg = if (isLight) Color(0xFFDC2626) else Color(0xFFFF6B72)
-
-    val headerAnchorContent: @Composable () -> Unit = {
-        SeriesHeaderMoreOrbVisual(
-            orbFill = headerOrbFill,
-            iconTint = headerIconTint,
-        )
+    val dangerFg = SquartorSurfaces.danger(isLight)
+    // Always morph the closing `···` popover directly into the left orb's LIVE target icon
+    // (`MoreHoriz` / `Check` for Reorder / `SelectAll` for Batch Select) and matching tint
+    // so zero blank frosted disc or alpha/brightness pop ever occurs at landing handoff.
+    val headerAnchorIcon = when {
+        subModalUiState.seriesManageModeState.value -> SquartorIcons.SelectAll
+        subModalUiState.seriesReorderModeState.value -> SquartorIcons.Check
+        else -> SquartorIcons.MoreHoriz
     }
+    val headerAnchorIconTint = if (subModalUiState.seriesReorderModeState.value) {
+        headerIconTint.copy(alpha = headerIconTint.alpha * 0.34f)
+    } else {
+        headerIconTint
+    }
+
     val volumeAnchorContent: @Composable () -> Unit = {
-        SeriesVolumeMoreDotsVisual(
-            isGridMode = seriesDrawerGridMode,
-            iconTint = volumeMoreIconTint,
-        )
+        SeriesVolumeMoreDotsVisual(iconTint = volumeMoreIconTint)
     }
 
-    // 1. Header `···` Liquid Glass More Menu (aligned 1:1 with SettingsPickerRow anchorContent handoff)
-    val headerMenuVisible = subModalUiState.headerMoreMenuOpenState.value && retainedSeriesBlock != null
+    val renameActive = subModalUiState.renamingSeriesBlockState.value != null
+    val editBookActive = subModalUiState.editingVolumeBookState.value != null
+    LaunchedEffect(isSeriesOpen) {
+        if (!isSeriesOpen) {
+            subModalUiState.headerMoreMenuOpenState.value = false
+            subModalUiState.headerMorePresentingState.value = false
+            subModalUiState.headerMoreOrbVisibilityState.floatValue = 1f
+            subModalUiState.volumeContextBookState.value = null
+            subModalUiState.volumeContextPresentingState.value = false
+            subModalUiState.volumeContextOrbVisibilityState.floatValue = 1f
+            subModalUiState.volumeContextActiveBookIdState.value = null
+        }
+    }
+    LaunchedEffect(renameActive, subModalUiState.renameMorphPresentingState.value) {
+        if (!renameActive && !subModalUiState.renameMorphPresentingState.value) {
+            subModalUiState.renameMorphFromMenuState.value = false
+        }
+    }
+    LaunchedEffect(editBookActive, subModalUiState.editBookMorphPresentingState.value) {
+        if (!editBookActive && !subModalUiState.editBookMorphPresentingState.value) {
+            subModalUiState.editBookMorphFromMenuState.value = false
+            if (subModalUiState.volumeContextBookState.value == null && !subModalUiState.volumeContextPresentingState.value) {
+                subModalUiState.volumeContextActiveBookIdState.value = null
+            }
+        }
+    }
+
+    // 1. Header `···` Liquid Glass More Menu (real 44.dp LiquidGlassOrb dual-lobe Glasmio handoff!)
+    val headerMenuVisible = subModalUiState.headerMoreMenuOpenState.value &&
+        retainedSeriesBlock != null &&
+        !renameActive
     val headerMenuItems = remember(
         retainedSeriesBlock?.key,
+        retainedSeriesBlock?.title,
         seriesDrawerGridMode,
         palette.text,
     ) {
@@ -717,32 +889,39 @@ internal fun ShelfSeriesSubModalsHost(
                 label = "重命名系列",
                 icon = SquartorIcons.Edit,
                 onClick = {
-                    subModalUiState.closeHeaderMoreMenu()
-                    retainedSeriesBlock?.let { subModalUiState.renamingSeriesBlockState.value = it }
+                    retainedSeriesBlock?.let { subModalUiState.openRenameSeries(it) }
+                        ?: subModalUiState.closeHeaderMoreMenu()
                 },
             ),
         )
     }
-    VitroGlassPopoverMenu(
-        visible = headerMenuVisible,
-        anchorBoundsInRoot = subModalUiState.headerMoreAnchorRectState.value,
-        items = headerMenuItems,
-        palette = palette,
-        onDismiss = { subModalUiState.closeHeaderMoreMenu() },
-        backdrop = effectiveSeriesDialogBackdrop,
-        width = 188.dp,
-        anchorCornerDp = 16.dp,
-        anchorContent = headerAnchorContent,
-        tintOverride = Color.Unspecified,
-        onPresentingChanged = { presenting ->
-            subModalUiState.headerMorePresentingState.value = presenting
-        },
-        onOrbVisibilityChanged = { orbAlpha ->
-            subModalUiState.headerMoreOrbVisibilityState.floatValue = orbAlpha
-        },
-    )
+    if (isSeriesOpen) {
+        VitroGlassPopoverMenu(
+            visible = headerMenuVisible,
+            anchorBoundsInRoot = subModalUiState.headerMoreAnchorRectState.value,
+            items = headerMenuItems,
+            palette = darkHeaderMenuPalette,
+            onDismiss = { subModalUiState.closeHeaderMoreMenu() },
+            backdrop = effectiveSeriesDialogBackdrop,
+            width = 188.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = headerAnchorIcon,
+            anchorIconSize = 20.dp,
+            anchorIconTint = headerAnchorIconTint,
+            tintOverride = Color.Unspecified,
+            onPresentingChanged = { presenting ->
+                subModalUiState.headerMorePresentingState.value = presenting
+            },
+            onOrbVisibilityChanged = { orbAlpha ->
+                subModalUiState.headerMoreOrbVisibilityState.floatValue = orbAlpha
+            },
+            onTargetBoundsChanged = { rect ->
+                subModalUiState.headerMoreMenuRectState.value = rect
+            },
+        )
+    }
 
-    // 2. Single-Volume Borderless `···` Liquid Glass Menu (aligned 1:1 with SettingsPickerRow anchorContent handoff)
+    // 2. Single-Volume Borderless Liquid Glass Context Menu (long-press cover or list `···`)
     val activeContextBook = subModalUiState.volumeContextBookState.value
     val retainedContextBookRef = remember { arrayOfNulls<BookEntry>(1) }
     if (activeContextBook != null) {
@@ -755,73 +934,160 @@ internal fun ShelfSeriesSubModalsHost(
         displayContextBook?.id,
         retainedSeriesBlock?.books?.size,
         dangerFg,
+        onUpdateBookMeta != null,
     ) {
         val target = displayContextBook
         if (target == null) {
             emptyList()
         } else {
-            listOf(
-                VitroGlassPopoverItem(
-                    label = "编辑信息",
-                    icon = SquartorIcons.Edit,
-                    onClick = {
-                        subModalUiState.closeVolumeContextMenu()
-                        onEditBook(target)
-                    },
-                ),
-                VitroGlassPopoverItem(
-                    label = "从头阅读",
-                    icon = SquartorIcons.Replay,
-                    onClick = {
-                        subModalUiState.closeVolumeContextMenu()
-                        onRestartReading(target.id)
-                    },
-                ),
-                VitroGlassPopoverItem(
-                    label = "移出系列",
-                    icon = SquartorIcons.RemoveCircleOutline,
-                    tint = dangerFg,
-                    onClick = {
-                        val willCollapse = (retainedSeriesBlock?.books?.size ?: 0) <= 2
-                        subModalUiState.closeVolumeContextMenu()
-                        onRemoveFromSeries(target.id)
-                        if (willCollapse) {
-                            activeSeriesBlockKeyState.value = null
-                        }
-                    },
-                ),
+            buildList {
+                add(
+                    VitroGlassPopoverItem(
+                        label = "编辑信息",
+                        icon = SquartorIcons.Edit,
+                        onClick = {
+                            if (onUpdateBookMeta != null) {
+                                subModalUiState.openEditVolumeBook(target, fromMenu = true)
+                            } else {
+                                subModalUiState.closeVolumeContextMenu()
+                                onEditBook(target)
+                            }
+                        },
+                    ),
+                )
+                add(
+                    VitroGlassPopoverItem(
+                        label = "从头阅读",
+                        icon = SquartorIcons.Replay,
+                        onClick = {
+                            subModalUiState.closeVolumeContextMenu()
+                            onRestartReading(target.id)
+                        },
+                    ),
+                )
+                add(
+                    VitroGlassPopoverItem(
+                        label = "移出系列",
+                        icon = SquartorIcons.RemoveCircleOutline,
+                        tint = dangerFg,
+                        onClick = {
+                            val willCollapse = (retainedSeriesBlock?.books?.size ?: 0) <= 2
+                            subModalUiState.closeVolumeContextMenu()
+                            onRemoveFromSeries(target.id)
+                            if (willCollapse) {
+                                activeSeriesBlockKeyState.value = null
+                            }
+                        },
+                    ),
+                )
+            }
+        }
+    }
+    if (isSeriesOpen) {
+        VitroGlassPopoverMenu(
+            visible = activeContextBook != null && retainedSeriesBlock != null && !editBookActive,
+            anchorBoundsInRoot = subModalUiState.volumeContextAnchorRectState.value,
+            items = volumeMenuItems,
+            palette = palette,
+            onDismiss = { subModalUiState.closeVolumeContextMenu() },
+            backdrop = effectiveSeriesDialogBackdrop,
+            width = 168.dp,
+            anchorCornerDp = 16.dp,
+            anchorContent = volumeAnchorContent,
+            tintOverride = Color.Unspecified,
+            onPresentingChanged = { presenting ->
+                subModalUiState.volumeContextPresentingState.value = presenting
+                if (!presenting &&
+                    subModalUiState.volumeContextBookState.value == null &&
+                    subModalUiState.editingVolumeBookState.value == null &&
+                    !subModalUiState.editBookMorphPresentingState.value
+                ) {
+                    subModalUiState.volumeContextActiveBookIdState.value = null
+                }
+            },
+            onOrbVisibilityChanged = { orbAlpha ->
+                subModalUiState.volumeContextOrbVisibilityState.floatValue = orbAlpha
+            },
+            onTargetBoundsChanged = { rect ->
+                subModalUiState.volumeContextMenuRectState.value = rect
+            },
+        )
+    }
+
+    // 3. Series Rename Liquid Glass Morphing Panel (morphs directly from `···` popover list -> collapses back to `···` orb)
+    val morphRenameFromMenu = renameActive &&
+        subModalUiState.renameMorphFromMenuState.value &&
+        subModalUiState.headerMoreMenuRectState.value != null
+    val renameAnchorRect = if (morphRenameFromMenu) {
+        subModalUiState.headerMoreMenuRectState.value
+    } else {
+        subModalUiState.headerMoreAnchorRectState.value
+    }
+    val renameAnchorCorner = if (morphRenameFromMenu) 24.dp else 22.dp
+    val renameOrbAnchorContent: (@Composable () -> Unit)? = if (morphRenameFromMenu) {
+        null
+    } else {
+        {
+            Icon(
+                imageVector = headerAnchorIcon,
+                contentDescription = null,
+                tint = headerIconTint,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
-    VitroGlassPopoverMenu(
-        visible = activeContextBook != null && retainedSeriesBlock != null,
-        anchorBoundsInRoot = subModalUiState.volumeContextAnchorRectState.value,
-        items = volumeMenuItems,
-        palette = palette,
-        onDismiss = { subModalUiState.closeVolumeContextMenu() },
-        backdrop = effectiveSeriesDialogBackdrop,
-        width = 168.dp,
-        anchorCornerDp = 16.dp,
-        anchorContent = volumeAnchorContent,
-        tintOverride = Color.Unspecified,
-        onPresentingChanged = { presenting ->
-            subModalUiState.volumeContextPresentingState.value = presenting
-            if (!presenting && subModalUiState.volumeContextBookState.value == null) {
-                subModalUiState.volumeContextActiveBookIdState.value = null
-            }
-        },
-        onOrbVisibilityChanged = { orbAlpha ->
-            subModalUiState.volumeContextOrbVisibilityState.floatValue = orbAlpha
-        },
-    )
-
-    // 3. Series Rename Bottom Sheet
     ShelfSeriesVolumeAndRenameDialogs(
         renamingSeriesBlock = subModalUiState.renamingSeriesBlockState.value,
-        onDismissRename = { subModalUiState.renamingSeriesBlockState.value = null },
+        onDismissRename = { subModalUiState.closeRenameSeries() },
         palette = palette,
         activeScreenBackdrop = effectiveSeriesDialogBackdrop,
         activeSeriesBlockKeyState = activeSeriesBlockKeyState,
         onGroupSeries = onGroupSeries,
+        onRenameSeriesInPlace = onRenameSeriesInPlace,
+        anchorBoundsInRoot = renameAnchorRect,
+        anchorCornerDp = renameAnchorCorner,
+        anchorContent = renameOrbAnchorContent,
+        onPresentingChanged = { presenting ->
+            subModalUiState.renameMorphPresentingState.value = presenting
+        },
+        onOrbVisibilityChanged = { orbAlpha ->
+            subModalUiState.renameMorphOrbVisibilityState.floatValue = orbAlpha
+        },
     )
+
+    // 4. Single-Volume Edit Info Liquid Glass Morphing Panel (morphs directly from long-press context menu list)
+    if (onUpdateBookMeta != null) {
+        val morphEditFromMenu = editBookActive &&
+            subModalUiState.editBookMorphFromMenuState.value &&
+            subModalUiState.volumeContextMenuRectState.value != null
+        val editAnchorRect = if (morphEditFromMenu) {
+            subModalUiState.volumeContextMenuRectState.value
+        } else {
+            subModalUiState.volumeContextAnchorRectState.value
+        }
+        val editAnchorCorner = if (morphEditFromMenu) 24.dp else 16.dp
+        val editAnchorContent = if (morphEditFromMenu) null else volumeAnchorContent
+        BookMetaEditMorphingPanel(
+            visible = editBookActive,
+            book = subModalUiState.editingVolumeBookState.value,
+            palette = palette,
+            backdrop = effectiveSeriesDialogBackdrop,
+            anchorBoundsInRoot = editAnchorRect,
+            anchorCornerDp = editAnchorCorner,
+            anchorContent = editAnchorContent,
+            onPresentingChanged = { presenting ->
+                subModalUiState.editBookMorphPresentingState.value = presenting
+            },
+            onOrbVisibilityChanged = { orbAlpha ->
+                subModalUiState.editBookMorphOrbVisibilityState.floatValue = orbAlpha
+            },
+            onDismiss = { subModalUiState.closeEditVolumeBook() },
+            onSave = { id, title, author, coverFile ->
+                onUpdateBookMeta(id, title, author, coverFile)
+                subModalUiState.closeEditVolumeBook()
+            },
+            onRestartReading = onRestartReading,
+            onMarkBookFinished = onMarkBookFinished,
+        )
+    }
 }

@@ -217,7 +217,7 @@ fun RenderPerfFpsHudOverlay(
             color = statusColor,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
-            style = TextStyle(fontFeatureSettings = "tnum"),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
         )
     }
 }

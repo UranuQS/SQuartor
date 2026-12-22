@@ -258,7 +258,7 @@ internal fun BookRepositoryPersistence.reconstructOnlineBookFromCloud(
     }
     val rawOverride = BookReadingOverride.fromJson(remote.optJSONObject("readingOverride"))
     val safeOverride = rawOverride?.let { ov ->
-        val fp = ov.fontPath?.takeIf { it.isNotBlank() && File(it).isFile }
+        val fp = ov.fontPath?.takeIf { it.isNotBlank() && File(it).exists() }
         ov.copy(fontPath = fp)
     }
     return BookEntry(
@@ -351,10 +351,23 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     val mergedBookmarks = bookmarksById.values.sortedByDescending { it.createdAtMillis }
     val bookmarkChanged = mergedBookmarks != book.bookmarks
 
+    val remoteMetaUpdatedAtMillis = if (remote.isNull("metaUpdatedAt") || !remote.has("metaUpdatedAt")) {
+        null
+    } else {
+        parseIso8601(remote.optString("metaUpdatedAt"))
+    }
+    val localMetaUpdatedAtMillis = book.metaUpdatedAtMillis
+    val remoteMetaNewer = remoteMetaUpdatedAtMillis != null &&
+        (localMetaUpdatedAtMillis == null || remoteMetaUpdatedAtMillis > localMetaUpdatedAtMillis)
+    val localMetaNewer = localMetaUpdatedAtMillis != null &&
+        (remoteMetaUpdatedAtMillis == null || localMetaUpdatedAtMillis >= remoteMetaUpdatedAtMillis)
+    val preferRemoteMeta = isBackfillOrRestore || remoteMetaNewer
+    val allowRemoteOrgOverwrite = preferRemoteMeta || !localMetaNewer
+
     val remoteShelf = remote.optString("shelfName").takeIf {
         it.isNotEmpty() && !remote.isNull("shelfName")
     }
-    val shouldUpdateShelf = remote.has("shelfName") && remoteShelf != book.shelfName
+    val shouldUpdateShelf = allowRemoteOrgOverwrite && remote.has("shelfName") && remoteShelf != book.shelfName
 
     val remoteExtraShelves = if (remote.has("extraShelfNames")) {
         buildList {
@@ -369,13 +382,14 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     } else {
         book.extraShelfNames
     }
-    val shouldUpdateExtraShelves = remote.has("extraShelfNames") && remoteExtraShelves != book.extraShelfNames
+    val shouldUpdateExtraShelves = allowRemoteOrgOverwrite && remote.has("extraShelfNames") && remoteExtraShelves != book.extraShelfNames
 
     val remoteSeriesOverride = remote.optString("seriesOverride").takeIf {
         it.isNotEmpty() && !remote.isNull("seriesOverride")
     }
-    val shouldUpdateSeries = remote.has("seriesOverride") &&
-        remoteSeriesOverride != null &&
+    val shouldUpdateSeries = allowRemoteOrgOverwrite &&
+        remote.has("seriesOverride") &&
+        (remoteSeriesOverride != null || preferRemoteMeta) &&
         remoteSeriesOverride != book.seriesOverride
 
     val remoteSeriesOrder = if (remote.has("seriesOrder") && !remote.isNull("seriesOrder")) {
@@ -383,7 +397,9 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     } else {
         null
     }
-    val shouldUpdateSeriesOrder = remoteSeriesOrder != null && remoteSeriesOrder != book.seriesOrder
+    val shouldUpdateSeriesOrder = allowRemoteOrgOverwrite &&
+        (remoteSeriesOrder != null || preferRemoteMeta) &&
+        remoteSeriesOrder != book.seriesOrder
 
     val remoteRating = if (remote.has("rating") && !remote.isNull("rating")) {
         remote.optDouble("rating").let { if (it.isNaN()) null else it.toFloat().coerceIn(0f, 5f) }
@@ -416,21 +432,12 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
 
     val parsedOverride = BookReadingOverride.fromJson(remote.optJSONObject("readingOverride"))
     val nextOverride = if (parsedOverride != null && book.readingOverride == null) {
-        val safeFont = parsedOverride.fontPath?.takeIf { it.isNotBlank() && File(it).isFile }
+        val safeFont = parsedOverride.fontPath?.takeIf { it.isNotBlank() && File(it).exists() }
         parsedOverride.copy(fontPath = safeFont)
     } else {
         book.readingOverride
     }
     val overrideChanged = nextOverride != book.readingOverride
-
-    val remoteMetaUpdatedAtMillis = if (remote.isNull("metaUpdatedAt") || !remote.has("metaUpdatedAt")) {
-        null
-    } else {
-        parseIso8601(remote.optString("metaUpdatedAt"))
-    }
-    val remoteMetaNewer = remoteMetaUpdatedAtMillis != null &&
-        (book.metaUpdatedAtMillis == null || remoteMetaUpdatedAtMillis > book.metaUpdatedAtMillis)
-    val preferRemoteMeta = isBackfillOrRestore || remoteMetaNewer
 
     val remoteTitle = remote.optString("title", "").trim().takeIf {
         it.isNotEmpty() && !remote.isNull("title") && it != "未命名书籍"

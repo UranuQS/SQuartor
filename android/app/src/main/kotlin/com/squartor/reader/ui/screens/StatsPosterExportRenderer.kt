@@ -264,7 +264,7 @@ internal object StatsPosterExportRenderer {
 
     private fun formatPosterDuration(seconds: Int): String {
         if (seconds <= 0) return "0 分钟"
-        val minTotal = seconds / 60
+        val minTotal = roundedDurationMinutes(seconds)
         val h = minTotal / 60
         val m = minTotal % 60
         return when {

@@ -52,6 +52,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.ThemeColorSource
 import com.squartor.reader.model.buildPaletteFromSeed
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.refineCoverOklchSeedColor
 import com.squartor.reader.ui.reader.NativeStaticLayoutPager
 import com.squartor.reader.ui.screens.SettingsHostBridge
 import com.squartor.reader.ui.screens.rememberCurrentLocalDateState
@@ -179,22 +180,37 @@ internal fun rememberMainFrozenTabSnapshot(
     val displayTabDailyTotals = frozenTabHolder.dailySnapshot
 
     val today by rememberCurrentLocalDateState()
-    val todaySeconds = remember(displayTabDailyTotals, today) {
-        displayTabDailyTotals[AppViewModel.formatDateKey(today)] ?: 0
+    val todaySeconds = remember(displayTabDailyTotals, displayTabStats, displayTabBooks, today) {
+        com.squartor.reader.ui.screens.effectiveDayReadingSeconds(
+            dateKey = AppViewModel.formatDateKey(today),
+            dailyTotals = displayTabDailyTotals,
+            bookStats = displayTabStats,
+            books = displayTabBooks,
+        )
     }
-    val weekDailySeconds = remember(displayTabDailyTotals, today) {
+    val weekDailySeconds = remember(displayTabDailyTotals, displayTabStats, displayTabBooks, today) {
         val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
         (0 until 7).map { i ->
-            displayTabDailyTotals[AppViewModel.formatDateKey(monday.plusDays(i.toLong()))] ?: 0
+            com.squartor.reader.ui.screens.effectiveDayReadingSeconds(
+                dateKey = AppViewModel.formatDateKey(monday.plusDays(i.toLong())),
+                dailyTotals = displayTabDailyTotals,
+                bookStats = displayTabStats,
+                books = displayTabBooks,
+            )
         }
     }
     val weekSeconds = remember(weekDailySeconds) { weekDailySeconds.sum() }
-    val monthSeconds = remember(displayTabDailyTotals, today) {
+    val monthSeconds = remember(displayTabDailyTotals, displayTabStats, displayTabBooks, today) {
         val firstOfMonth = today.withDayOfMonth(1)
         var sum = 0
         var d = firstOfMonth
         while (!d.isAfter(today)) {
-            sum += displayTabDailyTotals[AppViewModel.formatDateKey(d)] ?: 0
+            sum += com.squartor.reader.ui.screens.effectiveDayReadingSeconds(
+                dateKey = AppViewModel.formatDateKey(d),
+                dailyTotals = displayTabDailyTotals,
+                bookStats = displayTabStats,
+                books = displayTabBooks,
+            )
             d = d.plusDays(1)
         }
         sum
@@ -630,8 +646,13 @@ internal fun rememberMainThemeAndAppearance(
     }
 
     val palette = remember(style.themeColorSource, settledThemeSeed, isLight) {
+        val effectiveSeed = if (style.themeColorSource == ThemeColorSource.bookCover) {
+            refineCoverOklchSeedColor(settledThemeSeed)
+        } else {
+            settledThemeSeed
+        }
         buildPaletteFromSeed(
-            seed = settledThemeSeed,
+            seed = effectiveSeed,
             isLight = isLight,
             label = style.themeColorSource.label,
             id = when (style.themeColorSource) {
@@ -1008,6 +1029,7 @@ internal fun rememberMainThemeAndAppearance(
             onReclaimRedundantCopies = viewModel::reclaimRedundantManagedCopies,
             onPickBookFiles = onPickBookFiles,
             onPickBookFolder = onPickBookFolder,
+            onRegisterImportedFont = viewModel::registerImportedFont,
             onEnsureCustomShelves = viewModel::ensureCustomShelves,
             onUpdateBookCustomShelves = viewModel::updateBookCustomShelves,
             onUpsertWebComicBook = { details, shelfNames ->

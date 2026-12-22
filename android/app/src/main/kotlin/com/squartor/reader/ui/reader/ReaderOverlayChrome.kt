@@ -539,15 +539,18 @@ internal fun BoxScope.ReaderOverlayChromeHost(
 
     val tocDockRevealProvider = rememberMorphSheetDockRevealProvider(tocTargetOpen, tocSheetVisible, tocMorph)
     val tocCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(tocSheetVisible, tocMorph)
+    val tocSiblingAlphaProvider = rememberMorphSheetSiblingAlphaProvider(tocSheetVisible, tocMorph)
     val aaDockRevealProvider = rememberMorphSheetDockRevealProvider(settingsTargetOpen, settingsSheetVisible, settingsMorph)
     val aaCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(settingsSheetVisible, settingsMorph)
+    val settingsSiblingAlphaProvider = rememberMorphSheetSiblingAlphaProvider(settingsSheetVisible, settingsMorph)
     val bookInfoDockRevealProvider = rememberMorphSheetDockRevealProvider(bookInfoTargetOpen, bookInfoSheetVisible, bookInfoMorph)
     val bookInfoCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(bookInfoSheetVisible, bookInfoMorph)
     val bookInfoSiblingAlphaProvider = rememberMorphSheetSiblingAlphaProvider(bookInfoSheetVisible, bookInfoMorph)
     val ttsDockRevealProvider = rememberMorphSheetDockRevealProvider(ttsTargetOpen, ttsSheetVisible, ttsMorph)
     val ttsCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(ttsSheetVisible, ttsMorph)
     val ttsSiblingAlphaProvider = rememberMorphSheetSiblingAlphaProvider(ttsSheetVisible, ttsMorph)
-    val dockInteractive = overlayState != ReaderOverlayState.None && !fullHeightModalOpen && !bookInfoTargetOpen && !ttsTargetOpen
+    val dockInteractive = overlayState != ReaderOverlayState.None &&
+        !fullHeightModalOpen && !tocTargetOpen && !settingsTargetOpen && !bookInfoTargetOpen && !ttsTargetOpen
 
     // 5. Apple Music-inspired 2-row Liquid Glass Dock (Row 1: [TOC] [Book+Progress -> BookInfo] [Aa]; Row 2: slim chapter strip)
     val dockVisibleTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
@@ -603,9 +606,11 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             tocDockRevealProvider = tocDockRevealProvider,
             tocOrbIconRevealProvider = tocDockRevealProvider,
             tocCollapseMetricProvider = tocCollapseMetricProvider,
+            tocSiblingAlphaProvider = tocSiblingAlphaProvider,
             aaDockRevealProvider = aaDockRevealProvider,
             aaOrbIconRevealProvider = aaDockRevealProvider,
             aaCollapseMetricProvider = aaCollapseMetricProvider,
+            settingsSiblingAlphaProvider = settingsSiblingAlphaProvider,
             pageWheelDockRevealProvider = bookInfoDockRevealProvider,
             bookInfoCollapseMetricProvider = bookInfoCollapseMetricProvider,
             bookInfoSiblingAlphaProvider = bookInfoSiblingAlphaProvider,
@@ -790,14 +795,17 @@ internal fun BoxScope.ReaderOverlayChromeHost(
 
         val hostMaxWidth = maxWidth
         val hostMaxHeight = maxHeight
-        val defaultSheetWidthDp = minOf(352.dp, (hostMaxWidth - 24.dp).coerceAtLeast(260.dp))
-        val tocSheetHeightDp = (hostMaxHeight - safeTop - dockBottomDp - 134.dp)
-            .coerceAtLeast(460.dp)
-        // Match TOC full available height so Reader Settings (阅读版式 / 文本与交互 / 版式精调) fits on one page without vertical scrolling.
-        val settingsSheetHeightDp = tocSheetHeightDp
         val fullSheetWidthDp = minOf(392.dp, (hostMaxWidth - 20.dp).coerceAtLeast(280.dp))
         val fullSheetHeightDp = (hostMaxHeight - safeTop - dockBottomDp - 16.dp)
             .coerceAtLeast(460.dp)
+        val bottomAnchoredSheetOffsetDp = maxOf(dockBottomDp - 4.dp, 12.dp)
+        // Bottom-anchored compact sheet: covers bottom capsules while keeping generous live prose visible above,
+        // and aligns TOC (`目录`) strictly to the exact same height as Aa (`阅读版式`).
+        val settingsSheetHeightDp = minOf(
+            600.dp,
+            (hostMaxHeight - safeTop - bottomAnchoredSheetOffsetDp - 116.dp).coerceAtLeast(488.dp),
+        )
+        val tocSheetHeightDp = settingsSheetHeightDp
         val wheelBarWidthDp = computeReaderFullDockWidth(hostMaxWidth)
         val hasChapterScrubber = chapterCount > 1
         val hasReturnPill = !returnToPositionLabel.isNullOrBlank() && onReturnToPreviousPosition != null
@@ -826,8 +834,10 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     zIndex = tocZIndex,
                     env = morphSheetEnv,
                     morphOrigin = ReaderMorphOrigin.Toc,
-                    sheetWidthDp = defaultSheetWidthDp,
+                    sheetWidthDp = fullSheetWidthDp,
                     sheetHeightDp = tocSheetHeightDp,
+                    sheetBottomOffsetDp = bottomAnchoredSheetOffsetDp,
+                    endCornerDp = 28.dp,
                     targetOpen = tocTargetOpen,
                     morph = tocMorph,
                     restingOriginBoundsInRoot = tocOrbBoundsInRoot,
@@ -928,9 +938,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     zIndex = settingsZIndex,
                     env = morphSheetEnv,
                     morphOrigin = ReaderMorphOrigin.Settings,
-                    sheetWidthDp = defaultSheetWidthDp,
+                    sheetWidthDp = fullSheetWidthDp,
                     sheetHeightDp = settingsSheetHeightDp,
-                    sheetBottomOffsetDp = dockBottomDp + 124.dp,
+                    sheetBottomOffsetDp = bottomAnchoredSheetOffsetDp,
                     endCornerDp = 28.dp,
                     hasBookOverride = hasBookOverride,
                     targetOpen = settingsTargetOpen,

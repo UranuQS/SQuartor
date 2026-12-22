@@ -279,6 +279,7 @@ internal fun resolveChildSubmenuStableTint(
     val blur = blurLevel.coerceIn(0f, 1f)
     val ease = 0.25f * blur + 0.75f * blur * blur
     return when {
+        tintOverride.isSpecified && tintOverride.alpha <= 0.001f -> Color.Transparent
         tintOverride.isSpecified ->
             stablePopoverTint.copy(
                 alpha = ((stablePopoverTint.alpha / 0.85f) + 0.04f).coerceIn(0.18f, 0.88f),
@@ -779,6 +780,7 @@ internal class VitroPopoverEntry(
     anchorTintOverride: Color = Color.Unspecified,
     isDockAnchorOverride: Boolean? = null,
     saturationOverride: Float = Float.NaN,
+    brightnessOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
@@ -809,6 +811,7 @@ internal class VitroPopoverEntry(
     var anchorTintOverride by mutableStateOf(anchorTintOverride)
     var isDockAnchorOverride by mutableStateOf(isDockAnchorOverride)
     var saturationOverride by mutableFloatStateOf(saturationOverride)
+    var brightnessOverride by mutableFloatStateOf(brightnessOverride)
     var textShadow by mutableStateOf(textShadow)
     var placement by mutableStateOf(placement)
     var opening by mutableStateOf(opening)
@@ -821,6 +824,7 @@ internal class VitroPopoverEntry(
     var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)
     var preBlurredLayers by mutableStateOf(preBlurredLayers)
     internal var nearRestForEviction: Boolean = false
+    internal var lastTargetBoundsInRoot: Rect? = null
 }
 
 @Stable

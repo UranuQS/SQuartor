@@ -242,7 +242,7 @@ internal fun DailyActivityTrendOverlay(
                             color = titleInk,
                             fontSize = 16.5.sp,
                             fontWeight = FontWeight.Bold,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             maxLines = 1,
                         )
                         val subCaption = scrubHere?.scrubDateLabel ?: st.dateRangeCaption
@@ -473,7 +473,7 @@ internal fun DailyActivityTrendOverlay(
                             color = faintInk,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         )
                     }
                 }
@@ -555,7 +555,7 @@ private fun EditorialHeroDuration(
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 modifier = Modifier.alignByBaseline(),
             )
         }
@@ -564,7 +564,7 @@ private fun EditorialHeroDuration(
 
 private fun splitHeroDurationParts(seconds: Int): List<Pair<String, String>> {
     if (seconds <= 0) return listOf("0" to "分钟")
-    val totalMin = seconds / 60
+    val totalMin = roundedDurationMinutes(seconds)
     val h = totalMin / 60
     val m = totalMin % 60
     return when {
@@ -640,8 +640,10 @@ private fun FullWidthSilkWaveChart(
     val highlightLabelText = remember(highlightSec) {
         if (highlightSec > 0) formatWavePeakCompact(highlightSec) else ""
     }
-    val highlightLabelStyle = remember(waveAccent) {
+    val statsUiFontFamily = androidx.compose.material3.LocalTextStyle.current.fontFamily
+    val highlightLabelStyle = remember(waveAccent, statsUiFontFamily) {
         TextStyle(
+            fontFamily = statsUiFontFamily,
             color = waveAccent,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1371,7 +1373,7 @@ private fun StatsTreemapBrickWall(
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             )
                             val metaLine = buildString {
                                 append("$durationText · $shareText")
@@ -1409,7 +1411,7 @@ private fun StatsTreemapBrickWall(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             )
                             Text(
                                 text = if (brickWDp >= 98.dp) "$compactDurText · $shareText" else compactDurText,

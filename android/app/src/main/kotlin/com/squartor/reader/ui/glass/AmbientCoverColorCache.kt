@@ -298,6 +298,7 @@ object CoverAssetCache {
         useAgslGradientMap: Boolean = false,
         skipScrimOverlay: Boolean = false,
         useAgslObsidianSkylight: Boolean = false,
+        useAgslHalftone: Boolean = false,
     ) = AmbientWaterfallRenderer.drawDiagonalCoverWaterfallToCanvas(
         canvas = canvas,
         w = w,
@@ -313,6 +314,7 @@ object CoverAssetCache {
         useAgslGradientMap = useAgslGradientMap,
         skipScrimOverlay = skipScrimOverlay,
         useAgslObsidianSkylight = useAgslObsidianSkylight,
+        useAgslHalftone = useAgslHalftone,
     )
 
     internal const val COLOR_ALGO_VERSION = "v4_oklab_saliency"
@@ -709,7 +711,8 @@ object CoverAssetCache {
         val mW = DoubleArray(totalPixels)
         var mCount = 0
 
-        for (pixel in pixels) {
+        for (idx in pixels.indices) {
+            val pixel = pixels[idx]
             val alpha = (pixel ushr 24) and 0xFF
             if (alpha < 128) continue
             val rInt = (pixel ushr 16) and 0xFF
@@ -728,28 +731,44 @@ object CoverAssetCache {
             }
             val palePaperPenalty = if (lab.l > 0.90 && chroma < 0.065) 0.55 else 1.0
 
+            // Spatial subject focus + surgical suppression of border neon-yellow title spines
+            // (e.g. dark-stage covers with bright yellow outer lettering) & murky olive-khaki tones,
+            // leaving clean sky-blue/cyan/purple cover margins completely untouched!
+            val normX = (idx % sampleW).toDouble() / (sampleW - 1).coerceAtLeast(1)
+            val normY = (idx / sampleW).toDouble() / (sampleH - 1).coerceAtLeast(1)
+            val inEdge = normX < 0.18 || normX > 0.86 || normY < 0.10 || normY > 0.88
+            val inCore = normX in 0.20..0.80 && normY in 0.12..0.78
+            var spatialWeight = if (inCore) 1.18 else 0.92
+            if (inEdge && hueDeg in 74.0..122.0 && lab.l >= 0.68) {
+                spatialWeight *= 0.22
+            } else if (hueDeg in 72.0..122.0 && (lab.l < 0.74 || chroma < 0.095)) {
+                spatialWeight *= 0.28
+            }
+
             if (chroma >= 0.028 && lab.l in 0.18..0.965) {
                 vL[vCount] = lab.l
                 vA[vCount] = lab.a
                 vB[vCount] = lab.b
                 // Balance area vs chroma (0.55 instead of 0.85) so 2-3% neon title strokes never drown out the real cover mood
-                vW[vCount] = chroma.pow(0.55) * skinWeight * darkShadow * palePaperPenalty
+                vW[vCount] = chroma.pow(0.55) * skinWeight * darkShadow * palePaperPenalty * spatialWeight
                 vCount++
             } else if (chroma >= 0.012 && lab.l in 0.12..0.97) {
                 mL[mCount] = lab.l
                 mA[mCount] = lab.a
                 mB[mCount] = lab.b
-                mW[mCount] = (0.04 + chroma * 1.4) * skinWeight * darkShadow
+                mW[mCount] = (0.04 + chroma * 1.4) * skinWeight * darkShadow * spatialWeight
                 mCount++
             }
         }
 
-        // Require at least 10% vibrant cover area before discarding muted tones (prevents clean white/slate covers
-        // from getting hijacked by tiny vertical red/magenta title text).
+        // Require at least 10% vibrant cover area before falling back to muted tones; if even muted
+        // chromatic pixels cover < 8% of the frame (pure B&W manga covers with tiny JPEG compression
+        // dust), return true achromatic graphite immediately so 1-pixel noise never turns pink!
         val useVibrant = vCount >= max(16, (totalPixels * 0.10).toInt())
         val count = if (useVibrant) vCount else mCount
-        if (count <= 0) {
-            return Color(0xFF64748B) to Color(0xFF94A3B8)
+        val minMutedTotal = max(24, (totalPixels * 0.08).toInt())
+        if (count <= 0 || (!useVibrant && mCount < minMutedTotal)) {
+            return Color(0xFF6E7176) to Color(0xFF8E9299)
         }
         val pL = if (useVibrant) vL else mL
         val pA = if (useVibrant) vA else mA
@@ -843,17 +862,27 @@ object CoverAssetCache {
             clRawCnt[k]++
         }
 
-        // Require >= 4.5% area for a cluster to win primary seed so small logos/ribbons/title ink never hijack a book
-        val minPixels = max(10, (totalPixels * 0.045).toInt()).coerceAtMost(count)
+        // Require >= 4.2% area for a cluster to win primary seed so small logos/ribbons/title ink never hijack a book
+        val minPixels = max(10, (totalPixels * 0.042).toInt()).coerceAtMost(count)
         val clScore = DoubleArray(activeK)
+        val clPrimaryScore = DoubleArray(activeK)
         for (k in 0 until activeK) {
             if (clRawCnt[k] < minPixels) continue
             val c = hypot(cA[k], cB[k])
+            val clusterHue = ((atan2(cB[k], cA[k]) * (180.0 / Math.PI)) + 360.0) % 360.0
             val lightFocus = 1.0 - min(0.45, abs(cL[k] - 0.65) * 0.85)
-            clScore[k] = clW[k].pow(0.82) * (0.55 + 1.15 * c) * lightFocus
+            val base = clW[k].pow(0.82) * (0.55 + 1.15 * c) * lightFocus
+            clScore[k] = base
+            // Prefer clean chromatic subject hues (pink/red/cyan/blue/purple/green) over the
+            // muddy brown/wood/yellow-olive band (`42°..122°`) when both exist on the cover;
+            // genuine all-yellow/sepia covers still win cleanly and secondary accents keep base score.
+            clPrimaryScore[k] = if (clusterHue in 42.0..122.0) base * 0.38 else base
         }
 
-        val primaryIdx = (0 until activeK).maxByOrNull { clScore[it] } ?: 0
+        val primaryIdx = (0 until activeK).maxByOrNull { clPrimaryScore[it] } ?: 0
+        if (clPrimaryScore[primaryIdx] <= 0.0 || hypot(cA[primaryIdx], cB[primaryIdx]) < 0.024) {
+            return Color(0xFF6E7176) to Color(0xFF8E9299)
+        }
         val primaryScore = clScore[primaryIdx]
         val secondaryIdx = (0 until activeK)
             .filter { k ->

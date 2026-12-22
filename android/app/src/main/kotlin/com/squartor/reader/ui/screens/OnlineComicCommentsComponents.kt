@@ -76,8 +76,8 @@ internal fun OnlineComicCommentsNonListState(
     errorMsg: String?,
     emptyLabel: String,
     palette: AppPalette,
-    accent: Color,
-    accentOnGlass: Color,
+    @Suppress("UNUSED_PARAMETER") accent: Color,
+    @Suppress("UNUSED_PARAMETER") accentOnGlass: Color,
     isDark: Boolean,
     dividerColor: Color,
     onRetry: () -> Unit,
@@ -200,15 +200,15 @@ internal fun OnlineComicCommentsNonListState(
                                 onClick = onRetry,
                                 shape = CircleShape,
                                 tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = isDark,
+                                isDarkSurface = true,
                             )
                             .clip(CircleShape)
-                            .background(accent.copy(alpha = if (isDark) 0.22f else 0.14f))
+                            .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark))
                             .padding(horizontal = 16.dp),
                     ) {
                         Text(
                             text = "重试",
-                            color = accentOnGlass,
+                            color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )

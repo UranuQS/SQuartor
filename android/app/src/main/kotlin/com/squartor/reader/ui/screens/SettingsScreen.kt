@@ -1,14 +1,8 @@
 package com.squartor.reader.ui.screens
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,7 +14,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -33,15 +26,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.dp
 import com.squartor.reader.LocalSharedTopChromeHost
 import com.squartor.reader.data.TtsSettings
 import com.squartor.reader.model.AppBrightnessMode
@@ -61,16 +49,12 @@ import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.glassSceneBackdrop
 import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
 import com.squartor.reader.ui.state.AppViewModel
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     style: ReadingStyle,
-    @Suppress("UNUSED_PARAMETER") fonts: List<ImportedFont>,
+    fonts: List<ImportedFont>,
     cloudSync: CloudSyncSettings,
     storageStats: StorageStats,
     palette: AppPalette,
@@ -78,7 +62,7 @@ fun SettingsScreen(
     onToggleBrightness: (Offset) -> Unit,
     themeRevealButtonProgress: Float = 1f,
     @Suppress("UNUSED_PARAMETER") onImportFontClick: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onDeleteFont: (ImportedFont) -> Unit,
+    onDeleteFont: (ImportedFont) -> Unit,
     onUpdateCloudSync: (CloudSyncSettings) -> Unit,
     onSyncSmart: (() -> Unit)? = null,
     onSyncUpload: () -> Unit,
@@ -167,10 +151,11 @@ fun SettingsScreen(
     val subPagePresenceState = remember { mutableFloatStateOf(if (activeSubPage != null) 1f else 0f) }
     val catalogScrollState = rememberScrollState()
     val haptics = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
 
     fun openSubPage(next: SettingsSubPage) {
+        if (next == SettingsSubPage.Audiobook && !com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED) {
+            return
+        }
         nestedChildOpen = false
         retainedSubPage = next
         activeSubPage = next
@@ -288,129 +273,9 @@ fun SettingsScreen(
         }
     }
 
-    // Pre-bake ONE shared resident SubPage glow backdrop while idle on Tab 3 so pushing ANY subpage
-    // skips full-screen FBO allocation, Gaussian blur, and Frame-1 notifyReadyIfBaked recomposition.
-    val residentStatusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
-    val residentCutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
-    val residentTopInset = maxOf(residentStatusTopInset, residentCutoutTopInset)
-    val residentTopGlowHeightPx = with(density) { (residentTopInset + 166.dp).toPx().roundToInt() }
-    val useResidentSubPagePreBlur = !isRobolectric
-    val residentHeroPrimary = SettingsHeroTheme.primary
-    val residentGlowSig = remember(
-        palette.isLight,
-        residentHeroPrimary.toArgb(),
-        residentTopGlowHeightPx,
-        (style.glassBlurLevel * 100f).roundToInt(),
-    ) {
-        settingsAtmosphereGlowSignature(
-            isLight = palette.isLight,
-            accentColor = residentHeroPrimary,
-            topGlowHeightPx = residentTopGlowHeightPx,
-            glassBlurLevel = style.glassBlurLevel,
-        )
-    }
-    val residentSubPagePreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
-        enabled = useResidentSubPagePreBlur,
-    )
-    val settingsRootCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val residentSubPageCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val residentSubPageSigState = remember { mutableLongStateOf(0L) }
-    val residentSubPageHost = remember(residentSubPagePreBlur) {
-        SettingsSharedSubPagePreBlurHost(
-            preBlur = residentSubPagePreBlur,
-            signatureState = residentSubPageSigState,
-        )
-    }
-    DisposableEffect(residentSubPagePreBlur) {
-        onDispose { residentSubPagePreBlur.releaseOffscreen() }
-    }
-    LaunchedEffect(useResidentSubPagePreBlur) {
-        if (!useResidentSubPagePreBlur) {
-            residentSubPagePreBlur.releaseOffscreen()
-            residentSubPageSigState.longValue = 0L
-        }
-    }
-    val residentFullBlurDp = remember(style.glassBlurLevel) {
-        com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
-            blurLevel = style.glassBlurLevel,
-        ).coerceAtLeast(0.75f)
-    }
-    val residentDsScale = remember(style.glassBlurLevel) {
-        com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
-            blurLevel = style.glassBlurLevel.coerceAtLeast(0.05f),
-            liquidPreBlurScale = 0.5f,
-        )
-    }
-    var wasVisibleForPreBlur by remember { mutableStateOf(false) }
-    var residentSubPageBakeToken by remember { mutableIntStateOf(0) }
-    LaunchedEffect(useResidentSubPagePreBlur, residentGlowSig, resolvedIsVisibleState) {
-        if (!useResidentSubPagePreBlur) return@LaunchedEffect
-        snapshotFlow { resolvedIsVisibleState.value }
-            .distinctUntilChanged()
-            .collectLatest { visNow ->
-                val justEnteredTab3 = visNow && !wasVisibleForPreBlur
-                wasVisibleForPreBlur = visNow
-                if (!visNow || residentSubPageSigState.longValue == residentGlowSig) {
-                    return@collectLatest
-                }
-                if (justEnteredTab3) {
-                    delay(380L)
-                }
-                residentSubPageBakeToken++
-            }
-    }
-
-    val catalogGlassEnv = remember { SettingsCatalogGlassEnv() }
     val subPageCanvasBg = remember(palette) { iosSettingsCanvasBackground(palette) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onGloballyPositioned { coords ->
-                settingsRootCoordsHolder[0] = coords
-                if (useResidentSubPagePreBlur && coords.isAttached) {
-                    residentSubPageCoordsState.value = coords
-                    residentSubPagePreBlur.attachSourceCoords(coords = coords)
-                }
-            }
-            .drawWithContent {
-                val bakeToken = residentSubPageBakeToken
-                if (useResidentSubPagePreBlur &&
-                    bakeToken > 0 &&
-                    resolvedIsVisibleState.value &&
-                    residentSubPageSigState.longValue != residentGlowSig &&
-                    residentDsScale > 0.01f
-                ) {
-                    val permanentCoords = settingsRootCoordsHolder[0]?.takeIf { it.isAttached }
-                        ?: residentSubPageCoordsState.value?.takeIf { it.isAttached }
-                    val wPx = size.width.roundToInt()
-                    val hPx = size.height.roundToInt()
-                    if (permanentCoords != null && wPx > 4 && hPx > 4) {
-                        val glowBmp = SettingsAtmosphereGlowBitmapCache.getOrRender(
-                            fullW = wPx,
-                            fullH = hPx,
-                            baseCanvas = iosSettingsCanvasBackground(palette),
-                            accentColor = residentHeroPrimary,
-                            isLight = palette.isLight,
-                            topGlowHeightPx = residentTopGlowHeightPx,
-                        )
-                        residentSubPagePreBlur.bakeImageBitmap(
-                            drawScope = this,
-                            bitmap = glowBmp,
-                            fullResBlurPx = residentFullBlurDp.dp.toPx(),
-                            downsampleScale = residentDsScale,
-                            sourceCoords = permanentCoords,
-                            contentSignature = residentGlowSig,
-                        )
-                        if (residentSubPagePreBlur.hasBaked) {
-                            residentSubPagePreBlur.notifyReadyIfBaked()
-                            residentSubPageSigState.longValue = residentGlowSig
-                        }
-                    }
-                }
-                this@drawWithContent.drawContent()
-            },
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         val useSettingsSheetBackdrop = showWebDavConfigSheet
         val settingsModalSheetBackdrop = rememberGlassSceneBackdrop()
 
@@ -420,7 +285,7 @@ fun SettingsScreen(
                 .then(if (useSettingsSheetBackdrop) Modifier.glassSceneBackdrop(settingsModalSheetBackdrop) else Modifier)
                 .drawBehind {
                     if (useSettingsSheetBackdrop) {
-                        drawRect(palette.unifiedCanvasBackground)
+                        drawRect(subPageCanvasBg)
                     }
                 },
         ) {
@@ -466,7 +331,6 @@ fun SettingsScreen(
                     isSyncing = isSyncing,
                     scrollState = catalogScrollState,
                     showFloatingChrome = sharedTopChromeHost == null && activeSubPage == null,
-                    catalogGlassEnv = catalogGlassEnv,
                     isVisible = isVisible && (activeSubPage == null || subPagePresenceState.floatValue < 0.999f),
                     isVisibleState = isVisibleState,
                     onOpenSubPage = { next ->
@@ -493,6 +357,8 @@ fun SettingsScreen(
                         onVisualStateChanged()
                     }
                 },
+                absorbBackDuringExit = resolvedIsVisibleState.value,
+                keepBackGuardWhileVisible = resolvedIsVisibleState.value,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 val page = activeOverlaySubPage ?: return@PredictiveBackSubpageHost
@@ -500,7 +366,6 @@ fun SettingsScreen(
                     derivedStateOf { activeSubPage != null && subPagePresenceState.floatValue >= 0.996f }
                 }
                 CompositionLocalProvider(
-                    LocalSettingsSharedSubPagePreBlur provides residentSubPageHost,
                     LocalSettingsSubPageTransitionSettled provides isSubPageTransitionSettled,
                 ) {
                     Box(
@@ -519,6 +384,9 @@ fun SettingsScreen(
                                     onSetThemeColorSource = resolvedSetThemeColorSource,
                                     onSetCustomThemeColor = resolvedSetCustomThemeColor,
                                     onBack = { popSubPage() },
+                                    fonts = fonts,
+                                    onRegisterImportedFont = hostBridge?.onRegisterImportedFont,
+                                    onDeleteFont = onDeleteFont,
                                 )
                             }
 

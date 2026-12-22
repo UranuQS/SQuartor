@@ -476,6 +476,7 @@ private fun ChromeTopSearchQuickJumpPill(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         style = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
@@ -664,7 +665,7 @@ internal fun BoxScope.ChromeBottomTtsMiniSlot(
     onRestoreHud: () -> Unit,
 ) {
     AnimatedVisibility(
-        visible = visible,
+        visible = visible && com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED,
         enter = fadeIn(tween(200)) + slideInVertically(initialOffsetY = { it / 2 }),
         exit = fadeOut(tween(150)) + slideOutVertically(targetOffsetY = { it / 2 }),
         modifier = Modifier

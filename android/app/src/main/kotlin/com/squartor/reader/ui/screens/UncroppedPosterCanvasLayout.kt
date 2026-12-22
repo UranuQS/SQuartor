@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp as lerpColor
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -44,6 +43,8 @@ class StatsAdaptiveChromeHost {
     val hasPosterWallContentState: MutableState<Boolean> = mutableStateOf(false)
     /** Continuous 3D wall flip progress (`0f` = PosterWall, `1f` = AnnotationsWall, `0.5f` = 90° edge-on). */
     val wallFlipProgressState = mutableFloatStateOf(0f)
+    /** True while Stats PosterWall camera focus open/close spring is actively animating (drives 0ms dual-band pre-blur lockstep). */
+    val focusTransitionActiveState: MutableState<Boolean> = mutableStateOf(false)
     /** Monotonic impulse counter incremented on every wall flip so Dock `+ ↔ ⇄` orb plays a 180° flip impulse. */
     val wallFlipTickState: MutableIntState = mutableIntStateOf(0)
     /** Concise badge summary published for TopLeft pill while viewing `AnnotationsWall` (e.g. `"12 条标注"` / `"全部标注"`). */
@@ -97,16 +98,24 @@ internal object Ios26AdaptiveGlassPhysics {
         val darkAlpha = baseDarkAlpha + (standaloneDarkAlpha - baseDarkAlpha) * effectiveBoost
 
         // Unified Light Glass (predominantly bright white canvas): stay crystal clear with zero chalky milk.
+        // In Light Mode, clean AGSL glass already provides its luminous porcelain tone, so transitioning
+        // between smoked dark veil (`lf = 0`) and clean light glass (`lf = 1`) must purely fade smoked
+        // dark alpha rather than mixing straight-RGB white milk into dark charcoal (which caused milky gray fog).
+        if (appIsLight) {
+            val darkVeilA = (darkAlpha * (1f - lf)).coerceIn(0f, 0.85f)
+            return if (darkVeilA > 0.002f) {
+                Color(0xFF191D2A).copy(alpha = darkVeilA)
+            } else {
+                Color.Transparent
+            }
+        }
         val lightLumPressure = ((0.68f - lum) / 0.36f).coerceIn(0f, 1f)
         val lightLowBlurGuard = lightLumPressure * (0.10f + (1f - b) * 0.08f)
-        val baseLightAlpha = (0.005f + lightLowBlurGuard * 0.72f).coerceIn(0f, 0.34f)
-        val standaloneLightAlpha = (0.14f + bEase * 0.38f + lightLowBlurGuard).coerceIn(0.12f, 0.64f)
-        val effectiveLightBoost = if (!appIsLight) 1f else standaloneBoostFrac.coerceIn(0f, 1f)
-        val lightAlpha = baseLightAlpha + (standaloneLightAlpha - baseLightAlpha) * effectiveLightBoost
+        val lightAlpha = (0.14f + bEase * 0.38f + lightLowBlurGuard).coerceIn(0.12f, 0.64f)
 
         val darkVeil = Color(0xFF191D2A).copy(alpha = darkAlpha)
         val lightVeil = Color(0xFFF8F9FD).copy(alpha = lightAlpha)
-        return lerpColor(darkVeil, lightVeil, lf)
+        return com.squartor.reader.ui.glass.premulLerpColor(darkVeil, lightVeil, lf)
     }
 
     fun computeLightPillShadowAlpha(

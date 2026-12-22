@@ -373,7 +373,7 @@ internal fun ReadingNowOnlineComicSearchFace(
     }
 
     // Ensure installed sources inspect their `explorePages` once when Comic face is opened.
-    // Defer visibility flip until the 3D card flip settles so toggling `isSearchFaceState` on Frame 0
+    // Defer visibility flip until the T1 Vertical Sheet Deck settles so toggling `isSearchFaceState` on Frame 0
     // NEVER triggers a synchronous 14-15ms recomposition of this 2595-line composable during takeoff!
     var isFaceVisible by remember(flipHost) {
         mutableStateOf(
@@ -475,12 +475,16 @@ internal fun ReadingNowOnlineComicSearchFace(
     val singleSearchPresence = remember { Animatable(if (expandedSearchSourceKey != null) 1f else 0f) }
     var singleSearchBackCommitting by remember { mutableStateOf(false) }
     var searchBackReboundJob by remember { mutableStateOf<Job?>(null) }
+    var searchBackCommitJob by remember { mutableStateOf<Job?>(null) }
     var singleSearchBackReboundJob by remember { mutableStateOf<Job?>(null) }
+    var singleSearchBackCommitJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(searchExpanded) {
-        searchBackReboundJob?.cancel()
-        searchBackReboundJob = null
         if (searchExpanded) {
+            searchBackReboundJob?.cancel()
+            searchBackReboundJob = null
+            searchBackCommitJob?.cancel()
+            searchBackCommitJob = null
             searchExitCommitting = false
             searchPushBackMode = false
             coroutineScope {
@@ -505,6 +509,15 @@ internal fun ReadingNowOnlineComicSearchFace(
             runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
         } else if (!searchExitCommitting) {
+            searchBackReboundJob?.cancel()
+            searchBackReboundJob = null
+            searchBackCommitJob?.cancel()
+            searchBackCommitJob = null
+            singleSearchBackReboundJob?.cancel()
+            singleSearchBackReboundJob = null
+            singleSearchBackCommitJob?.cancel()
+            singleSearchBackCommitJob = null
+            singleSearchBackCommitting = false
             searchPushBackMode = false
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
@@ -536,10 +549,12 @@ internal fun ReadingNowOnlineComicSearchFace(
     }
 
     LaunchedEffect(expandedSearchSourceKey) {
-        singleSearchBackReboundJob?.cancel()
-        singleSearchBackReboundJob = null
         val key = expandedSearchSourceKey
         if (key != null) {
+            singleSearchBackReboundJob?.cancel()
+            singleSearchBackReboundJob = null
+            singleSearchBackCommitJob?.cancel()
+            singleSearchBackCommitJob = null
             singleSearchBackCommitting = false
             val wasOpen = retainedSingleSearchKey != null && singleSearchPresence.value > 0.5f
             retainedSingleSearchKey = key
@@ -555,6 +570,10 @@ internal fun ReadingNowOnlineComicSearchFace(
                 ),
             )
         } else if (!singleSearchBackCommitting && retainedSingleSearchKey != null) {
+            singleSearchBackReboundJob?.cancel()
+            singleSearchBackReboundJob = null
+            singleSearchBackCommitJob?.cancel()
+            singleSearchBackCommitJob = null
             singleSearchPresence.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(
@@ -606,55 +625,78 @@ internal fun ReadingNowOnlineComicSearchFace(
         ) { smoothP ->
             searchPresence.snapTo((1f - smoothP).coerceIn(0f, 1f))
         }
+        var committed = false
         try {
             progress.collect { backEvent ->
                 tracker.target = com.squartor.reader.ui.components.computePredictiveBackVisualProgress(backEvent.progress)
             }
+            committed = true
             smootherJob.cancel()
+            val exitVelocity = -tracker.velocity.coerceAtLeast(0f)
             searchExitCommitting = true
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
-            // Flip top-right `× -> 🔍` and Discover Mini-Dock immediately on commit release
-            // while keeping the Search layer mounted & populated until its exit glide completes.
+            // Flip top-right `× -> 🔍` and Discover Mini-Dock immediately on commit release,
+            // and run the exit glide on the parent composition scope so `enabled = false` never
+            // cancels `animateTo(0f)` into the cancel-rebound catch block!
             flipHost?.searchExpandedState?.value = false
-            searchPresence.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 1.0f,
-                    stiffness = 420f,
-                    visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
-                ),
-                initialVelocity = -tracker.velocity.coerceAtLeast(0f),
-            )
-            searchExpandAnim.snapTo(0f)
-            searchPushBackMode = false
-            searchExitCommitting = false
-            flipHost?.searchQueryState?.value = ""
-            novelController.clearSearch()
-            searchJob?.cancel()
-            submittedQuery = ""
-            searchSections = emptyList()
-            expandedSearchSourceKey = null
-            retainedSingleSearchKey = null
-            singleSearchPresence.snapTo(0f)
+            searchBackReboundJob?.cancel()
+            searchBackReboundJob = null
+            searchBackCommitJob?.cancel()
+            searchBackCommitJob = scope.launch {
+                try {
+                    searchPresence.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = 1.0f,
+                            stiffness = 420f,
+                            visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                        ),
+                        initialVelocity = exitVelocity,
+                    )
+                    if (flipHost?.searchExpandedState?.value != true) {
+                        searchExpandAnim.snapTo(0f)
+                        flipHost?.searchQueryState?.value = ""
+                        novelController.clearSearch()
+                        searchJob?.cancel()
+                        submittedQuery = ""
+                        searchSections = emptyList()
+                        expandedSearchSourceKey = null
+                        retainedSingleSearchKey = null
+                        singleSearchPresence.snapTo(0f)
+                    }
+                } finally {
+                    if (flipHost?.searchExpandedState?.value != true) {
+                        searchPushBackMode = false
+                        searchExitCommitting = false
+                    }
+                }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             smootherJob.cancel()
-            // Launch cancel rebound on the parent composition scope: this PredictiveBackHandler's
-            // own coroutine is already cancelled, so calling animateTo() directly here would abort
-            // immediately and leave the page frozen at the release offset!
-            val releaseVel = (-tracker.velocity).coerceIn(-2.0f, 6.0f)
-            searchBackReboundJob?.cancel()
-            searchBackReboundJob = scope.launch {
-                searchPresence.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.86f,
-                        stiffness = 460f,
-                        visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
-                    ),
-                    initialVelocity = releaseVel,
+            if (shouldReboundPredictiveBackOnCancellation(
+                    committed = committed,
+                    alreadyCommitting = searchExitCommitting,
+                    layerStillActive = flipHost?.searchExpandedState?.value == true,
                 )
-                searchPushBackMode = false
+            ) {
+                // Launch cancel rebound on the parent composition scope: this PredictiveBackHandler's
+                // own coroutine is already cancelled, so calling animateTo() directly here would abort
+                // immediately and leave the page frozen at the release offset!
+                val releaseVel = (-tracker.velocity).coerceIn(-2.0f, 6.0f)
+                searchBackReboundJob?.cancel()
+                searchBackReboundJob = scope.launch {
+                    searchPresence.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.86f,
+                            stiffness = 460f,
+                            visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                        ),
+                        initialVelocity = releaseVel,
+                    )
+                    searchPushBackMode = false
+                }
             }
             throw e
         } finally {
@@ -682,41 +724,64 @@ internal fun ReadingNowOnlineComicSearchFace(
         ) { smoothP ->
             singleSearchPresence.snapTo((1f - smoothP).coerceIn(0f, 1f))
         }
+        var committed = false
         try {
             progress.collect { backEvent ->
                 tracker.target = com.squartor.reader.ui.components.computePredictiveBackVisualProgress(backEvent.progress)
             }
+            committed = true
             smootherJob.cancel()
+            val exitVelocity = -tracker.velocity.coerceAtLeast(0f)
             singleSearchBackCommitting = true
             // Clear drill-down state immediately on commit release so Top Bar (`<` + `[× | ···]`)
-            // transitions right away while Search Detail & Bottom Mini-Dock glide cleanly off-screen.
+            // transitions right away, and run the exit glide on the parent composition scope so
+            // `enabled = false` never cancels `animateTo(0f)` and rebounds Layer 2 over Layer 1!
             flipHost?.resetSingleSearchRefine()
             expandedSearchSourceKey = null
-            singleSearchPresence.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 1.0f,
-                    stiffness = 420f,
-                    visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
-                ),
-                initialVelocity = -tracker.velocity.coerceAtLeast(0f),
-            )
-            retainedSingleSearchKey = null
-            singleSearchBackCommitting = false
+            singleSearchBackReboundJob?.cancel()
+            singleSearchBackReboundJob = null
+            singleSearchBackCommitJob?.cancel()
+            singleSearchBackCommitJob = scope.launch {
+                try {
+                    singleSearchPresence.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = 1.0f,
+                            stiffness = 420f,
+                            visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                        ),
+                        initialVelocity = exitVelocity,
+                    )
+                    if (expandedSearchSourceKey == null) {
+                        retainedSingleSearchKey = null
+                    }
+                } finally {
+                    if (expandedSearchSourceKey == null) {
+                        singleSearchBackCommitting = false
+                    }
+                }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             smootherJob.cancel()
-            val releaseVel = (-tracker.velocity).coerceIn(-2.0f, 6.0f)
-            singleSearchBackReboundJob?.cancel()
-            singleSearchBackReboundJob = scope.launch {
-                singleSearchPresence.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.86f,
-                        stiffness = 460f,
-                        visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
-                    ),
-                    initialVelocity = releaseVel,
+            if (shouldReboundPredictiveBackOnCancellation(
+                    committed = committed,
+                    alreadyCommitting = singleSearchBackCommitting,
+                    layerStillActive = expandedSearchSourceKey != null,
                 )
+            ) {
+                val releaseVel = (-tracker.velocity).coerceIn(-2.0f, 6.0f)
+                singleSearchBackReboundJob?.cancel()
+                singleSearchBackReboundJob = scope.launch {
+                    singleSearchPresence.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.86f,
+                            stiffness = 460f,
+                            visibilityThreshold = com.squartor.reader.ui.theme.SquartorMotion.HeroCloseVisibilityThreshold,
+                        ),
+                        initialVelocity = releaseVel,
+                    )
+                }
             }
             throw e
         } finally {
@@ -2623,3 +2688,15 @@ internal fun ReadingNowOnlineComicSearchFace(
         },
     )
 }
+
+/**
+ * Guards against `PredictiveBackHandler` self-cancellation: mutating the state that controls
+ * `enabled` on commit cancels the handler's own coroutine with `CancellationException`. Only an
+ * uncommitted cancellation while the layer is still active should launch a cancel-rebound back to
+ * `1.0f`.
+ */
+internal fun shouldReboundPredictiveBackOnCancellation(
+    committed: Boolean,
+    alreadyCommitting: Boolean,
+    layerStillActive: Boolean,
+): Boolean = !committed && !alreadyCommitting && layerStillActive

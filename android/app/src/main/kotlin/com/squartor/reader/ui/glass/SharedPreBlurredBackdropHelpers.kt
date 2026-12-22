@@ -346,14 +346,18 @@ fun rememberWaterfallTransitionShader(
     isLight: Boolean,
     enabled: Boolean,
     darkFloorColor: Color = Color(0xFF0A0B0F),
+    neutralClearLight: Boolean = false,
 ): OrganicDissolveShaderState? {
     if (!enabled) return null
     if (transitionStyle != com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave) return null
-    val cBridge = wash.dissolveBridge
     val cFloor = if (isLight) Color.White else darkFloorColor
-    val cWarm = remember(wash.auroraOrb2, isLight, darkFloorColor) {
-        if (isLight) lerpColor(Color.White, wash.auroraOrb2, 0.36f)
-        else lerpColor(darkFloorColor, wash.auroraOrb2, 0.72f)
+    val cBridge = if (isLight && neutralClearLight) Color.White else wash.dissolveBridge
+    val cWarm = remember(wash.auroraOrb2, isLight, darkFloorColor, neutralClearLight) {
+        when {
+            isLight && neutralClearLight -> Color.White
+            isLight -> lerpColor(Color.White, wash.auroraOrb2, 0.36f)
+            else -> lerpColor(darkFloorColor, wash.auroraOrb2, 0.72f)
+        }
     }
     val state = remember {
         runCatching {
@@ -418,10 +422,10 @@ internal class HeroBackdropPatchDrawCache {
         isDither = true
         style = AndroidPaint.Style.FILL
     }
-    val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
-    val lightWeights: FloatArray = floatArrayOf(0.00f, 0.02f, 0.06f, 0.14f, 0.26f, 0.44f, 0.66f, 0.86f, 1.00f)
+    val darkPositions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
     val darkWeights: FloatArray = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
-    val colors: IntArray = IntArray(9)
+    val lightColors: IntArray = IntArray(VITRO_LIGHT_SCROLL_EDGE_EASE.size)
+    val darkColors: IntArray = IntArray(9)
     var rimStrokeWidthPx: Float = -1f
     var rimStroke: Stroke? = null
 }
@@ -458,17 +462,19 @@ internal fun DrawScope.drawHeroBackdropCoverPatches(
             abs(cache.fadeTopY - fadeTopY) >= 0.5f ||
             abs(cache.fadeBottomY - rootHeightPx) >= 0.5f
         ) {
-            val weights = if (isLight) cache.lightWeights else cache.darkWeights
-            for (i in cache.colors.indices) {
-                cache.colors[i] = bottomFadeColor.copy(alpha = bottomFadePeakAlpha * weights[i]).toArgb()
+            val positions = if (isLight) VITRO_LIGHT_SCROLL_EDGE_POSITIONS else cache.darkPositions
+            val weights = if (isLight) VITRO_LIGHT_SCROLL_EDGE_EASE else cache.darkWeights
+            val colors = if (isLight) cache.lightColors else cache.darkColors
+            for (i in colors.indices) {
+                colors[i] = bottomFadeColor.copy(alpha = bottomFadePeakAlpha * weights[i]).toArgb()
             }
             cache.fadePaint.shader = AndroidLinearGradient(
                 0f,
                 fadeTopY,
                 0f,
                 rootHeightPx,
-                cache.colors,
-                cache.positions,
+                colors,
+                positions,
                 AndroidShader.TileMode.CLAMP,
             )
             cache.fadeColor = bottomFadeColor

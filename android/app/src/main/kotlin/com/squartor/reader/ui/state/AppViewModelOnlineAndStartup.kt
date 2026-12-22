@@ -102,7 +102,11 @@ internal fun AppViewModel.loadInitialStateImpl() {
                 _seriesDrawerGridMode.value = loadedStyle.seriesDrawerGridMode
                 _statsGroupBySeries.value = loadedStyle.statsGroupBySeries
                 _style.value = loadedStyle
-                _fonts.value = loadedFonts
+                val mergedFonts = mergeActiveFontsIntoLibrary(loadedFonts, loadedStyle)
+                if (mergedFonts != loadedFonts) {
+                    runCatching { repository.saveFonts(mergedFonts) }
+                }
+                _fonts.value = mergedFonts
                 _shelves.value = loadedShelves
                 _readingStats.value = loadedStats
                 _dailyReadingTotals.value = computeDailyTotals(loadedStats)

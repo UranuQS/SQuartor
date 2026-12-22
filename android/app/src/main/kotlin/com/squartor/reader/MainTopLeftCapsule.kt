@@ -88,7 +88,6 @@ import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import io.github.itshedimisawi.vitro.GlassBackdrop
-import com.squartor.reader.ui.screens.SettingsHeroTheme
 
 /**
  * Computes the Tab 2 Photo-Wall adaptive overlay weight (`veil`, `lightStatsRimBrush` / `darkStatsRimBrush`).
@@ -273,17 +272,16 @@ internal fun SharedTopLeftTitlePill(
     }
     val homeSearchSubtitle = homeSearchFlipHost?.selectedSourceLabelState?.value?.ifBlank { "全部书源" } ?: "全部书源"
     val useTab0WashInk = isLight &&
+        readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val hasPosterWallContent = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
-    val isStatsCleanCanvas = isStatsBackVisualActive || !hasPosterWallContent
-    // Use discrete target polarity in composition (text already crossfades cleanly via AnimatedContent);
-    // drawBehind still samples tab2LightFracAnim / annotationsWallFracAnim smoothly at 144Hz with 0 recompositions!
-    val tab2LightFrac = when {
-        isStatsCleanCanvas -> if (isLight) 1f else 0f
-        else -> if (host.tab2TopIsLightState.value) 1f else 0f
-    }
-    val tab2AnnotFrac = if (isStatsCleanCanvas) 1f else 0f
+    val (tab2LightFrac, tab2AnnotFrac) = rememberTab2CompositionInkFractions(
+        isLight = isLight,
+        isStatsBackVisualActive = isStatsBackVisualActive,
+        hasPosterWallContent = hasPosterWallContent,
+        tab2TopIsLight = host.tab2TopIsLightState.value,
+    )
     val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
     val tab1Wash = remember(host.tab1WashSeedColor, palette.primary, tab0Wash) {
         val seed = host.tab1WashSeedColor
@@ -1342,29 +1340,14 @@ internal fun SharedTopLeftTitlePill(
                             )
                         }
                     }
-                    val wallFlipTNow = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
-                    val isAnnotTargetNow = statsAdaptiveChrome?.wallFaceState?.value ==
-                        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-                    val wallBackActiveNow = wallFlipTNow != null && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipTNow)
-                    val isStatsFlipPendingOrActive = wallFlipTNow != null && (
-                        wallFlipTNow in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
-                            (isAnnotTargetNow && !wallBackActiveNow) ||
-                            (!isAnnotTargetNow && wallBackActiveNow)
-                        )
-                    val effectiveAnnotFrac = when {
-                        wallBackActiveNow || !hasPosterWallContent -> 1f
-                        wallFlipTNow != null -> 0f
-                        else -> annotationsWallFracAnim.value
-                    }
-                    val lf = when {
-                        wallBackActiveNow || !hasPosterWallContent -> if (isLight) 1f else 0f
-                        isStatsFlipPendingOrActive -> if (host.tab2TopIsLightState.value) 1f else 0f
-                        else -> tab2LightFracAnim.value.coerceIn(0f, 1f)
-                    }
-                    val photoWallOverlayWeight = resolveTab2PhotoWallOverlayWeight(
-                        tab2Weight = w2,
-                        annotationsWallFraction = effectiveAnnotFrac,
+                    val (lf, photoWallOverlayWeight) = resolveTab2DrawBehindOverlayParams(
+                        statsAdaptiveChrome = statsAdaptiveChrome,
+                        host = host,
+                        isLight = isLight,
                         hasPosterWallContent = hasPosterWallContent,
+                        w2 = w2,
+                        tab2LightFracAnimValue = tab2LightFracAnim.value,
+                        annotationsWallFracAnimValue = annotationsWallFracAnim.value,
                     )
                     val topLum = host.tab2TopLumState.floatValue
                     if (photoWallOverlayWeight > 0.008f && size.height > 2f) {
@@ -1465,11 +1448,7 @@ internal fun SharedTopLeftTitlePill(
                             val w1 = resolveLeftTabWeight(1)
                             val w2 = resolveLeftTabWeight(2)
                             val w3 = resolveLeftTabWeight(3)
-                            val tab3DotAccent = if (isLight) {
-                                SettingsHeroTheme.accent(true)
-                            } else {
-                                lerpColor(SettingsHeroTheme.accent(false), Color.White, 0.30f)
-                            }
+                            val tab3DotAccent = defaultIndicatorDot
                             val w01 = (w0 + w1).coerceAtLeast(0.001f)
                             val c01 = lerpColor(tab0DotAccent, tab1DotAccent, (w1 / w01).coerceIn(0f, 1f))
                             val c012 = lerpColor(c01, tab2DotAccent, w2)
@@ -1587,7 +1566,7 @@ internal fun SharedTopLeftTitlePill(
                                 }
                             },
                     )
-                    // Zero-mount dual-slot GPU crossfade synchronized to the 3D Card Flip midpoint
+                    // Zero-mount dual-slot GPU crossfade synchronized to the T1 Vertical Sheet Deck transition
                     // (eliminates 19ms AnimatedContent mount/unmount & accessibility structure churn on `⇄`!)
                     Box(
                         contentAlignment = Alignment.CenterStart,

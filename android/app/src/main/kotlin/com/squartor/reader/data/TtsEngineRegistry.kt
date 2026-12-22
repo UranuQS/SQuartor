@@ -3,6 +3,13 @@ package com.squartor.reader.data
 import androidx.compose.runtime.Immutable
 import org.json.JSONObject
 
+/**
+ * Master UI feature switch for Audiobook / TTS entry points.
+ * Kept as a runtime `val` (non-`const`) so archived UI branches remain compiled
+ * and testable without unreachable-code warnings while hidden from users.
+ */
+internal val SQUARTOR_AUDIOBOOK_FEATURE_ENABLED: Boolean = false
+
 enum class TtsEngineKind(
     val id: String,
     val displayName: String,

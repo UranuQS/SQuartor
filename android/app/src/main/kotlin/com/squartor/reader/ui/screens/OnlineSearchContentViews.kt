@@ -39,7 +39,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -115,6 +115,7 @@ internal fun OnlineSearchTypingHistoryView(
     CompositionLocalProvider(LocalOverscrollFactory provides null) {
         LazyColumn(
             state = typingListState,
+            flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
             contentPadding = PaddingValues(
                 top = dynamicChromeBottomDp + 6.dp,
                 start = 16.dp,
@@ -273,9 +274,8 @@ internal fun OnlineSearchTypingHistoryView(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             if (directMatchLoading) {
-                                CircularProgressIndicator(
+                                LiquidGlassActivityIndicator(
                                     color = accent,
-                                    strokeWidth = 1.8.dp,
                                     modifier = Modifier.size(12.dp),
                                 )
                             }
@@ -397,6 +397,7 @@ internal fun OnlineGroupedSearchResultsView(
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
             LazyColumn(
                 state = groupedListState,
+                flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                 contentPadding = PaddingValues(
                     top = (dynamicChromeBottomDp - 18.dp).coerceAtLeast(0.dp),
                     bottom = (if (searchExpanded) dockBottom + 24.dp else dockPillTopFromBottom + 20.dp),

@@ -96,6 +96,7 @@ internal fun FullUncroppedPinchCanvas(
     isTopBarHidden: Boolean = false,
     ambientLibraryBooks: List<BookEntry> = emptyList(),
     onWallTransitionRunningChanged: (Boolean) -> Unit = {},
+    onFocusTransitionActiveChanged: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -103,10 +104,11 @@ internal fun FullUncroppedPinchCanvas(
     val textMeasurer = rememberTextMeasurer()
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val style = LocalReadingStyle.current
-    val echoFilterSpec = remember(style.statsEchoCoverFilter, palette.primary) {
+    val echoFilterSpec = remember(style.statsEchoCoverFilter, palette.primary, palette.isLight) {
         buildStatsEchoFilterSpec(
             filter = style.statsEchoCoverFilter,
             themePrimary = palette.primary,
+            isDark = !palette.isLight,
         )
     }
 
@@ -115,6 +117,7 @@ internal fun FullUncroppedPinchCanvas(
     val matrix3d = remember { AndroidMatrix() }
     val flipRenderScratch = remember { SeriesFlipRenderScratch() }
     val latestOnWallTransitionRunningState = rememberUpdatedState(onWallTransitionRunningChanged)
+    val latestOnFocusTransitionActiveState = rememberUpdatedState(onFocusTransitionActiveChanged)
 
     // Build ambient library pool for surrounding manga-panel echo tiles so outer monochrome frames
     // showcase diverse covers across the user's library — except when drilled inside a series,
@@ -240,6 +243,25 @@ internal fun FullUncroppedPinchCanvas(
                     )
                 }
             }
+        }
+    }
+    LaunchedEffect(thumbsByUnitId, ambientPoolIds, echoFilterSpec.isMangaInkStyle) {
+        if (echoFilterSpec.isMangaInkStyle && thumbsByUnitId.isNotEmpty()) {
+            // Prioritize visible outer echo pool covers first so switching tiers immediately hits cache!
+            val prioritized = buildList<ImageBitmap?>(thumbsByUnitId.size) {
+                val seen = HashSet<String>(ambientPoolIds.size)
+                for (id in ambientPoolIds) {
+                    if (seen.add(id)) {
+                        thumbsByUnitId[id]?.let { add(it) }
+                    }
+                }
+                for ((id, bmp) in thumbsByUnitId) {
+                    if (bmp != null && seen.add(id)) {
+                        add(bmp)
+                    }
+                }
+            }
+            StatsMangaHalftoneCache.prewarm(prioritized)
         }
     }
 
@@ -519,6 +541,10 @@ internal fun FullUncroppedPinchCanvas(
             pendingTransitionRequest = pendingTransitionRequest,
             layoutContextKey = effectiveLayoutContextKey,
             restingCamera = effectiveRestingCamera,
+            incomingLayout = effectiveCanvasLayout,
+            incomingUnitMap = effectiveWallUnitById,
+            incomingThumbs = effectiveThumbsByUnitId,
+            incomingLabels = effectiveTileLabels,
         )
 
         LaunchedEffect(physics.handledTransitionNonce) {
@@ -532,8 +558,16 @@ internal fun FullUncroppedPinchCanvas(
         LaunchedEffect(isWallTransitionRunning) {
             latestOnWallTransitionRunningState.value(isWallTransitionRunning)
         }
+        val isFocusTransitionActive = physics.focusProgressAnim.isRunning ||
+            (physics.activeFocus != null && physics.isReleasingFocus)
+        LaunchedEffect(isFocusTransitionActive) {
+            latestOnFocusTransitionActiveState.value(isFocusTransitionActive)
+        }
         DisposableEffect(Unit) {
-            onDispose { latestOnWallTransitionRunningState.value(false) }
+            onDispose {
+                latestOnWallTransitionRunningState.value(false)
+                latestOnFocusTransitionActiveState.value(false)
+            }
         }
 
         LaunchedEffect(effectiveCanvasLayout, wallUnitById, thumbsByUnitId, effectiveTileLabels, physics.frozenTransitionLayer == null) {
@@ -696,6 +730,12 @@ internal fun FullUncroppedPinchCanvas(
 
             // Primary 144Hz GPU Poster Wall Canvas (resting wall, elastic in-grid focus, & GPU transitions)
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val halftoneTick = if (echoFilterSpec.isMangaInkStyle) {
+                    StatsMangaHalftoneCache.versionTick
+                } else {
+                    0
+                }
+                val effectiveCoverTick = coverTick * 31 + halftoneTick
                 val frozen = physics.frozenTransitionLayer
                 val transP = if (physics.transitionFreshStart) {
                     0f
@@ -715,7 +755,7 @@ internal fun FullUncroppedPinchCanvas(
                             morphCacheState.nonce != curNonce ||
                             morphCacheState.w != wPx ||
                             morphCacheState.h != hPx
-                        val needRefreshInLayer = !needFullRecord && morphCacheState.inCoverTick != coverTick
+                        val needRefreshInLayer = !needFullRecord && morphCacheState.inCoverTick != effectiveCoverTick
                         val layerSize = IntSize(wPx, hPx)
                         if (needFullRecord) {
                             morphOutLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
@@ -798,7 +838,7 @@ internal fun FullUncroppedPinchCanvas(
                             morphCacheState.nonce = curNonce
                             morphCacheState.w = wPx
                             morphCacheState.h = hPx
-                            morphCacheState.inCoverTick = coverTick
+                            morphCacheState.inCoverTick = effectiveCoverTick
                         }
                         if (isSeriesFlip) {
                             drawCachedSeriesCardFlipFrame(
@@ -886,6 +926,8 @@ internal fun FullUncroppedPinchCanvas(
             StatsPosterWallFocusedHudHost(
                 physics = physics,
                 unitById = effectiveWallUnitById,
+                tileLabelsBySourceId = effectiveTileLabels,
+                drawMetrics = drawMetrics,
                 stageOriginInRoot = stageOriginInRoot,
                 heroSlotAlpha = heroSlotAlpha,
                 palette = palette,

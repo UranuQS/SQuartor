@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
@@ -604,6 +605,7 @@ internal fun HeroCoverFlightDisplayLayer(
                         bitmap = baseCoverBmp,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier.fillMaxSize(),
                     )
                     if (doubleBackLeadThumb != null) {
@@ -611,6 +613,7 @@ internal fun HeroCoverFlightDisplayLayer(
                             bitmap = doubleBackLeadThumb,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.High,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {

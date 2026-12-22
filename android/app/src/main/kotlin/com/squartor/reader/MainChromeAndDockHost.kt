@@ -629,6 +629,7 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
     renderTopChromeAndSubpages: Boolean = true,
     renderBottomDocksAndPopovers: Boolean = true,
     heroDockRetreatDepthProvider: (() -> Float)? = null,
+    heroOverlayOpenTargetProvider: (() -> Boolean)? = null,
     isHeroDockFreezeActiveProvider: (() -> Boolean)? = null,
     dockBackdropVersionProvider: (() -> Long)? = null,
 ) {
@@ -726,6 +727,7 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         renderTopChromeAndSubpages = renderTopChromeAndSubpages,
         renderBottomDocksAndPopovers = renderBottomDocksAndPopovers,
         heroDockRetreatDepthProvider = heroDockRetreatDepthProvider,
+        heroOverlayOpenTargetProvider = heroOverlayOpenTargetProvider,
         isHeroDockFreezeActiveProvider = isHeroDockFreezeActiveProvider,
         dockBackdropVersionProvider = dockBackdropVersionProvider,
         rootSubpageParallaxState = chromeState.rootSubpageParallaxState,
@@ -865,14 +867,19 @@ internal fun MainSharedTopWaterfallAmbientProducer(
         WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
         WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
     )
-    val sharedStatusScrimColor = remember(palette.isLight, palette.background, palette.primary) {
+    val lightWaterfallUsesWash = style.activeWaterfallFilter(true).usesLightColorWashStage
+    val sharedStatusScrimColor = remember(palette.isLight, palette.background, palette.primary, lightWaterfallUsesWash) {
         if (palette.isLight) {
-            computeLightColorWashPalette(palette.primary).shadow
+            if (lightWaterfallUsesWash) computeLightColorWashPalette(palette.primary).shadow else Color.White
         } else {
             lerpColor(palette.background, Color.White, 0.055f)
         }
     }
-    val sharedStatusScrimPeak = if (palette.isLight) 0.24f else 0.72f
+    val sharedStatusScrimPeak = when {
+        !palette.isLight -> 0.72f
+        lightWaterfallUsesWash -> 0.24f
+        else -> 0.34f
+    }
     val sharedStatusScrimBrush = remember(sharedStatusScrimColor, sharedStatusScrimPeak) {
         Brush.verticalGradient(
             0.00f to sharedStatusScrimColor.copy(alpha = sharedStatusScrimPeak),

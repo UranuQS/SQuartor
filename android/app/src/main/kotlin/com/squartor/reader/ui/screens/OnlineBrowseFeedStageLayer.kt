@@ -263,6 +263,10 @@ internal fun OnlineBrowseFeedStageLayer(
                 this@drawWithContent.drawContent()
                 if (useOnlineTopPreBlur && !isFlippingNowState.value) {
                     val searchFrac = searchExpandAnim.value.coerceIn(0f, 1f)
+                    val searchSliding = searchFrac in 0.005f..0.995f ||
+                        (searchPushBackModeProvider() && searchPresenceProvider() in 0.005f..0.995f) ||
+                        ((expandedSearchSourceKey != null || retainedSingleSearchKey != null) &&
+                            singleSearchPresenceProvider() in 0.005f..0.995f)
                     val topRegionFraction = 0.36f
                     val topSig = (((if (palette.isLight) 1L else 0L) * 31L +
                         palette.primary.toArgb().toLong()) * 31L) +
@@ -274,7 +278,7 @@ internal fun OnlineBrowseFeedStageLayer(
                         downsampleScale = onlinePreBlurScale,
                         heightFraction = topRegionFraction,
                         sourceCoords = onlineWallCoordsRef[0],
-                        minBakeIntervalMs = if (searchFrac in 0.005f..0.995f) 0L else 28L,
+                        minBakeIntervalMs = if (searchSliding) 0L else 28L,
                         contentSignature = topSig,
                     )
                 }

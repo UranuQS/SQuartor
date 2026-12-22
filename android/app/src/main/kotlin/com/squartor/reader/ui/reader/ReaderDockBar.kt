@@ -152,9 +152,11 @@ internal fun ReaderBottomDockBar(
     tocDockRevealProvider: () -> Float = DefaultDockOneProvider,
     tocOrbIconRevealProvider: () -> Float = DefaultDockOneProvider,
     tocCollapseMetricProvider: () -> Float = DefaultDockZeroProvider,
+    tocSiblingAlphaProvider: () -> Float = DefaultDockOneProvider,
     aaDockRevealProvider: () -> Float = DefaultDockOneProvider,
     aaOrbIconRevealProvider: () -> Float = DefaultDockOneProvider,
     aaCollapseMetricProvider: () -> Float = DefaultDockZeroProvider,
+    settingsSiblingAlphaProvider: () -> Float = DefaultDockOneProvider,
     pageWheelDockRevealProvider: () -> Float = DefaultDockOneProvider,
     bookInfoCollapseMetricProvider: () -> Float = DefaultDockZeroProvider,
     bookInfoSiblingAlphaProvider: () -> Float = DefaultDockOneProvider,
@@ -194,6 +196,7 @@ internal fun ReaderBottomDockBar(
     onOpenTtsSettings: (Rect?) -> Unit = {},
     onStopTts: () -> Unit = {},
     onChapterStripBoundsChanged: (Rect) -> Unit = {},
+    audiobookEnabled: Boolean = com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED,
 ) {
     val orbSize = 54.dp
     val barHeight = 54.dp
@@ -206,11 +209,7 @@ internal fun ReaderBottomDockBar(
     val totalHeight = row2Height + rowGap + barHeight + overflowPad + bottomShadowSlack
 
     val isLight = !isPaperDark
-    val activeTint = if (isLight) {
-        effectiveGlassPalette.accentText
-    } else {
-        lerpColor(effectiveGlassPalette.primarySoft, Color.White, 0.20f)
-    }
+    val activeTint = resolveReaderCrispAccent(effectiveGlassPalette, isPaperDark)
     val chapterTitleInk = if (isLight) Color(0xFF1E1D23) else Color(0xFFF2F4FA)
     val bookTitleText = remember(book.id, book.title, style.convertAppTraditionalToSimplified) {
         com.squartor.reader.ui.glass.displayAppZh(
@@ -222,14 +221,55 @@ internal fun ReaderBottomDockBar(
 
     val lightDockTintOverride = rememberReaderDockGlassTint(isLight = isLight, blurLevel = style.glassBlurLevel)
 
-    val combinedTocRevealProvider = remember(tocDockRevealProvider, bookInfoSiblingAlphaProvider, ttsSiblingAlphaProvider) {
-        { (tocDockRevealProvider() * bookInfoSiblingAlphaProvider() * ttsSiblingAlphaProvider()).coerceIn(0f, 1f) }
+    val combinedTocRevealProvider = remember(
+        tocDockRevealProvider,
+        settingsSiblingAlphaProvider,
+        bookInfoSiblingAlphaProvider,
+        ttsSiblingAlphaProvider,
+    ) {
+        {
+            (tocDockRevealProvider() *
+                settingsSiblingAlphaProvider() *
+                bookInfoSiblingAlphaProvider() *
+                ttsSiblingAlphaProvider()).coerceIn(0f, 1f)
+        }
     }
-    val combinedCenterRevealProvider = remember(pageWheelDockRevealProvider, ttsSiblingAlphaProvider) {
-        { (pageWheelDockRevealProvider() * ttsSiblingAlphaProvider()).coerceIn(0f, 1f) }
+    val combinedCenterRevealProvider = remember(
+        pageWheelDockRevealProvider,
+        tocSiblingAlphaProvider,
+        settingsSiblingAlphaProvider,
+        ttsSiblingAlphaProvider,
+    ) {
+        {
+            (pageWheelDockRevealProvider() *
+                tocSiblingAlphaProvider() *
+                settingsSiblingAlphaProvider() *
+                ttsSiblingAlphaProvider()).coerceIn(0f, 1f)
+        }
     }
-    val combinedAaRevealProvider = remember(aaDockRevealProvider, bookInfoSiblingAlphaProvider, ttsSiblingAlphaProvider) {
-        { (aaDockRevealProvider() * bookInfoSiblingAlphaProvider() * ttsSiblingAlphaProvider()).coerceIn(0f, 1f) }
+    val combinedAaRevealProvider = remember(
+        aaDockRevealProvider,
+        tocSiblingAlphaProvider,
+        bookInfoSiblingAlphaProvider,
+        ttsSiblingAlphaProvider,
+    ) {
+        {
+            (aaDockRevealProvider() *
+                tocSiblingAlphaProvider() *
+                bookInfoSiblingAlphaProvider() *
+                ttsSiblingAlphaProvider()).coerceIn(0f, 1f)
+        }
+    }
+    val combinedStripSiblingAlphaProvider = remember(
+        tocSiblingAlphaProvider,
+        settingsSiblingAlphaProvider,
+        bookInfoSiblingAlphaProvider,
+    ) {
+        {
+            (tocSiblingAlphaProvider() *
+                settingsSiblingAlphaProvider() *
+                bookInfoSiblingAlphaProvider()).coerceIn(0f, 1f)
+        }
     }
     val combinedStripSourceAlphaProvider = remember(ttsDockRevealProvider, audiobookSourceCapsuleAlphaProvider) {
         { (ttsDockRevealProvider() * audiobookSourceCapsuleAlphaProvider()).coerceIn(0f, 1f) }
@@ -265,7 +305,7 @@ internal fun ReaderBottomDockBar(
                 effectiveGlassPalette = effectiveGlassPalette,
                 lightDockTintOverride = lightDockTintOverride,
                 dockInteractive = dockInteractive,
-                siblingAlphaProvider = bookInfoSiblingAlphaProvider,
+                siblingAlphaProvider = combinedStripSiblingAlphaProvider,
                 landScaleProvider = stripLandScaleProvider,
                 ttsState = ttsState,
                 isMangaMode = isMangaMode,
@@ -277,6 +317,7 @@ internal fun ReaderBottomDockBar(
                 onOpenTtsSettings = onOpenTtsSettings,
                 onStopTts = onStopTts,
                 onStripBoundsChanged = onChapterStripBoundsChanged,
+                audiobookEnabled = audiobookEnabled,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = bottomShadowSlack)
@@ -404,7 +445,7 @@ internal fun ReaderBottomDockBar(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = (-0.5).sp,
                             maxLines = 1,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             modifier = Modifier.graphicsLayer {
                                 alpha = aaOrbIconRevealProvider().coerceIn(0f, 1f)
                                 val gs = glyphScaleProvider()

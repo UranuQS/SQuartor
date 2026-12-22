@@ -631,6 +631,7 @@ internal fun ShelfSearchFilterSlot(
                                         onValueChange = { onSearchQueryChange(it) },
                                         singleLine = true,
                                         textStyle = TextStyle(
+                                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                             color = palette.text,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,

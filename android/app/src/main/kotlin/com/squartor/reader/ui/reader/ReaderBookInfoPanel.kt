@@ -155,8 +155,8 @@ internal fun ReaderBookInfoSheet(
     val glass = remember(palette, readerPalette, style.readerOverlayOpacity) {
         ReaderGlassColors.from(palette, readerPalette, style.readerOverlayOpacity)
     }
-    val selectedAccent = remember(glass.dark, palette.primarySoft, palette.accentText) {
-        if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
+    val selectedAccent = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
     }
     val sheetShape = RoundedCornerShape(28.dp)
     val listState = rememberLazyListState()
@@ -342,6 +342,7 @@ internal fun ReaderBookInfoSheet(
         ) {
             LazyColumn(
                 state = listState,
+                flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 58.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
                 modifier = Modifier
@@ -450,7 +451,7 @@ internal fun ReaderBookInfoSheet(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(glass.solidAccentCard(selectedAccent))
+                                    .background(glass.solidCard)
                                     .glassPressable(
                                         onClick = onOpenSeries,
                                         shape = CircleShape,
@@ -463,12 +464,12 @@ internal fun ReaderBookInfoSheet(
                                 Icon(
                                     imageVector = SquartorIcons.CollectionsBookmark,
                                     contentDescription = null,
-                                    tint = selectedAccent,
+                                    tint = glass.text.copy(alpha = 0.86f),
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(
                                     text = seriesLabel,
-                                    color = selectedAccent,
+                                    color = glass.text,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -477,7 +478,7 @@ internal fun ReaderBookInfoSheet(
                                 Icon(
                                     imageVector = SquartorIcons.ChevronRight,
                                     contentDescription = null,
-                                    tint = selectedAccent,
+                                    tint = glass.muted,
                                     modifier = Modifier.size(15.dp),
                                 )
                             }
@@ -505,7 +506,7 @@ internal fun ReaderBookInfoSheet(
                                     color = glass.text,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                                 )
                                 if (book.isFinished && onRestartReading != null) {
                                     Row(
@@ -513,7 +514,7 @@ internal fun ReaderBookInfoSheet(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(glass.solidAccentCard(selectedAccent))
+                                            .background(glass.solidSelectedFill)
                                             .glassPressable(
                                                 onClick = onRestartReading,
                                                 shape = CircleShape,
@@ -526,12 +527,12 @@ internal fun ReaderBookInfoSheet(
                                         Icon(
                                             imageVector = SquartorIcons.Replay,
                                             contentDescription = null,
-                                            tint = selectedAccent,
+                                            tint = glass.solidSelectedInk,
                                             modifier = Modifier.size(12.5.dp),
                                         )
                                         Text(
                                             text = "重新阅读",
-                                            color = selectedAccent,
+                                            color = glass.solidSelectedInk,
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                         )
@@ -548,7 +549,7 @@ internal fun ReaderBookInfoSheet(
                                 color = glass.muted,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                             )
                         }
 
@@ -596,7 +597,7 @@ internal fun ReaderBookInfoSheet(
                             color = glass.muted,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                         )
                     }
                 }
@@ -945,7 +946,7 @@ private fun BookMetricColumn(
             color = glass.text,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
-            style = TextStyle(fontFeatureSettings = "tnum"),
+            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
             maxLines = 1,
         )
         Text(
@@ -960,7 +961,7 @@ private fun BookMetricColumn(
                 text = caption,
                 color = glass.subtle,
                 fontSize = 10.5.sp,
-                style = TextStyle(fontFeatureSettings = "tnum"),
+                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, fontFeatureSettings = "tnum"),
                 maxLines = 1,
             )
         }

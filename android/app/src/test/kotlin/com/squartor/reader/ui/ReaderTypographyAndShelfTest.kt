@@ -1414,4 +1414,122 @@ class ReaderTypographyAndShelfTest {
         assertTrue(deeplyScrolledEntries.first().isOffscreenLead)
         assertEquals(listOf(v1.id, v4.id, v5.id), deeplyScrolledEntries.map { it.book.id })
     }
+
+    @Test
+    fun optionASeriesBento_shortTitleAndFlushHeroGeometry_arePixelExact() {
+        assertEquals(
+            "第一卷",
+            com.squartor.reader.ui.screens.formatSeriesVolumeShortTitle("玩乐关系 第一卷", "玩乐关系"),
+        )
+        assertEquals(
+            "第 01 卷",
+            com.squartor.reader.ui.screens.formatSeriesVolumeShortTitle("魔女之旅 01", "魔女之旅"),
+        )
+        assertEquals(
+            "第02卷",
+            com.squartor.reader.ui.screens.formatSeriesVolumeShortTitle("玩乐关系 · 第02卷", "玩乐关系"),
+        )
+        assertEquals(
+            "安达与岛村 第一卷",
+            com.squartor.reader.ui.screens.formatSeriesVolumeShortTitle("安达与岛村 第一卷", "轻小说合集"),
+        )
+
+        val density = androidx.compose.ui.unit.Density(3f)
+        val panelWidthPx = 379f * 3f
+        val threePlus = com.squartor.reader.ui.screens.computeSeriesBentoMetrics(
+            bookCount = 6,
+            panelWidthPx = panelWidthPx,
+            density = density,
+        )
+        assertFalse(threePlus.isTwoBookLayout)
+        // Left Hero spans exact 2 columns + 1 gap; bottom baseline aligns 0.00px flush with Vol 2 + Vol 3 stack
+        assertEquals(
+            threePlus.colWidthPx * 2f + threePlus.gapPx,
+            threePlus.heroWidthPx,
+            0.01f,
+        )
+        assertEquals(
+            threePlus.smallTileHeightPx * 2f + threePlus.gapPx,
+            threePlus.bentoBlockHeightPx,
+            0.01f,
+        )
+        val heroAspect = threePlus.heroWidthPx / threePlus.heroCoverHeightPx
+        assertTrue("Expected hardcover portrait ratio for Hero cover, got $heroAspect", heroAspect in 0.62f..0.74f)
+        assertEquals(24f * 3f, threePlus.captionTotalHeightPx, 0.01f)
+
+        // Mixed-collection 2-line caption mode also aligns Hero flush with Vol 2 + Vol 3
+        val mixedThreePlus = com.squartor.reader.ui.screens.computeSeriesBentoMetrics(
+            bookCount = 6,
+            panelWidthPx = panelWidthPx,
+            density = density,
+            isCompactCaption = false,
+        )
+        assertEquals(com.squartor.reader.ui.screens.SERIES_BENTO_FULL_CAPTION_HEIGHT_DP * 3f, mixedThreePlus.captionTotalHeightPx, 0.01f)
+        assertEquals(
+            mixedThreePlus.smallTileHeightPx * 2f + mixedThreePlus.gapPx,
+            mixedThreePlus.bentoBlockHeightPx,
+            0.01f,
+        )
+
+        val twoBooks = com.squartor.reader.ui.screens.computeSeriesBentoMetrics(
+            bookCount = 2,
+            panelWidthPx = panelWidthPx,
+            density = density,
+        )
+        assertTrue(twoBooks.isTwoBookLayout)
+        assertEquals(
+            "Expected 2-book Option A symmetrical 50/50 equal cover widths",
+            twoBooks.heroWidthPx,
+            twoBooks.twoBookRightWidthPx,
+            0.01f,
+        )
+        assertEquals(
+            "Expected 2-book Option A symmetrical equal cover heights",
+            twoBooks.heroCoverHeightPx,
+            twoBooks.twoBookRightCoverHeightPx,
+            0.01f,
+        )
+        assertEquals(
+            twoBooks.innerWidthPx - twoBooks.gapPx,
+            twoBooks.heroWidthPx + twoBooks.twoBookRightWidthPx,
+            0.05f,
+        )
+
+        // Universal collection caption & subtitle helpers (single-author series vs mixed-author folder)
+        val sameAuthorVol1 = BookEntry(
+            id = "b1", title = "魔女之旅 第一卷", author = "白石定规",
+            format = BookFormat.epub, bookDir = "/tmp/1", sourcePath = "/tmp/1.epub",
+            importedAtMillis = 1L, progress = 1.0, lastReadAtMillis = 100L, chapters = emptyList(),
+        )
+        val sameAuthorVol2 = BookEntry(
+            id = "b2", title = "魔女之旅 第九卷", author = "白石定规",
+            format = BookFormat.epub, bookDir = "/tmp/2", sourcePath = "/tmp/2.epub",
+            importedAtMillis = 2L, progress = 0.61, lastReadAtMillis = 200L, chapters = emptyList(),
+        )
+        val differentAuthorBook = BookEntry(
+            id = "b3", title = "关于我转生变成史莱姆这档事", author = "伏瀬",
+            format = BookFormat.epub, bookDir = "/tmp/3", sourcePath = "/tmp/3.epub",
+            importedAtMillis = 3L, progress = 0.0, lastReadAtMillis = null, chapters = emptyList(),
+        )
+        assertTrue(
+            com.squartor.reader.ui.screens.usesCompactSingleLineSeriesCaptions(
+                listOf(sameAuthorVol1, sameAuthorVol2),
+                "魔女之旅",
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.ui.screens.usesCompactSingleLineSeriesCaptions(
+                listOf(sameAuthorVol1, differentAuthorBook),
+                "周末书单",
+            ),
+        )
+        assertEquals(
+            "白石定规 · 2 本",
+            com.squartor.reader.ui.screens.formatSeriesCollectionSubtitle(listOf(sameAuthorVol1, sameAuthorVol2)),
+        )
+        assertEquals(
+            "2 本 · 已读完 1 本",
+            com.squartor.reader.ui.screens.formatSeriesCollectionSubtitle(listOf(sameAuthorVol1, differentAuthorBook)),
+        )
+    }
 }

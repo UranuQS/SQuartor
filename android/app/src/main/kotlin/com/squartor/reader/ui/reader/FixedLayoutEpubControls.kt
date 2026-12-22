@@ -32,7 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -900,9 +900,8 @@ private fun FixedLayoutBitmapSlot(
             showSpinner = true
         }
         if (showSpinner) {
-            CircularProgressIndicator(
+            LiquidGlassActivityIndicator(
                 color = mutedColor.copy(alpha = 0.45f),
-                strokeWidth = 2.dp,
                 modifier = Modifier.size(24.dp),
             )
         }

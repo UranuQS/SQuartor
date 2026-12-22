@@ -780,7 +780,73 @@ internal fun AppViewModel.importFontFileImpl(file: File) {
     }
 }
 
+internal fun mergeActiveFontsIntoLibrary(
+    loadedFonts: List<ImportedFont>,
+    style: com.squartor.reader.model.ReadingStyle,
+): List<ImportedFont> {
+    val result = loadedFonts.toMutableList()
+    fun ensureRegistered(path: String?, name: String?) {
+        val cleanPath = path?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (result.any { it.path == cleanPath }) return
+        val file = File(cleanPath)
+        if (!file.exists()) return
+        val resolvedName = name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: file.nameWithoutExtension.ifBlank { file.name }
+        result += ImportedFont(name = resolvedName, path = cleanPath)
+    }
+    ensureRegistered(style.appFontPath, style.appFontName)
+    ensureRegistered(style.fontPath, style.fontName)
+    return result
+}
+
+internal fun AppViewModel.registerImportedFontImpl(
+    font: ImportedFont,
+    applyAsUiFont: Boolean,
+    applyAsReaderFont: Boolean,
+) {
+    if (font.path.isBlank()) return
+    val existing = _fonts.value.filterNot {
+        it.path == font.path || it.name.equals(font.name, ignoreCase = true)
+    }
+    val replacedOld = _fonts.value.filter {
+        it.path != font.path && it.name.equals(font.name, ignoreCase = true)
+    }
+    val nextFonts = existing + font
+    _fonts.value = nextFonts
+
+    var nextStyle = _style.value
+    var styleChanged = false
+    if (applyAsUiFont) {
+        nextStyle = nextStyle.copy(appFontName = font.name, appFontPath = font.path)
+        styleChanged = true
+    }
+    if (applyAsReaderFont) {
+        nextStyle = nextStyle.copy(fontName = font.name, fontPath = font.path)
+        styleChanged = true
+    }
+    if (styleChanged) {
+        val persistedStyle = buildPersistableStyle(nextStyle)
+        pendingStyleToSave = null
+        styleSaveJob?.cancel()
+        _style.value = persistedStyle
+        nextStyle = persistedStyle
+    }
+
+    viewModelScope.launch(Dispatchers.IO) {
+        repository.saveFonts(nextFonts)
+        if (styleChanged) {
+            repository.saveStyle(nextStyle)
+        }
+        replacedOld.forEach { oldFont ->
+            com.squartor.reader.ui.theme.evictCachedUiFontFamily(oldFont.path)
+            repository.deleteFontFile(oldFont)
+        }
+        _storageStats.value = repository.calculateStorageStats(_books.value)
+    }
+}
+
 internal fun AppViewModel.deleteFontImpl(font: ImportedFont) {
+    com.squartor.reader.ui.theme.evictCachedUiFontFamily(font.path)
     val nextFonts = _fonts.value.filterNot { it.path == font.path && it.name == font.name }
     _fonts.value = nextFonts
 
@@ -806,5 +872,6 @@ internal fun AppViewModel.deleteFontImpl(font: ImportedFont) {
             repository.saveStyle(currentStyle)
         }
         repository.deleteFontFile(font)
+        _storageStats.value = repository.calculateStorageStats(_books.value)
     }
 }

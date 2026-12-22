@@ -63,10 +63,11 @@ internal object Ios26ZoomSpec {
     const val CROSS_FADE_LANDING_WINDOW = 0.45f
     const val SHADOW_FADE_WINDOW = 0.10f
 
-    // Covered backdrop recession & dimming (keeps blurred colorful cover bokeh glowing around all 4 sides)
+    // Crisp dark dimming scrim over unblurred underlying wall (no muddy background blur behind
+    // floating Liquid Glass orbs; clean Apple modal dimming in both Light and Dark themes).
     const val COVERED_PAGE_RECESSION_SCALE = 0.055f
-    const val DIMMING_LIGHT_ALPHA = 0.14f
-    const val DIMMING_DARK_ALPHA = 0.24f
+    const val DIMMING_LIGHT_ALPHA = 0.42f
+    const val DIMMING_DARK_ALPHA = 0.58f
 
     // ZoomDismissPhysics.ios26 (`zoom_dismiss_physics.dart`)
     const val SCALE_GAIN = 0.67f

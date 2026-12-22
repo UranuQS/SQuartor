@@ -342,6 +342,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal var pendingBooksToSave: List<BookEntry>? = null
 
+    internal val booksDiskWriteLock = Any()
+
+    internal val booksDiskWriteSeq = AtomicLong(0L)
+
     internal var lastClosedBookId: String? = null
 
     internal var lastBookCloseNanoMs: Long = 0L
@@ -1146,6 +1150,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importFontFile(file: File) = importFontFileImpl(file)
 
+    fun registerImportedFont(
+        font: ImportedFont,
+        applyAsUiFont: Boolean = false,
+        applyAsReaderFont: Boolean = false,
+    ) = registerImportedFontImpl(
+        font = font,
+        applyAsUiFont = applyAsUiFont,
+        applyAsReaderFont = applyAsReaderFont,
+    )
+
     fun deleteFont(font: ImportedFont) = deleteFontImpl(font)
 
     fun updateCloudSyncSettings(settings: CloudSyncSettings) {
@@ -1341,8 +1355,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (patch != null) applyProgressPatch(b, patch) else b
                 }
             } ?: return@launch
-            repository.saveBooks(snapshot)
-            lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+            val seq = booksDiskWriteSeq.incrementAndGet()
+            synchronized(booksDiskWriteLock) {
+                if (booksDiskWriteSeq.get() != seq) return@synchronized
+                repository.saveBooksSync(snapshot)
+                lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+            }
         }
     }
 
@@ -1353,12 +1371,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         activeProgressCheckpointJob?.cancel()
         pendingBooksToSave = booksSnapshot
         booksSaveJob?.cancel()
+        val seq = booksDiskWriteSeq.incrementAndGet()
         booksSaveJob = viewModelScope.launch(Dispatchers.IO) {
             delay(delayMs)
             val snapshot = pendingBooksToSave ?: return@launch
             pendingBooksToSave = null
-            repository.saveBooks(snapshot)
-            lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+            synchronized(booksDiskWriteLock) {
+                if (booksDiskWriteSeq.get() != seq) return@synchronized
+                repository.saveBooksSync(snapshot)
+                lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+            }
         }
     }
 
@@ -1366,9 +1388,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         activeProgressCheckpointJob?.cancel()
         pendingBooksToSave = null
         booksSaveJob?.cancel()
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.saveBooks(booksSnapshot)
-            lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+        val seq = booksDiskWriteSeq.incrementAndGet()
+        booksSaveJob = viewModelScope.launch(Dispatchers.IO) {
+            synchronized(booksDiskWriteLock) {
+                if (booksDiskWriteSeq.get() != seq) return@synchronized
+                repository.saveBooksSync(booksSnapshot)
+                lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
+            }
         }
     }
 

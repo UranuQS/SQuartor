@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.components
 
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -17,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -392,10 +394,14 @@ internal fun PredictiveBackSubpageHost(
     enterStiffness: Float = 380f,
     enterDampingRatio: Float = 0.88f,
     exitStiffness: Float = 420f,
+    absorbBackDuringExit: Boolean = true,
+    keepBackGuardWhileVisible: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val latestVisible by rememberUpdatedState(visible)
+    val latestVisibleState = rememberUpdatedState(visible)
+    val latestVisible by latestVisibleState
+    val latestBackEnabledState = rememberUpdatedState(backEnabled)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val latestOnPresenceChanged by rememberUpdatedState(onPresenceChanged)
 
@@ -467,6 +473,33 @@ internal fun PredictiveBackSubpageHost(
                     latestOnPresenceChanged(0f)
                 }
             }
+        } else {
+            openSettled = false
+            committedExitVelocity = 0f
+            predictiveGestureActive = false
+            latestOnPresenceChanged(0f)
+        }
+    }
+
+    // Synchronous SideEffect-backed safety net registered BEFORE PredictiveBackHandler (lower LIFO
+    // priority in OnBackPressedDispatcher). Whenever PredictiveBackHandler is enabled, it wins and
+    // drives full Android 15+ live predictive-back push + parallax. Meanwhile this guard keeps
+    // WindowManager's OnBackInvokedCallback continuously registered across:
+    // 1. Frame-0 open (before PredictiveBackHandler's async LaunchedEffect enables),
+    // 2. Child modal / L3 dismiss handoffs (while parent backEnabled flips false -> true),
+    // 3. Visible exit spring flight (absorbBackDuringExit = true, presence > 4%) to prevent
+    //    rapid double-swipes from leaking to Back-to-Home and exiting the app.
+    val isVisiblyExiting by remember {
+        derivedStateOf {
+            !latestVisibleState.value && mounted && presenceAnim.value > 0.04f
+        }
+    }
+    BackHandler(
+        enabled = (visible && keepBackGuardWhileVisible) ||
+            (absorbBackDuringExit && isVisiblyExiting),
+    ) {
+        if (latestVisibleState.value && latestBackEnabledState.value) {
+            latestOnDismiss()
         }
     }
 

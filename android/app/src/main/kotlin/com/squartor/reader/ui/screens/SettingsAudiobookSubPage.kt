@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,12 +22,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.squartor.reader.data.TtsEngineKind
 import com.squartor.reader.data.TtsEngineRegistry
 import com.squartor.reader.data.TtsSettings
 import com.squartor.reader.data.TtsVoiceOption
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.ui.theme.SquartorSpacing
+import com.squartor.reader.ui.theme.SquartorTypography
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -50,7 +50,6 @@ internal fun AudiobookSettingsSubPage(
     }
 
     val view = LocalView.current
-    val accentPalette = rememberSettingsAccentPalette(palette)
     val latestSettings by rememberUpdatedState(ttsSettings)
 
     var endpointDraft by remember(ttsSettings.customApiEndpoint) { mutableStateOf(ttsSettings.customApiEndpoint) }
@@ -74,8 +73,6 @@ internal fun AudiobookSettingsSubPage(
         }
     }
 
-    val topRowShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
-    val bottomRowShape = remember { RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp) }
     val engineOptions = remember {
         TtsEngineRegistry.providers.map { it to it.displayName }
     }
@@ -101,10 +98,8 @@ internal fun AudiobookSettingsSubPage(
         palette = palette,
         onBack = onBack,
     ) {
-        // 分组 1：引擎、音色与倍速（原 3 张独立卡片精简合一）
-        IosSettingsSection(
+        SettingsTonalSection(
             header = "引擎与音色",
-            footer = ttsSettings.engineKind.subtitle,
             palette = palette,
         ) {
             SettingsPickerRow(
@@ -112,7 +107,6 @@ internal fun AudiobookSettingsSubPage(
                 options = engineOptions,
                 selected = ttsSettings.engineKind,
                 palette = palette,
-                rowShape = topRowShape,
                 onSelect = { provider ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onUpdateTtsSettings(latestSettings.copy(engineId = provider.id))
@@ -157,17 +151,16 @@ internal fun AudiobookSettingsSubPage(
             )
         }
 
-        // 条件分组：AI 语音接口（仅选择自定义 AI 引擎时平滑展开）
         AnimatedVisibility(
             visible = ttsSettings.engineKind == TtsEngineKind.CustomAiApi,
             enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
             exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
         ) {
-            IosSettingsSection(
+            SettingsTonalSection(
                 header = "AI 语音接口",
-                footer = "凭证仅在本地加密保存，未启用时将自动回退系统语音。",
+                footer = "凭证仅本地加密保存，未就绪时回退系统语音。",
                 palette = palette,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = SquartorSpacing.Md, vertical = SquartorSpacing.Xxs),
             ) {
                 InsetGlassTextFieldRow(
                     label = "接口地址",
@@ -209,12 +202,12 @@ internal fun AudiobookSettingsSubPage(
                 ) {
                     Text(
                         text = if (savedBanner) "已加密保存配置" else "未就绪时自动回退系统语音",
-                        color = if (savedBanner) accentPalette.accentText else palette.muted,
-                        fontSize = 12.sp,
+                        color = if (savedBanner) palette.accentText else palette.muted,
+                        style = SquartorTypography.Caption,
                     )
                     Ios27GlassCapsuleButton(
                         text = "保存配置",
-                        palette = accentPalette,
+                        palette = palette,
                         compact = true,
                         prominent = true,
                         onClick = {
@@ -230,21 +223,18 @@ internal fun AudiobookSettingsSubPage(
                         },
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(SquartorSpacing.Xs))
             }
         }
 
-        // 分组 2：播放体验
-        IosSettingsSection(
+        SettingsTonalSection(
             header = "播放体验",
-            footer = "控制章节衔接、跟读定位及外设音频行为",
             palette = palette,
         ) {
             SettingsToggleRow(
                 title = "章节读完自动连播下一章",
                 checked = ttsSettings.autoAdvanceChapter,
                 palette = palette,
-                rowShape = topRowShape,
                 onCheckedChange = { onUpdateTtsSettings(latestSettings.copy(autoAdvanceChapter = it)) },
             )
             SettingsRowDivider(palette)
@@ -259,7 +249,6 @@ internal fun AudiobookSettingsSubPage(
                 title = "蓝牙或耳机断开时自动暂停",
                 checked = ttsSettings.pauseOnHeadsetDisconnect,
                 palette = palette,
-                rowShape = bottomRowShape,
                 onCheckedChange = { onUpdateTtsSettings(latestSettings.copy(pauseOnHeadsetDisconnect = it)) },
             )
         }

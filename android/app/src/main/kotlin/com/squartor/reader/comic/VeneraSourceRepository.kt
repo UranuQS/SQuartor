@@ -267,15 +267,21 @@ class VeneraSourceRepository internal constructor(
         if (resp.status !in 200..299) {
             throw IllegalStateException("拉取书源索引失败 (HTTP ${resp.status})")
         }
-        val body = String(resp.bodyBytes, Charsets.UTF_8).trim()
+        val body = String(resp.bodyBytes, Charsets.UTF_8)
+        parseAndCacheRepoIndex(trimmed, body)
+    }
+
+    internal fun parseAndCacheRepoIndex(repoUrl: String, rawBody: String): List<VeneraRepoIndexEntry> {
+        val trimmedUrl = repoUrl.trim()
+        val body = rawBody.trim().removePrefix("\uFEFF")
         val arr = if (body.startsWith("{")) {
             val root = JSONObject(body)
             root.optJSONArray("sources") ?: root.optJSONArray("comics") ?: JSONArray()
         } else {
             JSONArray(body)
         }
-        val baseUrl = URL(trimmed)
-        buildList {
+        val baseUrl = URL(trimmedUrl)
+        return buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val name = o.optString("name", "").trim()
@@ -293,7 +299,7 @@ class VeneraSourceRepository internal constructor(
                         version = o.optString("version", "1.0.0"),
                         description = o.optString("description", ""),
                         resolvedScriptUrl = resolved,
-                        repoUrl = trimmed,
+                        repoUrl = trimmedUrl,
                     ),
                 )
             }
@@ -678,6 +684,20 @@ class VeneraSourceRepository internal constructor(
     suspend fun logout(sourceKey: String) {
         val rec = ensureSourceLoaded(sourceKey)
         runtime.logout(sourceKey)
+        runCatching {
+            if (rec.webviewLoginUrl.startsWith("http", ignoreCase = true)) {
+                cookieStore.deleteCookies(rec.webviewLoginUrl)
+            }
+            rec.linkDomains.forEach { dom ->
+                val clean = dom.trim()
+                    .removePrefix("https://")
+                    .removePrefix("http://")
+                    .substringBefore('/')
+                if (clean.isNotBlank()) {
+                    cookieStore.deleteCookies("https://$clean/")
+                }
+            }
+        }
         updateRecordInList(rec.copy(isLoggedIn = false, loggedInUsername = ""))
     }
 

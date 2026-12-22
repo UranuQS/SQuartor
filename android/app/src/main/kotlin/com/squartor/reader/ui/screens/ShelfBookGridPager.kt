@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -248,9 +250,15 @@ internal fun ShelfBookGridPager(
         val livePagerScrollProvider = remember(pagePosAnim, safeCollapse) {
             { pagePosAnim.value.coerceAtLeast(0f) * safeCollapse }
         }
+        val scrollToTopPagerAction = remember(flipController) {
+            { flipController.animateToPage(0, 0f) }
+        }
         androidx.compose.runtime.SideEffect {
             if (headerScrollState.activeScrollPxProvider !== livePagerScrollProvider) {
                 headerScrollState.activeScrollPxProvider = livePagerScrollProvider
+            }
+            if (headerScrollState.activeScrollToTopAction !== scrollToTopPagerAction) {
+                headerScrollState.activeScrollToTopAction = scrollToTopPagerAction
             }
             headerScrollState.stickyTuckRequestedState.value = false
         }
@@ -387,6 +395,59 @@ internal fun ShelfBookGridPager(
     }
 }
 
+@Immutable
+internal data class ShelfListRowMetrics(
+    val rowSlotHeightDp: Dp,
+    val rowVerticalPadDp: Dp,
+    val coverHeightDp: Dp = (rowSlotHeightDp - rowVerticalPadDp * 2).coerceAtLeast(112.dp),
+    val coverWidthDp: Dp = (coverHeightDp.value * 0.67f).dp,
+)
+
+internal val DEFAULT_SERIES_LIST_ROW_METRICS = ShelfListRowMetrics(
+    rowSlotHeightDp = 198.dp,
+    rowVerticalPadDp = 20.dp,
+)
+
+/**
+ * Single source of truth for Bookshelf List & Series Modal List row geometry so
+ * cover height, aspect ratio (0.67), vertical breathing padding, and total row pitch
+ * match 1:1 across every screen size and density.
+ */
+internal fun computeShelfListRowMetrics(
+    containerHeightDp: Dp,
+    topEdgeClearance: Dp,
+    dockPillTopFromBottom: Dp,
+    isContinuousScroll: Boolean,
+    hasHeaderSpacer: Boolean = false,
+    headerSpacerHeightDp: Dp = 0.dp,
+): ShelfListRowMetrics {
+    val topDividerDp = topEdgeClearance + 2.dp
+    val dockTopDp = containerHeightDp - dockPillTopFromBottom
+    val availStageHeightDp = (dockTopDp - topDividerDp).coerceAtLeast(420.dp)
+    return if (isContinuousScroll) {
+        val rawSlotHeightDp = (availStageHeightDp / 3f).coerceAtLeast(140.dp)
+        // Continuous-scroll 4th-row cover top aligns flush (+0dp) with Mini-Dock top, 1:1 with Discovery!
+        val rowVerticalPadDp = ((rawSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 24.dp)
+        val rowSlotHeightDp = ((availStageHeightDp - rowVerticalPadDp) / 3f).coerceAtLeast(140.dp)
+        ShelfListRowMetrics(
+            rowSlotHeightDp = rowSlotHeightDp,
+            rowVerticalPadDp = rowVerticalPadDp,
+        )
+    } else {
+        val page0AvailHeightDp = (dockTopDp - headerSpacerHeightDp).coerceAtLeast(280.dp)
+        val rowSlotHeightDp = if (hasHeaderSpacer) {
+            minOf(availStageHeightDp / 3f, page0AvailHeightDp / 2f).coerceAtLeast(140.dp)
+        } else {
+            (availStageHeightDp / 3f).coerceAtLeast(140.dp)
+        }
+        val rowVerticalPadDp = ((rowSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 26.dp)
+        ShelfListRowMetrics(
+            rowSlotHeightDp = rowSlotHeightDp,
+            rowVerticalPadDp = rowVerticalPadDp,
+        )
+    }
+}
+
 /**
  * 书架单列大封面分页切换容器（每页 3 行、上下翻页、大行距 + 同宽细分割线）：
  * - 三行等分顶部分界线至底部 Dock 顶边之间的可视舞台，静止时完整呈递 3 本书、无第 4 行被 Dock 半截切；
@@ -457,9 +518,15 @@ internal fun ShelfListVerticalPager(
         val livePagerScrollProvider = remember(pagePosAnim, safeCollapse) {
             { pagePosAnim.value.coerceAtLeast(0f) * safeCollapse }
         }
+        val scrollToTopPagerAction = remember(flipController) {
+            { flipController.animateToPage(0, 0f) }
+        }
         androidx.compose.runtime.SideEffect {
             if (headerScrollState.activeScrollPxProvider !== livePagerScrollProvider) {
                 headerScrollState.activeScrollPxProvider = livePagerScrollProvider
+            }
+            if (headerScrollState.activeScrollToTopAction !== scrollToTopPagerAction) {
+                headerScrollState.activeScrollToTopAction = scrollToTopPagerAction
             }
             headerScrollState.stickyTuckRequestedState.value = false
         }
@@ -468,13 +535,16 @@ internal fun ShelfListVerticalPager(
     val topDividerDp = topEdgeClearance + 2.dp
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
     val availStageHeightDp = (dockTopDp - topDividerDp).coerceAtLeast(420.dp)
-    val page0AvailHeightDp = (dockTopDp - headerSpacerHeightDp).coerceAtLeast(280.dp)
-    val rowSlotHeightDp = if (hasHeaderSpacer) {
-        minOf(availStageHeightDp / 3f, page0AvailHeightDp / 2f).coerceAtLeast(140.dp)
-    } else {
-        (availStageHeightDp / 3f).coerceAtLeast(140.dp)
-    }
-    val rowVerticalPadDp = ((rowSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 26.dp)
+    val listMetrics = computeShelfListRowMetrics(
+        containerHeightDp = containerHeightDp,
+        topEdgeClearance = topEdgeClearance,
+        dockPillTopFromBottom = dockPillTopFromBottom,
+        isContinuousScroll = false,
+        hasHeaderSpacer = hasHeaderSpacer,
+        headerSpacerHeightDp = headerSpacerHeightDp,
+    )
+    val rowSlotHeightDp = listMetrics.rowSlotHeightDp
+    val rowVerticalPadDp = listMetrics.rowVerticalPadDp
     val page0ContentHeightDp = if (hasHeaderSpacer) rowSlotHeightDp * 2f else rowSlotHeightDp * 3f
     val pageContentHeightDp = rowSlotHeightDp * 3f
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
@@ -606,13 +676,15 @@ internal fun ShelfListContinuousScroll(
     }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
     val topDividerDp = topEdgeClearance + 2.dp
-    val dockTopDp = containerHeightDp - dockPillTopFromBottom
-    val availStageHeightDp = (dockTopDp - topDividerDp).coerceAtLeast(420.dp)
-    val rawSlotHeightDp = (availStageHeightDp / 3f).coerceAtLeast(140.dp)
-    // Continuous-scroll 4th-row cover top aligns flush (+0dp) with Mini-Dock top, 1:1 with Discovery!
-    val rowVerticalPadDp = ((rawSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 24.dp)
-    val rowSlotHeightDp = ((availStageHeightDp - rowVerticalPadDp) / 3f).coerceAtLeast(140.dp)
-    val rowCoverWidthDp = ((rowSlotHeightDp - rowVerticalPadDp * 2).coerceAtLeast(112.dp).value * 0.67f).dp
+    val listMetrics = computeShelfListRowMetrics(
+        containerHeightDp = containerHeightDp,
+        topEdgeClearance = topEdgeClearance,
+        dockPillTopFromBottom = dockPillTopFromBottom,
+        isContinuousScroll = true,
+    )
+    val rowVerticalPadDp = listMetrics.rowVerticalPadDp
+    val rowSlotHeightDp = listMetrics.rowSlotHeightDp
+    val rowCoverWidthDp = listMetrics.coverWidthDp
     val dividerStartIndentDp = rowCoverWidthDp + 20.dp
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
     val rowDividerColor = if (palette.isLight) {
@@ -648,10 +720,31 @@ internal fun ShelfListContinuousScroll(
             }
         }
     }
+    val listScrollToTopScope = rememberCoroutineScope()
+    val listScrollToTopAction = remember(listState, listScrollToTopScope, headerScrollState, sharedTopChromeHost) {
+        {
+            headerScrollState?.stickyTuckRequestedState?.value = false
+            sharedTopChromeHost?.let {
+                it.mainDockScrollHidden = false
+                it.mainDockScrollHintState.floatValue = 0f
+                it.mainDockScrollTracking = false
+            }
+            listScrollToTopScope.launch {
+                if (listState.firstVisibleItemIndex > 18) {
+                    listState.scrollToItem(14, 0)
+                }
+                listState.animateScrollToItem(0, 0)
+            }
+            Unit
+        }
+    }
     if (isActiveRenderTarget && headerScrollState != null) {
         androidx.compose.runtime.SideEffect {
             if (headerScrollState.activeScrollPxProvider !== liveScrollPxProvider) {
                 headerScrollState.activeScrollPxProvider = liveScrollPxProvider
+            }
+            if (headerScrollState.activeScrollToTopAction !== listScrollToTopAction) {
+                headerScrollState.activeScrollToTopAction = listScrollToTopAction
             }
         }
     }
@@ -711,6 +804,7 @@ internal fun ShelfListContinuousScroll(
     ) {
     LazyColumn(
         state = listState,
+        flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
         contentPadding = PaddingValues(
             top = if (hasHeaderSpacer) searchShiftDp else topDividerDp + searchShiftDp,
             bottom = dockPillTopFromBottom + 18.dp,
@@ -992,10 +1086,31 @@ internal fun ShelfGridContinuousScroll(
             }
         }
     }
+    val gridScrollToTopScope = rememberCoroutineScope()
+    val gridScrollToTopAction = remember(gridState, gridScrollToTopScope, headerScrollState, sharedTopChromeHost) {
+        {
+            headerScrollState?.stickyTuckRequestedState?.value = false
+            sharedTopChromeHost?.let {
+                it.mainDockScrollHidden = false
+                it.mainDockScrollHintState.floatValue = 0f
+                it.mainDockScrollTracking = false
+            }
+            gridScrollToTopScope.launch {
+                if (gridState.firstVisibleItemIndex > 36) {
+                    gridState.scrollToItem(24, 0)
+                }
+                gridState.animateScrollToItem(0, 0)
+            }
+            Unit
+        }
+    }
     if (isActiveRenderTarget && headerScrollState != null) {
         androidx.compose.runtime.SideEffect {
             if (headerScrollState.activeScrollPxProvider !== liveGridScrollPxProvider) {
                 headerScrollState.activeScrollPxProvider = liveGridScrollPxProvider
+            }
+            if (headerScrollState.activeScrollToTopAction !== gridScrollToTopAction) {
+                headerScrollState.activeScrollToTopAction = gridScrollToTopAction
             }
         }
     }
@@ -1056,6 +1171,7 @@ internal fun ShelfGridContinuousScroll(
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         state = gridState,
+        flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
         horizontalArrangement = Arrangement.spacedBy(colGapDp),
         verticalArrangement = Arrangement.spacedBy(continuousRowGapDp),
         contentPadding = PaddingValues(

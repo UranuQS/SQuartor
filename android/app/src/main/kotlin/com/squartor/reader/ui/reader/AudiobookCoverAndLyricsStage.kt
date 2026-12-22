@@ -872,6 +872,7 @@ internal fun AudiobookSharedCoverLyricsStage(
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                                 lineHeight = if (isCurrent) 32.sp else 27.sp,
                                 style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     shadow = if (isCurrent) activeTextShadow else null,
                                 ),
                                 modifier = Modifier

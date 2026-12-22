@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.ui.theme.SquartorDimensions
 import com.squartor.reader.ui.theme.SquartorGlassTier
@@ -24,7 +25,6 @@ class GlassArchitectureGuardrailTest {
         "MangaUpscaleShader.kt",
         "MangaLoupeOverlay.kt",
         "ReadingNowBackdrop.kt",
-        "SettingsAboutCanopy.kt",
         "ShelfAdaptiveHeader.kt",
     )
 
@@ -206,7 +206,6 @@ class GlassArchitectureGuardrailTest {
             "RecentReadingFullScreenPage.kt",
             "OnlineComicDetailPage.kt",
             "SettingsBentoAndScaffold.kt",
-            "SettingsAboutSubPage.kt",
             "ImportBooksScreen.kt",
             "StatsAnnotationsZoomModal.kt",
             "StatsAnnotationsWall.kt",
@@ -218,6 +217,10 @@ class GlassArchitectureGuardrailTest {
                 content.contains("rememberSubpageGlassPreBlurBundle"),
             )
         }
+        assertTrue(
+            "SettingsAboutSubPage.kt must delegate to SubPageScaffold for Single-Pass AGSL parity",
+            File(screensDir, "SettingsAboutSubPage.kt").readText().contains("SubPageScaffold("),
+        )
     }
 
     @Test
@@ -311,6 +314,14 @@ class GlassArchitectureGuardrailTest {
         assertTrue(
             "DESIGN.md YAML hero_close must encode close_visibility_threshold: 0.0005",
             yaml.contains("close_visibility_threshold: 0.0005"),
+        )
+        assertTrue(
+            "DESIGN.md YAML motion_springs must encode unified dock_retreat contract (420 down / 220 0.92 up / 0.62 rise)",
+            yaml.contains("dock_retreat:") &&
+                yaml.contains("down_stiffness: 420") &&
+                yaml.contains("up_stiffness: 220") &&
+                yaml.contains("up_damping: 0.92") &&
+                yaml.contains("rise_depth_threshold: 0.62"),
         )
     }
 
@@ -408,14 +419,26 @@ class GlassArchitectureGuardrailTest {
 
     @Test
     fun uiFontAndSearchPredictiveBack_mustBeWiredEndToEnd() {
-        val repoRoot = resolveRepoRoot()
-        val interFont = File(repoRoot, "android/app/src/main/res/font/inter_variable.ttf")
-        assertTrue("Inter Variable font asset must exist at res/font/inter_variable.ttf", interFont.isFile && interFont.length() > 100_000L)
+        val uiFontSrc = File(resolveMainKotlinRoot(), "ui/theme/SquartorUiFont.kt").readText()
+        assertTrue(
+            "SquartorUiFont must default to FontFamily.Default uniformly for Latin, digits, and CJK",
+            uiFontSrc.contains("FontFamily.Default") &&
+                !uiFontSrc.contains("R.font.inter_variable") &&
+                !uiFontSrc.contains("InterVariableUiFontFamily"),
+        )
 
         val mainShellSrc = File(resolveMainKotlinRoot(), "MainAppShell.kt").readText()
         assertTrue(
-            "MainAppShell must wire Squartor MaterialTheme typography with Inter Variable / custom UI font",
-            mainShellSrc.contains("rememberSquartorUiFontFamily") && mainShellSrc.contains("typography = squartorTypography"),
+            "MainAppShell must wire Squartor MaterialTheme typography and LocalSquartorUiFontFamily so Settings and explicit TextStyle overrides inherit custom UI fonts",
+            mainShellSrc.contains("rememberSquartorUiFontFamily") &&
+                mainShellSrc.contains("typography = squartorTypography") &&
+                mainShellSrc.contains("LocalSquartorUiFontFamily provides uiFontFamily"),
+        )
+
+        val tokensSrc = File(resolveMainKotlinRoot(), "ui/theme/SquartorDesignTokens.kt").readText()
+        assertTrue(
+            "SquartorTypography tokens must attach LocalSquartorUiFontFamily so Settings pages inherit custom UI fonts",
+            tokensSrc.contains("LocalSquartorUiFontFamily.current"),
         )
 
         val searchFaceSrc = File(resolveMainKotlinRoot(), "ui/screens/ReadingNowOnlineComicSearchFace.kt").readText()
@@ -457,5 +480,118 @@ class GlassArchitectureGuardrailTest {
                 text.contains("PredictiveBackSubpageHost("),
             )
         }
+    }
+
+    @Test
+    fun settingsRedesign_retiresLegacyThemesCylindersAndDirectModals() {
+        val mainRoot = resolveMainKotlinRoot()
+        val retiredSymbols = listOf(
+            "IosSettingsSection",
+            "HyperOsUnifiedGlassSheet",
+            "SettingsHeroTheme",
+            "rememberSettingsAccentPalette",
+            "SettingsAtmosphereGlowBitmapCache",
+            "SettingsUnifiedGlassBackdropHost",
+            "HyperOs3DStorageCylinder",
+            "AboutLiquidMeshOrbsCanopy",
+            "SettingsThemeAtmosphereGlow",
+        )
+        val retiredHits = mutableListOf<String>()
+        allMainKotlinFiles().forEach { file ->
+            val rel = file.relativeTo(mainRoot).path
+            val text = file.readText()
+            retiredSymbols.forEach { symbol ->
+                if (text.contains(symbol)) {
+                    retiredHits += "$rel: $symbol"
+                }
+            }
+        }
+        assertTrue(
+            "Retired Settings legacy symbols must not appear in src/main/kotlin/:\n" +
+                retiredHits.joinToString("\n"),
+            retiredHits.isEmpty(),
+        )
+
+        val settingsBannedPatterns = listOf(
+            ".glassPressable(",
+            "InWindowVitroBottomSheet(",
+            "InWindowVitroModal(",
+            "BlendMode.DstIn",
+        )
+        val screensDir = File(mainRoot, "ui/screens")
+        val settingsHits = mutableListOf<String>()
+        screensDir.listFiles { f ->
+            f.isFile && f.extension == "kt" && (f.name.startsWith("Settings") || f.name.startsWith("LegadoSourceLogin"))
+        }.orEmpty().sortedBy { it.name }.forEach { file ->
+            val text = file.readText()
+            settingsBannedPatterns.forEach { pattern ->
+                if (text.contains(pattern)) {
+                    settingsHits += "${file.name}: $pattern"
+                }
+            }
+        }
+        assertTrue(
+            "Settings files must use canonical LiquidGlassSheet and settingsSolidRowPressFeedback instead of legacy patterns:\n" +
+                settingsHits.joinToString("\n"),
+            settingsHits.isEmpty(),
+        )
+
+        val materialSpinnerHits = mutableListOf<String>()
+        mainRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val text = file.readText()
+            if (text.contains("import androidx.compose.material3.CircularProgressIndicator") ||
+                text.contains("CircularProgressIndicator(")
+            ) {
+                materialSpinnerHits += file.relativeTo(mainRoot).path.replace('\\', '/')
+            }
+        }
+        assertTrue(
+            "Production code must use native iOS LiquidGlassActivityIndicator instead of Material CircularProgressIndicator:\n" +
+                materialSpinnerHits.joinToString("\n"),
+            materialSpinnerHits.isEmpty(),
+        )
+    }
+
+    @Test
+    fun popoverAnchorTint_usesCanonicalGlassHelpersAndZeroHandScaledMagicNumbers() {
+        // 1. Mathematical parity with SinglePassAgslLiquidGlass tint-alpha attenuation.
+        val sampleSolid = Color(0xFF6A5CC8)
+        val resolvedOrb = resolveGlassOrbAnchorTint(sampleSolid)
+        assertEquals(sampleSolid.red, resolvedOrb.red, 1e-3f)
+        assertEquals(sampleSolid.green, resolvedOrb.green, 1e-3f)
+        assertEquals(sampleSolid.blue, resolvedOrb.blue, 1e-3f)
+        // Compose sRGB Color quantizes alpha to 8-bit (217 / 255 = 0.8509804f).
+        assertEquals(AGSL_GLASS_TINT_ALPHA_SCALE, resolvedOrb.alpha, 0.005f)
+        assertEquals(Color.Unspecified, resolveGlassOrbAnchorTint(Color.Unspecified))
+
+        // 2. Enforce zero hand-written `* 0.85f` popover anchor-tint math or raw unscaled solid fills
+        //    in ui/screens and ui/reader so dismiss handoff brightness jumps cannot recur.
+        val mainRoot = resolveMainKotlinRoot()
+        val handScaledAnchorRegex = Regex(
+            """(ios27ChromeTint|ios27DockMilkyTintColor|solidAccentFill|AnchorTint)[\s\S]{0,200}\*\s*0\.85f""",
+        )
+        val rawSolidAccentAnchorRegex = Regex(
+            """anchorTintOverride\s*=\s*[^,\n]*(solidAccentFill|resolveAppleSolidAccentFill)(?!\s*\))""",
+        )
+        val violations = mutableListOf<String>()
+        listOf("ui/screens", "ui/reader").forEach { subDir ->
+            File(mainRoot, subDir).listFiles { f -> f.isFile && f.extension == "kt" }
+                .orEmpty()
+                .sortedBy { it.name }
+                .forEach { file ->
+                    val text = file.readText()
+                    if (handScaledAnchorRegex.containsMatchIn(text)) {
+                        violations += "$subDir/${file.name}: hand-written `* 0.85f` anchor tint scaling (use resolveGlassOrbAnchorTint / resolveChromeAnchorTint)"
+                    }
+                    if (rawSolidAccentAnchorRegex.containsMatchIn(text)) {
+                        violations += "$subDir/${file.name}: raw unscaled solidAccentFill passed to anchorTintOverride (wrap with resolveGlassOrbAnchorTint)"
+                    }
+                }
+        }
+        assertTrue(
+            "Popover anchorTintOverride callers must use canonical ui/glass helpers instead of hand-scaled or unscaled tints:\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
     }
 }

@@ -334,18 +334,41 @@ class MainActivity : ComponentActivity() {
     private val pickFontLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode != Activity.RESULT_OK || result.data?.data == null) return@registerForActivityResult
-        val uri = result.data!!.data!!
+        if (result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+        val data = result.data ?: return@registerForActivityResult
+        val uris = buildList {
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { add(it) }
+                }
+            } else {
+                data.data?.let { add(it) }
+            }
+        }
+        if (uris.isEmpty()) return@registerForActivityResult
         Thread {
             try {
-                val name = displayNameForUri(uri) ?: "custom_font.ttf"
-                val targetDir = File(cacheDir, "picked_fonts").apply { mkdirs() }
-                val target = File(targetDir, name)
-                contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { out -> input.copyTo(out) }
-                }
-                if (target.exists() && target.length() > 0L) {
-                    runOnUiThread { viewModel.importFontFile(target) }
+                val imported = com.squartor.reader.ui.theme.importCustomUiFontsFromUris(this, uris)
+                if (imported != null) {
+                    runOnUiThread {
+                        viewModel.registerImportedFont(
+                            font = com.squartor.reader.model.ImportedFont(
+                                name = imported.displayName,
+                                path = imported.filePath,
+                            ),
+                            applyAsUiFont = false,
+                            applyAsReaderFont = true,
+                        )
+                    }
+                } else {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this,
+                            "不支持的字体文件格式（仅支持 .ttf / .otf / .ttc）",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 }
             } catch (_: Throwable) {
             }
@@ -700,6 +723,18 @@ class MainActivity : ComponentActivity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "font/ttf",
+                    "font/otf",
+                    "application/x-font-ttf",
+                    "application/x-font-opentype",
+                    "application/octet-stream",
+                    "*/*",
+                ),
+            )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {

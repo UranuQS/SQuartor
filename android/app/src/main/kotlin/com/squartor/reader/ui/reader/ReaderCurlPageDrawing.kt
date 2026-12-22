@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -848,9 +848,8 @@ private fun CurlSlotPageContent(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize(),
             ) {
-                CircularProgressIndicator(
+                LiquidGlassActivityIndicator(
                     color = readerPaper.muted.copy(alpha = 0.45f),
-                    strokeWidth = 2.dp,
                     modifier = Modifier.size(26.dp),
                 )
             }

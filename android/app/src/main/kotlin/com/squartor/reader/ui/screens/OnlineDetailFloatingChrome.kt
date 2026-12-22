@@ -76,6 +76,15 @@ internal class OnlineDetailLowerTabBridge {
     var onSelectTab: ((Int) -> Unit)? = null
 }
 
+internal fun shouldMountDetailFloatingChrome(
+    floatingChromeVis: Float,
+    isPredictiveBackActive: Boolean,
+    isClosing: Boolean,
+    scrollChromeWantedWithoutHero: Boolean,
+    threshold: Float = 0.004f,
+): Boolean = floatingChromeVis > threshold ||
+    (isPredictiveBackActive && !isClosing && scrollChromeWantedWithoutHero)
+
 /**
  * Layer 2 Floating Real Liquid Glass Chrome for [OnlineComicDetailFullScreenContent]:
  * - Top-Left live Vitro Back Orb (live from Frame 0, zero material swap!)
@@ -94,6 +103,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     suspendDetailGlass: Boolean,
     showCollapsedBarTitle: Boolean,
     isClosing: Boolean,
+    isPredictiveBackActive: Boolean = false,
     heroProgressProvider: () -> Float,
     copiedTagToast: String?,
     onBackClick: () -> Unit,
@@ -104,18 +114,22 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-    // Synchronize all 3 floating detail capsules (top title pill, bottom-left back-to-top orb, and
-    // bottom-center tab switcher) onto ONE shared scroll visibility trigger so they enter/exit together.
-    val showFloatingScrollChrome by remember(summaryKey, showCollapsedBarTitle, lowerTabBridge, isClosing) {
+    val scrollChromeWantedWithoutHero by remember(summaryKey, showCollapsedBarTitle, lowerTabBridge) {
         derivedStateOf {
-            val heroReady = heroProgressProvider() > 0.85f && !isClosing
-            if (!heroReady) return@derivedStateOf false
             val bridge = lowerTabBridge
             if (bridge != null && bridge.showCommentsTabState.value) {
                 bridge.tabHeaderOffScreenState.value
             } else {
                 showCollapsedBarTitle
             }
+        }
+    }
+    // Synchronize all 3 floating detail capsules (top title pill, bottom-left back-to-top orb, and
+    // bottom-center tab switcher) onto ONE shared scroll visibility trigger so they enter/exit together.
+    val showFloatingScrollChrome by remember(summaryKey, showCollapsedBarTitle, lowerTabBridge, isClosing) {
+        derivedStateOf {
+            val heroReady = heroProgressProvider() > 0.85f && !isClosing
+            heroReady && scrollChromeWantedWithoutHero
         }
     }
     // Single shared reveal fraction driving all 3 floating capsules + top veil simultaneously
@@ -128,7 +142,24 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
         ),
         label = "detailFloatingChromeVis",
     )
-    if (floatingChromeVis > 0.005f) {
+    // Keep floating capsule RenderNodes mounted at alpha = 0f throughout interactive predictive-back
+    // drag & cancel rebound so `detailPredictiveFreezeLayer`'s recorded DisplayList keeps referencing
+    // the exact same child RenderNodes and fades them smoothly back in (0% -> 100%) on cancel!
+    val mountFloatingChrome = shouldMountDetailFloatingChrome(
+        floatingChromeVis = floatingChromeVis,
+        isPredictiveBackActive = isPredictiveBackActive,
+        isClosing = isClosing,
+        scrollChromeWantedWithoutHero = scrollChromeWantedWithoutHero,
+        threshold = 0.004f,
+    )
+    val mountTopVeil = shouldMountDetailFloatingChrome(
+        floatingChromeVis = floatingChromeVis,
+        isPredictiveBackActive = isPredictiveBackActive,
+        isClosing = isClosing,
+        scrollChromeWantedWithoutHero = scrollChromeWantedWithoutHero,
+        threshold = 0.005f,
+    )
+    if (mountTopVeil) {
         val isLightMode = palette.isLight
         val veilBrush = remember(canvasBg, isLightMode) {
             if (isLightMode) {
@@ -154,8 +185,11 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .height(topInset + if (isLightMode) 54.dp else 64.dp)
+                .graphicsLayer {
+                    alpha = floatingChromeVis
+                }
                 .drawBehind {
-                    drawRect(brush = veilBrush, alpha = floatingChromeVis)
+                    drawRect(brush = veilBrush)
                 },
         )
     }
@@ -222,7 +256,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
             contentAlignment = Alignment.Center,
             modifier = Modifier.weight(1f),
         ) {
-            if (floatingChromeVis > 0.004f) {
+            if (mountFloatingChrome) {
                 var marqueeViewportWidthPx by remember(displayTitle) { mutableIntStateOf(0) }
                 var titleTextWidthPx by remember(displayTitle) { mutableIntStateOf(0) }
                 val titleOverflows = marqueeViewportWidthPx > 0 && titleTextWidthPx > marqueeViewportWidthPx
@@ -291,7 +325,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     }
 
     // Bottom-Left Floating Liquid Glass Back-to-Top Orb (1:1 visual parity with Top-Left Back Orb!)
-    if (floatingChromeVis > 0.004f) {
+    if (mountFloatingChrome) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -344,7 +378,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     // combining 144Hz scrub/droplet physics with live 120Hz horizontal-pager tracking.
     val showBottomTabPill = showFloatingScrollChrome &&
         (lowerTabBridge?.showCommentsTabState?.value == true)
-    if (floatingChromeVis > 0.004f && lowerTabBridge?.showCommentsTabState?.value == true) {
+    if (mountFloatingChrome && lowerTabBridge?.showCommentsTabState?.value == true) {
         val bridge = lowerTabBridge
         val labels = remember(isLightNovel) {
             listOf("章节目录", if (isLightNovel) "评论" else "吐槽")

@@ -273,15 +273,20 @@ half4 main(float2 coord) {
     }
 
     // Glasmio dual-layer backdrop-aware BigGlow + LittleGlow opening/press illumination
+    // (luma-safe dark dodge headroom keeps full 4x sparkle on dark OLED backdrops while
+    // preventing bright cards/covers behind dark glass from blowing out into neon white-pink).
     if (uGlowParams.x > 0.001 || uGlowParams.y > 0.001) {
+        float colLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        float brightDamp = smoothstep(0.12, 0.34, colLuma) * uDark;
+        float safeGain = mix(uGlowParams.z, min(uGlowParams.z, 1.32), brightDamp);
         float bigA = uGlowParams.x;
         if (bigA > 0.001) {
             float3 bigC = float3(
                 dot(color, float3(1.1575, -0.1431, -0.0144)),
                 dot(color, float3(-0.0425, 1.0570, -0.0145)),
                 dot(color, float3(-0.0426, -0.1430, 1.1856))
-            ) + float3(0.05);
-            color = mix(color, max(bigC, 0.0), bigA);
+            ) + float3(0.05 * (1.0 - 0.55 * brightDamp));
+            color = mix(color, clamp(bigC, 0.0, 1.0), bigA);
         }
         if (uGlowParams.y > 0.001) {
             float2 dg = (coord - uGlowPosRad.xy) / max(uGlowPosRad.zw, float2(1.0));
@@ -292,8 +297,8 @@ half4 main(float2 coord) {
                 dot(color, float3(1.3937, -0.3577, -0.0360)),
                 dot(color, float3(-0.1063, 1.1424, -0.0361)),
                 dot(color, float3(-0.1064, -0.3575, 1.4639))
-            ) * uGlowParams.z + float3(0.065 * uDark);
-            color = mix(color, max(litC, 0.0), litA);
+            ) * safeGain + float3(0.065 * uDark * (1.0 - brightDamp));
+            color = mix(color, clamp(litC, 0.0, 1.0), litA);
         }
     }
 
@@ -369,6 +374,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     @Suppress("UNUSED_PARAMETER") isDockAnchorProvider: (() -> Boolean)? = null,
     panelTintOverride: Color = Color.Unspecified,
     anchorTintOverride: Color = Color.Unspecified,
+    brightnessOverride: Float = Float.NaN,
     pointerOverlayProvider: () -> Offset = { Offset.Unspecified },
     pointerPressedProvider: () -> Boolean = { false },
     reserveRectProvider: () -> Rect? = { null },
@@ -383,6 +389,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     val latestBlur by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
     val latestPanelTintOverride by rememberUpdatedState(panelTintOverride)
     val latestAnchorTintOverride by rememberUpdatedState(anchorTintOverride)
+    val latestBrightnessOverride by rememberUpdatedState(brightnessOverride)
     val latestPointer by rememberUpdatedState(pointerOverlayProvider)
     val latestPressed by rememberUpdatedState(pointerPressedProvider)
     val latestReserveRect by rememberUpdatedState(reserveRectProvider)
@@ -451,12 +458,8 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 }
                 // Match resting SinglePassAgslLiquidGlass (Chrome top capsule), FloatingBottomMiniDock, and
                 // TRUE_REFRACTION_FUSED_DUAL_AGSL (Dock orb — unified with ios27ChromeTint in SinglePassAgslLiquidGlass)
-                // 1:1 including exact tint-alpha scaling so Dock `+`/`×` popover handoff has 0 brightness jump.
-                val defaultAnchorTint = if (latestIsDark) {
-                    Color(0xFF1E1E28).copy(alpha = (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f)
-                } else {
-                    Color.White.copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f)
-                }
+                // 1:1 via shared `resolveChromeAnchorTint` so popover close handoff has 0 brightness jump.
+                val defaultAnchorTint = resolveChromeAnchorTint(isDark = latestIsDark, blurLevel = blur)
                 val anchorTint = if (latestAnchorTintOverride.isSpecified) {
                     latestAnchorTintOverride
                 } else {
@@ -490,10 +493,10 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 } else {
                     baseTMat
                 }
-                val panelContainedInAnchor = pRect.left >= aRect.left - 1.5f &&
-                    pRect.top >= aRect.top - 1.5f &&
-                    pRect.right <= aRect.right + 1.5f &&
-                    pRect.bottom <= aRect.bottom + 1.5f
+                val panelContainedInAnchor = pRect.left >= aRect.left - 2.5f &&
+                    pRect.top >= aRect.top - 2.5f &&
+                    pRect.right <= aRect.right + 2.5f &&
+                    pRect.bottom <= aRect.bottom + 2.5f
                 val settledOnAnchor = snap.useOpposingGradientUnion &&
                     snap.hasAnchorBody &&
                     snap.contentAlpha <= 0.045f &&
@@ -569,7 +572,13 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     } else {
                         shadowSpreadPx = panelShadowSpreadPx
                         shadowOffYPx = panelShadowOffYPx
-                        shadowOp = panelShadowOp * shadowT
+                        // Dark resting orbs/capsules have 0 outer shadow; taper dark popover drop shadow
+                        // cleanly to 0 before landing handoff so no residual outer halo snaps away.
+                        shadowOp = if (latestIsDark && snap.hasAnchorBody) {
+                            panelShadowOp * (shadowT * popupSmoothStep(0.0f, 0.25f, tMat))
+                        } else {
+                            panelShadowOp * shadowT
+                        }
                     }
                     val neckPadPx = if (snap.hasAnchorBody) ceil(snap.neckBlendPx * 0.5f) else 0f
                     val shadowPadPx = AppleFloatingGlassShadowSpec.padPx(
@@ -680,17 +689,28 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val anchorDarkBright = 0.36f + blur * 0.28f
                     val panelDarkBright = 0.22f + blur * 0.16f
                     val effDarkBright = anchorDarkBright + (panelDarkBright - anchorDarkBright) * tMat
-                    val effBright = (0.06f + blur * 0.52f) * lightF + effDarkBright * darkF
+                    val lightBright = if (latestBrightnessOverride.isFinite()) {
+                        latestBrightnessOverride
+                    } else {
+                        ios27LightGlassBrightness(blur)
+                    }
+                    val effBright = lightBright * lightF + effDarkBright * darkF
 
                     val anchorDarkSat = 1.12f
                     val panelDarkSat = 1.04f
                     val effDarkSat = anchorDarkSat + (panelDarkSat - anchorDarkSat) * tMat
-                    val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + effDarkSat * darkF
+                    val effSat = IOS27_LIGHT_GLASS_SATURATION * lightF + effDarkSat * darkF
 
                     val effDimming = 0f
                     val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.94f + blur * 0.14f) * darkF
 
-                    val effDarkRimGain = 0.06f
+                    // Match resting Dark Chrome / ContactGroup / Dock AGSL rim (`0.09f`) bit-for-bit at
+                    // tMat -> 0 while keeping expanded dark popover panels softly restrained (`0.06f`).
+                    val effDarkRimGain = if (snap.hasAnchorBody) {
+                        0.09f + (0.06f - 0.09f) * tMat
+                    } else {
+                        0.06f
+                    }
                     // Match resting Chrome / Wash capsule outer rim brightness bit-for-bit at tMat -> 0:
                     // real resting capsules have specular rim `0.30 * defaultAnchorTint.alpha` (attenuated by
                     // `(1 - extraWashAlpha)` when a color-wash veil sits on top), while popover `uRimGain`

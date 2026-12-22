@@ -371,21 +371,41 @@ internal object AmbientWaterfallRenderer {
             }
 
             com.squartor.reader.model.LightWaterfallFilter.split -> {
-                // Fuji film Split Toning: gentle natural saturation + theme-tinted lifted shadow floor
-                val satMatrix = ColorMatrix().apply { setSaturation(if (isLight) 0.72f else 0.78f) }
-                val slope = if (isLight) 0.72f else 0.76f
-                val lift = if (isLight) 0.30f else 0.16f
-                val t = if (isLight) wash.backdropTop else wash.backdropMid
-                val toneMatrix = ColorMatrix(
-                    floatArrayOf(
-                        slope, 0f, 0f, 0f, t.red * lift * 255f,
-                        0f, slope, 0f, 0f, t.green * lift * 255f,
-                        0f, 0f, slope, 0f, t.blue * lift * 255f,
-                        0f, 0f, 0f, 1f, 0f,
-                    ),
-                )
-                toneMatrix.preConcat(satMatrix)
-                toneMatrix
+                if (isLight) {
+                    // Light Fuji Classic Chrome clear film: subtly dimmed neutral gallery tone with
+                    // whisper-light cool film shadow separation (zero theme veil) so pure zero-fog
+                    // Liquid Glass & theme-accent ink read cleanly over vivid covers.
+                    val satMatrix = ColorMatrix().apply { setSaturation(0.84f) }
+                    val slope = 0.78f
+                    val lift = 0.045f
+                    val coolFilmShadow = Color(0xFFC8D8EA)
+                    val toneMatrix = ColorMatrix(
+                        floatArrayOf(
+                            slope, 0f, 0f, 0f, coolFilmShadow.red * lift * 255f,
+                            0f, slope, 0f, 0f, coolFilmShadow.green * lift * 255f,
+                            0f, 0f, slope, 0f, coolFilmShadow.blue * lift * 255f,
+                            0f, 0f, 0f, 1f, 0f,
+                        ),
+                    )
+                    toneMatrix.preConcat(satMatrix)
+                    toneMatrix
+                } else {
+                    // Dark Fuji film Split Toning: gentle natural saturation + theme-tinted lifted shadow floor
+                    val satMatrix = ColorMatrix().apply { setSaturation(0.78f) }
+                    val slope = 0.76f
+                    val lift = 0.16f
+                    val t = wash.backdropMid
+                    val toneMatrix = ColorMatrix(
+                        floatArrayOf(
+                            slope, 0f, 0f, 0f, t.red * lift * 255f,
+                            0f, slope, 0f, 0f, t.green * lift * 255f,
+                            0f, 0f, slope, 0f, t.blue * lift * 255f,
+                            0f, 0f, 0f, 1f, 0f,
+                        ),
+                    )
+                    toneMatrix.preConcat(satMatrix)
+                    toneMatrix
+                }
             }
 
             com.squartor.reader.model.LightWaterfallFilter.obsidianSkylight -> {
@@ -409,21 +429,45 @@ internal object AmbientWaterfallRenderer {
             }
 
             com.squartor.reader.model.LightWaterfallFilter.cinema -> {
-                // 100% full-color vibrant covers gently toned for crisp floating glass cards
-                val satMatrix = ColorMatrix().apply { setSaturation(if (isLight) 1.15f else 1.14f) }
-                val slope = if (isLight) 0.78f else 0.86f
-                val liftWeight = if (isLight) 0.12f else 0.04f
-                val c = wash.cinemaVeil
-                val dimMatrix = ColorMatrix(
+                if (isLight) {
+                    ColorMatrix().apply { setSaturation(1.06f) }
+                } else {
+                    // Dark True-Color Cinema: vivid covers gently toned for crisp dark floating glass cards
+                    val satMatrix = ColorMatrix().apply { setSaturation(1.14f) }
+                    val slope = 0.86f
+                    val liftWeight = 0.04f
+                    val c = wash.cinemaVeil
+                    val dimMatrix = ColorMatrix(
+                        floatArrayOf(
+                            slope, 0f, 0f, 0f, c.red * liftWeight * 255f,
+                            0f, slope, 0f, 0f, c.green * liftWeight * 255f,
+                            0f, 0f, slope, 0f, c.blue * liftWeight * 255f,
+                            0f, 0f, 0f, 1f, 0f,
+                        ),
+                    )
+                    dimMatrix.preConcat(satMatrix)
+                    dimMatrix
+                }
+            }
+
+            com.squartor.reader.model.LightWaterfallFilter.halftone -> {
+                // Fallback ColorMatrix for API < 33 / Robolectric (API 33+ runs GPU AGSL 45° halftone shader)
+                val s = if (isLight) wash.duotoneShadow else Color(0xFF070709)
+                val h = if (isLight) wash.duotoneHighlight else Color(0xFF32343A)
+                val dr = h.red - s.red
+                val dg = h.green - s.green
+                val db = h.blue - s.blue
+                val lr = 0.2126f
+                val lg = 0.7152f
+                val lb = 0.0722f
+                ColorMatrix(
                     floatArrayOf(
-                        slope, 0f, 0f, 0f, c.red * liftWeight * 255f,
-                        0f, slope, 0f, 0f, c.green * liftWeight * 255f,
-                        0f, 0f, slope, 0f, c.blue * liftWeight * 255f,
+                        dr * lr, dr * lg, dr * lb, 0f, s.red * 255f,
+                        dg * lr, dg * lg, dg * lb, 0f, s.green * 255f,
+                        db * lr, db * lg, db * lb, 0f, s.blue * 255f,
                         0f, 0f, 0f, 1f, 0f,
                     ),
                 )
-                dimMatrix.preConcat(satMatrix)
-                dimMatrix
             }
         }
         return ColorMatrixColorFilter(matrix).also {
@@ -455,6 +499,7 @@ internal object AmbientWaterfallRenderer {
         useAgslGradientMap: Boolean = false,
         skipScrimOverlay: Boolean = false,
         useAgslObsidianSkylight: Boolean = false,
+        useAgslHalftone: Boolean = false,
     ) {
         val bgArgb = bgColor.toArgb()
         val useStyledStage = washSeedColor != Color.Unspecified
@@ -542,15 +587,20 @@ internal object AmbientWaterfallRenderer {
                 canvas.drawRect(0f, 0f, w, waterfallBottomY + 2f, clearPaint)
                 clearPaint.shader = null
             } else {
-                // Non-duotone/tritone filters (`tinted`, `split`, `cinema`, `aurora`):
-                // Clean pure `#FFFFFF` cover gaps in Light Mode and pure `#000000` OLED cover gaps in Dark Mode!
+                // Non-duotone/tritone filters (`split`, `cinema`, `obsidianSkylight`, `halftone`):
+                // For Light AGSL `halftone`, mid-deep neutral `#646464` cover gutters clearly frame every
+                // tilted manga cover without merging bright cover skies into white blobs (matching Stats Wall).
                 if (!skipFullClear && waterfallBottomY < h) {
                     clearPaint.shader = null
                     clearPaint.color = bgArgb
                     canvas.drawRect(0f, waterfallBottomY, w, h, clearPaint)
                 }
                 clearPaint.shader = null
-                clearPaint.color = if (isLight) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+                clearPaint.color = when {
+                    isLight && useAgslHalftone -> 0xFF646464.toInt()
+                    isLight -> 0xFFFFFFFF.toInt()
+                    else -> 0xFF000000.toInt()
+                }
                 canvas.drawRect(0f, 0f, w, waterfallBottomY + 2f, clearPaint)
             }
         } else {
@@ -564,7 +614,7 @@ internal object AmbientWaterfallRenderer {
 
         val bitmapPaint = if (useCompactTiles) swBitmapPaint else hwBitmapPaint
         val dstRectF = if (useCompactTiles) swDstRectF else hwDstRectF
-        bitmapPaint.colorFilter = if (useStyledStage && !useAgslGradientMap && !useAgslObsidianSkylight) {
+        bitmapPaint.colorFilter = if (useStyledStage && !useAgslGradientMap && !useAgslObsidianSkylight && !useAgslHalftone) {
             resolveWaterfallColorFilter(washSeedColor, filterMode, isLight)
         } else {
             null

@@ -114,7 +114,7 @@ enum class LightWaterfallFilter(
     ),
     split(
         label = "富士分离色调",
-        description = "保留书封淡雅自然本色，仅将暗部黑线染为主题色，日系胶片最耐看。",
+        description = "清澈日系胶片质感，保留通透自然书封原色与极轻暗部冷调分离，配无染色清澈玻璃。",
     ),
     obsidianSkylight(
         label = "黑曜天光",
@@ -122,21 +122,39 @@ enum class LightWaterfallFilter(
     ),
     cinema(
         label = "原彩影院柔幕",
-        description = "保留 100% 饱满动漫原彩不染色，叠加克制主题微光暗幕托起纯透玻璃。",
+        description = "深色影院柔幕，保留书封鲜活原彩与克制暗调层次，搭配深色液态玻璃。",
+    ),
+    halftone(
+        label = "漫画网点",
+        description = "45° 日漫印刷网点，点径随封面明暗有大有小；浅色沿用主题水洗色调，深色融入黑曜天光。",
     );
 
+    /**
+     * Whether this Light Mode waterfall filter uses the Theme Color-Wash stage (`duotone` / `tritone` / `halftone`:
+     * theme-tinted glass wash + white ink + pastel dissolve bridge).
+     */
+    val usesLightColorWashStage: Boolean
+        get() = this == duotone || this == tritone || this == halftone
+
     companion object {
-        val lightEntries: List<LightWaterfallFilter> = listOf(duotone, tritone, tinted, split, cinema)
-        val darkEntries: List<LightWaterfallFilter> = listOf(cinema, obsidianSkylight, split, tinted)
+        val lightEntries: List<LightWaterfallFilter> = listOf(duotone, tritone, halftone)
+        val darkEntries: List<LightWaterfallFilter> = listOf(cinema, obsidianSkylight, split, halftone)
 
         fun entriesFor(isLight: Boolean): List<LightWaterfallFilter> =
             if (isLight) lightEntries else darkEntries
 
         fun coerceForBrightness(filter: LightWaterfallFilter, isLight: Boolean): LightWaterfallFilter =
             if (isLight) {
-                if (filter == obsidianSkylight) duotone else filter
+                when (filter) {
+                    duotone, tritone, halftone -> filter
+                    else -> duotone
+                }
             } else {
-                if (filter == duotone || filter == tritone) cinema else filter
+                when (filter) {
+                    duotone, tritone -> cinema
+                    tinted -> split
+                    else -> filter
+                }
             }
 
         fun fromName(
@@ -145,6 +163,7 @@ enum class LightWaterfallFilter(
         ): LightWaterfallFilter =
             when (name) {
                 "mistDecoupled", "galleryBeam" -> obsidianSkylight
+                "tinted" -> split
                 else -> entries.firstOrNull { it.name == name } ?: fallback
             }
     }

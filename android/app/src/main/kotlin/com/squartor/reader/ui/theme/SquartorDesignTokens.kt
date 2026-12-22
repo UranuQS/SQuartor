@@ -2,9 +2,11 @@ package com.squartor.reader.ui.theme
 
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -23,14 +25,17 @@ object SquartorSurfaces {
     val OpenCanvasLight: Color = Color(0xFFFFFFFF)
     val OpenCanvasDark: Color = Color(0xFF000000)
 
-    val GroupedCanvasLight: Color = Color(0xFFF2F2F7)
+    val GroupedCanvasLight: Color = Color(0xFFFFFFFF)
     val GroupedCanvasDark: Color = Color(0xFF000000)
 
     val TonalCardLight: Color = Color(0xFFFFFFFF)
-    val TonalCardDark: Color = Color.White.copy(alpha = 0.06f)
-    val TonalBorderLight: Color = Color(0xFF10131C).copy(alpha = 0.055f)
-    val TonalBorderDark: Color = Color.White.copy(alpha = 0.065f)
-    val TonalBorderWidth: Dp = 0.5.dp
+    val TonalCardDark: Color = Color(0xFF17181E)
+    val TonalCardLightShadowTint: Color = Color(0xFF0A0D16)
+    val TonalCardLightShadowAlpha: Float = 0.095f
+    val TonalCardLightShadowSpread: Dp = 15.dp
+    val TonalBorderLight: Color = Color.Transparent
+    val TonalBorderDark: Color = Color.Transparent
+    val TonalBorderWidth: Dp = 0.dp
 
     val InsetCardLight: Color = Color(0xFFFFFFFF)
     val InsetCardDark: Color = Color(0xFF25252A)
@@ -111,7 +116,7 @@ object SquartorDimensions {
 
 object SquartorRadius {
     val CoverPosterTile: Dp = 0.dp
-    val CoverSeriesList: Dp = 7.dp
+    val CoverSeriesList: Dp = 12.dp
     val CoverSmall: Dp = 8.dp
     val CoverGrid: Dp = 10.dp
     val CoverList: Dp = 12.dp
@@ -120,7 +125,7 @@ object SquartorRadius {
 
     val Card: Dp = 18.dp
     val InsetGroup: Dp = 20.dp
-    val SettingsGroup: Dp = 22.dp
+    val SettingsGroup: Dp = 26.dp
     val Popover: Dp = 26.dp
     val BottomSheet: Dp = 30.dp
     val DeckSheet: Dp = 32.dp
@@ -142,57 +147,87 @@ object SquartorIconSizes {
 }
 
 object SquartorTypography {
-    val PageHero: TextStyle = TextStyle(
+    internal val BasePageHero: TextStyle = TextStyle(
         fontSize = 30.sp,
         lineHeight = 36.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = appleOpticalTracking(30.sp, isCjk = true),
     )
 
-    val TopBarTitle: TextStyle = TextStyle(
+    internal val BaseTopBarTitle: TextStyle = TextStyle(
         fontSize = 19.5.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = appleOpticalTracking(19.5.sp, isCjk = true),
     )
 
-    val SheetTitle: TextStyle = TextStyle(
+    internal val BaseSheetTitle: TextStyle = TextStyle(
         fontSize = 17.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = appleOpticalTracking(17.sp, isCjk = true),
     )
 
-    val CardTitle: TextStyle = TextStyle(
+    internal val BaseCardTitle: TextStyle = TextStyle(
         fontSize = 15.5.sp,
         lineHeight = 21.sp,
         fontWeight = FontWeight.SemiBold,
     )
 
-    val Body: TextStyle = TextStyle(
+    internal val BaseBody: TextStyle = TextStyle(
         fontSize = 15.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.Normal,
     )
 
-    val Subhead: TextStyle = TextStyle(
+    internal val BaseSubhead: TextStyle = TextStyle(
         fontSize = 13.5.sp,
         lineHeight = 19.sp,
         fontWeight = FontWeight.Medium,
     )
 
-    val Caption: TextStyle = TextStyle(
+    internal val BaseCaption: TextStyle = TextStyle(
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Normal,
     )
 
-    val MicroBadge: TextStyle = TextStyle(
+    internal val BaseMicroBadge: TextStyle = TextStyle(
         fontSize = 11.sp,
         lineHeight = 14.sp,
         fontWeight = FontWeight.Medium,
         fontFeatureSettings = "tnum",
     )
+
+    @Composable
+    private fun withActiveUiFont(base: TextStyle): TextStyle {
+        val fontFamily = LocalSquartorUiFontFamily.current
+        return if (fontFamily === FontFamily.Default) base else base.copy(fontFamily = fontFamily)
+    }
+
+    val PageHero: TextStyle
+        @Composable get() = withActiveUiFont(BasePageHero)
+
+    val TopBarTitle: TextStyle
+        @Composable get() = withActiveUiFont(BaseTopBarTitle)
+
+    val SheetTitle: TextStyle
+        @Composable get() = withActiveUiFont(BaseSheetTitle)
+
+    val CardTitle: TextStyle
+        @Composable get() = withActiveUiFont(BaseCardTitle)
+
+    val Body: TextStyle
+        @Composable get() = withActiveUiFont(BaseBody)
+
+    val Subhead: TextStyle
+        @Composable get() = withActiveUiFont(BaseSubhead)
+
+    val Caption: TextStyle
+        @Composable get() = withActiveUiFont(BaseCaption)
+
+    val MicroBadge: TextStyle
+        @Composable get() = withActiveUiFont(BaseMicroBadge)
 
     fun TextStyle.tabularNumbers(): TextStyle = copy(fontFeatureSettings = "tnum")
 }
@@ -232,6 +267,29 @@ object SquartorMotion {
         dampingRatio = 0.96f,
         stiffness = 280f,
         visibilityThreshold = HeroCloseVisibilityThreshold,
+    )
+
+    /**
+     * Canonical full-app bottom Dock retreat (down) & rise (up) physical springs shared 1:1 across
+     * Reader Hero, Online Detail, Annotations Zoom, Bookshelf Series Modal, and all Subpages.
+     */
+    const val DockRetreatOpenDamping: Float = 1.0f
+    const val DockRetreatOpenStiffness: Float = 420f
+    const val DockRetreatCloseDamping: Float = 0.92f
+    const val DockRetreatCloseStiffness: Float = 220f
+    const val DockRetreatRiseDepthThreshold: Float = 0.62f
+    const val DockRetreatVisibilityThreshold: Float = 0.0005f
+    val DockRetreatTravelDp: Dp = 176.dp
+
+    val DockRetreatDown: SpringSpec<Float> = spring(
+        dampingRatio = DockRetreatOpenDamping,
+        stiffness = DockRetreatOpenStiffness,
+        visibilityThreshold = DockRetreatVisibilityThreshold,
+    )
+    val DockRetreatUp: SpringSpec<Float> = spring(
+        dampingRatio = DockRetreatCloseDamping,
+        stiffness = DockRetreatCloseStiffness,
+        visibilityThreshold = DockRetreatVisibilityThreshold,
     )
 
     const val HeroCloseVisibilityThreshold: Float = 0.0005f

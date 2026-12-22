@@ -41,6 +41,7 @@ internal data class GlasmioLiquidMenuMorphFrame(
     val portalBlur: Float = 0f,
     val lensHeight: Float = 0f,
     val lensAmount: Float = 0f,
+    val borderlessAnchorCenter: Offset = Offset.Zero,
 )
 
 internal data class GlasmioLiquidMenuSpringSpec(val dampingRatio: Float, val response: Float) {
@@ -561,6 +562,47 @@ internal class GlasmioLiquidMenuMorphMotion {
             return
         }
         val diameter = if (closingPoint != null) target.width else initialIncomingDiameter()
+        val collapseTravel = hypot(destination.center.x - target.center.x, destination.center.y - target.center.y)
+        val isWidePanelToCompactOrb = closingPoint == null &&
+            destination.width > target.width * 3.2f &&
+            collapseTravel > 120f * density
+        if (isWidePanelToCompactOrb) {
+            // Wide input/edit morphing panels closing across the screen into an edge-anchored 44dp orb:
+            // synchronize horizontal/vertical travel with incomingScale on AbsorbSpring so the shrinking
+            // panel stays strictly inside the convex hull between open window and resting orb (zero
+            // off-screen horizontal shoot-off and zero violent -80dp kick while keyboard dismisses).
+            val prevSource = frame.sourceLobe
+            val sourceWasBuried = sourceContent.value < 0.02f || (
+                prevSource != null &&
+                    isGlasmioOutgoingBuried(prevSource, frame.bounds, frame.radiusX, frame.radiusY, frame.smoothing)
+                )
+            if (sourceWasBuried) {
+                sourceX.reset(x.value)
+                sourceY.reset(y.value)
+            }
+            x.target(target.center.x, AbsorbSpring)
+            y.target(target.center.y, AbsorbSpring)
+            recoilY.target(target.center.y, AbsorbSpring)
+            width.target(destination.width, AbsorbSpring)
+            height.target(destination.width, AbsorbSpring)
+            incomingScale.target(diameter / destination.width, AbsorbSpring)
+            radiusX.target(destination.width / 2f, AbsorbSpring)
+            radiusY.target(destination.width / 2f, AbsorbSpring)
+            sourceX.target(target.center.x, AbsorbSpring)
+            sourceY.target(target.center.y, AbsorbSpring)
+            sourceWidth.target(target.width, AbsorbSpring)
+            sourceHeight.target(target.height, AbsorbSpring)
+            sourceScale.target(1f, AbsorbSpring)
+            kick.target(0f, KickSpring)
+            sourceKick.target(if (sourceKickReleased) 0f else kickAmount(4f), KickSpring)
+            content.target(0f, AbsorbSpring)
+            sourceContent.target(1f, AbsorbSpring)
+            smoothing.target(
+                if (smoothingReleased) 0f else 20f * density,
+                if (smoothingReleased) SmoothingReleaseSpring else AbsorbSmoothingSpring,
+            )
+            return
+        }
         x.target(target.center.x, CollapseSpring)
         y.target(target.center.y, GlasmioGlassExpansionSpring)
         recoilY.target(target.center.y, GlasmioGlassExpansionSpring)
@@ -585,28 +627,40 @@ internal class GlasmioLiquidMenuMorphMotion {
     }
 
     private fun visuallyCollapsed(frame: GlasmioLiquidMenuMorphFrame): Boolean {
-        if (abs(sourceScale.value - 1f) > 0.018f || abs(sourceScale.velocity) > 0.22f) return false
-        if (abs(sourceX.velocity) > 48f || abs(sourceY.velocity) > 48f ||
-            abs(sourceWidth.velocity) > 48f || abs(sourceHeight.velocity) > 48f
+        val scaleEps = if (largeSheetMode) 0.018f else 0.0015f
+        val scaleVelEps = if (largeSheetMode) 0.22f else 0.03f
+        val posVelEps = if (largeSheetMode) 48f else 8f
+        if (abs(sourceScale.value - 1f) > scaleEps || abs(sourceScale.velocity) > scaleVelEps) return false
+        if (abs(sourceX.velocity) > posVelEps || abs(sourceY.velocity) > posVelEps ||
+            abs(sourceWidth.velocity) > posVelEps || abs(sourceHeight.velocity) > posVelEps
         ) return false
-        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 60f)) return false
+        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > (if (largeSheetMode) 60f else 18f))) {
+            return false
+        }
         val shell = frame.sourceLobe ?: return false
-        val shellEps = if (largeSheetMode) 1.6f else 1.4f
+        val shellEps = if (largeSheetMode) 1.6f else 0.12f
         val target = closingBounds
         if (abs(shell.left - target.left) > shellEps || abs(shell.top - target.top) > shellEps ||
             abs(shell.right - target.right) > shellEps || abs(shell.bottom - target.bottom) > shellEps
         ) return false
         val incoming = frame.bounds
-        val inEps = if (largeSheetMode) 2.6f else 2.2f
-        val sourceOpacitySettled = if (closingPoint != null) frame.sourceOpacity < 0.035f else frame.sourceOpacity > 0.985f
+        val inEps = if (largeSheetMode) 2.6f else 0.35f
+        val sourceOpacitySettled = if (closingPoint != null) {
+            frame.sourceOpacity < 0.035f
+        } else {
+            frame.sourceOpacity > (if (largeSheetMode) 0.985f else 0.996f)
+        }
+        val kickEps = if (largeSheetMode) 2.8f else 0.8f
+        val sourceKickEps = if (largeSheetMode) 2.8f else 0.15f
+        val smoothingEps = if (largeSheetMode) 9.5f else 2.5f
         // Once incoming is tucked inside shell, opposing-gradient smoothing contributes 0px on the outer
-        // boundary; relaxed sub-pixel tolerances release anchor ownership ~200-300ms earlier with zero jump.
+        // boundary; tight sub-pixel tolerances for compact menus prevent icon/orb snap on landing handoff.
         return incoming.left >= target.left - inEps && incoming.top >= target.top - inEps &&
             incoming.right <= target.right + inEps && incoming.bottom <= target.bottom + inEps &&
             frame.contentProgress < 0.035f && sourceOpacitySettled &&
             portalBlur.value < 0.04f &&
-            abs(kick.value) < 2.8f && abs(sourceKick.value) < 2.8f &&
-            frame.smoothing < 9.5f && frame.lensProgress < 0.12f
+            abs(kick.value) < kickEps && abs(sourceKick.value) < sourceKickEps &&
+            frame.smoothing < smoothingEps && frame.lensProgress < 0.12f
     }
 
     private fun largeSheetCollapsedPivot(): Offset {
@@ -725,6 +779,10 @@ internal class GlasmioLiquidMenuMorphMotion {
             portalBlur = 4f * density * portalBlur.value.coerceAtLeast(0f),
             lensHeight = lensHeight,
             lensAmount = minOf(-lensHeight, -0.001f * density),
+            borderlessAnchorCenter = Offset(
+                x = sourceX.value,
+                y = sourceY.value + (recoilY.value - sourceY.value) * 0.65f,
+            ),
         )
     }
 

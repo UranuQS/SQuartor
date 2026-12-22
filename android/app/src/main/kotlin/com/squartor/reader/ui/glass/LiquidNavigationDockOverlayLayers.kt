@@ -92,6 +92,7 @@ internal class LiquidDockTouchState {
 internal class LiquidDockActiveIconsRecordCache {
     var recorded = false
     var size = IntSize.Zero
+    var expandedWidthPx = 0
     var selectedIdx = -1
     var darkBucket = -1
     var tintArgb = 0
@@ -624,10 +625,9 @@ internal fun LiquidDockExpandedTabsOverlay(
 
                 // 内部聚焦选中层：
                 // - 静止态零离屏直绘当前高亮项；
-                // - 抬升态（Kyant0 路径）将全行活跃主题色图标与文字无裁切录制进 activeIconsLayer，
-                //   交由上方 LiquidDockDropletOverlay 的单次 Kyant0 7 波段凸透镜统一折射、放大与色散，
-                //   同时在抬升/回落过渡区间（t < 0.985）直接同层补绘未折射高亮图标，彻底消除帧间闪烁与首帧空层！
-                val cachedBridgeLayerPaint = remember { androidx.compose.ui.graphics.Paint() }
+                // - 抬升态（Kyant0 路径）在同帧先无裁切录制全行活跃主题色图标与文字进 activeIconsLayer，
+                //   紧接着由上方 Layer D Pass 2 以恒定 alpha=1f & brightness=1f 直绘凸镜放大与归位，
+                //   彻底消除三层半透夹心导致的暗陷与跳亮闪烁！
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -644,11 +644,13 @@ internal fun LiquidDockExpandedTabsOverlay(
                                 val sz = IntSize(size.width.roundToInt(), size.height.roundToInt())
                                 if (sz.width > 0 && sz.height > 0) {
                                     val sel = safeSelectedState.value
+                                    val expW = expandedPillWidthState.value.roundToPx()
                                     val darkB = (darkSurfaceFracState.value.coerceIn(0f, 1f) * 20f).roundToInt()
                                     val accentB = (settingsAccentFracState.value.coerceIn(0f, 1f) * 16f).roundToInt()
                                     val tintA = (palette.accentText.toArgb() * 31) + accentB
                                     if (!activeIconsRecordCache.recorded ||
                                         activeIconsRecordCache.size != sz ||
+                                        activeIconsRecordCache.expandedWidthPx != expW ||
                                         activeIconsRecordCache.selectedIdx != sel ||
                                         activeIconsRecordCache.darkBucket != darkB ||
                                         activeIconsRecordCache.tintArgb != tintA ||
@@ -659,32 +661,11 @@ internal fun LiquidDockExpandedTabsOverlay(
                                         }
                                         activeIconsRecordCache.recorded = true
                                         activeIconsRecordCache.size = sz
+                                        activeIconsRecordCache.expandedWidthPx = expW
                                         activeIconsRecordCache.selectedIdx = sel
                                         activeIconsRecordCache.darkBucket = darkB
                                         activeIconsRecordCache.tintArgb = tintA
                                         activeIconsRecordCache.appIsLight = appIsLight
-                                    }
-                                    // In-place seamless unrefracted bridge while Kyant0 droplet alpha
-                                    // ramps 0 -> 1 on tap-lift and 1 -> 0 on tap-land (0..0.25 fast optical handoff):
-                                    // guarantees 100% icon opacity with ZERO blink and skips completely for t >= 0.25.
-                                    if (t < 0.25f) {
-                                        val bridgeAlpha = (1f - t / 0.25f).coerceIn(0f, 1f)
-                                        val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
-                                        if (lensRectPx.width > 1f && lensRectPx.height > 1f && bridgeAlpha > 0.005f) {
-                                            val r = lensRectPx.height * 0.5f
-                                            cachedActiveClipPath.reset()
-                                            cachedActiveClipPath.addRoundRect(RoundRect(lensRectPx, CornerRadius(r, r)))
-                                            clipPath(cachedActiveClipPath, clipOp = ClipOp.Intersect) {
-                                                if (bridgeAlpha >= 0.99f) {
-                                                    drawLayer(activeIconsLayer)
-                                                } else {
-                                                    cachedBridgeLayerPaint.alpha = bridgeAlpha
-                                                    drawContext.canvas.saveLayer(lensRectPx, cachedBridgeLayerPaint)
-                                                    drawLayer(activeIconsLayer)
-                                                    drawContext.canvas.restore()
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             } else {
@@ -738,11 +719,18 @@ internal fun LiquidDockExpandedTabsOverlay(
                                             val rawT = compactProgressState.value
                                             val t = rawT.coerceIn(0f, 1f)
                                             val shrinkRaw = (feedCompactShrinkState?.value ?: 0f).coerceIn(-0.10f, 1.10f)
-                                            val useAgslZoom = useKyantDockDroplet
-                                            val magnifyScale = if (useAgslZoom || t > 0.005f) {
-                                                1f
-                                            } else {
-                                                1f + LENS_MAGNIFY * lift.value.coerceIn(0f, 1.08f)
+                                            val liftedKyantNow = useKyantDockDroplet &&
+                                                !isDockGlassSuspended &&
+                                                isLensLiftedState.value &&
+                                                lift.value > 0.005f &&
+                                                t <= 0.005f
+                                            // Record activeIconsLayer vectors natively at 1.20x when lifted so Pass 2
+                                            // samples crisp 1:1 vector glyphs at full lift instead of UV-upscaling 1.0x pixels!
+                                            val magnifyScale = when {
+                                                t > 0.005f -> 1f
+                                                liftedKyantNow -> 1f + LENS_MAGNIFY
+                                                useKyantDockDroplet -> 1f
+                                                else -> 1f + LENS_MAGNIFY * lift.value.coerceIn(0f, 1.08f)
                                             }
                                             renderEffect = null
                                             alpha = 1f

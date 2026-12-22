@@ -56,6 +56,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -209,7 +210,6 @@ fun LiquidNavigationDock(
         hasAdaptiveOverrideState = adaptiveSurfaceOverrideState != null,
         legacyPhotoOverlayMode = adaptivePhotoOverlayMode,
     )
-    val dockAdaptiveEasing = remember { CubicBezierEasing(0.32f, 0.0f, 0.20f, 1.0f) }
     val darkSurfaceFracAnim = remember { Animatable(initialDarkFrac) }
     val photoOverlayFracAnim = remember { Animatable(initialPhotoFrac) }
     LaunchedEffect(appIsLight, adaptiveSurfaceOverrideState) {
@@ -231,7 +231,7 @@ fun LiquidNavigationDock(
                     launch {
                         darkSurfaceFracAnim.animateTo(
                             targetValue = targetDark,
-                            animationSpec = tween(durationMillis = 360, easing = dockAdaptiveEasing),
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                         )
                     }
                 } else {
@@ -241,7 +241,7 @@ fun LiquidNavigationDock(
                     launch {
                         photoOverlayFracAnim.animateTo(
                             targetValue = targetPhoto,
-                            animationSpec = tween(durationMillis = 360, easing = dockAdaptiveEasing),
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                         )
                     }
                 } else {
@@ -296,7 +296,7 @@ fun LiquidNavigationDock(
                     launch {
                         adaptiveLumWeightAnim.animateTo(
                             targetValue = targetWeight,
-                            animationSpec = tween(durationMillis = 360, easing = dockAdaptiveEasing),
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                         )
                     }
                 } else {
@@ -375,6 +375,13 @@ fun LiquidNavigationDock(
         }
     }
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val shelfScrollToTopModeState = remember(sharedTopChromeHost, safeSelectedState) {
+        derivedStateOf {
+            !currentBatchModeState.value &&
+                safeSelectedState.value == 1 &&
+                sharedTopChromeHost?.tab1ScrollToTopReady == true
+        }
+    }
     // iOS 26 scroll compaction on Discover (Tab 0 back face ONLY) & Shelf (Tab 1):
     // never stays compacted when flipping back to the Tab 0 ReadingNow front face!
     val scrollCompactedByFeed by remember(sharedTopChromeHost, safeSelectedState, homeSearchFlipHost) {
@@ -770,14 +777,15 @@ fun LiquidNavigationDock(
         view.performHapticFeedback(HapticFeedbackConstants.REJECT)
     }
 
-    val isStatsShowcaseSlide = safeSelectedState.value == 2 && !hidden
+    // Unified full-app Dock retreat/rise springs (1:1 parity with Reader Hero, Online Detail,
+    // Annotations Zoom, and Series Modal: 420f critically damped down, 220f / 0.92 cushioned up).
     val slideProgressState = animateFloatAsState(
         targetValue = if (effectiveHidden) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (isStatsShowcaseSlide) 460f else if (effectiveHidden) 520f else 560f,
-            visibilityThreshold = 0.002f,
-        ),
+        animationSpec = if (effectiveHidden) {
+            com.squartor.reader.ui.theme.SquartorMotion.DockRetreatDown
+        } else {
+            com.squartor.reader.ui.theme.SquartorMotion.DockRetreatUp
+        },
         label = "dockSlide",
     )
     val isSlideVisible by remember {
@@ -956,14 +964,33 @@ fun LiquidNavigationDock(
     val settingsDarkBaseRestCapsuleFill = remember(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = resolvedSettingsPalette, blurLevel = blurLevel, isDark = true, isPhotoWall = false)
     }
-    val lightRestCapsuleStroke = remember(palette.primary) {
-        ios27DockRestingPillStrokeColorFor(palette = palette, isDark = false, isPhotoWall = false)
-    }
-    val darkBaseRestCapsuleStroke = remember(palette.primary) {
-        ios27DockRestingPillStrokeColorFor(palette = palette, isDark = true, isPhotoWall = false)
-    }
-    val darkPhotoRestCapsuleStroke = remember(palette.primary) {
-        ios27DockRestingPillStrokeColorFor(palette = palette, isDark = true, isPhotoWall = true)
+    val resolveCurrentRestPillColor: () -> Color = remember(
+        lightRestCapsuleFill,
+        settingsLightRestCapsuleFill,
+        darkBaseRestCapsuleFill,
+        settingsDarkBaseRestCapsuleFill,
+        darkPhotoRestCapsuleFill,
+        darkSurfaceFracState,
+        photoOverlayFracState,
+        settingsAccentFracState,
+    ) {
+        {
+            val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
+            val photoFrac = photoOverlayFracState.value.coerceIn(0f, 1f)
+            val sFrac = settingsAccentFracState.value.coerceIn(0f, 1f)
+            val effLightRestFill = when {
+                sFrac <= 0.001f -> lightRestCapsuleFill
+                sFrac >= 0.999f -> settingsLightRestCapsuleFill
+                else -> lerpColor(lightRestCapsuleFill, settingsLightRestCapsuleFill, sFrac)
+            }
+            val effDarkBaseRestFill = when {
+                sFrac <= 0.001f -> darkBaseRestCapsuleFill
+                sFrac >= 0.999f -> settingsDarkBaseRestCapsuleFill
+                else -> lerpColor(darkBaseRestCapsuleFill, settingsDarkBaseRestCapsuleFill, sFrac)
+            }
+            val darkRestFill = premulLerpColor(effDarkBaseRestFill, darkPhotoRestCapsuleFill, photoFrac)
+            premulLerpColor(effLightRestFill, darkRestFill, darkFrac)
+        }
     }
 
     val importSpinActive = !batchMode && importInProgress
@@ -1170,6 +1197,13 @@ fun LiquidNavigationDock(
         }
     }
 
+    val parentDockLiveSlideTick = LocalDockLiveSlideTickProvider.current
+    val combinedDockLiveSlideTick = remember(parentDockLiveSlideTick, slideProgressState) {
+        { (parentDockLiveSlideTick?.invoke() ?: 0f) + slideProgressState.value.coerceIn(0f, 1f) }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalDockLiveSlideTickProvider provides combinedDockLiveSlideTick,
+    ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1521,6 +1555,15 @@ fun LiquidNavigationDock(
                                 placeable.placeRelative(-padIntPx, 0)
                             }
                         }
+                        .drawBehind {
+                            // Keep dockKyantBackdrop freshly recorded while lifted/landing so decaying
+                            // BigGlow / puff frames never freeze stale and flash on handoff.
+                            if (lift.value > 0.005f) {
+                                glow.value
+                                buoyancy.value
+                                lens.value
+                            }
+                        }
                         .layerBackdrop(dockKyantBackdrop)
                 } else {
                     Modifier
@@ -1640,18 +1683,10 @@ fun LiquidNavigationDock(
             // =====================================================================
             LiquidDockPillBase(
                 animatedPillWidthState = animatedPillWidthState,
-                expandedPillWidthState = expandedPillWidthState,
                 fixedFullWidthState = if (useZeroLayoutOrbMorph) maxWidthState else null,
                 stretch = stretch,
                 swell = swell,
                 buoyancy = buoyancy,
-                lift = lift,
-                glow = glow,
-                glowSpread = glowSpread,
-                glowAtProvider = { touchState.glowAt },
-                batchMode = batchMode,
-                batchProgressState = batchProgressState,
-                compactProgressState = compactProgressState,
                 feedCompactShrinkState = combined44ShrinkState,
                 slideProgressState = slideProgressState,
                 vitroBackdrop = vitroBackdrop,
@@ -1664,29 +1699,16 @@ fun LiquidNavigationDock(
                 photoOverlayFracState = photoOverlayFracState,
                 adaptiveLuminanceState = smoothedLuminanceState,
                 adaptiveLumWeightState = adaptiveLumWeightState,
-                useVitroDroplet = useVitroDroplet,
                 pillGlass = pillGlass,
                 pillGlassState = pillGlassState,
                 pillShape = pillShape,
                 fallbackBorderColor = fallbackBorderColor,
-                lightRestCapsuleFill = lightRestCapsuleFill,
-                settingsLightRestCapsuleFill = settingsLightRestCapsuleFill,
-                darkBaseRestCapsuleFill = darkBaseRestCapsuleFill,
-                settingsDarkBaseRestCapsuleFill = settingsDarkBaseRestCapsuleFill,
-                darkPhotoRestCapsuleFill = darkPhotoRestCapsuleFill,
-                settingsAccentFracState = settingsAccentFracState,
-                lightRestCapsuleStroke = lightRestCapsuleStroke,
-                darkBaseRestCapsuleStroke = darkBaseRestCapsuleStroke,
-                darkPhotoRestCapsuleStroke = darkPhotoRestCapsuleStroke,
-                computeLensRectPx = computeLensRectPx,
                 computeFusionContactProgress = computeFusionContactProgress,
-                cachedShadowClipPath = cachedShadowClipPath,
                 cachedPillRimPath = cachedPillRimPath,
                 cachedRimStroke = cachedRimStroke,
                 lightOpticalRimBrush = lightOpticalRimBrush,
                 darkBaseOpticalRimBrush = darkBaseOpticalRimBrush,
                 darkPhotoOpticalRimBrush = darkPhotoOpticalRimBrush,
-                cachedUnitGlowBrush = cachedUnitGlowBrush,
                 rimStrokeWidthPx = rimStrokeWidthPx,
             )
 
@@ -1784,10 +1806,40 @@ fun LiquidNavigationDock(
                     } else {
                         null
                     },
+                    shelfScrollToTopModeState = shelfScrollToTopModeState,
+                    onShelfScrollToTop = if (sharedTopChromeHost != null) {
+                        { sharedTopChromeHost.tab1OnScrollToTop?.invoke() }
+                    } else {
+                        null
+                    },
                 )
             }
         }
             } // close dockSceneBackdrop Box
+
+            // B. 静止选中胶囊隔离在 dockKyantBackdrop 外层，抬起与归位由水滴着色器内 (1 - lift) 连续接管，0 白闪空洞
+            LiquidDockRestingPillOverlay(
+                animatedPillWidthState = animatedPillWidthState,
+                expandedPillWidthState = expandedPillWidthState,
+                fixedFullWidthState = if (useZeroLayoutOrbMorph) maxWidthState else null,
+                stretch = stretch,
+                buoyancy = buoyancy,
+                lift = lift,
+                glow = glow,
+                glowSpread = glowSpread,
+                glowAtProvider = { touchState.glowAt },
+                batchMode = batchMode,
+                batchProgressState = batchProgressState,
+                compactProgressState = compactProgressState,
+                feedCompactShrinkState = combined44ShrinkState,
+                isDockGlassSuspended = isDockGlassSuspended,
+                darkSurfaceFracState = darkSurfaceFracState,
+                useVitroDroplet = useVitroDroplet,
+                restPillColorProvider = resolveCurrentRestPillColor,
+                computeLensRectPx = computeLensRectPx,
+                cachedShadowClipPath = cachedShadowClipPath,
+                cachedUnitGlowBrush = cachedUnitGlowBrush,
+            )
 
             // C. 图标与手势跟手 Scrub 层 / 书架批量选择操作切换层（全程保持恒定容器宽度，
             //    4 个槽位在折叠/展开与 Tab 3 切页期间均由纯 GPU graphicsLayer 驱动吸入与归位，0 measureAndLayout！）
@@ -1807,22 +1859,26 @@ fun LiquidNavigationDock(
                     },
             ) {
                 // Draw-phase ink endpoints (0 Dock recompositions across Tab 0/1/2/3 transitions!)
-                val lightActiveTint = palette.accentText
-                val darkActiveTint = remember(palette.primary, palette.primarySoft) {
-                    lerpColor(palette.primary, palette.primarySoft, 0.30f)
+                val lightActiveTint = remember(palette.primary) {
+                    resolveVibrantDockActiveInk(palette.primary, isDark = false)
                 }
-                val settingsLightActiveTint = resolvedSettingsPalette.accentText
-                val settingsDarkActiveTint = remember(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft) {
-                    lerpColor(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft, 0.30f)
+                val darkActiveTint = remember(palette.primary) {
+                    resolveVibrantDockActiveInk(palette.primary, isDark = true)
                 }
-                val lightInactiveColor = Color(0xFF4A4D57)
-                val darkInactiveColor = Color(0xFF8C909E)
+                val settingsLightActiveTint = remember(resolvedSettingsPalette.primary) {
+                    resolveVibrantDockActiveInk(resolvedSettingsPalette.primary, isDark = false)
+                }
+                val settingsDarkActiveTint = remember(resolvedSettingsPalette.primary) {
+                    resolveVibrantDockActiveInk(resolvedSettingsPalette.primary, isDark = true)
+                }
+                val lightInactiveColor = Color(0xFF14151A)
+                val darkInactiveColor = Color(0xFFF2F2F7)
                 val batchActiveTint = if (appIsLight) lightActiveTint else darkActiveTint
                 val batchInactiveColor = if (appIsLight) lightInactiveColor else darkInactiveColor
                 val batchDangerTint = if (appIsLight) Color(0xFFDC3545) else Color(0xFFFF6B76)
 
                 val inactiveTintResolver: () -> Color = remember(lightInactiveColor, darkInactiveColor, darkSurfaceFracState) {
-                    { lerpColor(lightInactiveColor, darkInactiveColor, darkSurfaceFracState.value.coerceIn(0f, 1f)) }
+                    { lerpColor(lightInactiveColor, darkInactiveColor, resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value)) }
                 }
                 val activeTintResolver: () -> Color = remember(
                     lightActiveTint,
@@ -1848,7 +1904,7 @@ fun LiquidNavigationDock(
                         } else {
                             lerpColor(darkActiveTint, settingsDarkActiveTint, sFrac)
                         }
-                        lerpColor(lTint, dTint, darkSurfaceFracState.value.coerceIn(0f, 1f))
+                        lerpColor(lTint, dTint, resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value))
                     }
                 }
                 val inactiveLabelColorProducer = remember(inactiveTintResolver) {
@@ -2235,6 +2291,12 @@ fun LiquidNavigationDock(
                         } else {
                             null
                         },
+                        shelfScrollToTopModeState = shelfScrollToTopModeState,
+                        onShelfScrollToTop = if (sharedTopChromeHost != null) {
+                            { sharedTopChromeHost.tab1OnScrollToTop?.invoke() }
+                        } else {
+                            null
+                        },
                         zeroLayoutMode = true,
                     )
                 }
@@ -2258,9 +2320,11 @@ fun LiquidNavigationDock(
                 targetPillWidthDp = (maxWidth - ((ORB_SIZE_DP + 8f) * 0.5f).dp).coerceAtLeast(240.dp),
                 computeLensRectPx = computeLensRectPx,
                 pressScaleProvider = dockPressScaleProvider,
+                restPillColorProvider = resolveCurrentRestPillColor,
                 appIsLight = appIsLight,
                 darkSurfaceFracState = darkSurfaceFracState,
             )
         } // close wrapContent Box
     }
+    } // end LocalDockLiveSlideTickProvider
 }

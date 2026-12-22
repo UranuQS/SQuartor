@@ -1,11 +1,9 @@
 package com.squartor.reader.ui.reader
 
 import com.squartor.reader.ui.icons.SquartorIcons
-import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,12 +28,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -50,7 +48,6 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.glassPressable
-import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -73,9 +70,13 @@ internal fun ReaderSettingsBookOverrideBanner(
         enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
         exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
     ) {
-        val stripBg = glass.solidAccentCard(accentTint)
-        val actionNeutralFill = glass.solidCard
-        val actionAccentFill = glass.solidCard
+        val stripBg = glass.solidCard
+        val actionNeutralFill = if (glass.dark) {
+            Color.White.copy(alpha = 0.09f)
+        } else {
+            Color.Black.copy(alpha = 0.055f)
+        }
+        val actionAccentFill = glass.solidSelectedFill
         val bannerCloseFill = glass.solidOrb
         val stripShape = RoundedCornerShape(16.dp)
         Column(
@@ -100,9 +101,9 @@ internal fun ReaderSettingsBookOverrideBanner(
             ) {
                 Text(
                     text = statusText,
-                    color = if (diffCount > 0) accentTint else glass.muted,
+                    color = if (diffCount > 0) glass.text else glass.muted,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = if (diffCount > 0) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -193,7 +194,7 @@ internal fun ReaderSettingsBookOverrideBanner(
                 ) {
                     Text(
                         text = "设为通用版式",
-                        color = accentTint,
+                        color = glass.solidSelectedInk,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -350,61 +351,61 @@ internal fun ReaderSettingsHomePage(
                 onClick = { onNavigate(ReaderSettingsRoute.Prefs) },
             )
         } else {
-            // Novel Home: Paper swatches + Auto-night + FontSize slider + Font strip + Flow cards + 2 drill-down rows
-            Column(
+            // Novel Home: Unified Paper Picker + Auto-Night grouped card + FontSize slider + Font strip + Flow cards + 2 drill-down rows
+            ReaderPaperAndAutoNightCard(
+                effectiveStyle = effectiveStyle,
+                palette = palette,
+                themeSwatchColor = themeSwatchColor,
+                accentTint = accentTint,
+                glass = glass,
+                isInteractive = isInteractive,
+                updateOverridableStyle = updateOverridableStyle,
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer { alpha = ghostOthersAlpha },
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                ReaderPaperSwatchesRow(
-                    effectiveStyle = effectiveStyle,
-                    palette = palette,
-                    themeSwatchColor = themeSwatchColor,
-                    accentTint = accentTint,
-                    glass = glass,
-                    isInteractive = isInteractive,
-                    updateOverridableStyle = updateOverridableStyle,
-                )
+            )
 
-                ReaderMiniToggleChip(
-                    title = "日夜纸张自动联动",
-                    checked = effectiveStyle.autoNightPaper,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (ghostOthersAlpha > 0.005f) {
+                            val r = 18.dp.toPx()
+                            drawRoundRect(
+                                color = glass.solidCard.copy(alpha = glass.solidCard.alpha * ghostOthersAlpha),
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
+                    }
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp),
+            ) {
+                ReaderSheetSliderRow(
+                    label = "字号",
+                    valueLabel = "${displayStyle.fontSize.roundToInt()}",
+                    value = displayStyle.fontSize,
+                    min = 14f,
+                    max = 32f,
+                    step = 1f,
                     palette = palette,
                     glass = glass,
                     enabled = isInteractive,
-                    onCheckedChange = { checked ->
-                        updateOverridableStyle { it.copy(autoNightPaper = checked) }
+                    isActivelyDragging = activeDraggingControl == ReaderLensControlId.FontSize,
+                    ghostOthersAlpha = ghostOthersAlpha,
+                    continuousWhileDragging = true,
+                    onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.FontSize, dragging) },
+                    onDragValueChange = { raw ->
+                        val clamped = raw.coerceIn(14f, 32f)
+                        updateTypographyDraft { it.copy(fontSize = clamped) }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    onValueChange = { next ->
+                        val stepped = next.roundToInt().toFloat().coerceIn(14f, 32f)
+                        updateOverridableStyle { it.copy(fontSize = stepped) }
+                    },
+                    modifier = Modifier.graphicsLayer {
+                        alpha = if (activeDraggingControl == ReaderLensControlId.FontSize) 1f else ghostOthersAlpha
+                    },
                 )
             }
-
-            ReaderSheetSliderRow(
-                label = "字号",
-                valueLabel = "${displayStyle.fontSize.roundToInt()}",
-                value = displayStyle.fontSize,
-                min = 14f,
-                max = 32f,
-                step = 1f,
-                palette = palette,
-                glass = glass,
-                enabled = isInteractive,
-                isActivelyDragging = activeDraggingControl == ReaderLensControlId.FontSize,
-                continuousWhileDragging = true,
-                onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.FontSize, dragging) },
-                onDragValueChange = { raw ->
-                    val clamped = raw.coerceIn(14f, 32f)
-                    updateTypographyDraft { it.copy(fontSize = clamped) }
-                },
-                onValueChange = { next ->
-                    val stepped = next.roundToInt().toFloat().coerceIn(14f, 32f)
-                    updateOverridableStyle { it.copy(fontSize = stepped) }
-                },
-                modifier = Modifier.graphicsLayer {
-                    alpha = if (activeDraggingControl == ReaderLensControlId.FontSize) 1f else ghostOthersAlpha
-                },
-            )
 
             ReaderFontHorizontalStrip(
                 activeFontPath = effectiveStyle.fontPath,
@@ -474,7 +475,7 @@ internal fun ReaderSettingsHomePage(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 50.dp, end = 14.dp)
+                        .padding(start = 48.dp, end = 14.dp)
                         .height(0.5.dp)
                         .background(glass.solidHairline),
                 )
@@ -502,7 +503,7 @@ internal fun readerBackgroundLabel(bgId: ReaderBackgroundId): String = when (bgI
 }
 
 @Composable
-internal fun ReaderPaperSwatchesRow(
+internal fun ReaderPaperAndAutoNightCard(
     effectiveStyle: ReadingStyle,
     palette: AppPalette,
     themeSwatchColor: Color,
@@ -512,90 +513,76 @@ internal fun ReaderPaperSwatchesRow(
     updateOverridableStyle: ((ReadingStyle) -> ReadingStyle) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptic = LocalHapticFeedback.current
+    @Suppress("UNUSED_EXPRESSION")
+    themeSwatchColor
     val latestEffectiveStyle by rememberUpdatedState(effectiveStyle)
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        val paperOptions = listOf(
+    val paperOptions = remember {
+        listOf(
             ReaderBackgroundId.paper to "米白",
             ReaderBackgroundId.green to "纯白",
             ReaderBackgroundId.warm to "暖棕",
             ReaderBackgroundId.black to "纯黑",
             ReaderBackgroundId.theme to "主题",
         )
-        paperOptions.forEach { (bgId, bgLabel) ->
-            val swatchColor = if (bgId == ReaderBackgroundId.theme) {
-                themeSwatchColor
-            } else {
-                readerPalettes[bgId]?.background ?: glass.innerCard
-            }
-            val selected = effectiveStyle.readerBackground == bgId
-            val swatchShape = RoundedCornerShape(12.dp)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier
-                    .glassPressable(
-                        onClick = {
-                            val turnOffAutoNight = (glass.dark || !palette.isLight) &&
-                                latestEffectiveStyle.autoNightPaper &&
-                                (bgId == ReaderBackgroundId.paper || bgId == ReaderBackgroundId.green)
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            updateOverridableStyle { cur ->
-                                cur.copy(
-                                    readerBackground = bgId,
-                                    autoNightPaper = if (turnOffAutoNight) false else cur.autoNightPaper,
-                                )
-                            }
-                        },
-                        shape = swatchShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        enabled = isInteractive,
-                        haptic = null,
-                        isDarkSurface = glass.dark,
-                        contentDescription = bgLabel,
+    }
+    val paperSwatches = remember(glass.solidSelectedFill) {
+        mapOf(
+            ReaderBackgroundId.paper to (readerPalettes[ReaderBackgroundId.paper]?.background ?: Color(0xFFF2E5CF)),
+            ReaderBackgroundId.green to (readerPalettes[ReaderBackgroundId.green]?.background ?: Color.White),
+            ReaderBackgroundId.warm to Color(0xFF3A281E),
+            ReaderBackgroundId.black to Color(0xFF000000),
+            ReaderBackgroundId.theme to glass.solidSelectedFill,
+        )
+    }
+    val cardShape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(glass.solidCard),
+    ) {
+        ReaderInlinePickerRow(
+            title = "阅读纸张",
+            options = paperOptions,
+            selected = effectiveStyle.readerBackground,
+            palette = palette,
+            accentTint = accentTint,
+            glass = glass,
+            enabled = isInteractive,
+            insideGroupedCard = true,
+            optionSwatches = paperSwatches,
+            deferSelectUntilClosed = true,
+            onSelect = { bgId ->
+                val turnOffAutoNight = (glass.dark || !palette.isLight) &&
+                    latestEffectiveStyle.autoNightPaper &&
+                    (bgId == ReaderBackgroundId.paper || bgId == ReaderBackgroundId.green)
+                updateOverridableStyle { cur ->
+                    cur.copy(
+                        readerBackground = bgId,
+                        autoNightPaper = if (turnOffAutoNight) false else cur.autoNightPaper,
                     )
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(swatchColor)
-                        .then(
-                            if (selected) {
-                                Modifier.border(
-                                    width = 2.2.dp,
-                                    color = accentTint,
-                                    shape = CircleShape,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
-                ) {
-                    if (selected) {
-                        val checkTint = if (swatchColor.luminance() < 0.5f) Color.White else Color(0xFF1D1D1F)
-                        Icon(
-                            imageVector = SquartorIcons.Check,
-                            contentDescription = null,
-                            tint = checkTint,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
                 }
-                Text(
-                    text = bgLabel,
-                    color = if (selected) glass.text else glass.muted,
-                    fontSize = 10.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                )
-            }
-        }
+            },
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .height(0.5.dp)
+                .background(glass.solidHairline),
+        )
+        ReaderMiniToggleChip(
+            title = "日夜纸张自动联动",
+            checked = effectiveStyle.autoNightPaper,
+            palette = palette,
+            glass = glass,
+            enabled = isInteractive,
+            insideGroupedCard = true,
+            onCheckedChange = { checked ->
+                updateOverridableStyle { it.copy(autoNightPaper = checked) }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -612,12 +599,14 @@ internal fun ReaderSubpageNavRow(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(18.dp)
-    val iconTileFill = glass.solidAccentCard(accentTint)
     var summaryOverflow by remember(summary) { mutableStateOf(false) }
+    val iconTint = glass.text.copy(alpha = 0.86f)
+    @Suppress("UNUSED_EXPRESSION")
+    accentTint
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
             .fillMaxWidth()
             .height(50.dp)
@@ -648,20 +637,17 @@ internal fun ReaderSubpageNavRow(
                         .background(glass.solidCard)
                 },
             )
-            .padding(start = 12.dp, end = 10.dp),
+            .padding(start = 14.dp, end = 10.dp),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(iconTileFill),
+            modifier = Modifier.size(22.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = accentTint,
-                modifier = Modifier.size(16.dp),
+                tint = iconTint,
+                modifier = Modifier.size(20.dp),
             )
         }
         Text(
@@ -710,9 +696,13 @@ private fun ReaderFontHorizontalStrip(
     modifier: Modifier = Modifier,
 ) {
     val pillBg = glass.solidCard
-    val selectedBg = glass.solidAccentCard(accentTint)
+    val selectedBg = glass.solidSelectedFill
+    val selectedInk = glass.solidSelectedInk
     val importBg = glass.solidCard
+    val importInk = glass.text.copy(alpha = 0.88f)
     val chipShape = CircleShape
+    @Suppress("UNUSED_EXPRESSION")
+    accentTint
 
     LazyRow(
         modifier = modifier.height(38.dp),
@@ -739,27 +729,23 @@ private fun ReaderFontHorizontalStrip(
                     .background(if (selected) selectedBg else pillBg)
                     .padding(horizontal = 14.dp),
             ) {
-                Text(
-                    text = "系统默认",
-                    color = if (selected) accentTint else glass.text.copy(alpha = 0.86f),
-                    fontSize = 12.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                )
+                com.squartor.reader.ui.theme.WithSystemDefaultFont {
+                    Text(
+                        text = "系统默认",
+                        color = if (selected) selectedInk else glass.text.copy(alpha = 0.86f),
+                        fontSize = 12.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
         items(importedFonts, key = { it.path }) { font ->
             val selected = activeFontPath == font.path
             val previewFamily = remember(font.path) {
-                runCatching {
-                    val file = File(font.path)
-                    if (file.exists() && file.canRead()) {
-                        FontFamily(Typeface.createFromFile(file))
-                    } else {
-                        FontFamily.Default
-                    }
-                }.getOrDefault(FontFamily.Default)
+                com.squartor.reader.ui.theme.buildCustomUiFontFamilyOrNull(font.path)
+                    ?: FontFamily.Default
             }
             Box(
                 contentAlignment = Alignment.Center,
@@ -780,7 +766,7 @@ private fun ReaderFontHorizontalStrip(
             ) {
                 Text(
                     text = font.name,
-                    color = if (selected) accentTint else glass.text.copy(alpha = 0.88f),
+                    color = if (selected) selectedInk else glass.text.copy(alpha = 0.88f),
                     fontFamily = previewFamily,
                     fontSize = 12.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -813,12 +799,12 @@ private fun ReaderFontHorizontalStrip(
                     Icon(
                         imageVector = SquartorIcons.Add,
                         contentDescription = null,
-                        tint = accentTint,
+                        tint = importInk,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = "导入",
-                        color = accentTint,
+                        color = importInk,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,

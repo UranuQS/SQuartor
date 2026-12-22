@@ -1179,7 +1179,7 @@ internal fun ReaderMorphingSheetHost(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = (-0.5).sp,
                             maxLines = 1,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         )
                     }
                     ReaderMorphOrigin.Toc -> {

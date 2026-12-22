@@ -33,7 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -50,7 +50,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -70,6 +69,8 @@ import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.appleOpticalTracking
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.resolveAppleCrispAccentInk
+import com.squartor.reader.ui.glass.resolveAppleSolidAccentFill
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.state.ImportActivity
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
@@ -112,11 +113,8 @@ fun ImportBooksScreen(
     val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val topBarClearance = topInset + 10.dp + 44.dp + 12.dp
 
-    val accentOnGlass = if (isLight) {
-        lerpColor(palette.accentText, Color.Black, 0.20f)
-    } else {
-        lerpColor(palette.accentText, Color.White, 0.14f)
-    }
+    val accentOnGlass = resolveAppleCrispAccentInk(palette, !isLight)
+    val neutralBadgeBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.09f)
     val secondaryText = palette.text.copy(alpha = if (isLight) 0.64f else 0.70f)
 
     var showCreateShelfDialog by remember { mutableStateOf(false) }
@@ -183,12 +181,12 @@ fun ImportBooksScreen(
                             fontSize = 30.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = appleOpticalTracking(30.sp, isCjk = true),
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         )
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(accentOnGlass.copy(alpha = if (isLight) 0.11f else 0.18f))
+                                .background(neutralBadgeBg)
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text(
@@ -197,6 +195,7 @@ fun ImportBooksScreen(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     fontFeatureSettings = "tnum",
                                 ),
@@ -289,7 +288,7 @@ fun ImportBooksScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(accentOnGlass.copy(alpha = if (isLight) 0.11f else 0.18f)),
+                            .background(neutralBadgeBg),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -487,11 +486,8 @@ private fun ImportOptionHeroCard(
     val isLight = palette.isLight
     val readingStyle = LocalReadingStyle.current
     val secondaryText = palette.text.copy(alpha = if (isLight) 0.64f else 0.70f)
-    val iconContainerBg = if (highlighted) {
-        accentOnGlass.copy(alpha = if (isLight) 0.14f else 0.24f)
-    } else {
-        if (isLight) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.10f)
-    }
+    val iconContainerBg = if (isLight) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.09f)
+    val badgeBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.09f)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -550,19 +546,12 @@ private fun ImportOptionHeroCard(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(
-                                if (highlighted) {
-                                    accentOnGlass.copy(alpha = if (isLight) 0.10f else 0.18f)
-                                } else {
-                                    if (isLight) Color.White.copy(alpha = 0.56f)
-                                    else Color.White.copy(alpha = 0.09f)
-                                },
-                            )
+                            .background(badgeBg)
                             .padding(horizontal = 8.dp, vertical = 3.5.dp),
                     ) {
                         Text(
                             text = badge,
-                            color = if (highlighted) accentOnGlass else secondaryText,
+                            color = if (highlighted) palette.text.copy(alpha = if (isLight) 0.78f else 0.84f) else secondaryText,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -627,8 +616,7 @@ private fun ImportStatusGlassCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when {
-                activity.active -> CircularProgressIndicator(
-                    strokeWidth = 2.5.dp,
+                activity.active -> LiquidGlassActivityIndicator(
                     color = accentOnGlass,
                     modifier = Modifier.size(20.dp),
                 )
@@ -668,13 +656,13 @@ private fun ImportStatusGlassCard(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(accentOnGlass.copy(alpha = if (isLight) 0.14f else 0.22f))
+                        .background(resolveAppleSolidAccentFill(palette, !isLight))
                         .clickable(onClick = onGoToShelf)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
                         text = "去书架",
-                        color = accentOnGlass,
+                        color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -685,7 +673,7 @@ private fun ImportStatusGlassCard(
         if (activity.active && activity.total > 0) {
             LinearProgressIndicator(
                 progress = { activity.progress },
-                color = accentOnGlass,
+                color = resolveAppleSolidAccentFill(palette, !isLight),
                 trackColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.12f),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -791,6 +779,7 @@ internal fun CreateShelfQuickDialog(
                     onValueChange = { shelfName = it },
                     singleLine = true,
                     textStyle = TextStyle(
+                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                         color = palette.text,
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.Medium,
@@ -829,9 +818,9 @@ internal fun CreateShelfQuickDialog(
                 val trimmed = shelfName.trim()
                 val okEnabled = trimmed.isNotEmpty()
                 val okBg = if (okEnabled) {
-                    palette.primary.copy(alpha = if (palette.isLight) 0.94f else 0.90f)
+                    resolveAppleSolidAccentFill(palette, !palette.isLight)
                 } else {
-                    palette.primary.copy(alpha = 0.28f)
+                    palette.text.copy(alpha = if (palette.isLight) 0.08f else 0.12f)
                 }
                 Box(
                     modifier = Modifier
@@ -850,7 +839,7 @@ internal fun CreateShelfQuickDialog(
                 ) {
                     Text(
                         text = "创建",
-                        color = Color.White.copy(alpha = if (okEnabled) 1f else 0.62f),
+                        color = if (okEnabled) Color.White else palette.text.copy(alpha = 0.36f),
                         style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
                         maxLines = 1,
                     )

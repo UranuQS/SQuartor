@@ -248,9 +248,14 @@ internal object BookRepositoryImportAndStorage {
     fun deleteFontFile(font: ImportedFont) {
         if (font.path.isBlank()) return
         try {
-            val file = File(font.path)
-            if (file.exists() && file.isFile) {
-                file.delete()
+            val target = File(font.path)
+            if (target.isFile) {
+                target.delete()
+            } else if (target.isDirectory) {
+                val parentName = target.parentFile?.name
+                if (parentName == "fonts" || parentName == "ui_fonts") {
+                    target.deleteRecursively()
+                }
             }
         } catch (_: Throwable) {
         }
@@ -282,6 +287,7 @@ internal object BookRepositoryImportAndStorage {
         var totalBytes = 0L
         val seenFiles = HashSet<String>(resolvedBooks.size)
         for (book in resolvedBooks) {
+            if (book.format == BookFormat.webComic || book.format == BookFormat.webNovel) continue
             if (book.bookDir.isBlank()) continue
             val localName = book.format.managedFileName()
             val localCopy = File(book.bookDir, localName)

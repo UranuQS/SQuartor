@@ -1,26 +1,44 @@
 package com.squartor.reader.ui.glass
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -28,6 +46,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.ui.icons.SquartorIcons
+import com.squartor.reader.ui.theme.SquartorSurfaces
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.min
@@ -39,7 +59,6 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import androidx.compose.animation.animateColorAsState
@@ -57,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.CornerRadius
@@ -67,6 +87,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.hypot
@@ -375,6 +398,17 @@ fun Ios27UnifiedTopStatusScrim(
  *   实时折射底层页面内容、书页文字与彩色胶囊轨道，并带有真实色散、内阴影与菲涅尔高光；
  * - 非硬件加速或测试环境自动平滑降级为轻量 Canvas 绘制。
  */
+/**
+ * Glasmio symmetric liquid velocity squash-and-stretch `(scaleX, scaleY)` for switch thumbs.
+ */
+internal fun glasmioToggleVelocityStretch(velocityFractionPerSec: Float): Pair<Float, Float> {
+    if (!velocityFractionPerSec.isFinite()) return 1f to 1f
+    val mag = (abs(velocityFractionPerSec) / 6.5f).coerceIn(0f, 0.22f)
+    val sx = 1f / (1f - mag * 0.65f)
+    val sy = 1f - mag * 0.22f
+    return sx to sy
+}
+
 @Composable
 fun Ios27GlassToggle(
     checked: Boolean,
@@ -383,11 +417,13 @@ fun Ios27GlassToggle(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isDarkOverride: Boolean? = null,
+    surfaceBackdropColor: Color = Color.Unspecified,
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val parentKyantBackdrop = LocalKyantBackdrop.current
+    val latestParentKyantBackdrop by rememberUpdatedState(parentKyantBackdrop)
     val isLight = isDarkOverride?.let { !it } ?: palette.isLight
     val isRobolectric = remember { isRobolectricRuntime() }
     val useKyantGlass = !isRobolectric
@@ -396,6 +432,9 @@ fun Ios27GlassToggle(
 
     var isPressed by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
+    var dragVelocity by remember { mutableFloatStateOf(0f) }
+    var releaseVelocity by remember { mutableFloatStateOf(0f) }
+    var lastReleasedFraction by remember { mutableFloatStateOf(Float.NaN) }
     var tapHoldActive by remember { mutableStateOf(false) }
     var tapHoldJob by remember { mutableStateOf<Job?>(null) }
 
@@ -407,12 +446,27 @@ fun Ios27GlassToggle(
         }
     }
 
-    val targetProgress = dragFraction ?: if (checked) 1f else 0f
-    val thumbProgressState = animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
-        label = "ios27ToggleProgress",
-    )
+    val thumbProgressAnim = remember { Animatable(if (checked) 1f else 0f) }
+    LaunchedEffect(checked, dragFraction) {
+        val dragged = dragFraction
+        if (dragged != null) {
+            thumbProgressAnim.snapTo(dragged.coerceIn(0f, 1f))
+        } else {
+            val released = lastReleasedFraction
+            if (!released.isNaN()) {
+                lastReleasedFraction = Float.NaN
+                thumbProgressAnim.snapTo(released.coerceIn(0f, 1f))
+            }
+            val target = if (checked) 1f else 0f
+            val initVel = releaseVelocity
+            releaseVelocity = 0f
+            thumbProgressAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                initialVelocity = initVel,
+            )
+        }
+    }
     val isStretched = isPressed || dragFraction != null || tapHoldActive
     val stretchFactorState = animateFloatAsState(
         targetValue = if (isStretched) 1f else 0f,
@@ -424,51 +478,51 @@ fun Ios27GlassToggle(
         label = "ios27ToggleStretch",
     )
 
-    val effectiveOn = (dragFraction?.let { it >= 0.5f } ?: checked)
-    val trackColorState = animateColorAsState(
-        targetValue = when {
-            effectiveOn -> palette.primary.copy(alpha = if (enabled) 0.90f else 0.42f)
-            isLight -> Color(0xFF787880).copy(alpha = if (enabled) 0.22f else 0.11f)
-            else -> Color(0xFF787880).copy(alpha = if (enabled) 0.38f else 0.18f)
-        },
+    val onTrackColor = resolveAppleSolidAccentFill(palette, !isLight).copy(
+        alpha = if (enabled) 1f else 0.45f,
+    )
+    val offTrackColor = (if (isLight) Color(0xFFC5C5C7) else Color(0xFF59595E)).copy(
+        alpha = if (enabled) 1f else 0.45f,
+    )
+    val animatedTrackColorState = animateColorAsState(
+        targetValue = if (checked) onTrackColor else offTrackColor,
         animationSpec = tween(durationMillis = 180),
         label = "ios27ToggleTrackColor",
     )
 
-    val outerWidth = 58.dp
-    val outerHeight = 38.dp
-    val padX = 3.dp
-    val padY = 4.dp
-    val restThumbW = 30.dp
-    val activeThumbW = 48.dp
-    val restThumbH = 26.dp
-    val activeThumbH = 40.dp
+    // Exact iOS 26/27 & Glasmio switch proportions:
+    // 63×28dp sleek pill track + 37×24dp horizontal capsule thumb (22dp travel),
+    // lifting into a 58×38dp crystal-clear optical droplet while active.
+    val trackWidth = 63.dp
+    val trackHeight = 28.dp
+    val padX = 2.dp
+    val padY = 5.dp
+    val outerWidth = trackWidth + padX * 2
+    val outerHeight = trackHeight + padY * 2
+    val restThumbW = 37.dp
+    val activeThumbW = 58.dp
+    val restThumbH = 24.dp
+    val activeThumbH = 38.dp
 
-    val outerWidthPx = with(density) { outerWidth.toPx() }
+    val trackWidthPx = with(density) { trackWidth.toPx() }
     val padXPx = with(density) { padX.toPx() }
     val innerInsetPx = with(density) { 2.dp.toPx() }
     val restThumbWPx = with(density) { restThumbW.toPx() }
     val activeThumbWPx = with(density) { activeThumbW.toPx() }
-    val thumbHeightPx = with(density) { activeThumbH.toPx() }
-    val thumbStrokeWidthPx = with(density) { 0.9.dp.toPx() }
-    val thumbRimStroke = remember(density) { Stroke(width = thumbStrokeWidthPx) }
-    val trackRimStroke = remember(density) { Stroke(width = with(density) { 0.6.dp.toPx() }) }
-    val thumbHighlightBrush = remember(thumbHeightPx) {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.95f),
-            0.55f to Color.White.copy(alpha = 0.22f),
-            1.0f to Color(0xFF0E1117).copy(alpha = 0.06f),
-            startY = 0f,
-            endY = thumbHeightPx,
-        )
-    }
-    val trackRimColor = if (effectiveOn) {
-        Color.White.copy(alpha = if (isLight) 0.30f else 0.24f)
-    } else {
-        palette.text.copy(alpha = if (isLight) 0.08f else 0.14f)
-    }
+    val thumbTravelPx = (trackWidthPx - innerInsetPx * 2f - restThumbWPx).coerceAtLeast(1f)
 
+    val fallbackBackdropSurface = if (surfaceBackdropColor != Color.Unspecified) {
+        surfaceBackdropColor
+    } else if (isLight) {
+        SquartorSurfaces.TonalCardLight
+    } else {
+        SquartorSurfaces.TonalCardDark
+    }
+    val latestFallbackBackdropSurface by rememberUpdatedState(fallbackBackdropSurface)
     val trackBackdrop = rememberLayerBackdrop {
+        if (latestParentKyantBackdrop == null) {
+            drawRect(latestFallbackBackdropSurface)
+        }
         drawContent()
     }
 
@@ -477,37 +531,45 @@ fun Ios27GlassToggle(
             .size(width = outerWidth, height = outerHeight)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
-                val trackPx = size.width.toFloat().coerceAtLeast(1f)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x
                     val startY = down.position.y
                     val downUptimeMs = down.uptimeMillis
                     var upUptimeMs = downUptimeMs
+                    var lastDragMs = downUptimeMs
+                    var lastDragFraction = if (currentChecked) 1f else 0f
                     var pointerId = down.id
                     var dragging = false
                     var aborted = false
                     tapHoldJob?.cancel()
                     tapHoldJob = null
                     tapHoldActive = false
+                    dragVelocity = 0f
                     isPressed = true
 
                     try {
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val pass = if (dragging) PointerEventPass.Initial else PointerEventPass.Main
+                            val event = awaitPointerEvent(pass)
                             val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
                             if (change != null) {
                                 upUptimeMs = change.uptimeMillis
                             }
                             if (change == null || !change.pressed) {
-                                aborted = change == null || change.isConsumed
+                                aborted = change == null || (!dragging && change.isConsumed)
+                                break
+                            }
+                            if (!dragging && change.isConsumed) {
+                                aborted = true
                                 break
                             }
                             pointerId = change.id
                             val dx = change.position.x - startX
                             val dy = change.position.y - startY
                             if (!dragging) {
-                                if (abs(dx) > viewConfiguration.touchSlop * 0.55f && abs(dx) >= abs(dy)) {
+                                val horizontalSlop = minOf(viewConfiguration.touchSlop * 0.45f, 3.dp.toPx())
+                                if (abs(dx) >= horizontalSlop && abs(dx) >= abs(dy)) {
                                     dragging = true
                                 } else if (abs(dy) > viewConfiguration.touchSlop && abs(dy) > abs(dx) * 1.2f) {
                                     aborted = true
@@ -517,11 +579,20 @@ fun Ios27GlassToggle(
                             if (dragging) {
                                 change.consume()
                                 val base = if (currentChecked) 1f else 0f
-                                dragFraction = (base + dx / (trackPx * 0.55f)).coerceIn(0f, 1f)
+                                val nextFraction = (base + dx / thumbTravelPx).coerceIn(0f, 1f)
+                                val dtSec = ((change.uptimeMillis - lastDragMs).coerceAtLeast(1L)) / 1000f
+                                val instVel = ((nextFraction - lastDragFraction) / dtSec).coerceIn(-8f, 8f)
+                                dragVelocity = dragVelocity * 0.45f + instVel * 0.55f
+                                lastDragFraction = nextFraction
+                                lastDragMs = change.uptimeMillis
+                                dragFraction = nextFraction
                             }
                         }
                     } finally {
                         val finalDrag = dragFraction
+                        releaseVelocity = if (dragging) dragVelocity else 0f
+                        lastReleasedFraction = if (dragging && finalDrag != null) finalDrag else Float.NaN
+                        dragVelocity = 0f
                         dragFraction = null
                         if (!aborted && !dragging) {
                             val heldMs = (upUptimeMs - downUptimeMs).coerceAtLeast(0L)
@@ -553,8 +624,8 @@ fun Ios27GlassToggle(
                 }
             },
     ) {
-        // 静止态滑块被 96% 纯白前景覆盖，此时零 FBO 零 AGSL 直接由 Canvas 绘制等价白丸+软阴影+高光；
-        // 手指按下/拖拽/弹性形变期间即时激活完整 Kyant0 layerBackdrop + blur/vibrancy/lens 色散水滴。
+        // 静止态滑块被纯白前景覆盖，此时零 FBO 零 AGSL 直接由 Canvas 绘制等价白丸+软阴影；
+        // 手指按下/拖拽/弹性形变期间即时激活完整 Kyant0 layerBackdrop + 零色散纯净水滴透镜。
         val isLensActive by remember {
             androidx.compose.runtime.derivedStateOf {
                 isPressed || dragFraction != null || tapHoldActive || stretchFactorState.value > 0.008f
@@ -568,33 +639,29 @@ fun Ios27GlassToggle(
                 .fillMaxSize()
                 .then(if (activeKyantGlass) Modifier.layerBackdrop(trackBackdrop) else Modifier)
                 .drawBehind {
-                    val targetTrackW = (outerWidth - padX * 2).toPx()
-                    val targetTrackH = (outerHeight - padY * 2).toPx()
-                    val trackW = targetTrackW.coerceAtMost((size.width - 2.dp.toPx()).coerceAtLeast(1f))
-                    val trackH = targetTrackH.coerceAtMost((size.height - 2.dp.toPx()).coerceAtLeast(1f))
+                    val trackW = trackWidth.toPx().coerceAtMost((size.width - 2.dp.toPx()).coerceAtLeast(1f))
+                    val trackH = trackHeight.toPx().coerceAtMost((size.height - 2.dp.toPx()).coerceAtLeast(1f))
                     val trackLeft = ((size.width - trackW) * 0.5f).coerceAtLeast(0f)
                     val trackTop = ((size.height - trackH) * 0.5f).coerceAtLeast(0f)
                     val trackCorner = CornerRadius(trackH * 0.5f, trackH * 0.5f)
+                    val drawnTrackColor = dragFraction?.let {
+                        lerpColor(offTrackColor, onTrackColor, it.coerceIn(0f, 1f))
+                    } ?: animatedTrackColorState.value
 
                     drawRoundRect(
-                        color = trackColorState.value,
+                        color = drawnTrackColor,
                         topLeft = Offset(trackLeft, trackTop),
                         size = Size(trackW, trackH),
                         cornerRadius = trackCorner,
-                    )
-                    drawRoundRect(
-                        color = trackRimColor,
-                        topLeft = Offset(trackLeft, trackTop),
-                        size = Size(trackW, trackH),
-                        cornerRadius = trackCorner,
-                        style = trackRimStroke,
                     )
 
                     if (!activeKyantGlass) {
                         val stretch = stretchFactorState.value.coerceIn(0f, 1f)
-                        val progress = thumbProgressState.value.coerceIn(0f, 1f)
-                        val thumbW = lerpFloat(restThumbW.toPx(), activeThumbW.toPx(), stretch)
-                        val thumbH = lerpFloat(restThumbH.toPx(), activeThumbH.toPx(), stretch)
+                        val progress = (dragFraction ?: thumbProgressAnim.value).coerceIn(0f, 1f)
+                        val activeVel = if (dragFraction != null) dragVelocity else thumbProgressAnim.velocity
+                        val (velSx, velSy) = glasmioToggleVelocityStretch(activeVel)
+                        val thumbW = lerpFloat(restThumbW.toPx(), activeThumbW.toPx(), stretch) * velSx
+                        val thumbH = lerpFloat(restThumbH.toPx(), activeThumbH.toPx(), stretch) * velSy
                         val restTravel = (trackW - innerInsetPx * 2f - restThumbWPx).coerceAtLeast(0f)
                         val minCx = trackLeft + innerInsetPx + restThumbWPx * 0.5f
                         val thumbCx = (minCx + restTravel * progress)
@@ -603,37 +670,30 @@ fun Ios27GlassToggle(
                         val thumbTop = size.height * 0.5f - thumbH * 0.5f
                         val thumbCorner = CornerRadius(thumbH * 0.5f, thumbH * 0.5f)
 
-                        drawRoundRect(
-                            color = Color.Black.copy(alpha = (if (isLight) 0.12f else 0.24f) + 0.06f * stretch),
-                            topLeft = Offset(thumbLeft, thumbTop + (1.2f + 1.4f * stretch).dp.toPx()),
-                            size = Size(thumbW, thumbH),
-                            cornerRadius = thumbCorner,
+                        PrebakedOuterShadow.draw(
+                            scope = this,
+                            left = thumbLeft,
+                            top = thumbTop + (1.0f + 1.2f * stretch).dp.toPx(),
+                            width = thumbW,
+                            height = thumbH,
+                            spreadPx = (4.5f + 2.5f * stretch).dp.toPx(),
+                            tint = Color(0xFF0A0D16),
+                            alpha = (if (isLight) 0.12f else 0.24f) + 0.04f * stretch,
+                            cornerRadiusPx = thumbH * 0.5f,
                         )
                         drawRoundRect(
                             color = Color.White.copy(
-                                alpha = if (enabled) lerpFloat(0.96f, if (isLight) 0.34f else 0.24f, stretch) else 0.72f,
+                                alpha = if (enabled) lerpFloat(1f, if (isLight) 0.34f else 0.24f, stretch) else 0.72f,
                             ),
                             topLeft = Offset(thumbLeft, thumbTop),
                             size = Size(thumbW, thumbH),
                             cornerRadius = thumbCorner,
                         )
-                        withTransform({ translate(left = thumbLeft, top = thumbTop) }) {
-                            drawRoundRect(
-                                brush = thumbHighlightBrush,
-                                topLeft = Offset(thumbStrokeWidthPx * 0.5f, thumbStrokeWidthPx * 0.5f),
-                                size = Size(
-                                    (thumbW - thumbStrokeWidthPx).coerceAtLeast(1f),
-                                    (thumbH - thumbStrokeWidthPx).coerceAtLeast(1f),
-                                ),
-                                cornerRadius = thumbCorner,
-                                style = thumbRimStroke,
-                            )
-                        }
                     }
                 },
         )
 
-        // Layer 1: Kyant0/AndroidLiquidGlass 实时双层折射水滴滑块（仅按下/拖拽/弹性期激活）
+        // Layer 1: Kyant0/AndroidLiquidGlass 实时纯净零色散水滴滑块（仅按下/拖拽/弹性期激活）
         if (activeKyantGlass) {
             val thumbBackdrop = if (parentKyantBackdrop != null) {
                 rememberCombinedBackdrop(parentKyantBackdrop, trackBackdrop)
@@ -641,16 +701,14 @@ fun Ios27GlassToggle(
                 trackBackdrop
             }
             val capsuleShape = CircleShape
-            val trackW = (outerWidthPx - padXPx * 2f).coerceAtLeast(1f)
-            val restTravel = (trackW - innerInsetPx * 2f - restThumbWPx).coerceAtLeast(0f)
             val minCx = padXPx + innerInsetPx + restThumbWPx * 0.5f
 
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .offset {
-                        val progress = thumbProgressState.value.coerceIn(0f, 1f)
-                        val cx = minCx + restTravel * progress
+                        val progress = (dragFraction ?: thumbProgressAnim.value).coerceIn(0f, 1f)
+                        val cx = minCx + thumbTravelPx * progress
                         IntOffset((cx - activeThumbWPx * 0.5f).roundToInt(), 0)
                     }
                     .requiredSize(width = activeThumbW, height = activeThumbH)
@@ -659,39 +717,43 @@ fun Ios27GlassToggle(
                         shape = { capsuleShape },
                         effects = {
                             val lift = stretchFactorState.value.coerceIn(0f, 1f)
-                            val blurPx = lerpFloat(3.dp.toPx(), 0f, lift)
+                            val blurPx = lerpFloat(2.dp.toPx(), 0f, lift)
                             if (blurPx > 0.25f) {
                                 blur(radius = blurPx)
                             }
-                            vibrancy()
+                            // Glasmio NativeControlLens small-control parity: zero chromatic aberration
                             lens(
-                                refractionHeight = lerpFloat(2.dp.toPx(), 12.dp.toPx(), lift),
-                                refractionAmount = lerpFloat(3.dp.toPx(), 26.dp.toPx(), lift),
+                                refractionHeight = lerpFloat(2.dp.toPx(), 10.dp.toPx(), lift),
+                                refractionAmount = lerpFloat(3.dp.toPx(), 22.dp.toPx(), lift),
                                 depthEffect = true,
-                                chromaticAberration = lift > 0.06f,
+                                chromaticAberration = false,
                             )
                         },
                         highlight = {
                             val l = stretchFactorState.value.coerceIn(0f, 1f)
-                            Highlight.Default.copy(alpha = lerpFloat(0.45f, 1.0f, l))
+                            Highlight.Default.copy(
+                                width = 1.dp,
+                                blurRadius = 0.8.dp,
+                                alpha = lerpFloat(0f, if (isLight) 0.90f else 0.84f, l),
+                            )
                         },
                         shadow = {
                             val l = stretchFactorState.value.coerceIn(0f, 1f)
                             Shadow(
-                                radius = 3.dp + 3.dp * l,
-                                color = Color.Black.copy(alpha = (if (isLight) 0.12f else 0.24f) + 0.04f * l),
+                                radius = (4f + 4f * l).dp,
+                                color = Color.Black.copy(alpha = (if (isLight) 0.14f else 0.30f) + 0.04f * l),
                             )
                         },
                         innerShadow = null,
                         layerBlock = {
-                            val l = stretchFactorState.value.coerceIn(0f, 1f)
-                            scaleX = lerpFloat(restThumbW.value / activeThumbW.value, 1f, l)
-                            scaleY = lerpFloat(restThumbH.value / activeThumbH.value, 1f, l)
+                            val rawLift = stretchFactorState.value
+                            val activeVel = if (dragFraction != null) dragVelocity else thumbProgressAnim.velocity
+                            val (velSx, velSy) = glasmioToggleVelocityStretch(activeVel)
+                            scaleX = (lerpFloat(restThumbW.value / activeThumbW.value, 1f, rawLift) * velSx).coerceAtLeast(0.4f)
+                            scaleY = (lerpFloat(restThumbH.value / activeThumbH.value, 1f, rawLift) * velSy).coerceAtLeast(0.4f)
                         },
                         onDrawBackdrop = { drawBg ->
                             val l = stretchFactorState.value.coerceIn(0f, 1f)
-                            // Match Main Navigation Dock optical edge pull: draws the track rims right into
-                            // the curved 12dp/26dp chromatic lens bezel so the track bends & refracts visibly!
                             val sx = 1f - 0.12f * l
                             val sy = 1f - 0.20f * l
                             scale(scaleX = sx, scaleY = sy) {
@@ -700,10 +762,12 @@ fun Ios27GlassToggle(
                         },
                         onDrawSurface = {
                             val l = stretchFactorState.value.coerceIn(0f, 1f)
+                            val restFill = (1f - l) * (1f - l)
+                            val activeVeil = if (isLight) 0.06f else 0.03f
                             val surfaceA = lerpFloat(
-                                if (enabled) 0.96f else 0.72f,
-                                if (isLight) 0.10f else 0.06f,
-                                l,
+                                activeVeil,
+                                if (enabled) 1f else 0.72f,
+                                restFill,
                             )
                             drawRect(Color.White.copy(alpha = surfaceA))
                         },
@@ -711,4 +775,237 @@ fun Ios27GlassToggle(
             )
         }
     }
+}
+
+/**
+ * Native iOS 26/27 & Glasmio merged capsule stepper (`[ - | + ]`):
+ * - Standard (`compact = false`): `92×32.dp` capsule (`2×46.dp`), `1.dp×24.dp` rounded center divider, `17.dp` icons;
+ * - Compact (`compact = true`, e.g. Reader typography sheets): `84×28.dp` capsule (`2×42.dp`), `1.dp×18.dp` divider, `15.dp` icons;
+ * - Independent left/right press wash + accelerating long-press autorepeat matching UIKit `UIStepper`.
+ */
+@Composable
+fun Ios27CapsuleStepper(
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    canDecrease: Boolean = true,
+    canIncrease: Boolean = true,
+    isDarkOverride: Boolean? = null,
+    compact: Boolean = false,
+    decreaseContentDescription: String = "减少",
+    increaseContentDescription: String = "增加",
+    autorepeat: Boolean = true,
+    onRepeatStart: (() -> Unit)? = null,
+    onDecreaseRepeat: (() -> Unit)? = null,
+    onIncreaseRepeat: (() -> Unit)? = null,
+) {
+    val isDark = isDarkOverride ?: !palette.isLight
+    val fill = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0x14747480)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.12f)
+    val pressHighlight = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
+    val activeInk = if (isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF1C1C1E)
+    val mutedInk = if (isDark) Color.White.copy(alpha = 0.34f) else Color(0xFF1C1C1E).copy(alpha = 0.30f)
+
+    val halfWidth = if (compact) 42.dp else 46.dp
+    val pillHeight = if (compact) 28.dp else 32.dp
+    val dividerInset = if (compact) 5.dp else 4.dp
+    val iconSize = if (compact) 15.dp else 17.dp
+
+    Row(
+        modifier = modifier
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .height(pillHeight)
+            .clip(CircleShape)
+            .background(fill, CircleShape)
+            .drawWithContent {
+                drawContent()
+                val lineWidth = 1.dp.toPx()
+                val insetPx = dividerInset.toPx()
+                val lineH = (size.height - insetPx * 2f).coerceAtLeast(1f)
+                drawRoundRect(
+                    color = dividerColor,
+                    topLeft = Offset((size.width - lineWidth) * 0.5f, insetPx),
+                    size = Size(lineWidth, lineH),
+                    cornerRadius = CornerRadius(lineWidth * 0.5f, lineWidth * 0.5f),
+                )
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (increase in listOf(false, true)) {
+            val sideCanStep = if (increase) canIncrease else canDecrease
+            val source = remember { MutableInteractionSource() }
+            val isPressed by source.collectIsPressedAsState()
+            val pressAlpha by animateFloatAsState(
+                targetValue = if (enabled && isPressed) 1f else 0f,
+                animationSpec = tween(durationMillis = if (isPressed) 55 else 130),
+                label = if (increase) "stepperPlusPress" else "stepperMinusPress",
+            )
+            var repeated by remember { mutableStateOf(false) }
+            val latestOnTap by rememberUpdatedState(if (increase) onIncrease else onDecrease)
+            val latestOnRepeatStart by rememberUpdatedState(onRepeatStart)
+            val latestOnRepeatStep by rememberUpdatedState(
+                if (increase) (onIncreaseRepeat ?: onIncrease) else (onDecreaseRepeat ?: onDecrease),
+            )
+            val latestEnabled by rememberUpdatedState(enabled)
+
+            LaunchedEffect(source, enabled, autorepeat) {
+                repeated = false
+                if (enabled && autorepeat) {
+                    source.interactions.collectLatest { interaction ->
+                        if (interaction is PressInteraction.Cancel || interaction is PressInteraction.Release) {
+                            repeated = false
+                        } else if (interaction is PressInteraction.Press) {
+                            repeated = false
+                            delay(420L)
+                            if (!latestEnabled) return@collectLatest
+                            repeated = true
+                            latestOnRepeatStart?.invoke()
+                            var count = 0
+                            while (latestEnabled) {
+                                latestOnRepeatStep()
+                                val waitMs = when {
+                                    count > 14 -> 50L
+                                    count > 3 -> 95L
+                                    else -> 140L
+                                }
+                                count++
+                                delay(waitMs)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(width = halfWidth, height = pillHeight)
+                    .drawBehind {
+                        if (pressAlpha > 0.005f) {
+                            drawRect(pressHighlight.copy(alpha = pressHighlight.alpha * pressAlpha))
+                        }
+                    }
+                    .semantics {
+                        contentDescription = if (increase) increaseContentDescription else decreaseContentDescription
+                    }
+                    .clickable(
+                        interactionSource = source,
+                        indication = null,
+                        enabled = enabled,
+                        role = Role.Button,
+                    ) {
+                        if (!repeated) {
+                            latestOnTap()
+                        }
+                        repeated = false
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (increase) SquartorIcons.Add else SquartorIcons.Remove,
+                    contentDescription = null,
+                    tint = if (sideCanStep || !enabled) activeInk else mutedInk,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Computes the clockwise spoke opacity `[0.24f, 1.0f]` for spoke [spokeIndex] given the active
+ * leading [headIndex] in an 8-spoke iOS 26/27 discrete activity indicator (Glasmio cadence:
+ * 8 spokes × 45°, 125ms discrete tick).
+ */
+private val CircularActivityEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+
+/**
+ * Computes `(startOffsetDeg, sweepDeg)` within one 1332ms cycle (`cycleFraction in 0f..1f`)
+ * matching the classic smooth sweeping circular arc indicator (290deg expansion/contraction with
+ * 15deg minimum arc so the rounded cap never collapses to a dot).
+ */
+internal fun computeCircularActivityIndicatorArc(cycleFraction: Float): Pair<Float, Float> {
+    val f = ((cycleFraction % 1f) + 1f) % 1f
+    val headDeg = if (f < 0.5f) {
+        290f * CircularActivityEasing.transform(f * 2f)
+    } else {
+        290f
+    }
+    val tailDeg = if (f < 0.5f) {
+        0f
+    } else {
+        290f * CircularActivityEasing.transform((f - 0.5f) * 2f)
+    }
+    val sweepDeg = maxOf(abs(headDeg - tailDeg), 15f)
+    return tailDeg to sweepDeg
+}
+
+/**
+ * Smooth sweeping circular arc activity indicator (classic rounded-cap progress ring with subtle
+ * 22% track, rendered in pure Canvas `drawBehind` with zero `Offscreen`/`DstIn` layers so it stays
+ * 100% safe inside Android 16 HWUI Liquid Glass surfaces and zero-recomposition per frame).
+ */
+@Composable
+fun Ios27ActivityIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    size: Dp = 24.dp,
+) {
+    val resolvedColor = if (color.isSpecified) color else LocalContentColor.current
+    val transition = rememberInfiniteTransition(label = "circularActivityIndicator")
+    // 5 cycles × 1332ms = 6660ms full phase loop matching classic circular progress kinematics.
+    val loopProgressState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6660, easing = LinearEasing),
+        ),
+        label = "circularActivityIndicatorPhase",
+    )
+    Box(
+        modifier = modifier
+            .size(size)
+            .progressSemantics()
+            .drawBehind {
+                val diameter = minOf(this.size.width, this.size.height)
+                if (diameter <= 0.5f) return@drawBehind
+                val strokeW = (diameter * 0.115f).coerceIn(1.75.dp.toPx(), 3.2.dp.toPx())
+                val arcDiameter = (diameter - strokeW).coerceAtLeast(1f)
+                val arcTopLeft = Offset(
+                    x = (this.size.width - arcDiameter) * 0.5f,
+                    y = (this.size.height - arcDiameter) * 0.5f,
+                )
+                val arcSize = Size(arcDiameter, arcDiameter)
+                val stroke = Stroke(width = strokeW, cap = StrokeCap.Round)
+
+                val p = loopProgressState.value
+                val cycleIdx = p.toInt().coerceIn(0, 4)
+                val cycleFrac = (p - cycleIdx).coerceIn(0f, 1f)
+                val (tailDeg, sweepDeg) = computeCircularActivityIndicatorArc(cycleFrac)
+                val rotationOffsetDeg = (cycleIdx * 216f) % 360f
+                val baseRotationDeg = cycleFrac * 286f
+                val startAngle = -90f + rotationOffsetDeg + baseRotationDeg + tailDeg
+
+                val trackColor = resolvedColor.copy(alpha = resolvedColor.alpha * 0.22f)
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = stroke,
+                )
+                drawArc(
+                    color = resolvedColor,
+                    startAngle = startAngle,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = stroke,
+                )
+            },
+    )
 }

@@ -190,6 +190,7 @@ internal fun BoxScope.LiquidDockDropletOverlay(
     targetPillWidthDp: Dp = 300.dp,
     computeLensRectPx: (Float) -> Rect,
     pressScaleProvider: () -> Float = { 1f },
+    restPillColorProvider: () -> Color = { Color.Transparent },
     appIsLight: Boolean,
     darkSurfaceFracState: State<Float>,
 ) {
@@ -220,15 +221,19 @@ internal fun BoxScope.LiquidDockDropletOverlay(
                 if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
                 val lensR = lensRectPx.height * 0.5f
                 val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
+                val lightFrac = 1f - darkFrac
+                // PrebakedOuterShadow already bakes downward DROP_BIAS_Y and punches out its exact
+                // (left, top, width, height) interior via ClipOp.Difference; offsetting `top` creates
+                // a hollow white crescent between the droplet's bottom rim and the shadow.
                 PrebakedOuterShadow.draw(
                     scope = this,
                     left = lensRectPx.left,
                     top = lensRectPx.top,
                     width = lensRectPx.width,
                     height = lensRectPx.height,
-                    spreadPx = 10.dp.toPx() * lifted.coerceAtLeast(0.30f),
+                    spreadPx = (10f + 2.5f * lightFrac).dp.toPx() * lifted.coerceAtLeast(0.30f),
                     tint = Color.Black,
-                    alpha = (0.065f + 0.125f * darkFrac) * lifted * batchFade,
+                    alpha = (0.088f * lightFrac + 0.19f * darkFrac) * lifted * batchFade,
                     cornerRadiusPx = lensR,
                 )
             }
@@ -245,6 +250,7 @@ internal fun BoxScope.LiquidDockDropletOverlay(
                 targetPillWidthDp = targetPillWidthDp,
                 computeLensRectPx = computeLensRectPx,
                 pressScaleProvider = pressScaleProvider,
+                restPillColorProvider = restPillColorProvider,
                 appIsLight = appIsLight,
                 darkSurfaceFracState = darkSurfaceFracState,
             )
@@ -399,6 +405,7 @@ internal fun DockLiftedGlassDroplet(
     targetPillWidthDp: Dp = 300.dp,
     computeLensRectPx: (Float) -> Rect,
     pressScaleProvider: () -> Float = { 1f },
+    restPillColorProvider: () -> Color = { Color.Transparent },
     appIsLight: Boolean,
     darkSurfaceFracState: State<Float>,
 ) {
@@ -407,6 +414,7 @@ internal fun DockLiftedGlassDroplet(
     val latestPillWidthDpProvider = rememberUpdatedState(pillWidthDpProvider)
     val latestComputeLensRectPx = rememberUpdatedState(computeLensRectPx)
     val latestPressScaleProvider = rememberUpdatedState(pressScaleProvider)
+    val latestRestPillColorProvider = rememberUpdatedState(restPillColorProvider)
     val holderPageBackdrop = remember(dockPreBlurredHolder) {
         dockPreBlurredHolder?.let { DockPageLayerBackdrop(it) }
     }
@@ -517,7 +525,36 @@ internal fun DockLiftedGlassDroplet(
     }
     val noOpSurface: DrawScope.() -> Unit = remember { {} }
 
-    val dropletLayerBlock: GraphicsLayerScope.() -> Unit = remember(
+    fun GraphicsLayerScope.applyDropletGeometry(t: Float, fadeIn: Boolean) {
+        clip = true
+        shape = CircleShape
+        if (latestSuspended.value || !isLensLiftedState.value || t <= 0.005f) {
+            alpha = 0f
+        } else {
+            val pillW = with(density) { latestPillWidthDpProvider.value().toPx() }
+            val r = latestComputeLensRectPx.value(pillW)
+            val pScale = latestPressScaleProvider.value()
+            val pivotX = pillW * 0.5f
+            val pivotY = with(density) { (LENS_OVERFLOW_PAD_DP + BAR_HEIGHT_DP * 0.5f).dp.toPx() }
+            val scaledLeft = pivotX + (r.left - pivotX) * pScale
+            val scaledTop = pivotY + (r.top - pivotY) * pScale
+            val scaledW = r.width * pScale
+            val scaledH = r.height * pScale
+            val sx = (scaledW / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.45f)
+            val sy = (scaledH / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.45f)
+            transformOrigin = TransformOrigin(0f, 0f)
+            translationX = stretchState.value + scaledLeft
+            translationY = scaledTop
+            scaleX = sx
+            scaleY = sy
+            alpha = if (fadeIn) (t / 0.06f).coerceIn(0f, 1f) else 1f
+        }
+    }
+
+    // Pass 1 (bar glass) ramps alpha 0 -> 1 over t in [0..0.06] to hand off smoothly from the resting pill;
+    // Pass 2 (active icon) stays strictly alpha = 1f on top of Pass 1 for all t > 0.005 so the icon never
+    // suffers a 3-layer SrcOver alpha dip (`1 - a(1-a) = 0.75`) or brightness snap on takeoff/landing!
+    val barDropletLayerBlock: GraphicsLayerScope.() -> Unit = remember(
         density,
         staticBaseW,
         staticBaseH,
@@ -526,60 +563,51 @@ internal fun DockLiftedGlassDroplet(
         isLensLiftedState,
     ) {
         {
-            val t = liftState.value.coerceIn(0f, 1f)
-            clip = true
-            shape = CircleShape
-            if (latestSuspended.value || !isLensLiftedState.value || t <= 0.005f) {
-                alpha = 0f
-            } else {
-                val pillW = with(density) { latestPillWidthDpProvider.value().toPx() }
-                val r = latestComputeLensRectPx.value(pillW)
-                val pScale = latestPressScaleProvider.value()
-                val pivotX = pillW * 0.5f
-                val pivotY = with(density) { (LENS_OVERFLOW_PAD_DP + BAR_HEIGHT_DP * 0.5f).dp.toPx() }
-                val scaledLeft = pivotX + (r.left - pivotX) * pScale
-                val scaledTop = pivotY + (r.top - pivotY) * pScale
-                val scaledW = r.width * pScale
-                val scaledH = r.height * pScale
-                val sx = (scaledW / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.45f)
-                val sy = (scaledH / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.45f)
-                transformOrigin = TransformOrigin(0f, 0f)
-                translationX = stretchState.value + scaledLeft
-                translationY = scaledTop
-                scaleX = sx
-                scaleY = sy
-                alpha = (t / 0.22f).coerceIn(0f, 1f)
-            }
+            applyDropletGeometry(t = liftState.value.coerceIn(0f, 1f), fadeIn = true)
         }
     }
 
-    val barLensEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(appIsLight, darkSurfaceFracState) {
+    val iconDropletLayerBlock: GraphicsLayerScope.() -> Unit = remember(
+        density,
+        staticBaseW,
+        staticBaseH,
+        liftState,
+        stretchState,
+        isLensLiftedState,
+    ) {
         {
+            applyDropletGeometry(t = liftState.value.coerceIn(0f, 1f), fadeIn = false)
+        }
+    }
+
+    val barLensEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(appIsLight, darkSurfaceFracState, liftState) {
+        {
+            // Read all reactive snapshot states BEFORE the `size` guard so Kyant0's
+            // `DrawBackdropNode.onAttach()` (`observeReads { updateEffects() }` while
+            // `size == Size.Unspecified`) registers observers for every frame of `liftState`.
+            val t = liftState.value.coerceIn(0f, 1f)
+            val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
+            val lightFrac = 1f - darkFrac
+            val restColor = latestRestPillColorProvider.value()
             if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
-                val padMargin = 5.5.dp.toPx()
+                val padMargin = (10.0.dp.toPx() + size.height / 19f).coerceAtLeast(14.dp.toPx())
                 if (padding < padMargin) {
                     padding = padMargin
                 }
-                val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
-                val lightFrac = 1f - darkFrac
                 runtimeShaderEffect(
-                    key = "SQuartorDockBarRaisedLensV4",
+                    key = "SQuartorDockBarRaisedLensV7",
                     shaderString = AGSL_DOCK_BAR_RAISED_LENS_SHADER,
                     uniformShaderName = "content",
                 ) {
                     setFloatUniform("size", size.width, size.height)
                     setFloatUniform("offset", -padding, -padding)
                     setFloatUniform("density", 1.dp.toPx())
-                    setFloatUniform("bevelPx", 5.6.dp.toPx())
-                    setFloatUniform("refractionPx", 4.5.dp.toPx())
-                    setFloatUniform("dispersionPx", (5.4f * lightFrac + 5.8f * darkFrac).dp.toPx())
-                    setFloatUniform("rimBlurPx", 1.55.dp.toPx())
-                    setFloatUniform("rimHighlight", 0.56f * lightFrac + 0.38f * darkFrac)
-                    setFloatUniform("hairlineStrength", 0.34f * lightFrac + 0.42f * darkFrac)
-                    setFloatUniform("endShade", 0.045f)
-                    setFloatUniform("brightness", 1.00f * lightFrac + 1.24f * darkFrac)
-                    setFloatUniform("chromaBoost", 2.10f * lightFrac + 1.45f * darkFrac)
-                    setFloatUniform("maxDisp", 0.21f * lightFrac + 0.24f * darkFrac)
+                    setFloatUniform("brightness", 1.00f * lightFrac + 1.16f * darkFrac)
+                    setFloatUniform("chromaBoost", 1.65f * lightFrac + 1.55f * darkFrac)
+                    setFloatUniform("maxDisp", 0.24f)
+                    setFloatUniform("lightMode", lightFrac)
+                    setFloatUniform("liftProgress", t)
+                    setFloatUniform("restPillColor", restColor.red, restColor.green, restColor.blue, restColor.alpha)
                 }
             }
         }
@@ -587,19 +615,22 @@ internal fun DockLiftedGlassDroplet(
 
     val iconLensEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(appIsLight, darkSurfaceFracState, liftState) {
         {
+            // Read reactive snapshot states BEFORE the `size` guard so `onAttach()` registers
+            // `observeReads` observers and `zoomFactor` tracks every frame of `liftState`.
+            val t = liftState.value.coerceIn(0f, 1f)
+            val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
+            val lightFrac = 1f - darkFrac
             if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
                 val padMargin = 6.0.dp.toPx()
                 if (padding < padMargin) {
                     padding = padMargin
                 }
-                val t = liftState.value.coerceIn(0f, 1f)
-                val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
-                val lightFrac = 1f - darkFrac
                 val gR = 0.955f * lightFrac + 0.145f * darkFrac
                 val gG = 0.960f * lightFrac + 0.150f * darkFrac
                 val gB = 0.975f * lightFrac + 0.185f * darkFrac
+                val recordScale = 1.0f + LENS_MAGNIFY
                 runtimeShaderEffect(
-                    key = "SQuartorDockIconConvexLensV2",
+                    key = "SQuartorDockIconConvexLensV3",
                     shaderString = AGSL_DOCK_ICON_CONVEX_LENS_SHADER,
                     uniformShaderName = "content",
                 ) {
@@ -607,11 +638,11 @@ internal fun DockLiftedGlassDroplet(
                     setFloatUniform("offset", -padding, -padding)
                     setFloatUniform("density", 1.dp.toPx())
                     setFloatUniform("bevelPx", 11.5.dp.toPx())
-                    setFloatUniform("refractionPx", 13.5.dp.toPx())
-                    setFloatUniform("dispersionPx", 4.2.dp.toPx())
-                    setFloatUniform("rimBlurPx", 2.1.dp.toPx())
-                    setFloatUniform("zoomFactor", 1.0f + 0.20f * t)
-                    setFloatUniform("brightness", 1.00f * lightFrac + 1.22f * darkFrac)
+                    setFloatUniform("refractionPx", (8.0f * t).dp.toPx())
+                    setFloatUniform("dispersionPx", 0f)
+                    setFloatUniform("rimBlurPx", (0.45f * t).dp.toPx())
+                    setFloatUniform("zoomFactor", (1.0f + LENS_MAGNIFY * t) / recordScale)
+                    setFloatUniform("brightness", 1.0f)
                     setFloatUniform("groundColor", gR, gG, gB)
                 }
             }
@@ -640,7 +671,7 @@ internal fun DockLiftedGlassDroplet(
                 highlight = null,
                 shadow = null,
                 innerShadow = null,
-                layerBlock = dropletLayerBlock,
+                layerBlock = barDropletLayerBlock,
                 onDrawBackdrop = dropletOnDrawBackdrop,
                 onDrawSurface = noOpSurface,
             ),
@@ -669,7 +700,7 @@ internal fun DockLiftedGlassDroplet(
                     highlight = null,
                     shadow = null,
                     innerShadow = null,
-                    layerBlock = dropletLayerBlock,
+                    layerBlock = iconDropletLayerBlock,
                     onDrawBackdrop = dropletOnDrawBackdrop,
                     onDrawSurface = noOpSurface,
                 ),

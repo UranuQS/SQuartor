@@ -13,7 +13,7 @@
    - 由 `rememberSubpageGlassPreBlurBundle` 统一驱动 `SharedPreBlurredVitroBackdrop` 在内容绘制后执行 `bakeDualBands`（有 Popover 展开时切 `bakeFrom` 全幅烘焙），并响应 `heroPatchSignature`；**切换采样模式或补丁签名变化时必须传 `minBakeIntervalMs = 0L` 立刻重烘**；
    - 在浮动顶栏、Popover 宿主及 `SubpageBottomMiniDockPortal` 内部**完整提供 `LocalPreBlurredVitroBackdrops` 与 `LocalPreBlurredVitroLayers`**；
    - **绝对禁止**任何页面或 Scaffold 写 `LocalPreBlurredVitroBackdrops provides emptyList()` 主动清空预模糊！
-2. **根壳浮层与弹窗必须传预模糊句柄**：根级模态/横幅/弹窗必须传 `activeDockBackdrop`（即 `rootPreBlur.backdrop` / `LocalVitroBackdrop.current`），**严禁传未注册进 `LocalPreBlurredVitroBackdrops` 的裸 `rootBackdrop` 或局部 `tabBackdrop`**。
+2. **根壳浮层与弹窗必须传预模糊句柄 + 禁止 Hero 冻结拦停中区全幅升级**：根级模态/横幅/弹窗必须传 `activeDockBackdrop`（即 `rootPreBlur.backdrop` / `LocalVitroBackdrop.current`），**严禁传未注册进 `LocalPreBlurredVitroBackdrops` 的裸 `rootBackdrop` 或局部 `tabBackdrop`**；同时 `MainAppShell` 在 `heroFreezeCapturing == true` 时（如书架系列合集等中区模态打开首帧），若 `rootPreBlur` 仍处于 `bakeDualBands`（`!isFullFrameBaked`，中段 `[topBand, H - bottomBand]` 未烘焙为透明黑 `(0,0,0,0)`），必须经 `shouldRunRootSharedPreBlurBake` 放行一次 `minBakeIntervalMs = 0L` 的全幅 `bakeFrom(...)` 升级，杜绝落在屏幕中段的 `LiquidGlassOrb`/`LiquidGlassCapsule` 采样到黑洞发灰死白。
 3. **禁止旧式 `MotionStretch` 与 `backdrop = null` 假玻璃**：
    - 严禁在业务页直接调用 `.ios27GlassSurface(isInteractive = true, state = rememberSafeGlassEffectState())` 绕过单趟 AGSL；
    - 严禁给 `Chrome` / `SubtlePill` 玻璃控件传 `backdrop = null` 退化成实心灰块（无折射对象请直接使用 L1 实体表面）。
@@ -34,7 +34,7 @@
 
 ### 2.2 主 Dock 融球、轻点脉冲与彩虹水滴
 - **主 Dock 融球与轻点切页脉冲**：
-  - 静止态与右侧 `58.dp` 动作球保持 `10.dp` 清晰独立间距；手指按压或拖移主 Dock 使其向外膨胀时，底座右缘自然跨过 `agslFusedDualSmin` 阈值拉出液态融桥（Metaball Fusion）；
+  - 静止态与右侧 `58.dp` 动作球保持 `10.dp` 清晰独立间距；手指按压或拖移主 Dock 使其向外膨胀时，底座右缘自然跨过 `agslFusedDualSmin` 阈值拉出液态融桥（Metaball Fusion），并在 `SinglePassAgslLiquidGlass` 与 `LiquidGlassContactGroup` 按 Glasmio `a479f40` 以 `neckHighlight = min(length(rawDir), 1.0)` 柔化对向法线交界处的高光折痕；
   - 轻点切换 Tab 须以初速 `>= 3.0..3.4f` 注入清晰可感知的弹性膨胀脉冲；拖移期底座自带 `<= 4.dp` 同向 `EaseOut` 视差，松手按 `spring(1.0f, 300f)` 复位。
 - **7 波段棱镜水滴与静止零色散铁律**：
   - 水滴最小抬起停留 `0.22s`（到达阈值 `8.dp`），弹簧参数锁死：抬起 `0.88 / 1350`、落下 `1.0 / 631.65`、跟手追踪 `0.85 / 986.96`、主栏落位 `0.85 / 246.74`、小栏落位 `0.90 / 246.74`；

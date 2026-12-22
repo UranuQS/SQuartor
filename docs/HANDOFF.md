@@ -1,15 +1,15 @@
-# SQuartor 交接板（唯一动态交接文档 · 2026-12-19）
+# SQuartor 交接板（唯一动态交接文档 · 2026-12-22）
 
 > 静态规范、真机纪律、签名流程与提交前自检门禁统一见 [AGENTS.md](../AGENTS.md) 与根级 [DESIGN.md](../DESIGN.md)（v2.2.0，一层深度专题契约见 `docs/design-references/patterns/`），本文只维护当前基线、阶段交接、防回归护栏与活跃待办。
 
 ## 1. 当前基线与分支状态
 - 仓库：`/home/Uranu_QS/workspace/squartor`（WSL2 Ubuntu），Android 工程根在 `android/`。
-- 主开发分支：`main`（已完成 2026-12-19 全站一致性根治 Rounds 2–4C、Framework7 图标 + Inter Variable + 自定义 UI 字体、设置页方案 B 重构、真机逐帧验收精修，以及开新窗口前的规则瘦身与超大 UI 文件拆分整理）。
+- 主开发分支：`main`（已完成 2026-12-20–22 全站视觉与交互深度打磨：统一纯净画布与白瓷分组卡、可变字体 `fvar` 字重校准、书源沉浸式网页登录与登录态彻底清理、瀑布流滤镜收敛与 45° 漫画网点统一、书架精简与返顶形态过渡、存储页方案 A、系列弹窗固定右侧 `×` 与左侧 `··· → ✓` 回缩形变、加入/移入书架过渡动画与双 IME 边距根治、设置二级侧滑返回防退应用护栏，以及听书 UI 入口单开关封存）。
 - 沙盒与归档分支：
   - `ai/gemini`（保留作为外部 App 经 MCP 接入的受限开发分支；每次本地收尾后执行 `git branch -f ai/gemini main` 保持平齐）。
   - `legacy/minsdk-26` + Tag `archive/minsdk-26-v1.1.2`（基于 `d6c65b6` 冻结的 Android 8–12 兼容版本快照）。
   - 早期未合入实验分支 `refactor/glasmio-ui` 已归档为 Tag `archive/refactor-glasmio-ui-20261213`。
-- 单测与构建基线：**58 套件 / 569 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 15 项 `GlassArchitectureGuardrailTest` 自动化设计规范与架构守门）。
+- 单测与构建基线：**62 套件 / 613 用例 / 0 failures / 0 errors / 0 skipped / 0 Kotlin 编译警告**（`squartor.fastDev=false`，含 16 项 `GlassArchitectureGuardrailTest` 自动化设计规范与架构守门）。
 - 正式包验签：`:app:assembleRelease`（全量 R8 + `lintVitalRelease` 通过，仅 `arm64-v8a`），`apksigner` V2 SHA-256 指纹与正式密钥 100% 匹配（`40:29:8F:...:8E:47:CF`）。
 - 版本号：`1.1.2`（`versionCode = 7`，`compileSdk = 37` / `targetSdk = 36` / `minSdk = 33`，ABI 仅 `arm64-v8a`）。
 - 目标真机：魅族 20（`MEIZU_20`，Android 16 / API 36，144Hz），已静默覆装最新完整 R8 正式签名包（`app-release.apk`）。
@@ -38,6 +38,18 @@
 6. **规则上下文瘦身、开发文档对齐与大文件模块化拆分**
    - `AGENTS.md` 从 `13.6 KB / 101 行`（~4,520 tokens）精简至 `4.6 KB / 35 行`（约降 66%，零红线丢失），将静态签名验签、无线 ADB 排错、EPUB 解压坑点与 `ReaderPreloadCache` 键一致性契约分别沉淀至 `README.dev.md`（同步修正 `minSdk=33` 与正式 SHA-256 指纹）及 `docs/design-references/patterns/motion-and-back.md`。
    - 行为 100% 等价拆分 3 个超大 Kotlin UI 文件：`StatsAnnotationsItemZoomModal.kt`（2,562 → 1,420 行，拆出 `StatsAnnotationsItemZoomContent.kt`）、`StatsAnnotationsZoomModal.kt`（2,249 → 979 行，拆出 `StatsAnnotationsTodayHeroTheme.kt` 与 `StatsAnnotationsZoomBookBody.kt`）、`FloatingBottomMiniDock.kt`（2,430 → 2,224 行，拆出 `FloatingBottomMiniDockHelpers.kt`）；清理残留 `.mcp-trash/`，全量编译 0 警告且 569 条单测全绿。
+7. **设置页「精装白瓷 Bento 仪表盘」重设计、全量规范对齐与标注页底栏上浮物理曲线根治**
+   - **四页统一纯白/纯黑画布 + 精装白瓷 Bento 仪表盘**：彻底移除 `SettingsHeroTheme` 粉色劫持（覆盖设置页及主壳 `MainAppShell` / `MainSubpagesLayer` / `MainTopLeftCapsule`）与无效静态位图预模糊管线；设置主页与全部二/三级子页统一使用浅色纯白 `#FFFFFF` / 深色纯黑 `#000000` 画布，分组卡 `SettingsTonalGroupCard` 升级为浅色纯白 `#FFFFFF` + 极轻 `PrebakedOuterShadow` 柔影（与标注页同源白瓷层次，0 发灰）/ 深色 `#1C1C1E` **0 外描边 `24.dp` 大圆角**；设置主页重构为 4 段 Bento 仪表盘——① 顶部焦点主角卡 `外观与材质`（跟随全局主题色极轻径向光晕 + 双色主题珠 + 内联 `浅色 / 深色 / 跟随系统` 弹簧快切）；② 中段 2 列等高 Bento 瓷砖（`扩展与书源` | `听书与语音` + 倍速胶囊）；③ 数据卡（`WebDAV 同步` 状态胶囊 + `存储空间` 与 4 色 `6.dp` 真实容量微条）；④ 底部 `关于 SQuartor` 卡；配 `34.dp / 10.dp` 低饱和 Apple 协调色实底徽章与 `settingsSecondaryTextColor` 原生灰阶，并恢复 Tab 3 实时双带 `rootBackdrop` 折射、顶部 `StatusBarEdgeVeil(36.dp)` 与垂直滚动。
+   - **存储分段占比条与 `LiquidGlassSheet` 统一**：删除 `HyperOs3DStorageCylinder` 与已废弃的 `SettingsAboutCanopy.kt`，新增 iOS 26 风格 `AppleStorageBreakdownCard`（`已使用` `PageHero` `tnum` + 4 段圆角横条 + 4 条可交互联动图例行）；长单选（`> 7` 项）与不可逆危险操作（`清理缓存`、`仅上传覆盖云端`、`仅下载覆盖本机`）统一标红并经 `SettingsConfirmActionSheet`（`LiquidGlassSheet`）二次确认；`SubPageScaffold` 新增 `overlays` 插槽并接入 `LocalRootModalHost` 全帧预模糊判定，同步将 `SettingsAboutSubPage` 全量迁入 `SubPageScaffold`。
+   - **标注页底栏上浮速率曲线修复**：将标注页 Zoom（`StatsAnnotationsItemZoomModal` / `MainModalsAndHelpers.kt`）的底部 Mini-Dock + Main Dock 退场/上浮从 `computeHeroBottomDockRetreatSlide` 的 `[0.002f, 0.16f]` 窄窗解耦，改为独立物理弹簧（退场 `1.0 / 420f`，上浮 `0.92 / 220f`，在 `depth <= 0.62f` 时平滑接棒并按 `slide ∈ [0.98, 0.78]` 柔化显隐），彻底根除欠阻尼关窗零穿越把 `176.dp` 上浮压缩成 ~45ms 硬撞墙的僵硬感。
+   - **书源子页模块化拆分与第 16 项守卫**：将 `SettingsComicSourcesSubPage.kt`（1,880 → 1,014 行）中的已安装书源与仓库子页拆出至 `SettingsComicSourcesChildPages.kt`（959 行），全站 Settings/Legado 文件清零 `.glassPressable(`、`InWindowVitroBottomSheet(`、`InWindowVitroModal(`、`IosSettingsSection`、`HyperOsUnifiedGlassSheet` 与 `BlendMode.DstIn`；新增 `settingsRedesign_retiresLegacyThemesCylindersAndDirectModals` 与 `annotationZoomBottomDockRetreat_usesDedicatedCushionedSpringCurve` 回归测试。
+8. **全站质感收敛、书源沉浸式登录、动效过渡精修与听书暂封存（2026-12-20–22）**
+   - **设置页极简收敛与存储空间方案 A**：设置主页收敛为 3 组纯净白瓷列表卡（浅 `#FFFFFF` + 轻柔外影 / 深 `#17181E` 铺 `#000000`）；存储空间落地极简方案 A（保留 4 色占比条与核心清理/释放行，移除冗长零字节清单）。
+   - **字体体系与字重层级校准**：全站 UI 英文/数字/中文统一走系统默认字体（取消硬嵌 Inter 造成的中英字重割裂），自研 `VariableAxisFileFont` 解析 OpenType `fvar` `wght` 轴与命名实例（支持 MiSansVF 等压缩字重轴可变字体精准映射，并避免静态 `Semibold` 二次伪粗）。
+   - **书源沉浸式网页登录与彻底清态**：新增 `SafariImmersiveWebLoginOverlay.kt` 与 `SettingsSourceDetailChildPage.kt`；所有书源默认以支持系统自动填充的网页方式登录，底部双悬浮液态玻璃球最大化网页面积；清除登录态收口至书源详情页，彻底清理 WebView `CookieManager` + `WebStorage` + 内部 CookieStore 并同步重置状态。
+   - **瀑布流滤镜收敛、书架精简与返顶胶囊**：收敛低对比浅色滤镜，统一落地与统计页同源的高清晰 45° 日式 AM 漫画网点滤镜（`WaterfallCoverBackdropEffect.kt`）；精简书架页冗余装饰图标，并实现在瀑布流完全滑出屏幕后右下角 `+` 球平滑过渡为主题色 `↑` 返顶按钮；清理目录/标注页重复切换与过渡衔接，阅读器底栏全态亮度同步消除突变。
+   - **系列弹窗双球直觉重构 & 加入书架过渡动画**：系列展开页右下角右侧圆球全态钉死为 `×`（关闭 / 退出多选 / 取消排序），左侧 `···` 菜单在进入拖动排序时直接沿 Glasmio 曲线缩回为 `✓`（末帧 `0.34f` 透明度无缝交接，改动后点亮主题色 `.glassProminent`）；修复加入/移入书架抽屉（`OnlineComicDetailShelfAndChapters.kt` / `ShelfDialogs.kt`）的「保存↔移出」/勾选/新建书架原地形变过渡，并移除内层重复 `.imePadding()` 根治弹键盘顶飞顶栏问题。
+   - **设置二级侧滑防误退护栏 & 听书功能单开关封存**：`PredictiveBackSubpageHost.kt` 增加前置同步 `SideEffect` `BackHandler` 兜底与退场飞行期返回吸收，并消除 L3 `retainedChild` 退场尾帧的 350ms 盲区，彻底根治设置二级页侧滑偶发直接退出应用；在 `TtsEngineRegistry.kt` 引入 `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED = false` 单总开关完整封存设置项、阅读器章节条耳机钮、划词朗读及全局听书浮层（底层引擎与 WebDAV 同步结构 100% 完整保留，未来重做播放器时一行可解封）。
 
 ## 3. 防回归护栏（继续开发时勿破坏）
 - **子页预模糊同源**：所有独立全屏子页必须经 `rememberSubpageGlassPreBlurBundle` 提供 `SharedPreBlurredVitroBackdrop`（严禁写 `LocalPreBlurredVitroBackdrops provides emptyList()`），Hero 目标页（如 `OnlineComicDetailPage`）显式 `useHeroPatchFreeze = false`，含底栏小 Dock 的子页走 `SubpageBottomMiniDockPortal (z=66f)`。
@@ -45,11 +57,14 @@
 - **阴影、Popover 与阅读器大卡片**：带外投影的 `Chrome` 玻璃显隐必设 `CompositingStrategy.ModulateAlpha + wrapContentSize(unbounded = true)`；非玻璃触发源复用 `SettingsPickerRow` 且必传 `anchorContent`；弹出列表遵循方案 B 不在列表表面叠大面积手指光斑；阅读器 `largeSheetMode` 高阻尼单实体圆球融胶囊曲线长期保留。
 - **图标、字体与设置页方案 B**：生产代码严禁回流 `androidx.compose.material.icons`（统一走 Framework7 `SquartorIcons`）或旧设置卡片形变控制器；布局边距用 `statusBarsIgnoringVisibility` / `navigationBarsIgnoringVisibility` / `displayCutout`。
 
-## 4. 活跃待办（下一阶段演进）
-1. **冷启动首帧预热、书籍系列展开掉帧排查 & 长时间阅读发热掉帧优化**。
-2. **底层 Vitro 纯 `GraphicsLayer` 小范围替换评估**（仅限 `ui/glass/` 内部）与 iOS 26 实机参考素材按需补充。
-3. **剩余超大 Kotlin 文件渐进拆分（>1,800 行，按需随改随拆）**：`ReadingNowOnlineComicSearchFace.kt`（2,625）、`OnlineComicDetailPage.kt`（2,427）、`MainAppShell.kt`（2,319）、`LiquidNavigationDock.kt`（2,266）、`FloatingBottomMiniDock.kt`（2,224）、`ShelfScreen.kt`（2,203）、`ShelfMiniDockInkPet.kt`（2,107）、`OnlineComicDetailBodyAndOverlays.kt`（2,027）、`ReaderPaginationAndPrefetchHost.kt`（1,935）、`SettingsComicSourcesSubPage.kt`（1,880）、`ShelfAdaptiveHeader.kt`（1,859）、`StatsAnnotationsWall.kt`（1,828）、`StatsScreen.kt`（1,801）。
-4. **发版准备（按需）**：待确认下个对外版本节奏时升级 `versionCode` / `versionName` 并打 Tag 触发 GitHub Actions Release。
+## 4. 活跃待办（下一阶段演进 · 性能优化主场）
+1. **【下一轮主线】全链路性能深挖与真机数据+画面双验收**：
+   - **冷启动首帧预热与初始化路径瘦身**（排查首帧主线程 IO、主题/字体/书库预热与 Shader 首次编译抖动）；
+   - **书籍系列展开与滑动掉帧排查**（结合真机 `gfxinfo` / 帧抽图排查系列卡片展开合拢、复杂玻璃叠加与列表快速滑移卡顿）；
+   - **长时间阅读发热、内存驻留与掉帧治理**（定位持久重组、离屏缓存/位图内存回收与阅读器翻页持续帧时间抖动）。
+2. **底层 Vitro 纯 `GraphicsLayer` 小范围替换评估**（仅限 `ui/glass/` 内部）与零视觉降级前提下的 GPU 渲染开销削减。
+3. **剩余超大 Kotlin 文件渐进拆分（>1,800 行，按需随改随拆）**：`ReadingNowOnlineComicSearchFace.kt`（2,625）、`OnlineComicDetailPage.kt`（2,427）、`MainAppShell.kt`（2,381）、`LiquidNavigationDock.kt`（2,266）、`FloatingBottomMiniDock.kt`（2,224）、`ShelfScreen.kt`（2,203）、`ShelfMiniDockInkPet.kt`（2,107）、`OnlineComicDetailBodyAndOverlays.kt`（2,027）、`ReaderPaginationAndPrefetchHost.kt`（1,935）、`ShelfAdaptiveHeader.kt`（1,859）、`StatsAnnotationsWall.kt`（1,828）、`StatsScreen.kt`（1,801）。
+4. **后续功能与发版准备（按需）**：后续重做听书播放器时通过 `SQUARTOR_AUDIOBOOK_FEATURE_ENABLED` 解封并顺手修复 `AudiobookPlayerManager` 本地音色去重；待确认下个对外版本节奏时升级 `versionCode` / `versionName` 并打 Tag 触发 GitHub Actions Release。
 
 ## 5. 快速迭代与验签小抄
 - **日常真机极速迭代包**（正式签名、跳过 R8/LintVital/ArtProfile、仅 `arm64-v8a`，不改脏 `gradle.properties`）：

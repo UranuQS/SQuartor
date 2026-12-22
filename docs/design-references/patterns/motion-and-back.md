@@ -43,12 +43,20 @@
 ## 4. App Store Today 一镜到底 Zoom 物理规范（`StatsAnnotationsZoomEngine.kt`）
 
 - **推进 / iOS 26 顺向惯性过冲收起**：
-  - 打开严格临界阻尼 `ω = 19 rad/s`（`kZoomPushSpring`, `1.0 / 440f`），同步宽高比例与圆角（Scrapbook `18.dp → 26.dp` / Bento `10.dp → 22.dp`），头图、正文与分隔线同轴锚定**真正一镜到底**，严禁靠粗糙淡入淡出缩放冒充，严禁文字上下飘移；
+  - 打开严格临界阻尼 `ω = 19 rad/s`（`kZoomPushSpring`, `1.0 / 440f`），**统一纯直线缩放展开（`verticalLead = false`，直来直去，禁止弧形曲线上拱）**，同步宽高比例与圆角（Scrapbook `18.dp → 26.dp` / Bento `10.dp → 22.dp`），头图、正文与分隔线同轴锚定**真正一镜到底**，严禁靠粗糙淡入淡出缩放冒充，严禁文字上下飘移；
+  - **纯压暗无模糊背景红线（书架系列弹窗 & 标注浮卡）**：书架系列弹窗与标注墙 `BookZoomModal` / `ItemZoomModal` 展开后一律保持底层书架/标注墙**清晰锐利无模糊**，仅叠加 Apple 压暗遮罩（`DIMMING_LIGHT_ALPHA = 0.42f` / `DIMMING_DARK_ALPHA = 0.58f`），严禁将液态玻璃球压在 22dp 灰浊高斯模糊背景上（3 级背景模糊金字塔仅限阅读器 Hero、退场飞行与在线详情使用）；
   - **标注关闭与快速二连返回统一 iOS 26 缓冲回弹（仅限标注，书架书封保持无回弹）**：`popCloseSpringSpec()` 采用真实 iOS 26 `landingSpring` 手感（**`stiffness = 235f, dampingRatio = 0.72f, visibilityThreshold = 0.0005f`**）；过冲段（`t < 0` 或双连 `retarget > 1`）底层布局尺寸锁死在 `sourceRect`（**0 文字重排**），通过纯 GPU `graphicsLayer` 的 **`translationX/Y + scaleX/Y` 精确 $C^1$ 连续外推未截断 `Rect.lerp`**，让卡片顺着飞行矢量轻轻冲过槽位约 `3.8%` 再柔和弹回对齐（严禁把位置截断在 `sourceRect` 仅原地缩缩放造成「撞墙发抖」）；双连返回共享同源单实体 `morphT` 代理卡，杜绝底栏双字重影。
 - **零前冲回弹 & 快速重入不瞬移**：
   - 触发 Zoom 的卡片在非多选模式下**必须关闭点击按缩**（`scaleOnPress = isSelectionMode`），避免起飞前 `1.0 → 0.94 → 1.0` 抽搐；
   - `BookZoomModal` 与 `ItemZoomModal` 均须以 `(visible, activeKey)` 驱动动画，在交互关闭途中重点击时从当前 `activeDeparture` 同步回填 `flightProgress`，严禁 1 帧瞬移满屏；
   - 页内横滑返回手势必须严格保留左右 **`36.dp`** 系统边缘返回区，且逐步补齐原生 `PredictiveBackHandler` 预览。
+
+### 4.1 全站底部 Dock 统一退避与返场物理契约（强制红线）
+
+- **唯一曲线源（`SquartorMotion.DockRetreatDown` / `DockRetreatUp`）**：全站所有会导致底部主 Dock 或悬浮小 Dock 退场与返场的入口——包括**书架 / 在读 / 统计海报墙 / 标注 / 最近阅读打开与退出阅读器**、**发现 / 追更 / 书架进入与退出在线详情页**、**标注浮卡与书架系列浮卡开合**，以及**所有二级推进子页（设置子页、最近阅读、追更、导入、统计详情）、搜索展开与统计纯享展示**——**必须 100% 共享同一套 Apple 物理弹簧**：
+  - **下移避让**：`spring(dampingRatio = 1.0f, stiffness = 420f, visibilityThreshold = 0.0005f)`，行程 `176.dp`，**全程保持真·实时单趟 AGSL 世界坐标折射**（经 `LocalDockLiveSlideTickProvider` 每帧驱动并放开屏底 `Y` 截断，越过屏底区域以纯白/纯黑画布托底）+ 尾段 `[0.78..0.98]` 软淡出；
+  - **返回上移**：`spring(dampingRatio = 0.92f, stiffness = 220f, visibilityThreshold = 0.0005f)`；凡由 Hero / Zoom 浮层驱动退场，**必须在关闭目标态确立且 `depth <= 0.62f`（`SquartorMotion.DockRetreatRiseDepthThreshold`）时立刻提前起步上浮**，使底栏与书封/浮卡柔和同频落位；
+  - **严格禁令**：严禁再将底栏位移硬截断映射在 Hero 进度的前 `16%`（会导致开书 ~35ms 急砸下移、退书枯等 85% 时长后再僵硬爬出），严禁把退场中的底栏拍成静态离屏快照拖动冻结封面或在越过屏底时用 `computeClampedBackdropSampleOrigin` 将 `sampleY` 卡死在 `backdropH - boxH`，严禁给子页或单一 Tab 私写更硬的 `520f / 560f` 速率，严禁把已由 `MainBottomNavigationDockSlot` 托管的开书场景重复写入 `hideDockState` 导致双倍位移。
 
 ---
 

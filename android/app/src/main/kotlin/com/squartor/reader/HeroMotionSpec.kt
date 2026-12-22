@@ -115,8 +115,8 @@ internal object HeroMotionSpec {
             HeroLandingSlotKind.RecentReadingList,
             HeroLandingSlotKind.UpdatesList -> 8.dp
             HeroLandingSlotKind.ShelfList,
-            HeroLandingSlotKind.SeriesGrid -> 12.dp
-            HeroLandingSlotKind.SeriesList -> 7.dp
+            HeroLandingSlotKind.SeriesList -> 12.dp
+            HeroLandingSlotKind.SeriesGrid -> if (srcRect.width.toDp().value >= 145f) 12.dp else 10.dp
             HeroLandingSlotKind.ReadingNowHero -> 13.dp
             HeroLandingSlotKind.ComicDetailCover -> 16.dp
             HeroLandingSlotKind.StatsPosterTile -> 0.dp
@@ -359,13 +359,16 @@ internal fun resolveHeroSlotShadowConfig(
             elevationDp = if (isLight) 6f else 9f,
             tint = if (isLight) Color.Black.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.50f),
         )
+        HeroLandingSlotKind.SeriesGrid,
+        HeroLandingSlotKind.SeriesList -> HeroSlotShadowConfig(
+            elevationDp = 5f / HERO_PREBAKED_SHADOW_SPREAD_MULTIPLIER,
+            tint = Color(0xFF0A0D18).copy(alpha = if (isLight) 0.075f else 0.24f),
+        )
         HeroLandingSlotKind.StatsPosterTile,
         HeroLandingSlotKind.AnnotationCard,
         HeroLandingSlotKind.ReadingNowRecent,
         HeroLandingSlotKind.RecentReadingGrid,
         HeroLandingSlotKind.RecentReadingList,
-        HeroLandingSlotKind.SeriesGrid,
-        HeroLandingSlotKind.SeriesList,
         HeroLandingSlotKind.Other -> HeroSlotShadowConfig(
             elevationDp = 0f,
             tint = Color.Transparent,

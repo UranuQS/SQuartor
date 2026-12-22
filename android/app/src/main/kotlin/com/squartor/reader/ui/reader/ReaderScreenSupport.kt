@@ -231,14 +231,13 @@ internal data class ReaderGlassColors(
     val solidHairline: Color = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.065f),
     val solidOrb: Color = if (dark) Color(0xFF2C2C32) else Color.White,
     val solidTrack: Color = if (dark) Color(0x3D767680) else Color(0x1F767680),
-    val solidActiveThumb: Color = if (dark) Color(0xFF48484E) else Color.White,
+    val solidActiveThumb: Color = if (dark) Color(0xFF636366) else Color.White,
+    val solidSelectedFill: Color = if (dark) Color(0xFFB84F70) else Color(0xFF1C1C1E),
+    val solidSelectedInk: Color = Color.White,
+    val solidSelectedMutedInk: Color = Color.White.copy(alpha = 0.78f),
 ) {
-    /** Borderless opaque accent-tinted surface for selected items inside iOS 26 Liquid Glass sheets. */
-    fun solidAccentCard(accent: Color): Color = if (dark) {
-        lerpColor(solidCard, accent, 0.24f)
-    } else {
-        lerpColor(solidCard, accent, 0.12f)
-    }
+    /** Borderless solid unified theme-accent fill for selected items inside iOS 26 Liquid Glass sheets. */
+    fun solidAccentCard(accent: Color): Color = solidSelectedFill
 
     companion object {
         fun from(
@@ -251,6 +250,7 @@ internal data class ReaderGlassColors(
             val opEase = 0.35f * op + 0.65f * op * op
             val targetPanelAlpha = computeReaderOverlayTargetOpacity(op, isDark)
             val basePanelColor = resolveReaderSheetGlassBaseColor(op, isDark)
+            val unifiedSolidAccent = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(appPalette, isDark)
             return if (isDark) {
                 ReaderGlassColors(
                     dark = true,
@@ -269,7 +269,10 @@ internal data class ReaderGlassColors(
                     solidHairline = Color.White.copy(alpha = 0.08f),
                     solidOrb = Color(0xFF2C2C32),
                     solidTrack = Color(0x3D767680),
-                    solidActiveThumb = Color(0xFF48484E),
+                    solidActiveThumb = Color(0xFF636366),
+                    solidSelectedFill = unifiedSolidAccent,
+                    solidSelectedInk = Color.White,
+                    solidSelectedMutedInk = Color.White.copy(alpha = 0.78f),
                 )
             } else {
                 ReaderGlassColors(
@@ -292,11 +295,23 @@ internal data class ReaderGlassColors(
                     solidOrb = Color.White,
                     solidTrack = Color(0x1F767680),
                     solidActiveThumb = Color.White,
+                    solidSelectedFill = unifiedSolidAccent,
+                    solidSelectedInk = Color.White,
+                    solidSelectedMutedInk = Color.White.copy(alpha = 0.78f),
                 )
             }
         }
     }
 }
+
+/**
+ * Canonical crisp accent ink for Reader focal points (current chapter dot/check, search hit text,
+ * links/indicators): uses perceptual OKLCH vibrancy rather than triple-whitened pastel `primarySoft`.
+ */
+internal fun resolveReaderCrispAccent(
+    palette: AppPalette,
+    isDark: Boolean,
+): Color = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, isDark)
 
 internal data class ReaderPaginationMetrics(
     val readerPaper: ReaderPalette,

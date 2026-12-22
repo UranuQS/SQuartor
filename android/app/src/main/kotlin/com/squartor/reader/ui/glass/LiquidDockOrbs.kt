@@ -150,6 +150,8 @@ internal fun LiquidDockActionOrb(
     homeSearchActiveFaceState: State<Boolean>? = null,
     homeSearchFlipTickState: State<Int>? = null,
     onHomeToggleSearchFace: (() -> Unit)? = null,
+    shelfScrollToTopModeState: State<Boolean>? = null,
+    onShelfScrollToTop: (() -> Unit)? = null,
     zeroLayoutMode: Boolean = false,
 ) {
     val latestImportSpinActive = rememberUpdatedState(importSpinActive)
@@ -173,6 +175,11 @@ internal fun LiquidDockActionOrb(
     val isHomeSearchFaceActive by remember(homeSearchActiveFaceState, isHomeSearchModeActive) {
         derivedStateOf { isHomeSearchModeActive && homeSearchActiveFaceState?.value == true }
     }
+    val latestOnShelfScrollToTop = rememberUpdatedState(onShelfScrollToTop)
+    val isShelfScrollToTopActive by remember(shelfScrollToTopModeState, batchMode) {
+        derivedStateOf { !batchMode && shelfScrollToTopModeState?.value == true }
+    }
+    val latestShelfScrollToTopActive = rememberUpdatedState(isShelfScrollToTopActive)
     val statsFlipMorphAnim = remember {
         Animatable(if (Snapshot.withoutReadObservation { statsDualWallModeState?.value == true }) 1f else 0f)
     }
@@ -188,6 +195,21 @@ internal fun LiquidDockActionOrb(
                 }
             }
     }
+    val statsAnnotationsFaceMorphAnim = remember {
+        Animatable(if (Snapshot.withoutReadObservation { statsAnnotationsFaceState?.value == true } && !batchMode) 1f else 0f)
+    }
+    LaunchedEffect(statsAnnotationsFaceState, isStatsDualWallActive) {
+        snapshotFlow { isStatsDualWallActive && statsAnnotationsFaceState?.value == true }
+            .collectLatest { isAnnotations ->
+                val target = if (isAnnotations) 1f else 0f
+                if (abs(statsAnnotationsFaceMorphAnim.value - target) > 0.001f) {
+                    statsAnnotationsFaceMorphAnim.animateTo(
+                        targetValue = target,
+                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+                    )
+                }
+            }
+    }
     val statsFlipImpulseRotation = remember { Animatable(0f) }
     val statsFlipImpulseScale = remember { Animatable(1f) }
     LaunchedEffect(statsWallFlipTickState) {
@@ -197,10 +219,10 @@ internal fun LiquidDockActionOrb(
             if (tick != lastTick) {
                 lastTick = tick
                 launch {
-                    val nextAngle = statsFlipImpulseRotation.targetValue + 180f
+                    statsFlipImpulseRotation.snapTo(-24f)
                     statsFlipImpulseRotation.animateTo(
-                        targetValue = nextAngle,
-                        animationSpec = spring(dampingRatio = 0.64f, stiffness = 340f),
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.52f, stiffness = 380f),
                     )
                 }
                 launch {
@@ -273,11 +295,27 @@ internal fun LiquidDockActionOrb(
     val batchCloseMorphAnim = remember {
         Animatable(if (batchMode) 1f else 0f)
     }
+    val shelfScrollToTopMorphAnim = remember {
+        Animatable(if (Snapshot.withoutReadObservation { shelfScrollToTopModeState?.value == true } && !batchMode) 1f else 0f)
+    }
+    LaunchedEffect(shelfScrollToTopModeState, batchMode) {
+        snapshotFlow { !batchMode && shelfScrollToTopModeState?.value == true }
+            .collectLatest { isScrollTop ->
+                val target = if (isScrollTop) 1f else 0f
+                if (abs(shelfScrollToTopMorphAnim.value - target) > 0.001f) {
+                    shelfScrollToTopMorphAnim.animateTo(
+                        targetValue = target,
+                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+                    )
+                }
+            }
+    }
     val showAddOrbIcon by remember(suppressAddOrbIconState) {
         derivedStateOf {
             suppressAddOrbIconState?.value != true &&
                 statsFlipMorphAnim.value < 0.99f &&
                 homeSearchMorphAnim.value < 0.99f &&
+                shelfScrollToTopMorphAnim.value < 0.99f &&
                 batchCloseMorphAnim.value < 0.99f
         }
     }
@@ -288,6 +326,9 @@ internal fun LiquidDockActionOrb(
         derivedStateOf { statsFlipMorphAnim.value > 0.01f && batchCloseMorphAnim.value < 0.99f }
     }
     val showSearchOrbIcon by remember { derivedStateOf { homeSearchMorphAnim.value > 0.01f } }
+    val showScrollToTopOrbIcon by remember {
+        derivedStateOf { shelfScrollToTopMorphAnim.value > 0.01f && batchCloseMorphAnim.value < 0.99f }
+    }
     val actionGlassVisibleState = remember {
         derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 18f }
     }
@@ -581,6 +622,8 @@ internal fun LiquidDockActionOrb(
                                             latestStatsToggleWallFace.value?.invoke()
                                         } else if (latestHomeSearchModeActive.value && latestHomeToggleSearchFace.value != null) {
                                             latestHomeToggleSearchFace.value?.invoke()
+                                        } else if (latestShelfScrollToTopActive.value && latestOnShelfScrollToTop.value != null) {
+                                            latestOnShelfScrollToTop.value?.invoke()
                                         } else {
                                             latestActionOnClick?.invoke()
                                         }
@@ -885,10 +928,10 @@ internal fun LiquidDockActionOrb(
                     AnimatedContent(
                         targetState = orbIconMode,
                         // Hide icon pixels when orbGlassHiddenState == true, AND smoothly scale + fade out
-                        // across orbRevealState 0.92 -> 0.45 so the `+` arms never touch or poke onto
-                        // the shrinking orb's circular rim as 4 cardinal white dots!
+                        // across orbRevealState 0.92 -> 0.56 so icons vanish before the orb shrinks tight;
+                        // do NOT clip AnimatedContent itself to a tight 23.dp CircleShape (that slices the
+                        // corners of rectangular/wide icons like PhotoStack inside the 58.dp orb!).
                         modifier = Modifier
-                            .clip(CircleShape)
                             .graphicsLayer {
                                 val revealT = ((orbRevealState.value.coerceIn(0f, 1f) - 0.56f) / 0.36f).coerceIn(0f, 1f)
                                 alpha = if (orbGlassHiddenState.value) 0f else revealT
@@ -955,12 +998,12 @@ internal fun LiquidDockActionOrb(
                                         if (displayAction != null && showAddOrbIcon) {
                                             LiquidDockVectorTintIcon(
                                                 imageVector = displayAction.icon,
-                                                contentDescription = if (isStatsDualWallActive || isHomeSearchModeActive || batchMode) null else displayAction.contentDescription,
+                                                contentDescription = if (isStatsDualWallActive || isHomeSearchModeActive || isShelfScrollToTopActive || batchMode) null else displayAction.contentDescription,
                                                 tintProvider = {
                                                     if (latestImportSpinActive.value) {
                                                         palette.primary
                                                     } else {
-                                                        val df = darkSurfaceFracState.value.coerceIn(0f, 1f)
+                                                        val df = resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value)
                                                         if (appIsLight) {
                                                             lerpColor(palette.text, Color(0xFFF5F7FC), df)
                                                         } else {
@@ -973,15 +1016,64 @@ internal fun LiquidDockActionOrb(
                                                     .graphicsLayer {
                                                         val bt = batchCloseMorphAnim.value.coerceIn(0f, 1f)
                                                         val mt = maxOf(statsFlipMorphAnim.value, homeSearchMorphAnim.value).coerceIn(0f, 1f)
+                                                        val st = shelfScrollToTopMorphAnim.value.coerceIn(0f, 1f)
                                                         val addAlpha = if (suppressAddOrbIconState?.value == true) {
                                                             0f
                                                         } else {
-                                                            ((1f - mt * 1.45f) * (1f - dockSmoothstep01(0.35f, 0.65f, bt))).coerceIn(0f, 1f)
+                                                            ((1f - mt * 1.45f) *
+                                                                (1f - st * 1.65f) *
+                                                                (1f - dockSmoothstep01(0.35f, 0.65f, bt))).coerceIn(0f, 1f)
                                                         }
                                                         alpha = addAlpha
-                                                        rotationZ = importSpinAngle.value + mt * 180f + bt * 45f
+                                                        translationY = -5.dp.toPx() * st
+                                                        rotationZ = importSpinAngle.value + mt * 180f + bt * 45f - st * 45f
                                                         val dip = 1f - 0.14f * kotlin.math.sin(bt * kotlin.math.PI).toFloat()
-                                                        val s = (1f - 0.26f * mt).coerceAtLeast(0.70f) * dip
+                                                        val s = (1f - 0.26f * mt).coerceAtLeast(0.70f) *
+                                                            (1f - 0.24f * st).coerceAtLeast(0.72f) * dip
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    },
+                                            )
+                                        }
+                                        if (showScrollToTopOrbIcon) {
+                                            LiquidDockVectorTintIcon(
+                                                imageVector = SquartorIcons.ArrowUpward,
+                                                contentDescription = if (isShelfScrollToTopActive) "回到顶部" else null,
+                                                tintProvider = {
+                                                    val df = resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value)
+                                                    lerpColor(
+                                                        resolveAppleCrispAccentInk(palette, false),
+                                                        resolveAppleCrispAccentInk(palette, true),
+                                                        df,
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .then(
+                                                        if (isShelfScrollToTopActive) {
+                                                            Modifier.semantics {
+                                                                role = Role.Button
+                                                                onClick {
+                                                                    if (actionEnabledState.value) {
+                                                                        performConfirmHaptic()
+                                                                        latestOnShelfScrollToTop.value?.invoke()
+                                                                        true
+                                                                    } else {
+                                                                        false
+                                                                    }
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    )
+                                                    .graphicsLayer {
+                                                        val st = shelfScrollToTopMorphAnim.value.coerceIn(0f, 1f)
+                                                        val bt = batchCloseMorphAnim.value.coerceIn(0f, 1f)
+                                                        alpha = (((st - 0.22f) / 0.78f).coerceIn(0f, 1f)) *
+                                                            (1f - dockSmoothstep01(0.35f, 0.65f, bt))
+                                                        translationY = 7.dp.toPx() * (1f - st)
+                                                        val s = 0.72f + 0.28f * st
                                                         scaleX = s
                                                         scaleY = s
                                                     },
@@ -996,7 +1088,7 @@ internal fun LiquidDockActionOrb(
                                                     if (batchDeleteArmed) {
                                                         batchCloseTint
                                                     } else {
-                                                        val df = darkSurfaceFracState.value.coerceIn(0f, 1f)
+                                                        val df = resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value)
                                                         if (appIsLight) {
                                                             lerpColor(palette.text, Color(0xFFF5F7FC), df)
                                                         } else {
@@ -1046,11 +1138,11 @@ internal fun LiquidDockActionOrb(
                                         if (showSearchOrbIcon) {
                                             val searchDesc = if (isHomeSearchFaceActive) "返回在读" else "搜索漫画"
                                             val orbTintProvider: () -> Color = {
-                                                val df = darkSurfaceFracState.value.coerceIn(0f, 1f)
+                                                val df = resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value)
                                                 if (isHomeSearchFaceActive) {
                                                     lerpColor(
-                                                        palette.accentText,
-                                                        lerpColor(palette.primarySoft, Color.White, 0.28f),
+                                                        resolveAppleCrispAccentInk(palette, false),
+                                                        resolveAppleCrispAccentInk(palette, true),
                                                         df,
                                                     )
                                                 } else if (appIsLight) {
@@ -1075,9 +1167,9 @@ internal fun LiquidDockActionOrb(
                                             } else {
                                                 Modifier
                                             }
-                                            // Front face icon: Search (🔍)
+                                            // Front face icon: Explore / Discover compass
                                             LiquidDockVectorTintIcon(
-                                                imageVector = SquartorIcons.Search,
+                                                imageVector = SquartorIcons.Explore,
                                                 contentDescription = if (isHomeSearchModeActive && !isHomeSearchFaceActive) searchDesc else null,
                                                 tintProvider = orbTintProvider,
                                                 modifier = Modifier
@@ -1094,13 +1186,13 @@ internal fun LiquidDockActionOrb(
                                                         scaleY = s
                                                     },
                                             )
-                                            // Back face icon: Book (📖 返回在读)
+                                            // Back face icon: Home (返回在读首页)
                                             LiquidDockVectorTintIcon(
-                                                imageVector = SquartorIcons.MenuBook,
+                                                imageVector = SquartorIcons.Home,
                                                 contentDescription = if (isHomeSearchModeActive && isHomeSearchFaceActive) searchDesc else null,
                                                 tintProvider = orbTintProvider,
                                                 modifier = Modifier
-                                                    .size(21.dp)
+                                                    .size(22.dp)
                                                     .then(if (isHomeSearchFaceActive) orbSemanticsModifier else Modifier)
                                                     .graphicsLayer {
                                                         val t = homeSearchMorphAnim.value.coerceIn(0f, 1f)
@@ -1116,50 +1208,74 @@ internal fun LiquidDockActionOrb(
                                         }
                                         if (showSwapOrbIcon) {
                                             val flipDesc = if (isStatsAnnotationsFace) "切换至海报墙" else "切换至标注墙"
-                                            LiquidDockVectorTintIcon(
-                                                imageVector = SquartorIcons.SwapHoriz,
-                                                contentDescription = if (isStatsDualWallActive) flipDesc else null,
-                                                tintProvider = {
-                                                    val df = darkSurfaceFracState.value.coerceIn(0f, 1f)
-                                                    if (statsAnnotationsFaceState?.value == true) {
-                                                        lerpColor(
-                                                            palette.accentText,
-                                                            lerpColor(palette.primarySoft, Color.White, 0.28f),
-                                                            df,
-                                                        )
-                                                    } else if (appIsLight) {
-                                                        lerpColor(palette.text, Color(0xFFF5F7FC), df)
-                                                    } else {
-                                                        lerpColor(Color(0xFF1A1C24), palette.text, df)
-                                                    }
-                                                },
-                                                modifier = Modifier
-                                                    .size(23.dp)
-                                                    .then(
-                                                        if (isStatsDualWallActive) {
-                                                            Modifier.semantics {
-                                                                role = Role.Button
-                                                                onClick {
-                                                                    if (actionEnabledState.value) {
-                                                                        performConfirmHaptic()
-                                                                        latestStatsToggleWallFace.value?.invoke()
-                                                                        true
-                                                                    } else {
-                                                                        false
-                                                                    }
-                                                                }
-                                                            }
-                                                        } else {
-                                                            Modifier
-                                                        },
+                                            val statsOrbTintProvider: () -> Color = {
+                                                val df = resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value)
+                                                if (statsAnnotationsFaceState?.value == true) {
+                                                    lerpColor(
+                                                        resolveAppleCrispAccentInk(palette, false),
+                                                        resolveAppleCrispAccentInk(palette, true),
+                                                        df,
                                                     )
+                                                } else if (appIsLight) {
+                                                    lerpColor(palette.text, Color(0xFFF5F7FC), df)
+                                                } else {
+                                                    lerpColor(Color(0xFF1A1C24), palette.text, df)
+                                                }
+                                            }
+                                            val statsOrbSemanticsModifier = if (isStatsDualWallActive) {
+                                                Modifier.semantics {
+                                                    role = Role.Button
+                                                    onClick {
+                                                        if (actionEnabledState.value) {
+                                                            performConfirmHaptic()
+                                                            latestStatsToggleWallFace.value?.invoke()
+                                                            true
+                                                        } else {
+                                                            false
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                            // Front face icon (Poster Wall -> Annotations Wall): QuoteBubble
+                                            LiquidDockVectorTintIcon(
+                                                imageVector = SquartorIcons.QuoteBubble,
+                                                contentDescription = if (isStatsDualWallActive && !isStatsAnnotationsFace) flipDesc else null,
+                                                tintProvider = statsOrbTintProvider,
+                                                modifier = Modifier
+                                                    .size(21.dp)
+                                                    .then(if (!isStatsAnnotationsFace) statsOrbSemanticsModifier else Modifier)
                                                     .graphicsLayer {
                                                         val t = statsFlipMorphAnim.value.coerceIn(0f, 1f)
                                                         val bt = batchCloseMorphAnim.value.coerceIn(0f, 1f)
                                                         val swapBatchOut = (1f - (bt / 0.38f)).coerceIn(0f, 1f)
-                                                        alpha = ((t - 0.30f) / 0.70f).coerceIn(0f, 1f) * swapBatchOut
-                                                        rotationZ = -180f * (1f - t) + (1f - swapBatchOut) * 24f + statsFlipImpulseRotation.value
-                                                        val s = (0.72f + 0.28f * t) * (1f - 0.24f * (1f - swapBatchOut)) * statsFlipImpulseScale.value
+                                                        val backT = statsAnnotationsFaceMorphAnim.value.coerceIn(0f, 1f)
+                                                        val frontVis = (1f - backT * 1.45f).coerceIn(0f, 1f)
+                                                        alpha = ((t - 0.30f) / 0.70f).coerceIn(0f, 1f) * swapBatchOut * frontVis
+                                                        rotationZ = -90f * (1f - t) + 75f * backT + (1f - swapBatchOut) * 24f + statsFlipImpulseRotation.value
+                                                        val s = (0.72f + 0.28f * t) * (1f - 0.24f * (1f - swapBatchOut)) * (1f - 0.24f * backT) * statsFlipImpulseScale.value
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    },
+                                            )
+                                            // Back face icon (Annotations Wall -> Poster Wall): PhotoStack
+                                            LiquidDockVectorTintIcon(
+                                                imageVector = SquartorIcons.PhotoStack,
+                                                contentDescription = if (isStatsDualWallActive && isStatsAnnotationsFace) flipDesc else null,
+                                                tintProvider = statsOrbTintProvider,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .then(if (isStatsAnnotationsFace) statsOrbSemanticsModifier else Modifier)
+                                                    .graphicsLayer {
+                                                        val t = statsFlipMorphAnim.value.coerceIn(0f, 1f)
+                                                        val bt = batchCloseMorphAnim.value.coerceIn(0f, 1f)
+                                                        val swapBatchOut = (1f - (bt / 0.38f)).coerceIn(0f, 1f)
+                                                        val backT = statsAnnotationsFaceMorphAnim.value.coerceIn(0f, 1f)
+                                                        val backVis = ((backT - 0.22f) / 0.78f).coerceIn(0f, 1f)
+                                                        alpha = ((t - 0.30f) / 0.70f).coerceIn(0f, 1f) * swapBatchOut * backVis
+                                                        rotationZ = -75f * (1f - backT) + (1f - swapBatchOut) * 24f + statsFlipImpulseRotation.value
+                                                        val s = (0.72f + 0.28f * t) * (1f - 0.24f * (1f - swapBatchOut)) * (0.76f + 0.24f * backT) * statsFlipImpulseScale.value
                                                         scaleX = s
                                                         scaleY = s
                                                     },

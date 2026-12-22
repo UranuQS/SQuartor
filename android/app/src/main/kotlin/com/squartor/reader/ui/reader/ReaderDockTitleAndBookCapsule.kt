@@ -469,6 +469,7 @@ internal fun ReaderChapterTitleStrip(
     onOpenTtsSettings: (Rect?) -> Unit,
     onStopTts: () -> Unit,
     onStripBoundsChanged: (Rect) -> Unit,
+    audiobookEnabled: Boolean = com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -524,8 +525,9 @@ internal fun ReaderChapterTitleStrip(
             val chapterHalo = remember(isLight) {
                 glassLegibleTextShadow(isLight = isLight, subtle = true)
             }
+            val effectiveAudiobookEnabled = audiobookEnabled && !isMangaMode
             AnimatedContent(
-                targetState = ttsState.active && !isMangaMode,
+                targetState = ttsState.active && effectiveAudiobookEnabled,
                 transitionSpec = {
                     fadeIn(tween(180)) togetherWith fadeOut(tween(130))
                 },
@@ -536,7 +538,7 @@ internal fun ReaderChapterTitleStrip(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        if (!isMangaMode) {
+                        if (effectiveAudiobookEnabled) {
                             // Symmetrical leading spacer keeps chapter title optically centered against the right headphones icon
                             Spacer(modifier = Modifier.width(34.dp))
                         }
@@ -552,6 +554,7 @@ internal fun ReaderChapterTitleStrip(
                             onTextLayout = { chapterTitleOverflow = it.didOverflowWidth || it.hasVisualOverflow },
                             textAlign = if (chapterTitleOverflow) TextAlign.Start else TextAlign.Center,
                             style = TextStyle(
+                                fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 shadow = chapterHalo,
                             ),
@@ -559,7 +562,7 @@ internal fun ReaderChapterTitleStrip(
                                 .weight(1f)
                                 .readerRightEdgeFadeMask(enabled = chapterTitleOverflow, fadeWidthDp = 22.dp),
                         )
-                        if (!isMangaMode) {
+                        if (effectiveAudiobookEnabled) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -661,6 +664,7 @@ internal fun ReaderChapterTitleStrip(
                                     overflow = TextOverflow.Clip,
                                     onTextLayout = { ttsTitleOverflow = it.didOverflowWidth || it.hasVisualOverflow },
                                     style = TextStyle(
+                                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         shadow = chapterHalo,
                                     ),
@@ -676,6 +680,7 @@ internal fun ReaderChapterTitleStrip(
                                     maxLines = 1,
                                     softWrap = false,
                                     style = TextStyle(
+                                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                         fontFeatureSettings = "tnum",
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         shadow = chapterHalo,
@@ -709,6 +714,7 @@ internal fun ReaderChapterTitleStrip(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                                     fontFeatureSettings = "tnum",
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     shadow = chapterHalo,

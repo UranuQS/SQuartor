@@ -1,20 +1,24 @@
 package com.squartor.reader.ui.screens
 
-import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,57 +26,44 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.BookStorageMode
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
+import com.squartor.reader.ui.glass.displayAppZh
+import com.squartor.reader.ui.glass.resolveAppleCrispAccentInk
+import com.squartor.reader.ui.icons.SquartorIcons
 import com.squartor.reader.ui.state.AppViewModel
+import com.squartor.reader.ui.theme.SquartorDimensions
+import com.squartor.reader.ui.theme.SquartorMotion
+import com.squartor.reader.ui.theme.SquartorRadius
+import com.squartor.reader.ui.theme.SquartorSpacing
+import com.squartor.reader.ui.theme.SquartorSurfaces
+import com.squartor.reader.ui.theme.SquartorTypography
+import com.squartor.reader.ui.theme.SquartorTypography.tabularNumbers
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 internal val SYNC_TIME_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-
-internal val STORAGE_COLOR_BOOKS = Color(0xFF3E7BFA)
-
-internal val STORAGE_COLOR_COVERS = Color(0xFF7B6EF6)
-
-internal val STORAGE_COLOR_CACHE = Color(0xFFF5A243)
-
-internal val STORAGE_COLOR_META = Color(0xFF28C9B5)
 
 internal fun formatSyncTimestamp(millis: Long?): String {
     if (millis == null || millis <= 0L) return "暂无"
@@ -84,12 +75,30 @@ internal fun formatSyncTimestamp(millis: Long?): String {
     }.getOrDefault("暂无")
 }
 
+@Immutable
+internal data class StorageBreakdownBucket(
+    val index: Int,
+    val label: String,
+    val color: Color,
+    val bytes: Long,
+    val formattedValue: String,
+)
+
+private fun BookEntry.isLocalBookFormat(): Boolean =
+    format != BookFormat.webComic && format != BookFormat.webNovel
+
+private fun formatBucketPercentLabel(bytes: Long, totalBytes: Long): String {
+    if (bytes <= 0L || totalBytes <= 0L) return "0%"
+    val pct = ((bytes.toDouble() / totalBytes.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+    return if (pct == 0) "<1%" else "$pct%"
+}
+
 /**
- * 「存储空间」子页：
- * - 4 色无边框分段条 + 精确 4 分类字节统计；
- * - 默认导入存储方式（引用原文件 / 托管副本）；
- * - 「安全清理缓存」与「释放冗余原书副本」+ 独立 `storageFeedbackMessage` 反馈胶囊；
- * - Top 10 体积最大书籍列表。
+ * 「存储空间」子页（Design A · Apple 极简单强调色 + 灰阶）：
+ * - 顶部 L1 实体卡：`已使用` 总容量大字（`tnum`）+ 主题色/灰阶圆角容量条 + 仅非零项右对齐图例；
+ * - 独立「导入策略」分组卡与说明脚注；
+ * - 独立「空间清理」分组卡（仅当存在真实 > 0 B 本地托管副本时显示「释放应用内书籍」）；
+ * - 仅当存在真实占用磁盘空间的本地托管副本时显示「应用内书籍」体积清单。
  */
 @Composable
 internal fun StorageSubPage(
@@ -101,8 +110,8 @@ internal fun StorageSubPage(
     onDismissStorageFeedback: () -> Unit,
     onSetDefaultStorageMode: (BookStorageMode) -> Unit,
     onClearCache: () -> Unit,
-    onReclaimRedundantCopies: () -> Unit,
-    onRequestRelinkFolderPicker: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onReclaimRedundantCopies: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onRequestRelinkFolderPicker: () -> Unit,
     onBack: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -110,21 +119,32 @@ internal fun StorageSubPage(
     val relinkProgressText by AppViewModel.relinkProgressTextFlow.collectAsState()
     val diskManagedStats by AppViewModel.managedCopyStatsFlow.collectAsState()
 
-    val bookManagedCount = remember(books) {
-        books.count { it.storageMode == BookStorageMode.MANAGED_COPY }
+    val localManagedBookCount = remember(books) {
+        books.count {
+            it.isLocalBookFormat() &&
+                it.storageMode == BookStorageMode.MANAGED_COPY &&
+                it.fileSizeBytes > 0L
+        }
     }
-    val managedCopyCount = if (diskManagedStats.first > 0) diskManagedStats.first else bookManagedCount
     val managedCopyBytes = when {
         diskManagedStats.second > 0L -> diskManagedStats.second
         storageStats.bookFilesBytes > 0L -> storageStats.bookFilesBytes
         else -> 0L
     }
-    val showRelinkCard = managedCopyCount > 0 || storageStats.bookFilesBytes > 0L || relinkInProgress
+    val managedCopyCount = when {
+        diskManagedStats.first > 0 -> diskManagedStats.first
+        managedCopyBytes > 0L -> localManagedBookCount.coerceAtLeast(1)
+        else -> 0
+    }
+    val showRelinkAction = (managedCopyCount > 0 && managedCopyBytes > 0L) || relinkInProgress
     val transitionSettled = LocalSettingsSubPageTransitionSettled.current
     val initialManagedCopyEntries = remember(books) {
         books.mapNotNull { book ->
-            if (book.storageMode == BookStorageMode.MANAGED_COPY) {
-                book to book.fileSizeBytes.coerceAtLeast(0L)
+            if (book.isLocalBookFormat() &&
+                book.storageMode == BookStorageMode.MANAGED_COPY &&
+                book.fileSizeBytes > 0L
+            ) {
+                book to book.fileSizeBytes
             } else {
                 null
             }
@@ -135,6 +155,7 @@ internal fun StorageSubPage(
         if (!transitionSettled) return@LaunchedEffect
         val scanned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             books.mapNotNull { book ->
+                if (!book.isLocalBookFormat()) return@mapNotNull null
                 val diskSize = if (book.bookDir.isNotBlank()) {
                     val f = java.io.File(book.bookDir, book.format.managedFileName())
                     if (f.exists() && f.isFile) f.length().coerceAtLeast(0L) else 0L
@@ -146,171 +167,108 @@ internal fun StorageSubPage(
                     book.storageMode == BookStorageMode.MANAGED_COPY -> book.fileSizeBytes.coerceAtLeast(0L)
                     else -> 0L
                 }
-                if (diskSize > 0L || book.storageMode == BookStorageMode.MANAGED_COPY) {
-                    book to effectiveSize
-                } else {
-                    null
-                }
+                if (effectiveSize > 0L) book to effectiveSize else null
             }.sortedByDescending { it.second }
         }
         managedCopyEntries = scanned
     }
     var selectedBucketIndex by remember { mutableStateOf<Int?>(null) }
-    var cylinderReplayToken by remember { mutableIntStateOf(0) }
+    var showClearCacheConfirm by remember { mutableStateOf(false) }
 
-    val storageBuckets = remember(storageStats, managedCopyCount) {
-        val raw = listOf(
-            StorageCylinderBucket(
-                index = 0,
-                label = "书籍原文件",
-                color = STORAGE_COLOR_BOOKS,
-                bytes = storageStats.bookFilesBytes,
-                formattedValue = if (managedCopyCount > 0) {
-                    "$managedCopyCount 本 · ${StorageStats.formatBytes(storageStats.bookFilesBytes)}"
-                } else {
-                    StorageStats.formatBytes(storageStats.bookFilesBytes)
-                },
-            ),
-            StorageCylinderBucket(
-                index = 1,
-                label = "封面与字体",
-                color = STORAGE_COLOR_COVERS,
-                bytes = storageStats.coversAndFontsBytes,
-                formattedValue = StorageStats.formatBytes(storageStats.coversAndFontsBytes),
-            ),
-            StorageCylinderBucket(
-                index = 2,
-                label = "临时与渲染缓存",
-                color = STORAGE_COLOR_CACHE,
-                bytes = storageStats.tempAndRenderCacheBytes,
-                formattedValue = StorageStats.formatBytes(storageStats.tempAndRenderCacheBytes),
-            ),
-            StorageCylinderBucket(
-                index = 3,
-                label = "应用数据",
-                color = STORAGE_COLOR_META,
-                bytes = storageStats.metadataBytes,
-                formattedValue = StorageStats.formatBytes(storageStats.metadataBytes),
-            ),
-        )
-        // Match HyperOS: largest non-zero category on top (both in the tall cylinder AND right-side legend)
-        raw.sortedWith(compareByDescending<StorageCylinderBucket> { it.bytes > 0L }.thenByDescending { it.bytes }.thenBy { it.index })
+    val rankPalette = remember(palette.primary, palette.isLight) {
+        val primaryAccent = resolveAppleCrispAccentInk(palette, !palette.isLight)
+        if (palette.isLight) {
+            listOf(
+                primaryAccent,
+                Color(0xFF4A4D57),
+                Color(0xFF9EA2AE),
+                Color(0xFFD0D3DC),
+            )
+        } else {
+            listOf(
+                primaryAccent,
+                Color(0xFFB5BAC6),
+                Color(0xFF727684),
+                Color(0xFF474A56),
+            )
+        }
     }
-    val selectedBucket = selectedBucketIndex?.let { idx -> storageBuckets.firstOrNull { it.index == idx } }
-    val totalSafeBytes = storageStats.totalBytes.coerceAtLeast(1L)
-    val importModeShortLabel = if (style.defaultBookStorageMode == BookStorageMode.LINKED_URI) {
-        "引用原文件"
+    val storageBuckets = remember(storageStats, managedCopyCount, rankPalette) {
+        val candidates = listOf(
+            Triple(0, "书籍原文件", storageStats.bookFilesBytes),
+            Triple(1, "封面与字体", storageStats.coversAndFontsBytes),
+            Triple(2, "临时与渲染缓存", storageStats.tempAndRenderCacheBytes),
+            Triple(3, "应用数据", storageStats.metadataBytes),
+        )
+            .filter { it.third > 0L }
+            .sortedWith(compareByDescending<Triple<Int, String, Long>> { it.third }.thenBy { it.first })
+
+        candidates.mapIndexed { rank, (index, label, bytes) ->
+            StorageBreakdownBucket(
+                index = index,
+                label = label,
+                color = rankPalette[rank.coerceAtMost(rankPalette.lastIndex)],
+                bytes = bytes,
+                formattedValue = StorageStats.formatBytes(bytes),
+            )
+        }
+    }
+    val overviewSummaryNote = when {
+        managedCopyCount > 0 && managedCopyBytes > 0L ->
+            "共 ${books.size} 本藏书 · 含 $managedCopyCount 本托管副本"
+        style.defaultBookStorageMode == BookStorageMode.LINKED_URI ->
+            "共 ${books.size} 本藏书 · 本地均为引用原文件"
+        else ->
+            "共 ${books.size} 本藏书 · 暂无应用内托管原文件"
+    }
+    val importPolicyFooter = if (style.defaultBookStorageMode == BookStorageMode.LINKED_URI) {
+        "引用原文件不会在应用内复制书本本体，可避免重复占用存储空间。"
     } else {
-        "托管副本"
+        "托管副本会将导入的本地书籍复制到应用私有目录，原文件移除后仍可阅读。"
     }
 
     SubPageScaffold(
         title = "存储空间",
         palette = palette,
         onBack = onBack,
-    ) {
-        // Authentic Xiaomi HyperOS Storage Layout:
-        // 1. Clean 1-line summary directly beneath the page title (no boxy outer container)
-        // 2. Tall slender left 3D cylinder (~1:2.9) aligned 1:1 alongside the right vertical category list
-        val activePct = if (selectedBucket != null && storageStats.totalBytes > 0L) {
-            ((selectedBucket.bytes.toDouble() / totalSafeBytes.toDouble()) * 100.0)
-                .roundToInt()
-                .coerceIn(0, 100)
-        } else {
-            null
-        }
-        val summaryLine = if (selectedBucket != null && activePct != null) {
-            "${selectedBucket.label} ${StorageStats.formatBytes(selectedBucket.bytes)}  |  占比 $activePct%  |  再次点击取消"
-        } else {
-            "已使用 ${StorageStats.formatBytes(storageStats.totalBytes)}  |  共 ${books.size} 本藏书  |  $importModeShortLabel"
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-        ) {
-            Text(
-                text = summaryLine,
-                color = selectedBucket?.color ?: palette.muted,
-                fontSize = 13.5.sp,
-                fontWeight = if (selectedBucket != null) FontWeight.Medium else FontWeight.Normal,
-                style = TabularNumStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 18.dp),
+        overlays = {
+            SettingsConfirmActionSheet(
+                visible = showClearCacheConfirm,
+                title = "确认清理缓存？",
+                message = "将清理临时文件与页面渲染缓存（${StorageStats.formatBytes(storageStats.tempAndRenderCacheBytes)}）。",
+                detailNote = "缓存可随时自动重建，不会删除已导入书籍、批注或阅读进度。",
+                confirmText = "确认清理",
+                destructive = true,
+                palette = palette,
+                onDismiss = { showClearCacheConfirm = false },
+                onConfirm = {
+                    showClearCacheConfirm = false
+                    onClearCache()
+                },
             )
+        },
+    ) {
+        AppleStorageBreakdownCard(
+            totalBytes = storageStats.totalBytes,
+            summaryNote = overviewSummaryNote,
+            buckets = storageBuckets,
+            selectedBucketIndex = selectedBucketIndex,
+            palette = palette,
+            onSelectBucket = { idx ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                selectedBucketIndex = if (selectedBucketIndex == idx) null else idx
+            },
+        )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HyperOs3DStorageCylinder(
-                    buckets = storageBuckets,
-                    selectedBucketIndex = selectedBucketIndex,
-                    replayToken = cylinderReplayToken,
-                    palette = palette,
-                    onSelectBucket = { idx ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedBucketIndex = if (selectedBucketIndex == idx) null else idx
-                    },
-                    onReplay = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedBucketIndex = null
-                        cylinderReplayToken += 1
-                    },
-                    modifier = Modifier
-                        .width(124.dp)
-                        .height(312.dp),
-                )
-
-                Spacer(modifier = Modifier.width(22.dp))
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    storageBuckets.forEach { bucket ->
-                        val isSelected = selectedBucketIndex == bucket.index
-                        val isDimmed = selectedBucketIndex != null && !isSelected
-                        val pct = if (storageStats.totalBytes > 0L && bucket.bytes > 0L) {
-                            ((bucket.bytes.toDouble() / totalSafeBytes.toDouble()) * 100.0)
-                                .roundToInt()
-                                .coerceIn(0, 100)
-                        } else {
-                            null
-                        }
-                        HyperOsStorageLegendItem(
-                            dotColor = bucket.color,
-                            label = bucket.label,
-                            value = bucket.formattedValue,
-                            percentLabel = pct?.let { "$it%" },
-                            selected = isSelected,
-                            dimmed = isDimmed,
-                            palette = palette,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedBucketIndex = if (isSelected) null else bucket.index
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Card 2: Unified Storage Management (Import Mode + Relink + Safe Clean + Reclaim)
-        val topRowShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
-        val bottomRowShape = remember { RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp) }
         val modeOptions = remember {
             listOf(
                 BookStorageMode.LINKED_URI to "引用原文件",
                 BookStorageMode.MANAGED_COPY to "托管副本",
             )
         }
-        IosSettingsSection(
-            header = "存储管理",
+        SettingsTonalSection(
+            header = "导入策略",
+            footer = importPolicyFooter,
             palette = palette,
         ) {
             SettingsPickerRow(
@@ -318,7 +276,6 @@ internal fun StorageSubPage(
                 options = modeOptions,
                 selected = style.defaultBookStorageMode,
                 palette = palette,
-                rowShape = topRowShape,
                 optionIconProvider = { mode ->
                     when (mode) {
                         BookStorageMode.LINKED_URI -> SquartorIcons.Link
@@ -327,8 +284,15 @@ internal fun StorageSubPage(
                 },
                 onSelect = onSetDefaultStorageMode,
             )
-            if (showRelinkCard) {
-                SettingsRowDivider(palette)
+        }
+
+        val hasCacheToClear = storageStats.tempAndRenderCacheBytes > 0L
+        SettingsTonalSection(
+            header = "空间清理",
+            footer = "清理缓存不会删除已导入书籍、书签批注或阅读进度。",
+            palette = palette,
+        ) {
+            if (showRelinkAction) {
                 SettingsActionRow(
                     title = "释放应用内书籍",
                     subtitle = if (relinkInProgress) relinkProgressText ?: "正在处理…" else null,
@@ -338,19 +302,20 @@ internal fun StorageSubPage(
                     enabled = !relinkInProgress,
                     onClick = { AppViewModel.requestAutoReleaseManagedBooksGlobal() },
                 )
+                SettingsRowDivider(palette)
             }
-            SettingsRowDivider(palette)
             SettingsActionRow(
                 title = "清理缓存",
                 value = StorageStats.formatBytes(storageStats.tempAndRenderCacheBytes),
                 palette = palette,
-                rowShape = bottomRowShape,
-                onClick = onClearCache,
+                destructive = hasCacheToClear,
+                enabled = hasCacheToClear,
+                onClick = { showClearCacheConfirm = true },
             )
         }
 
         if (managedCopyEntries.isNotEmpty()) {
-            IosSettingsSection(
+            SettingsTonalSection(
                 header = "应用内书籍（${managedCopyEntries.size} 本）",
                 palette = palette,
             ) {
@@ -360,35 +325,37 @@ internal fun StorageSubPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                            .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+                            .padding(horizontal = SquartorSpacing.Md, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 12.dp),
+                                .padding(end = SquartorSpacing.Sm),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = book.title.ifBlank { "未命名书籍" },
+                                text = displayAppZh(
+                                    book.title.ifBlank { "未命名书籍" },
+                                    style.convertAppTraditionalToSimplified,
+                                ),
                                 color = palette.text,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
+                                style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = book.format.name.uppercase(),
+                                text = book.formatLabel,
                                 color = palette.muted,
-                                fontSize = 11.5.sp,
+                                style = SquartorTypography.MicroBadge,
                             )
                         }
                         Text(
                             text = StorageStats.formatBytes(bytes),
                             color = palette.muted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
+                            style = SquartorTypography.Subhead.tabularNumbers(),
                         )
                     }
                 }
@@ -397,13 +364,13 @@ internal fun StorageSubPage(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = SquartorSpacing.Md, vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "以及其余 ${managedCopyEntries.size - visibleEntries.size} 本",
                             color = palette.muted,
-                            fontSize = 12.sp,
+                            style = SquartorTypography.Caption.tabularNumbers(),
                         )
                     }
                 }
@@ -417,444 +384,173 @@ internal fun StorageSubPage(
         ) {
             SyncFeedbackStatusPill(
                 message = storageFeedbackMessage.orEmpty(),
-                palette = rememberSettingsAccentPalette(palette),
+                palette = palette,
                 onDismiss = onDismissStorageFeedback,
             )
         }
     }
 }
 
-@Immutable
-internal data class StorageCylinderBucket(
-    val index: Int,
-    val label: String,
-    val color: Color,
-    val bytes: Long,
-    val formattedValue: String,
-)
-
-private data class CylinderPuckHitZone(
-    val bucketIndex: Int,
-    val topY: Float,
-    val bottomY: Float,
-)
-
-private data class CylinderLivePuck(
-    val bucket: StorageCylinderBucket,
-    val curTopY: Float,
-    val curBotY: Float,
-    val restTopY: Float,
-    val restBotY: Float,
-    val entryAlpha: Float,
-    val landed: Boolean,
-)
-
-/**
- * 澎湃 OS 风格 3D 玻璃圆柱存储动效组件（仅展示于「存储空间」子页）：
- * - 半透明玻璃管体 + 底部柔光投影 + 顶口立体椭圆高光；
- * - 4 分类数据层按底部到顶部顺序错峰自由落体进入圆柱，触底带物理压扁与阻尼回弹；
- * - 清理缓存或释放副本导致字节变化时自动触发残余图层重新下落收拢；
- * - 动效完成（1.35s）后退出帧循环，静态零 GPU 帧开销；支持点击任意图层与下方图例双向联动。
- */
 @Composable
-internal fun HyperOs3DStorageCylinder(
-    buckets: List<StorageCylinderBucket>,
+private fun AppleStorageBreakdownCard(
+    totalBytes: Long,
+    summaryNote: String,
+    buckets: List<StorageBreakdownBucket>,
     selectedBucketIndex: Int?,
-    replayToken: Int,
     palette: AppPalette,
     onSelectBucket: (Int) -> Unit,
-    onReplay: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val activeBuckets = remember(buckets) { buckets.filter { it.bytes > 0L } }
-    val bucketSignature = remember(activeBuckets) {
-        activeBuckets.joinToString("|") { "${it.index}:${it.bytes}" }
-    }
-    val transitionSettled = LocalSettingsSubPageTransitionSettled.current
-    var animTimeSec by remember { mutableFloatStateOf(0f) }
-    var hasStartedIntroForToken by remember(replayToken, bucketSignature) { mutableStateOf(false) }
+    val totalSafe = totalBytes.coerceAtLeast(1L)
+    val selectedBucket = selectedBucketIndex?.let { idx -> buckets.firstOrNull { it.index == idx } }
+    val trackColor = if (palette.isLight) SquartorSurfaces.SegmentedTrackLight else SquartorSurfaces.SegmentedTrackDark
+    val barShape = RoundedCornerShape(6.dp)
 
-    LaunchedEffect(replayToken, bucketSignature, transitionSettled) {
-        if (!transitionSettled) {
-            // Only hold at 0f BEFORE the open morph settles; when closing (transitionSettled: true -> false),
-            // preserve the filled colored blocks so the exiting cylinder snapshot never flashes hollow.
-            if (!hasStartedIntroForToken) {
-                animTimeSec = 0f
-            }
-            return@LaunchedEffect
-        }
-        if (hasStartedIntroForToken && animTimeSec >= 2.5f) {
-            return@LaunchedEffect
-        }
-        hasStartedIntroForToken = true
-        animTimeSec = 0f
-        var startNanos = -1L
-        val leadSec = 0.02f
-        val totalAnimDurationSec = 1.75f
-        while (true) {
-            val done = withFrameNanos { frameNanos ->
-                if (startNanos < 0L) startNanos = frameNanos
-                val elapsed = ((frameNanos - startNanos) / 1_000_000_000f).coerceAtLeast(0f)
-                if (elapsed >= leadSec) {
-                    animTimeSec = elapsed
-                }
-                elapsed >= totalAnimDurationSec
-            }
-            if (done) {
-                animTimeSec = 2.5f
-                break
-            }
-        }
+    val subtitleText = if (selectedBucket != null) {
+        val pctLabel = formatBucketPercentLabel(selectedBucket.bytes, totalSafe)
+        "${selectedBucket.label} · 占比 $pctLabel · 再次点击取消"
+    } else {
+        summaryNote
     }
 
-    val hitState = remember {
-        object {
-            var zones: List<CylinderPuckHitZone> = emptyList()
-            var topMouthY: Float = 0f
-            var topFilledY: Float = 0f
-        }
-    }
-    val cylinderGeometryCache = remember {
-        object {
-            var w = -1f
-            var h = -1f
-            var isLight = false
-            val bodyPath = Path()
-            val bandPath = Path()
-            var shadowBrush: Brush? = null
-            var bodyBrush: Brush? = null
-            var lidBrush: Brush? = null
-        }
-    }
-    val latestOnSelect = rememberUpdatedState(onSelectBucket)
-    val latestOnReplay = rememberUpdatedState(onReplay)
-    val isLight = palette.isLight
-
-    Canvas(
-        modifier = modifier
-            .graphicsLayer()
-            .pointerInput(bucketSignature) {
-                detectTapGestures { offset ->
-                    val hit = hitState.zones.lastOrNull { zone ->
-                        offset.y in zone.topY..zone.bottomY
-                    }
-                    if (hit != null) {
-                        latestOnSelect.value(hit.bucketIndex)
-                    } else if (offset.y < hitState.topFilledY.coerceAtLeast(hitState.topMouthY + 42.dp.toPx())) {
-                        latestOnReplay.value()
-                    }
-                }
-            },
+    SettingsTonalGroupCard(
+        palette = palette,
+        cornerRadius = SquartorRadius.SettingsGroup,
+        contentPadding = PaddingValues(SquartorSpacing.Md),
     ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 1f || h <= 1f) return@Canvas
-
-        // Authentic HyperOS tall slender 3D cylinder geometry:
-        // - Slim shallow perspective ellipse (ry = rx * 0.165f)
-        // - Flush wall-to-wall matte-satin colored layers (ZERO hollow bottle gap, ZERO vertical glare stripes, ZERO wireframe lines!)
-        // - Top-to-bottom bucket order mirrors the right-side legend 1:1 (largest block on top)
-        val cx = w * 0.5f
-        val rx = w * 0.42f
-        val ry = rx * 0.165f
-        val topY = ry + 6.dp.toPx()
-        val baseY = h - ry - 12.dp.toPx()
-        val shaftH = (baseY - topY).coerceAtLeast(48.dp.toPx())
-        hitState.topMouthY = topY
-
-        if (abs(cylinderGeometryCache.w - w) > 0.5f ||
-            abs(cylinderGeometryCache.h - h) > 0.5f ||
-            cylinderGeometryCache.isLight != isLight ||
-            cylinderGeometryCache.bodyBrush == null
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
         ) {
-            cylinderGeometryCache.w = w
-            cylinderGeometryCache.h = h
-            cylinderGeometryCache.isLight = isLight
-            cylinderGeometryCache.bodyPath.reset()
-            cylinderGeometryCache.bodyPath.apply {
-                moveTo(cx - rx, topY)
-                lineTo(cx - rx, baseY)
-                arcTo(
-                    rect = Rect(cx - rx, baseY - ry, cx + rx, baseY + ry),
-                    startAngleDegrees = 180f,
-                    sweepAngleDegrees = -180f,
-                    forceMoveTo = false,
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "已使用",
+                    color = palette.muted,
+                    style = SquartorTypography.Subhead,
                 )
-                lineTo(cx + rx, topY)
-                arcTo(
-                    rect = Rect(cx - rx, topY - ry, cx + rx, topY + ry),
-                    startAngleDegrees = 0f,
-                    sweepAngleDegrees = -180f,
-                    forceMoveTo = false,
-                )
-                close()
-            }
-            cylinderGeometryCache.shadowBrush = Brush.radialGradient(
-                colors = listOf(
-                    Color.Black.copy(alpha = if (isLight) 0.085f else 0.30f),
-                    Color.Black.copy(alpha = if (isLight) 0.03f else 0.10f),
-                    Color.Transparent,
-                ),
-                center = Offset(cx, baseY + 4.dp.toPx()),
-                radius = rx * 1.12f,
-            )
-            cylinderGeometryCache.bodyBrush = Brush.horizontalGradient(
-                colorStops = if (isLight) {
-                    arrayOf(
-                        0.00f to Color(0xFFE5E8F0).copy(alpha = 0.88f),
-                        0.28f to Color(0xFFF9FAFD).copy(alpha = 0.94f),
-                        0.66f to Color(0xFFEDF0F6).copy(alpha = 0.90f),
-                        1.00f to Color(0xFFD9DEE9).copy(alpha = 0.90f),
-                    )
-                } else {
-                    arrayOf(
-                        0.00f to Color(0xFF202637).copy(alpha = 0.92f),
-                        0.28f to Color(0xFF31394F).copy(alpha = 0.95f),
-                        0.66f to Color(0xFF252C3F).copy(alpha = 0.93f),
-                        1.00f to Color(0xFF191E2D).copy(alpha = 0.94f),
-                    )
-                },
-                startX = cx - rx,
-                endX = cx + rx,
-            )
-            cylinderGeometryCache.lidBrush = Brush.radialGradient(
-                colors = if (isLight) {
-                    listOf(
-                        Color.White.copy(alpha = 0.98f),
-                        Color(0xFFF2F4F9).copy(alpha = 0.95f),
-                    )
-                } else {
-                    listOf(
-                        Color(0xFF3E4864).copy(alpha = 0.96f),
-                        Color(0xFF2E364C).copy(alpha = 0.94f),
-                    )
-                },
-                center = Offset(cx - rx * 0.18f, topY - ry * 0.12f),
-                radius = rx * 1.25f,
-            )
-        }
-        val cylinderBodyPath = cylinderGeometryCache.bodyPath
-
-        // 0. Whisper-soft clean elliptical contact shadow under base (no dark muddy puddle)
-        cylinderGeometryCache.shadowBrush?.let { sBrush ->
-            drawOval(
-                brush = sBrush,
-                topLeft = Offset(cx - rx * 1.12f, baseY - ry * 0.65f + 4.dp.toPx()),
-                size = Size(rx * 2.24f, ry * 2.15f),
-            )
-        }
-
-        // 1. Clean silky matte-frosted upper empty cylinder body (zero outlines, zero fake highlight bars)
-        cylinderGeometryCache.bodyBrush?.let { bBrush ->
-            drawPath(
-                path = cylinderBodyPath,
-                brush = bBrush,
-            )
-        }
-
-        // Clean flat-lit top lid ellipse of the empty frosted tube (exact HyperOS bright matte cap)
-        cylinderGeometryCache.lidBrush?.let { lBrush ->
-            drawOval(
-                brush = lBrush,
-                topLeft = Offset(cx - rx, topY - ry),
-                size = Size(rx * 2f, ry * 2f),
-            )
-        }
-
-        // 2. Flush wall-to-wall matte-satin stacked data strata with authentic HyperOS
-        //    "top-drop gravity fall -> landing impact squash -> elastic upward swell" physics!
-        // `activeBuckets` is ordered top-to-bottom (largest first); reverse to lay out bottom-to-top.
-        val bottomUpBuckets = activeBuckets.asReversed()
-        val maxFillH = shaftH * 0.74f // ~26% clean frosted headroom matching HyperOS proportions
-        val newHitZones = ArrayList<CylinderPuckHitZone>(bottomUpBuckets.size)
-        hitState.topFilledY = baseY - maxFillH
-
-        if (bottomUpBuckets.isNotEmpty()) {
-            val minSliceH = 14.dp.toPx().coerceAtMost(maxFillH / bottomUpBuckets.size)
-            val flexPool = (maxFillH - minSliceH * bottomUpBuckets.size).coerceAtLeast(0f)
-            val totalActiveBytes = bottomUpBuckets.sumOf { it.bytes }.coerceAtLeast(1L).toFloat()
-
-            var stackCursorY = baseY
-            val restSpecs = bottomUpBuckets.map { bucket ->
-                val sliceH = minSliceH + flexPool * (bucket.bytes.toFloat() / totalActiveBytes)
-                val botY = stackCursorY
-                val topLayerY = botY - sliceH
-                stackCursorY = topLayerY
-                Triple(bucket, topLayerY, botY)
-            }
-            hitState.topFilledY = restSpecs.last().second
-
-            // Pre-compute coupled physical positions bottom-to-top:
-            // Each puck drops from top mouth as a compact disc under gravity (p^2),
-            // compresses briefly on impact, then smoothly swells upward to its full height,
-            // seamlessly carrying any upper pucks resting on its top surface!
-            val leadSec = if (replayToken == 0) 0.14f else 0.02f
-            val staggerSec = 0.090f
-            val dropDur = 0.28f
-            val squashDur = 0.065f
-            val maxFallDiscH = 22.dp.toPx()
-
-            val livePucks = ArrayList<CylinderLivePuck>(restSpecs.size)
-            var landedTopY = baseY
-            var expectedLandingY = baseY
-
-            restSpecs.forEachIndexed { idx, (bucket, restTopY, restBotY) ->
-                val restH = (restBotY - restTopY).coerceAtLeast(4f)
-                val fallH = restH.coerceAtMost(maxFallDiscH).coerceAtLeast(minSliceH.coerceAtMost(restH))
-                val t = animTimeSec - (leadSec + idx * staggerSec)
-
-                if (t <= 0f) {
-                    expectedLandingY -= fallH
-                    return@forEachIndexed
-                }
-
-                if (t < dropDur) {
-                    // Phase 1: Free-fall from upper cylinder mouth under gravity acceleration (p^2)
-                    val p = (t / dropDur).coerceIn(0f, 1f)
-                    val fallEase = p * p
-                    val startBotY = topY + fallH * 0.55f
-                    val targetLandBotY = expectedLandingY
-                    val curBotY = startBotY + (targetLandBotY - startBotY) * fallEase
-                    val curTopY = curBotY - fallH
-                    val entryAlpha = (p / 0.18f).coerceIn(0f, 1f)
-                    livePucks += CylinderLivePuck(
-                        bucket = bucket,
-                        curTopY = curTopY,
-                        curBotY = curBotY,
-                        restTopY = restTopY,
-                        restBotY = restBotY,
-                        entryAlpha = entryAlpha,
-                        landed = false,
-                    )
-                    expectedLandingY -= fallH
-                } else {
-                    // Phase 2: Impact compression -> elastic upward swell ("掉下来再涨上来")
-                    val lt = t - dropDur
-                    val compressedH = (fallH * 0.84f).coerceAtLeast(4f)
-                    val curH = if (lt < squashDur) {
-                        val sp = (lt / squashDur).coerceIn(0f, 1f)
-                        fallH - (fallH - compressedH) * sin(sp * (PI.toFloat() * 0.5f))
+                Text(
+                    text = if (selectedBucket != null) {
+                        StorageStats.formatBytes(selectedBucket.bytes)
                     } else {
-                        val u = (lt - squashDur).coerceAtLeast(0f)
-                        val swell = (1f - exp(-6.5f * u) * (cos(5.8f * u) + 0.42f * sin(5.8f * u)))
-                            .coerceIn(0f, 1.06f)
-                        (compressedH + (restH - compressedH) * swell).coerceAtLeast(4f)
-                    }
-                    val curBotY = landedTopY
-                    val curTopY = curBotY - curH
-                    landedTopY = curTopY
-                    expectedLandingY = curTopY
-                    livePucks += CylinderLivePuck(
-                        bucket = bucket,
-                        curTopY = curTopY,
-                        curBotY = curBotY,
-                        restTopY = restTopY,
-                        restBotY = restBotY,
-                        entryAlpha = 1f,
-                        landed = true,
-                    )
-                }
+                        StorageStats.formatBytes(totalBytes)
+                    },
+                    color = palette.text,
+                    style = SquartorTypography.PageHero.tabularNumbers(),
+                    maxLines = 1,
+                )
             }
+        }
+        Spacer(modifier = Modifier.height(SquartorSpacing.Xxs))
+        Text(
+            text = subtitleText,
+            color = selectedBucket?.color ?: palette.muted,
+            style = SquartorTypography.Caption.tabularNumbers(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
 
-            if (livePucks.isNotEmpty()) {
-                val drawAllPucks: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
-                    val bandPath = cylinderGeometryCache.bandPath
-                    livePucks.forEachIndexed { idx, puck ->
-                        val bucket = puck.bucket
-                        newHitZones += CylinderPuckHitZone(
-                            bucketIndex = bucket.index,
-                            topY = puck.restTopY - ry * 0.5f,
-                            bottomY = puck.restBotY + ry * 0.5f,
-                        )
+        Spacer(modifier = Modifier.height(SquartorSpacing.Md))
 
-                        val nextPuck = livePucks.getOrNull(idx + 1)
-                        val coveredAbove = puck.landed &&
-                            nextPuck != null &&
-                            nextPuck.landed &&
-                            abs(nextPuck.curBotY - puck.curTopY) <= 2f
-                        val isSelected = selectedBucketIndex == bucket.index
-                        val selectionAlpha = when {
-                            selectedBucketIndex == null -> 1f
-                            isSelected -> 1f
-                            else -> 0.28f
-                        }
-                        val alpha = (puck.entryAlpha * selectionAlpha).coerceIn(0f, 1f)
+        // Horizontal rounded multi-segment capacity bar (monochrome grays + single theme accent)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(12.dp)
+                .clip(barShape)
+                .background(trackColor, barShape),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            buckets.forEach { bucket ->
+                val rawWeight = (bucket.bytes.toFloat() / totalSafe.toFloat()).coerceAtLeast(0.025f)
+                val targetAlpha = if (selectedBucketIndex == null || selectedBucketIndex == bucket.index) 1f else 0.28f
+                val animAlpha by animateFloatAsState(
+                    targetValue = targetAlpha,
+                    animationSpec = SquartorMotion.SegmentedSwitch,
+                    label = "storageBarSegAlpha_${bucket.index}",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(rawWeight)
+                        .fillMaxHeight()
+                        .graphicsLayer { alpha = animAlpha }
+                        .background(bucket.color)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelectBucket(bucket.index) },
+                )
+            }
+        }
 
-                        val baseCol = bucket.color
-                        val deepShade = lerpColor(baseCol, Color(0xFF0A1024), if (isLight) 0.20f else 0.34f)
-                        val softLit = lerpColor(baseCol, Color.White, if (isSelected) 0.24f else 0.14f)
-                        val leftTurn = lerpColor(baseCol, deepShade, 0.14f)
-                        val rightTurn = lerpColor(baseCol, deepShade, 0.34f)
-                        val rightBounce = lerpColor(baseCol, deepShade, 0.22f)
+        if (buckets.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(SquartorSpacing.Sm))
 
-                        val overlapTop = if (!coveredAbove) puck.curTopY else puck.curTopY - 0.8f
-                        bandPath.reset()
-                        bandPath.apply {
-                            moveTo(cx - rx, overlapTop)
-                            lineTo(cx - rx, puck.curBotY)
-                            arcTo(
-                                rect = Rect(cx - rx, puck.curBotY - ry, cx + rx, puck.curBotY + ry),
-                                startAngleDegrees = 180f,
-                                sweepAngleDegrees = -180f,
-                                forceMoveTo = false,
-                            )
-                            lineTo(cx + rx, overlapTop)
-                            if (coveredAbove) {
-                                arcTo(
-                                    rect = Rect(cx - rx, overlapTop - ry, cx + rx, overlapTop + ry),
-                                    startAngleDegrees = 0f,
-                                    sweepAngleDegrees = 180f,
-                                    forceMoveTo = false,
-                                )
-                            }
-                            close()
-                        }
-
-                        // Silky 5-stop matte-satin cylindrical wrap shading (no metallic bars!)
-                        drawPath(
-                            path = bandPath,
-                            brush = Brush.horizontalGradient(
-                                colorStops = arrayOf(
-                                    0.00f to leftTurn.copy(alpha = alpha),
-                                    0.28f to softLit.copy(alpha = alpha),
-                                    0.60f to baseCol.copy(alpha = alpha),
-                                    0.88f to rightTurn.copy(alpha = alpha),
-                                    1.00f to rightBounce.copy(alpha = alpha),
-                                ),
-                                startX = cx - rx,
-                                endX = cx + rx,
-                            ),
-                        )
-
-                        // Draw crisp 3D solid top cap whenever puck is falling in mid-air or sitting topmost!
-                        if (!coveredAbove) {
-                            val capFar = lerpColor(baseCol, deepShade, if (isLight) 0.14f else 0.22f)
-                            val capNear = lerpColor(baseCol, Color.White, if (isSelected) 0.18f else 0.08f)
-                            drawOval(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        capFar.copy(alpha = alpha),
-                                        capNear.copy(alpha = alpha),
-                                    ),
-                                    startY = puck.curTopY - ry,
-                                    endY = puck.curTopY + ry,
-                                ),
-                                topLeft = Offset(cx - rx, puck.curTopY - ry),
-                                size = Size(rx * 2f, ry * 2f),
-                            )
-                        }
-                    }
+            buckets.forEachIndexed { idx, bucket ->
+                if (idx > 0) {
+                    SettingsRowDivider(palette = palette, startIndent = 20.dp, endIndent = 0.dp)
                 }
-                val needsTopMouthClip = livePucks.any { it.curTopY < topY + ry }
-                if (needsTopMouthClip) {
-                    clipPath(cylinderBodyPath) {
-                        drawAllPucks()
+                val isSelected = selectedBucketIndex == bucket.index
+                val targetAlpha = if (selectedBucketIndex == null || isSelected) 1f else 0.28f
+                val rowAlpha by animateFloatAsState(
+                    targetValue = targetAlpha,
+                    animationSpec = SquartorMotion.SegmentedSwitch,
+                    label = "storageLegendAlpha_${bucket.index}",
+                )
+                val pctLabel = formatBucketPercentLabel(bucket.bytes, totalSafe)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = SquartorDimensions.MinTouchTarget)
+                        .clip(RoundedCornerShape(SquartorSpacing.Xs))
+                        .settingsSolidRowPressFeedback(
+                            enabled = true,
+                            palette = palette,
+                            onClick = { onSelectBucket(bucket.index) },
+                        )
+                        .graphicsLayer { alpha = rowAlpha }
+                        .padding(vertical = SquartorSpacing.Xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(bucket.color),
+                    )
+                    Text(
+                        text = bucket.label,
+                        color = if (isSelected) palette.text else palette.text.copy(alpha = 0.90f),
+                        style = SquartorTypography.Body.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = bucket.formattedValue,
+                            color = palette.muted,
+                            style = SquartorTypography.Subhead.tabularNumbers(),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = pctLabel,
+                            color = if (isSelected) bucket.color else palette.subtle,
+                            style = SquartorTypography.Caption.tabularNumbers().copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            modifier = Modifier.width(34.dp),
+                        )
                     }
-                } else {
-                    drawAllPucks()
                 }
             }
         }
-        hitState.zones = newHitZones
     }
 }

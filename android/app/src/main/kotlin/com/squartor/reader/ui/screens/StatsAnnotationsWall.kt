@@ -212,6 +212,23 @@ internal fun StatsAnnotationsWallContent(
     var batchDeletingKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val batchDeleteDissolveAnim = remember { Animatable(0f) }
     val wallScope = rememberCoroutineScope()
+    // Card-level FLIP reflow maps so deleting any annotation smoothly spring-glides surviving
+    // cards across Bento row repacks (e.g. TallMangaWithTwoStacked -> AlternatingPair) with
+    // ZERO instant teleport and ZERO dual-column ghost duplicates.
+    val liveCardOriginsInRoot = remember { HashMap<String, androidx.compose.ui.geometry.Offset>() }
+    val preDeleteFlipOrigins = remember { HashMap<String, androidx.compose.ui.geometry.Offset>() }
+    var deleteFlipEpoch by remember { mutableIntStateOf(0) }
+    fun capturePreDeleteFlipSnapshot() {
+        preDeleteFlipOrigins.clear()
+        preDeleteFlipOrigins.putAll(liveCardOriginsInRoot)
+        deleteFlipEpoch += 1
+    }
+    LaunchedEffect(deleteFlipEpoch) {
+        if (deleteFlipEpoch > 0) {
+            delay(450L)
+            preDeleteFlipOrigins.clear()
+        }
+    }
 
     LaunchedEffect(batchDeleteArmed) {
         if (batchDeleteArmed) {
@@ -450,6 +467,7 @@ internal fun StatsAnnotationsWallContent(
                         targetValue = 1f,
                         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                     )
+                    capturePreDeleteFlipSnapshot()
                     targets.forEach { target ->
                         if (target.kind == StatsAnnotationItemKind.Bookmark) {
                             onDeleteBookmark?.invoke(target.book.id, target.id)
@@ -590,6 +608,7 @@ internal fun StatsAnnotationsWallContent(
             onCopyItem = copyItemSnippet,
             onExportItem = exportSingleItemMarkdown,
             onDeleteItem = { target ->
+                capturePreDeleteFlipSnapshot()
                 if (target.kind == StatsAnnotationItemKind.Bookmark) {
                     onDeleteBookmark?.invoke(target.book.id, target.id)
                 } else {
@@ -1123,6 +1142,12 @@ internal fun StatsAnnotationsWallContent(
                                 } else {
                                     null
                                 },
+                                onCardOriginPlaced = { key, origin ->
+                                    liveCardOriginsInRoot[key] = origin
+                                },
+                                consumeFlipOrigin = { key ->
+                                    preDeleteFlipOrigins.remove(key)
+                                },
                                 modifier = cardModifier,
                             )
                         }
@@ -1130,6 +1155,7 @@ internal fun StatsAnnotationsWallContent(
                         CompositionLocalProvider(LocalOverscrollFactory provides null) {
                             LazyColumn(
                                 state = wallListState,
+                                flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
                                     end = 16.dp,
@@ -1155,9 +1181,13 @@ internal fun StatsAnnotationsWallContent(
                                     items = wallClusters,
                                     key = { it.stableKey },
                                 ) { cluster ->
+                                    // Bento clusters pack 2-3 cards into one row key; disabling row
+                                    // fadeIn/fadeOut prevents surviving cards that repack into an
+                                    // adjacent row from ghosting in two columns simultaneously while
+                                    // keeping smooth spring placement for unchanged rows below.
                                     val clusterAnimMod = Modifier.animateItem(
-                                        fadeInSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                                        fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                        fadeInSpec = null,
+                                        fadeOutSpec = null,
                                         placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                     )
                                     when (cluster) {
@@ -1703,7 +1733,7 @@ private fun StatsAnnotationEditSheet(
                             lineHeight = 19.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1779,7 +1809,7 @@ private fun StatsAnnotationEditSheet(
                         lineHeight = 21.sp,
                         maxLines = if (isBookmark) 1 else 3,
                         overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     )
                 }
                 CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
@@ -1790,6 +1820,7 @@ private fun StatsAnnotationEditSheet(
                         maxLines = if (isBookmark) 1 else 5,
                         cursorBrush = SolidColor(palette.primary),
                         textStyle = TextStyle(
+                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
                             color = primaryText,
                             fontSize = 14.5.sp,
                             lineHeight = 21.sp,

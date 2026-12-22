@@ -517,6 +517,7 @@ private fun LiquidGlassInteractiveShell(
     val currentShadowScale by rememberUpdatedState(shadowScale)
     val currentShowSpotlight by rememberUpdatedState(showSpotlight)
     val currentPressSwellScale by rememberUpdatedState(pressSwellScale)
+    val currentTintOverride by rememberUpdatedState(tintOverride)
 
     val contactSlot = remember(contactGroup) {
         if (contactGroup == null) {
@@ -572,6 +573,7 @@ private fun LiquidGlassInteractiveShell(
                 shadowScaleProvider = { if (currentHidden) 0f else currentShadowScale },
                 glowDriver = glowDriver,
                 showSpotlightProvider = { currentShowSpotlight },
+                tintOverrideProvider = { currentTintOverride },
             )
         }
     }
@@ -1172,7 +1174,7 @@ fun LiquidGlassSlider(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     onValueChangeFinished: (() -> Unit)? = null,
-    accentColor: Color = palette.primary,
+    accentColor: Color = Color.Unspecified,
     step: Float = 0f,
     hapticOnStep: Boolean = false,
     continuousWhileDragging: Boolean = false,
@@ -1182,6 +1184,8 @@ fun LiquidGlassSlider(
     endpointBounceToken: Int = 0,
     endpointBounceDirection: Int = 0,
     compactTrackPadding: Boolean = false,
+    sliderHeight: Dp = 52.dp,
+    belowTrackTickCount: Int = 0,
 ) {
     Ios27PrecisionSlider(
         value = value,
@@ -1200,5 +1204,64 @@ fun LiquidGlassSlider(
         endpointBounceToken = endpointBounceToken,
         endpointBounceDirection = endpointBounceDirection,
         compactTrackPadding = compactTrackPadding,
+        sliderHeight = sliderHeight,
+        belowTrackTickCount = belowTrackTickCount,
+    )
+}
+
+/**
+ * Canonical native iOS 26/27 & Glasmio merged capsule stepper primitive (`[ - | + ]`).
+ */
+@Composable
+fun LiquidGlassStepper(
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    canDecrease: Boolean = true,
+    canIncrease: Boolean = true,
+    isDarkOverride: Boolean? = null,
+    compact: Boolean = false,
+    decreaseContentDescription: String = "减少",
+    increaseContentDescription: String = "增加",
+    autorepeat: Boolean = true,
+    onRepeatStart: (() -> Unit)? = null,
+    onDecreaseRepeat: (() -> Unit)? = null,
+    onIncreaseRepeat: (() -> Unit)? = null,
+) {
+    Ios27CapsuleStepper(
+        onDecrease = onDecrease,
+        onIncrease = onIncrease,
+        palette = palette,
+        modifier = modifier,
+        enabled = enabled,
+        canDecrease = canDecrease,
+        canIncrease = canIncrease,
+        isDarkOverride = isDarkOverride,
+        compact = compact,
+        decreaseContentDescription = decreaseContentDescription,
+        increaseContentDescription = increaseContentDescription,
+        autorepeat = autorepeat,
+        onRepeatStart = onRepeatStart,
+        onDecreaseRepeat = onDecreaseRepeat,
+        onIncreaseRepeat = onIncreaseRepeat,
+    )
+}
+
+/**
+ * Canonical smooth sweeping circular arc activity indicator primitive (HWUI-safe Canvas ring
+ * replacing raw Material `CircularProgressIndicator` across all screens, readers, and glass capsules).
+ */
+@Composable
+fun LiquidGlassActivityIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    size: Dp = 24.dp,
+) {
+    Ios27ActivityIndicator(
+        modifier = modifier,
+        color = color,
+        size = size,
     )
 }

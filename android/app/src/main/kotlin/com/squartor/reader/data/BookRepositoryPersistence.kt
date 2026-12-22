@@ -584,10 +584,34 @@ internal object BookRepositoryPersistence {
             if (parsedStyle != null) {
                 val remoteFont = parsedStyle.fontPath?.takeIf { it.isNotBlank() }
                 val safeFontPath = when {
-                    remoteFont != null && File(remoteFont).isFile -> remoteFont
-                    else -> localStyle?.fontPath?.takeIf { it.isNotBlank() && File(it).isFile }
+                    remoteFont != null && File(remoteFont).exists() -> remoteFont
+                    else -> localStyle?.fontPath?.takeIf { it.isNotBlank() && File(it).exists() }
                 }
-                val sanitized = parsedStyle.copy(fontPath = safeFontPath)
+                val safeFontName = if (safeFontPath != null && safeFontPath == localStyle?.fontPath) {
+                    localStyle.fontName
+                } else if (safeFontPath != null) {
+                    parsedStyle.fontName
+                } else {
+                    null
+                }
+                val remoteAppFont = parsedStyle.appFontPath?.takeIf { it.isNotBlank() }
+                val safeAppFontPath = when {
+                    remoteAppFont != null && File(remoteAppFont).exists() -> remoteAppFont
+                    else -> localStyle?.appFontPath?.takeIf { it.isNotBlank() && File(it).exists() }
+                }
+                val safeAppFontName = if (safeAppFontPath != null && safeAppFontPath == localStyle?.appFontPath) {
+                    localStyle.appFontName
+                } else if (safeAppFontPath != null) {
+                    parsedStyle.appFontName
+                } else {
+                    null
+                }
+                val sanitized = parsedStyle.copy(
+                    fontName = safeFontName,
+                    fontPath = safeFontPath,
+                    appFontName = safeAppFontName,
+                    appFontPath = safeAppFontPath,
+                )
                 if (localStyle == null || sanitized != localStyle) {
                     mergedStyle = sanitized
                     styleChanged = true

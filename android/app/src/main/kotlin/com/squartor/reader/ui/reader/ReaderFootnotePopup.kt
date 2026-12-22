@@ -537,7 +537,7 @@ internal fun ReaderFootnoteGlassPopup(
                                         color = accentColor,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(5.dp))

@@ -330,6 +330,10 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 val annotZoomDepth = chromeState.sharedTopChromeHost.tab2AnnotationsZoomDepthState.floatValue.coerceIn(0f, 1f)
                 val hasActiveAnnotZoomDepth = chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive ||
                     annotZoomDepth > 0.002f
+                val seriesZoomDepth = chromeState.sharedTopChromeHost.tab1SeriesModalDepthState.floatValue.coerceIn(0f, 1f)
+                val hasActiveSeriesZoomDepth = chromeState.shelfSeriesSheetOpenState.value ||
+                    chromeState.shelfSeriesSheetRenderedState.value ||
+                    seriesZoomDepth > 0.002f
                 val isDetailObscuredNow = hasOpenDetail &&
                     primaryDetailDepth >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                     !isThemeRevealing
@@ -346,7 +350,12 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     // 0ms live re-record & 0ms Gaussian blur bake!
                     return@drawWithContent
                 }
-                if ((currentBookId != null || hasActiveRetiringDepth || hasActiveDetailDepth || hasActiveAnnotZoomDepth) && !isThemeRevealing && !isTabSlidingNow) {
+                // Floating Series Modal & Annotations Zoom Modals use clean dimming scrim over
+                // razor-sharp unblurred underlying walls (never muddy Gaussian blur behind floating
+                // Liquid Glass orbs!), so ONLY Reader Hero / Retiring Flights / Online Detail drive
+                // the 3-level 22dp background blur pyramid.
+                val hasActiveBlurPyramidZoom = currentBookId != null || hasActiveRetiringDepth || hasActiveDetailDepth
+                if (hasActiveBlurPyramidZoom && !isThemeRevealing && !isTabSlidingNow) {
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
                     val seriesOpenNow = chromeState.shelfSeriesSheetOpenState.value
@@ -359,7 +368,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     } else {
                         0f
                     }
-                    val tAvg = maxOf(primaryDepth, retiringMaxDepth, detailBackdropDepth, annotZoomDepth).coerceIn(0f, 1f)
+                    val tAvg = maxOf(primaryDepth, retiringMaxDepth, detailBackdropDepth).coerceIn(0f, 1f)
                     // Fast double-back Series collapse: bypass per-frame full-screen sharp re-record +
                     // dual Gaussian blur re-bakes so the collapsing Series Modal & accelerating Hero run at 144fps!
                     val bypassFreeze = isDoubleBackSeriesCollapsing
@@ -383,10 +392,15 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                         }
                         val isAnnotZoomLaunchActive = currentBookId != null &&
                             heroState.launchedFromAnnotationZoomState.value
+                        val isSeriesZoomLaunchActive = currentBookId != null &&
+                            heroState.launchedFromSeriesSheetState.value
                         val activeHeroFreezeKey = when {
                             isAnnotZoomLaunchActive ||
                                 (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ->
                                 "annotZoom:${chromeState.sharedTopChromeHost.tab2AnnotationsZoomSessionIdState.intValue}"
+                            isSeriesZoomLaunchActive ||
+                                (hasActiveSeriesZoomDepth && (chromeState.shelfSeriesSheetOpenState.value || chromeState.shelfSeriesSheetRenderedState.value)) ->
+                                "seriesZoom:${chromeState.sharedTopChromeHost.tab1SeriesModalSessionIdState.intValue}"
                             hasOpenDetail && primaryDetailDepth >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD -> {
                                 val detailId = chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value?.launchId
                                     ?: chromeState.homeSearchFlipHost.activeDetailLaunchIdState.longValue
@@ -399,12 +413,14 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 "detail:$detailId$activeDetailFreezeChSuffix"
                             }
                             hasActiveAnnotZoomDepth -> "annotZoom:${chromeState.sharedTopChromeHost.tab2AnnotationsZoomSessionIdState.intValue}"
+                            hasActiveSeriesZoomDepth -> "seriesZoom:${chromeState.sharedTopChromeHost.tab1SeriesModalSessionIdState.intValue}"
                             else -> heroUnifiedFreezeState.bookId
                         }
                         val hasAnyRetiringNow = retiringList.isNotEmpty() || retiringDetailList.isNotEmpty()
+                        val isSeriesZoomKey = activeHeroFreezeKey?.startsWith("seriesZoom:") == true
                         val canReuse = heroUnifiedFreezeState.recorded &&
                             heroUnifiedFreezeState.bookId == activeHeroFreezeKey &&
-                            heroUnifiedFreezeState.seriesOpen == seriesOpenNow &&
+                            (isSeriesZoomKey || heroUnifiedFreezeState.seriesOpen == seriesOpenNow) &&
                             heroUnifiedFreezeState.isLight == isLight &&
                             heroUnifiedFreezeState.washSeedValue == curWashSeedValue &&
                             heroUnifiedFreezeState.tab == curTab &&
@@ -519,8 +535,10 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             // with the exact canvas color (0px bezel seam!) so the underlying Bento grid
                             // smoothly breathes in depth (`1.0 <-> 0.945`, matching iOS 26 UIZoomTransition).
                             val isAnnotZoomOnly = isAnnotZoomLaunchActive ||
+                                isSeriesZoomLaunchActive ||
                                 (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ||
-                                (hasActiveAnnotZoomDepth &&
+                                (hasActiveSeriesZoomDepth && (chromeState.shelfSeriesSheetOpenState.value || chromeState.shelfSeriesSheetRenderedState.value)) ||
+                                ((hasActiveAnnotZoomDepth || hasActiveSeriesZoomDepth) &&
                                     currentBookId == null &&
                                     !hasActiveRetiringDepth &&
                                     !hasActiveDetailDepth)
@@ -663,8 +681,10 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             }
                         } else {
                             val isAnnotZoomOnly = isAnnotZoomLaunchActive ||
+                                isSeriesZoomLaunchActive ||
                                 (hasActiveAnnotZoomDepth && chromeState.sharedTopChromeHost.tab2AnnotationsZoomModalActive) ||
-                                (hasActiveAnnotZoomDepth &&
+                                (hasActiveSeriesZoomDepth && (chromeState.shelfSeriesSheetOpenState.value || chromeState.shelfSeriesSheetRenderedState.value)) ||
+                                ((hasActiveAnnotZoomDepth || hasActiveSeriesZoomDepth) &&
                                     currentBookId == null &&
                                     !hasActiveRetiringDepth &&
                                     !hasActiveDetailDepth)
