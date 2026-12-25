@@ -315,6 +315,7 @@ data class BookEntry(
     val isShelved: Boolean = false,
     val startedAtMillis: Long? = null,
     val finishedAtMillis: Long? = null,
+    val readingResetAtMillis: Long? = null,
     val sourceSha256: String? = null,
     val remoteComicMeta: com.squartor.reader.comic.RemoteComicMeta? = null,
     val remoteNovelMeta: com.squartor.reader.novel.RemoteNovelMeta? = null,
@@ -458,6 +459,9 @@ data class BookEntry(
         put("isShelved", isShelved)
         put("startedAt", startedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("finishedAt", finishedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
+        if (readingResetAtMillis != null) {
+            put("readingResetAt", formatIso8601(readingResetAtMillis))
+        }
         put("sourceSha256", sourceSha256 ?: JSONObject.NULL)
         put("remoteComicMeta", remoteComicMeta?.toJson() ?: JSONObject.NULL)
         put("remoteNovelMeta", remoteNovelMeta?.toJson() ?: JSONObject.NULL)
@@ -555,6 +559,11 @@ data class BookEntry(
                 isShelved = obj.optBoolean("isShelved", false),
                 startedAtMillis = if (obj.isNull("startedAt") || !obj.has("startedAt")) null else parseIso8601(obj.optString("startedAt")),
                 finishedAtMillis = if (obj.isNull("finishedAt") || !obj.has("finishedAt")) null else parseIso8601(obj.optString("finishedAt")),
+                readingResetAtMillis = if (obj.isNull("readingResetAt") || !obj.has("readingResetAt")) {
+                    null
+                } else {
+                    parseIso8601(obj.optString("readingResetAt"))
+                },
                 sourceSha256 = obj.optString("sourceSha256").takeIf { it.isNotEmpty() && !obj.isNull("sourceSha256") },
                 remoteComicMeta = com.squartor.reader.comic.RemoteComicMeta.fromJson(obj.optJSONObject("remoteComicMeta")),
                 remoteNovelMeta = com.squartor.reader.novel.RemoteNovelMeta.fromJson(obj.optJSONObject("remoteNovelMeta")),

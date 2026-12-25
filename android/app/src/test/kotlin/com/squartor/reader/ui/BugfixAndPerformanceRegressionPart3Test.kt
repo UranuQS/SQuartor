@@ -7712,4 +7712,300 @@ class BugfixAndPerformanceRegressionPart3Test {
             statsTypoBranch.contains("UnifiedTypographicBookCover"),
         )
     }
+
+    @Test
+    fun wave61_cloudDownloadAutoOpen_suppressesWhenSeriesDismissedOrScrolledOffscreenAndAllowsVisible() {
+        val seriesOrigin = com.squartor.reader.CloudDownloadLaunchContext(
+            tab = 1,
+            seriesOpen = true,
+            statsDetailOpen = false,
+            importOpen = false,
+            recentReadingOpen = false,
+            comicUpdatesOpen = false,
+            searchFaceOpen = false,
+            annotZoomOpen = false,
+        )
+        val shelfOrigin = seriesOrigin.copy(seriesOpen = false)
+        val visibleRect = androidx.compose.ui.geometry.Rect(60f, 520f, 360f, 940f)
+        val seriesViewport = androidx.compose.ui.geometry.Rect(36f, 240f, 1044f, 1980f)
+
+        // 1. User tapped inside Series sheet, stayed there, and book is visible -> auto-open allowed
+        assertTrue(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = seriesOrigin,
+                current = seriesOrigin,
+                isAppForegroundResumed = true,
+                hasActiveReaderOrRetained = false,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = visibleRect,
+                clipViewportRect = seriesViewport,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+
+        // 2. User exited Series sheet while downloading -> MUST suppress auto-open
+        assertFalse(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = seriesOrigin,
+                current = shelfOrigin,
+                isAppForegroundResumed = true,
+                hasActiveReaderOrRetained = false,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = visibleRect,
+                clipViewportRect = null,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+
+        // 3. User stayed inside Series sheet but scrolled the book above the modal clip viewport -> suppress
+        assertFalse(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = seriesOrigin,
+                current = seriesOrigin,
+                isAppForegroundResumed = true,
+                hasActiveReaderOrRetained = false,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = androidx.compose.ui.geometry.Rect(60f, -200f, 360f, 250f),
+                clipViewportRect = seriesViewport,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+
+        // 4. User tapped on Shelf, scrolled book off-screen (detached null or out of viewport) -> suppress
+        assertFalse(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = shelfOrigin,
+                current = shelfOrigin,
+                isAppForegroundResumed = true,
+                hasActiveReaderOrRetained = false,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = null,
+                clipViewportRect = null,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = shelfOrigin,
+                current = shelfOrigin,
+                isAppForegroundResumed = true,
+                hasActiveReaderOrRetained = false,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = androidx.compose.ui.geometry.Rect(60f, -400f, 360f, 20f),
+                clipViewportRect = null,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+
+        // 5. User switched tabs, opened Detail/Reader, entered selection, or backgrounded app -> suppress
+        assertFalse(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = shelfOrigin,
+                current = shelfOrigin.copy(tab = 0),
+                isAppForegroundResumed = true,
+                hasActiveReaderOrRetained = false,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = visibleRect,
+                clipViewportRect = null,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = shelfOrigin,
+                current = shelfOrigin,
+                isAppForegroundResumed = false,
+                hasActiveReaderOrRetained = false,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = visibleRect,
+                clipViewportRect = null,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = shelfOrigin,
+                current = shelfOrigin,
+                isAppForegroundResumed = true,
+                hasActiveReaderOrRetained = true,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = visibleRect,
+                clipViewportRect = null,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+
+        // 6. Tapped on Shelf and still visible on screen -> auto-open allowed
+        assertTrue(
+            com.squartor.reader.shouldAutoOpenHydratedCloudBook(
+                origin = shelfOrigin,
+                current = shelfOrigin,
+                isAppForegroundResumed = true,
+                hasActiveReaderOrRetained = false,
+                hasActiveDetailOverlay = false,
+                isSelectionModeActive = false,
+                isSettingsSubPageOpen = false,
+                liveBookRect = visibleRect,
+                clipViewportRect = null,
+                screenWidthPx = 1080f,
+                screenHeightPx = 2400f,
+            ),
+        )
+    }
+
+    @Test
+    fun wave61_shelfFilteredTabManualReorder_canonicalizesSeriesKeysWithoutDroppingOrTeleportingBooks() {
+        fun mkBook(
+            id: String,
+            title: String,
+            progress: Double,
+            importedAt: Long,
+            finishedAt: Long? = null,
+            lastReadAt: Long? = if (progress > 0.0) importedAt + 10L else null,
+        ) = BookEntry(
+            id = id,
+            title = title,
+            author = "示例作者",
+            format = BookFormat.epub,
+            bookDir = "/tmp/$id",
+            sourcePath = "/tmp/$id.epub",
+            importedAtMillis = importedAt,
+            chapters = listOf(ReaderChapter(title = "第1章", href = "c1.xhtml", filePath = "/tmp/$id/c1")),
+            progress = progress,
+            lastReadAtMillis = lastReadAt,
+            finishedAtMillis = finishedAt,
+        )
+
+        // Full shelf mixes standalone books with multi-volume series where ONLY 1 volume per series is currently in "在读"
+        val b1 = mkBook("id_1", "常识示例一", progress = 0.02, importedAt = 1_000L)
+        val b2 = mkBook("id_2", "雨狐示例二", progress = 0.02, importedAt = 1_100L)
+        val s1v1 = mkBook("id_s1_v1", "星海物语 第一卷", progress = 0.02, importedAt = 1_200L)
+        val s1v2 = mkBook("id_s1_v2", "星海物语 第二卷", progress = 0.0, importedAt = 1_201L)
+        val s2v1 = mkBook("id_s2_v1", "光阴游戏 第一卷", progress = 0.0, importedAt = 1_300L)
+        val s2v3 = mkBook("id_s2_v3", "光阴游戏 第三卷", progress = 0.01, importedAt = 1_301L)
+        val s3v1 = mkBook("id_s3_v1", "旅者手记 第一卷", progress = 1.0, importedAt = 1_400L, finishedAt = 1_450L)
+        val s3v9 = mkBook("id_s3_v9", "旅者手记 第九卷", progress = 0.63, importedAt = 1_401L)
+        val b6 = mkBook("id_6", "背景角色示例六", progress = 0.15, importedAt = 1_500L)
+        val b7 = mkBook("id_7", "尾书示例七", progress = 0.20, importedAt = 1_600L)
+        val b8 = mkBook("id_8", "尾书示例八", progress = 0.25, importedAt = 1_700L)
+        val b9 = mkBook("id_9", "尾书示例九", progress = 0.30, importedAt = 9_999L) // newest import at tail!
+        val unreadExtra = mkBook("id_unread", "未读独立书籍", progress = 0.0, importedAt = 500L)
+
+        val allBooks = listOf(b1, b2, s1v1, s1v2, s2v1, s2v3, s3v1, s3v9, b6, b7, b8, b9, unreadExtra)
+        val readingBooks = allBooks.filter { !it.isShelved && (it.progress > 0.0 || it.lastReadAtMillis != null) && !it.isFinished }
+
+        val fullBlocks = com.squartor.reader.ui.screens.buildShelfBookBlocks(allBooks)
+        val readingBlocks = com.squartor.reader.ui.screens.buildShelfBookBlocks(readingBooks)
+        val canonicalMap = com.squartor.reader.ui.screens.buildShelfCanonicalKeyByBookId(fullBlocks)
+
+        // Confirm filtered-tab single-volume series blocks actually have `single::` keys while full-shelf blocks have `series::` keys
+        val s1ReadingBlock = readingBlocks.first { it.books.single().id == "id_s1_v1" }
+        assertTrue(s1ReadingBlock.key.startsWith("single::"))
+        assertTrue(canonicalMap["id_s1_v1"]!!.startsWith("series::"))
+
+        // Initial manual order in full-shelf canonical key space
+        val initialManualOrder = listOf(
+            "single::id_1",
+            "single::id_2",
+            canonicalMap.getValue("id_s1_v1"),
+            canonicalMap.getValue("id_s2_v3"),
+            canonicalMap.getValue("id_s3_v9"),
+            "single::id_6",
+            "single::id_unread",
+            "single::id_7",
+            "single::id_8",
+            "single::id_9",
+        )
+
+        // 1. Sorting "在读" tab must respect canonical series positions (NOT hoist single-volume series to top)
+        val sortedReadingBefore = com.squartor.reader.ui.screens.sortShelfBlocks(
+            rawBlocks = readingBlocks,
+            sortMode = com.squartor.reader.ui.screens.ShelfSortMode.Manual,
+            sortAscending = false,
+            manualOrderKeys = initialManualOrder,
+            canonicalKeyByBookId = canonicalMap,
+        )
+        assertEquals(
+            listOf("id_1", "id_2", "id_s1_v1", "id_s2_v3", "id_s3_v9", "id_6", "id_7", "id_8", "id_9"),
+            sortedReadingBefore.map { it.books.first().id },
+        )
+
+        // 2. Drag #1 (`id_1`) down below #6 (`id_6`) in "在读" tab
+        val draggedVisibleKeys = sortedReadingBefore.map { it.key }.toMutableList().apply {
+            val moved = removeAt(0)
+            add(5, moved)
+        }
+        val mergedFullOrder = com.squartor.reader.ui.screens.mergeShelfManualOrderKeys(
+            fullShelfBlocks = fullBlocks,
+            visibleBlocks = sortedReadingBefore,
+            reorderedVisibleKeys = draggedVisibleKeys,
+            existingManualOrderKeys = initialManualOrder,
+        )
+
+        // Must preserve every single full-shelf block key with zero drops or duplicates
+        assertEquals(initialManualOrder.size, mergedFullOrder.size)
+        assertEquals(initialManualOrder.toSet(), mergedFullOrder.toSet())
+        assertEquals("single::id_9", mergedFullOrder.last())
+
+        // 3. Re-sorting "在读" tab must match dragged order 1:1 (tail book `id_9` MUST NOT teleport to #1!)
+        val sortedReadingAfter = com.squartor.reader.ui.screens.sortShelfBlocks(
+            rawBlocks = readingBlocks,
+            sortMode = com.squartor.reader.ui.screens.ShelfSortMode.Manual,
+            sortAscending = false,
+            manualOrderKeys = mergedFullOrder,
+            canonicalKeyByBookId = canonicalMap,
+        )
+        assertEquals(
+            listOf("id_2", "id_s1_v1", "id_s2_v3", "id_s3_v9", "id_6", "id_1", "id_7", "id_8", "id_9"),
+            sortedReadingAfter.map { it.books.first().id },
+        )
+
+        // 4. Full shelf ("全部") preserves untouched hidden block (`id_unread`) in its original slot and reflects the reorder
+        val sortedFullAfter = com.squartor.reader.ui.screens.sortShelfBlocks(
+            rawBlocks = fullBlocks,
+            sortMode = com.squartor.reader.ui.screens.ShelfSortMode.Manual,
+            sortAscending = false,
+            manualOrderKeys = mergedFullOrder,
+            canonicalKeyByBookId = canonicalMap,
+        )
+        assertEquals(
+            listOf(
+                "single::id_2",
+                canonicalMap.getValue("id_s1_v1"),
+                canonicalMap.getValue("id_s2_v3"),
+                canonicalMap.getValue("id_s3_v9"),
+                "single::id_6",
+                "single::id_1",
+                "single::id_unread",
+                "single::id_7",
+                "single::id_8",
+                "single::id_9",
+            ),
+            sortedFullAfter.map { it.key },
+        )
+    }
 }

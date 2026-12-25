@@ -63,6 +63,9 @@ internal fun BookRepositoryPersistence.serializeBookForCloudSync(
     item.put("lastReadAt", book.lastReadAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
     item.put("startedAt", book.startedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
     item.put("finishedAt", book.finishedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
+    if (book.readingResetAtMillis != null) {
+        item.put("readingResetAt", formatIso8601(book.readingResetAtMillis))
+    }
     item.put("shelfName", book.shelfName ?: JSONObject.NULL)
     if (book.extraShelfNames.isNotEmpty()) {
         item.put("extraShelfNames", JSONArray().apply { book.extraShelfNames.forEach { put(it) } })
@@ -321,6 +324,11 @@ internal fun BookRepositoryPersistence.reconstructOnlineBookFromCloud(
         isShelved = remote.optBoolean("isShelved", false),
         startedAtMillis = if (remote.isNull("startedAt") || !remote.has("startedAt")) null else parseIso8601(remote.optString("startedAt")),
         finishedAtMillis = if (remote.isNull("finishedAt") || !remote.has("finishedAt")) null else parseIso8601(remote.optString("finishedAt")),
+        readingResetAtMillis = if (remote.isNull("readingResetAt") || !remote.has("readingResetAt")) {
+            null
+        } else {
+            parseIso8601(remote.optString("readingResetAt"))
+        },
         metaUpdatedAtMillis = if (remote.isNull("metaUpdatedAt") || !remote.has("metaUpdatedAt")) {
             null
         } else {
@@ -428,6 +436,11 @@ internal fun BookRepositoryPersistence.reconstructCloudOnlyBookFromCloud(
         isShelved = remote.optBoolean("isShelved", false),
         startedAtMillis = if (remote.isNull("startedAt") || !remote.has("startedAt")) null else parseIso8601(remote.optString("startedAt")),
         finishedAtMillis = if (remote.isNull("finishedAt") || !remote.has("finishedAt")) null else parseIso8601(remote.optString("finishedAt")),
+        readingResetAtMillis = if (remote.isNull("readingResetAt") || !remote.has("readingResetAt")) {
+            null
+        } else {
+            parseIso8601(remote.optString("readingResetAt"))
+        },
         sourceSha256 = remote.optString("sourceSha256").takeIf { it.isNotBlank() && !remote.isNull("sourceSha256") },
         metaUpdatedAtMillis = if (remote.isNull("metaUpdatedAt") || !remote.has("metaUpdatedAt")) {
             null
@@ -467,6 +480,17 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     } else {
         parseIso8601(remote.optString("finishedAt"))
     }
+    val remoteReadingResetAtMillis = if (remote.isNull("readingResetAt") || !remote.has("readingResetAt")) {
+        null
+    } else {
+        parseIso8601(remote.optString("readingResetAt"))
+    }
+    val nextReadingResetAt = when {
+        book.readingResetAtMillis == null -> remoteReadingResetAtMillis
+        remoteReadingResetAtMillis == null -> book.readingResetAtMillis
+        else -> maxOf(book.readingResetAtMillis, remoteReadingResetAtMillis)
+    }
+    val readingResetChanged = nextReadingResetAt != book.readingResetAtMillis
     val hasRemoteProgress = remote.has("progress") && !remote.isNull("progress")
     val remoteProgress = if (hasRemoteProgress) {
         remote.optDouble("progress", book.progress).let {
@@ -478,7 +502,18 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
 
     val remoteIsAhead = remoteProgress != null && remoteProgress > book.progress + 0.001
     val localLastReadMillis = book.lastReadAtMillis
+    val localPositionSupersededByReset = nextReadingResetAt != null &&
+        (book.readingResetAtMillis == null || book.readingResetAtMillis < nextReadingResetAt) &&
+        (localLastReadMillis ?: 0L) < nextReadingResetAt
+    val remotePositionSupersededByReset = nextReadingResetAt != null &&
+        (remoteReadingResetAtMillis == null || remoteReadingResetAtMillis < nextReadingResetAt) &&
+        (remoteLastReadMillis ?: 0L) < nextReadingResetAt
     val shouldUseRemotePosition = when {
+        // An explicit re-read reset strictly supersedes any older reading position or completion
+        // from the pre-reset era (including legacy cloud snapshots without `readingResetAt` and
+        // batch re-reads that clear `lastReadAtMillis` to null).
+        remotePositionSupersededByReset && !localPositionSupersededByReset -> false
+        localPositionSupersededByReset && !remotePositionSupersededByReset -> true
         // When both sides have real reading timestamps, strictly honor Last-Write-Wins
         // so newly-added online chapters (which shrink progress ratio) or intentional re-reads
         // NEVER get rolled back by an older cloud snapshot.
@@ -597,10 +632,16 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     }
     val startedChanged = nextStartedAt != book.startedAtMillis
 
+    val effectiveLocalFinishedAt = book.finishedAtMillis?.takeIf {
+        nextReadingResetAt == null || it >= nextReadingResetAt
+    }
+    val effectiveRemoteFinishedAt = remoteFinishedAtMillis?.takeIf {
+        nextReadingResetAt == null || it >= nextReadingResetAt
+    }
     val nextFinishedAt = when {
-        book.finishedAtMillis == null -> remoteFinishedAtMillis
-        remoteFinishedAtMillis == null -> book.finishedAtMillis
-        else -> maxOf(book.finishedAtMillis, remoteFinishedAtMillis)
+        effectiveLocalFinishedAt == null -> effectiveRemoteFinishedAt
+        effectiveRemoteFinishedAt == null -> effectiveLocalFinishedAt
+        else -> maxOf(effectiveLocalFinishedAt, effectiveRemoteFinishedAt)
     }
     val finishedChanged = nextFinishedAt != book.finishedAtMillis
 
@@ -728,6 +769,7 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
         !shelvedChanged &&
         !startedChanged &&
         !finishedChanged &&
+        !readingResetChanged &&
         !overrideChanged &&
         !titleChanged &&
         !authorChanged &&
@@ -774,13 +816,14 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
         } else {
             book.progress
         },
-        lastReadAtMillis = if (shouldUseRemotePosition && remoteLastReadMillis != null) {
-            remoteLastReadMillis
-        } else {
-            book.lastReadAtMillis
+        lastReadAtMillis = when {
+            shouldUseRemotePosition && remoteLastReadMillis != null -> remoteLastReadMillis
+            shouldUseRemotePosition && localPositionSupersededByReset -> null
+            else -> book.lastReadAtMillis
         },
         startedAtMillis = nextStartedAt,
         finishedAtMillis = nextFinishedAt,
+        readingResetAtMillis = nextReadingResetAt,
         shelfName = if (shouldUpdateShelf) remoteShelf else book.shelfName,
         extraShelfNames = if (shouldUpdateExtraShelves) remoteExtraShelves else book.extraShelfNames,
         seriesOverride = if (shouldUpdateSeries) remoteSeriesOverride else book.seriesOverride,
@@ -968,7 +1011,12 @@ internal fun BookRepositoryPersistence.remoteBookActivityMillis(remote: JSONObje
     } else {
         (parseIso8601(remote.optString("metaUpdatedAt")) ?: remote.optLong("metaUpdatedAtMillis", 0L)).coerceAtLeast(0L)
     }
-    return maxOf(importedAt, lastReadAt, metaUpdatedAt)
+    val readingResetAt = if (remote.isNull("readingResetAt") || !remote.has("readingResetAt")) {
+        0L
+    } else {
+        (parseIso8601(remote.optString("readingResetAt")) ?: 0L).coerceAtLeast(0L)
+    }
+    return maxOf(importedAt, lastReadAt, metaUpdatedAt, readingResetAt)
 }
 
 internal fun BookRepositoryPersistence.localBookActivityMillis(book: BookEntry): Long =
@@ -976,6 +1024,7 @@ internal fun BookRepositoryPersistence.localBookActivityMillis(book: BookEntry):
         book.importedAtMillis,
         book.lastReadAtMillis ?: 0L,
         book.metaUpdatedAtMillis ?: 0L,
+        book.readingResetAtMillis ?: 0L,
     )
 
 internal fun BookRepositoryPersistence.pruneDeletedBookTombstones(

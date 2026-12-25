@@ -11,8 +11,8 @@
   - `archive/refactor-glasmio-ui-20261213`：早期实验归档 Tag。
 - **质量与发版门禁**：
   - `squartor.fastDev = false`；**0 硬编码第三方书源域名或站点分支**；**0 Kotlin 编译警告**；
-  - 单元测试 **64 套件 / 695 用例全绿**（含 `GlassArchitectureGuardrailTest` 17 项架构门禁）；
-  - 全量无缓存 R8 `:app:assembleRelease` + `lintVitalRelease` 通过（`24 MB`，V2 SHA-256 指纹 `40:29:8F:...:8E:47:CF`）。
+  - 单元测试 **64 套件 / 698 用例全绿**（含 `GlassArchitectureGuardrailTest` 17 项架构门禁）；
+  - 全量 R8 `:app:assembleRelease` + `lintVitalRelease` 通过（`24 MB`，V2 SHA-256 指纹 `40:29:8F:...:8E:47:CF`）。
 
 ## 2. v1.1.2 → v1.2.0 核心里程碑摘要
 1. **iOS 26 液态玻璃架构封口与 Design System v2.2.0**：
@@ -37,7 +37,8 @@
 - **Hero / 坐标 / 背景金字塔**：`.onGloballyPositioned` 必须在缩放 `.graphicsLayer` 之前；Hero/Zoom 坐标统一 `unclippedBoundsInRoot()`；封面与标注关闭阈值锁死 `<= 0.0005f`（`StatsPosterTile` `<= 0.006f`）；动态瀑布流采用闲时 L2/L3 必须满足 `canAdoptIdleL23ForWaterfall <= 0.35f` 且保留 `isCapturedBackdropSuspiciouslyBlank` 空白拦截与 `hasHiddenHeroSlotOnTab0` 槽位保护；统计聚焦卡 `FocusedTileOnCoverHud` 须保持父子双向 `syncPlacedRects()` + `layoutGeomRevision`。
 - **R8 `VerifyError` 与测试门禁**：严禁将 `ShelfTopBarOverlaySection` / `ShelfHeaderMenusHost` 合并回 `ShelfScreen` 大 lambda，勿删 `android/app/proguard-rules.pro` 中的防内联 `-keepclassmembers,allowobfuscation`；单测与 R8 打包必须**串行执行**避免内存/CPU 争抢。
 - **降采样烘焙坐标、书架主色隔离与封面取色同源**：`SharedPreBlurredBackdrop.bakeTopBandFromLayer` 的 `bandOverlay` 须先捕获全分辨率 `fullResVeilW/H`；`ShelfScreen` 保持 `IsolatedRecomposeScope` 隔离 `ShelfStraddlingStickyFilterPill` 144Hz 主色读取；在线详情页经 `OnlineComicCoverAccentCache.peekOrSeed` 优先继承 `CoverAssetCache` 权威 `seedColor`。
-- **追更水位 & 书架显式调整顺序态**：顶栏追更图标仅由 `OnlineComicUpdateStore.countUnseenPendingUpdates` 驱动；书架手动排序保持方案 A（浏览态长按多选，排序菜单「调整顺序」进入 `isManualReorderMode` 并保留 `placementSpec` 弹簧）。
+- **追更水位 & 书架显式调整顺序态**：顶栏追更图标仅由 `OnlineComicUpdateStore.countUnseenPendingUpdates` 驱动；书架手动排序保持方案 A（浏览态长按多选，排序菜单「调整顺序」进入 `isManualReorderMode` 并保留 `placementSpec` 弹簧），且筛选标签页与全书架通过 `buildShelfCanonicalKeyByBookId` + `mergeShelfManualOrderKeys` 统一映射至全书架规范键空间（避免单卷系列键不匹配丢键跳顶）。
+- **重读重置与云端下载自动开书护栏**：`BookEntry.readingResetAtMillis` 在云端合并时严格压制旧纪元 `finishedAtMillis` 与旧阅读进度；仅云端书籍下载完成回调必须经 `shouldAutoOpenHydratedCloudBook` 校验上下文未切离且目标封面仍在可视视口内，离屏/已关系列弹窗时仅静默完成水合不弹出阅读器。
 - **开源合规红线**：源码、测试与安装包内严禁硬编码第三方书源域名、站点名称特判或固定抓取规则；所有扩展兼容逻辑仅允许基于通用能力鸭子类型。
 
 ## 4. 活跃待办（后续演进方向）

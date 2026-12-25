@@ -332,6 +332,7 @@ fun ShelfScreen(
     val activeShelfManualOrder = readingStyle.shelfManualOrders[selectedShelf].orEmpty()
     var isManualReorderMode by remember { mutableStateOf(false) }
     var manualReorderOriginSnapshot by remember { mutableStateOf<List<String>?>(null) }
+    val manualReorderCancelledRef = remember { booleanArrayOf(false) }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -356,10 +357,12 @@ fun ShelfScreen(
         }
     }
     fun finishManualReorderMode() {
+        manualReorderCancelledRef[0] = false
         manualReorderOriginSnapshot = null
         isManualReorderMode = false
     }
     fun cancelManualReorderMode() {
+        manualReorderCancelledRef[0] = true
         val origin = manualReorderOriginSnapshot
         if (origin != null && origin != activeShelfManualOrder) {
             onPersistManualOrder(selectedShelf, origin)
@@ -472,6 +475,24 @@ fun ShelfScreen(
     }
 
     val shelfHomeSearchFlipHost = LocalHomeSearchFlipHost.current
+    DisposableEffect(shelfHomeSearchFlipHost) {
+        val host = shelfHomeSearchFlipHost
+        val liveResolver: (String) -> Rect? = { bookId ->
+            if (seriesUi.activeSeriesBlockKeyState.value != null) {
+                seriesUi.seriesTileCoverCoords[bookId]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+            } else {
+                seriesUi.shelfCoverCoords[bookId]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+            }
+        }
+        if (host != null) {
+            host.liveShelfBookBoundsResolver = liveResolver
+        }
+        onDispose {
+            if (host != null && host.liveShelfBookBoundsResolver === liveResolver) {
+                host.liveShelfBookBoundsResolver = null
+            }
+        }
+    }
     LaunchedEffect(shelfHomeSearchFlipHost) {
         if (shelfHomeSearchFlipHost == null) return@LaunchedEffect
         snapshotFlow {
@@ -773,6 +794,12 @@ fun ShelfScreen(
         blocks
     }
     val allBlocksByKey = remember(allBlocks) { allBlocks.associateBy { it.key } }
+    val shelfScopedBlocks = remember(shelfScopedBooks, allBlocks, books) {
+        if (shelfScopedBooks === books) allBlocks else buildShelfBookBlocks(shelfScopedBooks)
+    }
+    val canonicalManualKeyByBookId = remember(shelfScopedBlocks) {
+        buildShelfCanonicalKeyByBookId(shelfScopedBlocks)
+    }
 
     val cachedFilteredBlocksRef = remember { arrayOfNulls<Pair<List<BookEntry>, List<ShelfBookBlock>>>(1) }
     val frozenOuterOrderKeysRef = remember { arrayOfNulls<List<String>>(1) }
@@ -785,6 +812,7 @@ fun ShelfScreen(
         sortMode,
         sortAscending,
         activeShelfManualOrder,
+        canonicalManualKeyByBookId,
         isSeriesOverlayActiveForOrderFreeze,
     ) {
         val rawBlocks = if (filteredBooks === books) {
@@ -805,6 +833,7 @@ fun ShelfScreen(
             sortMode = sortMode,
             sortAscending = sortAscending,
             manualOrderKeys = activeShelfManualOrder,
+            canonicalKeyByBookId = canonicalManualKeyByBookId,
         )
         if (isSeriesOverlayActiveForOrderFreeze) {
             val frozenKeys = frozenOuterOrderKeysRef[0]
@@ -1321,6 +1350,7 @@ fun ShelfScreen(
             sortMode,
             sortAscending,
             activeShelfManualOrder,
+            canonicalManualKeyByBookId,
             readingStyle.hideR18InWaterfall,
         ) {
             val readingBooks = shelfScopedBooks.filter {
@@ -1332,6 +1362,7 @@ fun ShelfScreen(
                     sortMode = sortMode,
                     sortAscending = sortAscending,
                     manualOrderKeys = activeShelfManualOrder,
+                    canonicalKeyByBookId = canonicalManualKeyByBookId,
                 )
             } else {
                 emptyList()
@@ -2200,27 +2231,15 @@ fun ShelfScreen(
                             allowStickyAutoTuck = false,
                             isManualReorderEnabled = isManualReorderMode && sortMode == ShelfSortMode.Manual && !isSelectionMode && searchQuery.isBlank(),
                             onCommitManualOrder = { reorderedVisibleKeys ->
-                                val fullShelfBlocks = buildShelfBookBlocks(shelfScopedBooks)
-                                val currentFullKeys = sortShelfBlocks(
-                                    rawBlocks = fullShelfBlocks,
-                                    sortMode = ShelfSortMode.Manual,
-                                    sortAscending = false,
-                                    manualOrderKeys = activeShelfManualOrder,
-                                ).map { it.key }
-                                val mergedKeys = if (reorderedVisibleKeys.size >= currentFullKeys.size) {
-                                    reorderedVisibleKeys
-                                } else {
-                                    val visibleSet = reorderedVisibleKeys.toHashSet()
-                                    var cursor = 0
-                                    currentFullKeys.map { k ->
-                                        if (k in visibleSet && cursor < reorderedVisibleKeys.size) {
-                                            reorderedVisibleKeys[cursor++]
-                                        } else {
-                                            k
-                                        }
-                                    }
+                                if (!manualReorderCancelledRef[0]) {
+                                    val mergedKeys = mergeShelfManualOrderKeys(
+                                        fullShelfBlocks = shelfScopedBlocks,
+                                        visibleBlocks = latestSortedBlocksState.value,
+                                        reorderedVisibleKeys = reorderedVisibleKeys,
+                                        existingManualOrderKeys = activeShelfManualOrder,
+                                    )
+                                    onPersistManualOrder(selectedShelf, mergedKeys)
                                 }
-                                onPersistManualOrder(selectedShelf, mergedKeys)
                             },
                         )
                     }
@@ -2401,15 +2420,17 @@ fun ShelfScreen(
             )
 
             fun enterManualReorderMode() {
+                manualReorderCancelledRef[0] = false
                 val existingManual = readingStyle.shelfManualOrders[selectedShelf].orEmpty()
                 val snapshotKeys = if (existingManual.isNotEmpty()) {
                     existingManual
                 } else {
                     sortShelfBlocks(
-                        rawBlocks = buildShelfBookBlocks(shelfScopedBooks),
+                        rawBlocks = shelfScopedBlocks,
                         sortMode = sortMode,
                         sortAscending = sortAscending,
                         manualOrderKeys = emptyList(),
+                        canonicalKeyByBookId = canonicalManualKeyByBookId,
                     ).map { it.key }.also { initialKeys ->
                         if (initialKeys.isNotEmpty()) {
                             onPersistManualOrder(selectedShelf, initialKeys)
@@ -2435,10 +2456,11 @@ fun ShelfScreen(
                         val existingManual = readingStyle.shelfManualOrders[selectedShelf].orEmpty()
                         if (existingManual.isEmpty()) {
                             val initialKeys = sortShelfBlocks(
-                                rawBlocks = buildShelfBookBlocks(shelfScopedBooks),
+                                rawBlocks = shelfScopedBlocks,
                                 sortMode = sortMode,
                                 sortAscending = sortAscending,
                                 manualOrderKeys = emptyList(),
+                                canonicalKeyByBookId = canonicalManualKeyByBookId,
                             ).map { it.key }
                             if (initialKeys.isNotEmpty()) {
                                 onPersistManualOrder(selectedShelf, initialKeys)
@@ -2914,11 +2936,138 @@ private fun ShelfTopBarOverlaySection(
     }
 }
 
-private fun sortShelfBlocks(
+internal fun buildShelfCanonicalKeyByBookId(
+    fullShelfBlocks: List<ShelfBookBlock>,
+): Map<String, String> {
+    if (fullShelfBlocks.isEmpty()) return emptyMap()
+    val map = HashMap<String, String>(fullShelfBlocks.size * 2)
+    for (block in fullShelfBlocks) {
+        for (book in block.books) {
+            map[book.id] = block.key
+        }
+    }
+    return map
+}
+
+internal fun resolveCanonicalManualOrderKey(
+    block: ShelfBookBlock,
+    canonicalKeyByBookId: Map<String, String>,
+): String {
+    if (canonicalKeyByBookId.isNotEmpty()) {
+        for (book in block.books) {
+            canonicalKeyByBookId[book.id]?.let { return it }
+        }
+    }
+    return block.key
+}
+
+private fun resolveShelfBlockManualRank(
+    block: ShelfBookBlock,
+    indexByKey: Map<String, Int>,
+    canonicalKeyByBookId: Map<String, String>,
+): Int? {
+    val canonicalKey = resolveCanonicalManualOrderKey(block, canonicalKeyByBookId)
+    indexByKey[canonicalKey]?.let { return it }
+    if (canonicalKey != block.key) {
+        indexByKey[block.key]?.let { return it }
+    }
+    var memberMinRank: Int? = null
+    for (book in block.books) {
+        val rank = indexByKey["single::${book.id}"]
+        if (rank != null && (memberMinRank == null || rank < memberMinRank)) {
+            memberMinRank = rank
+        }
+    }
+    if (memberMinRank != null) return memberMinRank
+    val firstBook = block.books.firstOrNull() ?: return null
+    val rawOverride = firstBook.seriesOverride?.trim()?.takeIf { it.isNotEmpty() }
+    if (rawOverride != "__ungrouped__") {
+        val base = normalizeSeriesBaseTitle(rawOverride ?: firstBook.title)
+        val normKey = normalizeSeriesKey(base)
+        if (normKey.isNotEmpty()) {
+            indexByKey["series::$normKey"]?.let { return it }
+        }
+    }
+    return null
+}
+
+/**
+ * Merges a drag-reordered subset of visible shelf blocks (e.g. inside `在读` / `未读` / `搁置`)
+ * back into the full-shelf canonical manual order key list without dropping any keys:
+ * - Maps single-volume series blocks (`single::<bookId>`) in filtered tabs to their canonical
+ *   full-shelf keys (`series::<norm>`) so filtered and full views share one consistent key space.
+ * - Replaces only the matching full-shelf slots in order and preserves every other block.
+ */
+internal fun mergeShelfManualOrderKeys(
+    fullShelfBlocks: List<ShelfBookBlock>,
+    visibleBlocks: List<ShelfBookBlock>,
+    reorderedVisibleKeys: List<String>,
+    existingManualOrderKeys: List<String>,
+): List<String> {
+    val canonicalKeyByBookId = buildShelfCanonicalKeyByBookId(fullShelfBlocks)
+    val currentFullKeys = sortShelfBlocks(
+        rawBlocks = fullShelfBlocks,
+        sortMode = ShelfSortMode.Manual,
+        sortAscending = false,
+        manualOrderKeys = existingManualOrderKeys,
+        canonicalKeyByBookId = canonicalKeyByBookId,
+    ).map { it.key }
+    if (reorderedVisibleKeys.isEmpty()) return currentFullKeys
+
+    val visibleByKey = HashMap<String, ShelfBookBlock>(visibleBlocks.size * 2)
+    for (block in visibleBlocks) {
+        visibleByKey[block.key] = block
+    }
+    val reorderedCanonical = ArrayList<String>(reorderedVisibleKeys.size)
+    val seenCanonical = HashSet<String>(reorderedVisibleKeys.size * 2)
+    for (rawKey in reorderedVisibleKeys) {
+        val block = visibleByKey[rawKey]
+        val canonical = when {
+            block != null -> resolveCanonicalManualOrderKey(block, canonicalKeyByBookId)
+            rawKey.startsWith("single::") -> canonicalKeyByBookId[rawKey.removePrefix("single::")] ?: rawKey
+            else -> rawKey
+        }
+        if (seenCanonical.add(canonical)) {
+            reorderedCanonical.add(canonical)
+        }
+    }
+    if (currentFullKeys.isEmpty()) return reorderedCanonical
+
+    val fullKeySet = currentFullKeys.toHashSet()
+    val inFullOrdered = ArrayList<String>(reorderedCanonical.size)
+    val extraUnmatched = ArrayList<String>()
+    for (key in reorderedCanonical) {
+        if (key in fullKeySet) {
+            inFullOrdered.add(key)
+        } else {
+            extraUnmatched.add(key)
+        }
+    }
+    val inFullSet = inFullOrdered.toHashSet()
+    var cursor = 0
+    val merged = ArrayList<String>(currentFullKeys.size + extraUnmatched.size)
+    for (k in currentFullKeys) {
+        if (k in inFullSet && cursor < inFullOrdered.size) {
+            merged.add(inFullOrdered[cursor++])
+        } else {
+            merged.add(k)
+        }
+    }
+    while (cursor < inFullOrdered.size) {
+        merged.add(inFullOrdered[cursor++])
+    }
+    for (extra in extraUnmatched) {
+        merged.add(extra)
+    }
+    return merged
+}
+
+internal fun sortShelfBlocks(
     rawBlocks: List<ShelfBookBlock>,
     sortMode: ShelfSortMode,
     sortAscending: Boolean,
     manualOrderKeys: List<String>,
+    canonicalKeyByBookId: Map<String, String> = emptyMap(),
 ): List<ShelfBookBlock> {
     return when (sortMode) {
         ShelfSortMode.Manual -> {
@@ -2930,16 +3079,18 @@ private fun sortShelfBlocks(
                     if (key !in indexByKey) indexByKey[key] = idx
                 }
                 val newBlocks = ArrayList<ShelfBookBlock>()
-                val knownBlocks = ArrayList<ShelfBookBlock>(rawBlocks.size)
+                val knownPairs = ArrayList<Pair<Int, ShelfBookBlock>>(rawBlocks.size)
                 for (block in rawBlocks) {
-                    if (block.key in indexByKey) {
-                        knownBlocks.add(block)
+                    val rank = resolveShelfBlockManualRank(block, indexByKey, canonicalKeyByBookId)
+                    if (rank != null) {
+                        knownPairs.add(rank to block)
                     } else {
                         newBlocks.add(block)
                     }
                 }
                 newBlocks.sortByDescending { it.importedAtMillis }
-                knownBlocks.sortBy { indexByKey[it.key] ?: Int.MAX_VALUE }
+                knownPairs.sortBy { it.first }
+                val knownBlocks = knownPairs.map { it.second }
                 if (newBlocks.isEmpty()) knownBlocks else newBlocks + knownBlocks
             }
         }

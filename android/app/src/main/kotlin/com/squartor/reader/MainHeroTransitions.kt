@@ -303,6 +303,7 @@ internal fun MainReaderHeroOverlay(
         displayedReaderBookState.value?.tags,
         displayedReaderBookState.value?.pureTextCharCount,
         displayedReaderBookState.value?.finishedAtMillis,
+        displayedReaderBookState.value?.readingResetAtMillis,
         launchAnnotationJumpTargetState?.value,
     ) {
         displayedReaderBookState.value

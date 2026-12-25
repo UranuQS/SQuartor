@@ -1601,7 +1601,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val nextStartedAt = book.startedAtMillis ?: patch.lastReadAtMillis
         val alreadyFinished = book.isFinished
         val nextFinishedAt = book.finishedAtMillis ?: if (alreadyFinished || patch.progress >= com.squartor.reader.model.BOOK_FINISHED_PROGRESS_THRESHOLD) {
-            nextLastReadAt ?: book.lastReadAtMillis ?: System.currentTimeMillis()
+            maxOf(
+                nextLastReadAt ?: book.lastReadAtMillis ?: System.currentTimeMillis(),
+                book.readingResetAtMillis ?: 0L,
+            )
         } else {
             null
         }

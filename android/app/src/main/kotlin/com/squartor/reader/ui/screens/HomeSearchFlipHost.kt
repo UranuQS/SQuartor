@@ -230,6 +230,8 @@ class HomeSearchFlipHost(
     internal var shelfSlotRestingAlphaResolver: ((String) -> Float)? = null
     /** Live Tab-1 Shelf cover bounds resolver so closing Detail tracks Shelf scrolls pixel-exact. */
     internal var shelfBookBoundsResolver: ((String) -> Rect?)? = null
+    /** Live-only Tab-1 Shelf / Series cover bounds resolver (no frozen/stack fallback) for on-screen visibility checks. */
+    internal var liveShelfBookBoundsResolver: ((String) -> Rect?)? = null
     /** Live「最近阅读」cover bounds resolver so closing Hero/Detail tracks fast scrolls pixel-exact. */
     internal var recentReadingBookBoundsResolver: ((String) -> Rect?)? = null
     /** Live「追更更新」cover bounds resolver so closing Hero/Detail tracks fast scrolls pixel-exact. */
@@ -257,6 +259,25 @@ class HomeSearchFlipHost(
         }
         if (selectedTab == 1) {
             return fallbackShelfResolver?.invoke(bookId)
+                ?.takeIf { it.width >= 8f && it.height >= 8f }
+        }
+        return null
+    }
+
+    internal fun resolveLiveVisibleBookBounds(
+        bookId: String,
+        selectedTab: Int,
+    ): Rect? {
+        if (showRecentReadingPageState.value) {
+            return recentReadingBookBoundsResolver?.invoke(bookId)
+                ?.takeIf { it.width >= 8f && it.height >= 8f }
+        }
+        if (showComicUpdatesPageState.value) {
+            return updatesBookBoundsResolver?.invoke(bookId)
+                ?.takeIf { it.width >= 8f && it.height >= 8f }
+        }
+        if (selectedTab == 1) {
+            return liveShelfBookBoundsResolver?.invoke(bookId)
                 ?.takeIf { it.width >= 8f && it.height >= 8f }
         }
         return null

@@ -1083,4 +1083,136 @@ class WebDavCloudSyncV2Test {
         assertFalse("Exported cloud sync JSON must exclude device-local show_fps_hud", exported.has("show_fps_hud"))
         com.squartor.reader.ui.glass.RenderPerfLabState.resetToDefaults(app)
     }
+
+    @Test
+    fun rereadReset_survivesLegacyCloudSyncAndPropagatesAcrossDevicesAndAllowsRefinish() {
+        val repo = BookRepository(RuntimeEnvironment.getApplication())
+        val baseBook = BookEntry(
+            id = "b_reread_1",
+            title = "示例重读书籍 1",
+            author = "示例作者",
+            format = BookFormat.epub,
+            bookDir = "/tmp/reread1",
+            sourcePath = "/tmp/reread1.epub",
+            importedAtMillis = 500L,
+            chapters = listOf(
+                ReaderChapter(title = "第1章", href = "c1.xhtml", filePath = "/tmp/c1"),
+                ReaderChapter(title = "第2章", href = "c2.xhtml", filePath = "/tmp/c2"),
+            ),
+            currentChapterIndex = 1,
+            currentPage = 9,
+            pageCount = 10,
+            progress = 1.0,
+            lastReadAtMillis = 1_000L,
+            startedAtMillis = 800L,
+            finishedAtMillis = 1_000L,
+            sourceSha256 = "sha_reread_001",
+            metaUpdatedAtMillis = 1_000L,
+        )
+
+        // 1. Legacy cloud snapshot (before `readingResetAt` existed) has finishedAt=1000, progress=1.0
+        val legacyRemotePayload = repo.buildCloudSyncPayload(
+            books = listOf(baseBook),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+        )
+        assertFalse(
+            "Pre-reset book should not emit readingResetAt",
+            legacyRemotePayload.getJSONArray("books").getJSONObject(0).has("readingResetAt"),
+        )
+
+        // Local user taps "重读" at T=2000, then opens Reader and reads to 5% at T=2500
+        val localAfterReread = baseBook.copy(
+            currentChapterIndex = 0,
+            currentPage = 1,
+            pageCount = 20,
+            progress = 0.05,
+            lastReadAtMillis = 2_500L,
+            finishedAtMillis = null,
+            readingResetAtMillis = 2_000L,
+            metaUpdatedAtMillis = 2_000L,
+        )
+        assertEquals(2_000L, BookEntry.fromJson(localAfterReread.toJson()).readingResetAtMillis)
+
+        val mergedSingle = repo.mergeCloudSyncPayload(
+            payload = legacyRemotePayload,
+            localBooks = listOf(localAfterReread),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+        )
+        val mergedSingleBook = mergedSingle.books.single()
+        assertNull("Legacy cloud finishedAt must NOT resurrect after reread", mergedSingleBook.finishedAtMillis)
+        assertFalse("Book must NOT jump back to 100% finished after reread + cloud sync", mergedSingleBook.isFinished)
+        assertEquals(0.05, mergedSingleBook.progress, 0.0001)
+        assertEquals(2_000L, mergedSingleBook.readingResetAtMillis)
+
+        // 2. Batch reread sets lastReadAtMillis = null locally; legacy cloud snapshot must NOT roll it back
+        val localAfterBatchReread = baseBook.copy(
+            currentChapterIndex = 0,
+            currentPage = 0,
+            pageCount = 1,
+            progress = 0.0,
+            lastReadAtMillis = null,
+            finishedAtMillis = null,
+            readingResetAtMillis = 2_000L,
+            metaUpdatedAtMillis = 2_000L,
+        )
+        val mergedBatch = repo.mergeCloudSyncPayload(
+            payload = legacyRemotePayload,
+            localBooks = listOf(localAfterBatchReread),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+        )
+        val mergedBatchBook = mergedBatch.books.single()
+        assertNull("Batch reread finishedAt must stay null", mergedBatchBook.finishedAtMillis)
+        assertNull("Batch reread null lastReadAtMillis must not be overwritten by older remote", mergedBatchBook.lastReadAtMillis)
+        assertEquals(0.0, mergedBatchBook.progress, 0.0001)
+        assertEquals(2_000L, mergedBatchBook.readingResetAtMillis)
+
+        // 3. Cross-device propagation: Device A uploads reread snapshot; Device B (still at finished 100%) pulls it
+        val rereadRemotePayload = repo.buildCloudSyncPayload(
+            books = listOf(localAfterBatchReread),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+        )
+        val deviceBMerged = repo.mergeCloudSyncPayload(
+            payload = rereadRemotePayload,
+            localBooks = listOf(baseBook),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+        )
+        assertTrue(deviceBMerged.booksChanged)
+        val deviceBBook = deviceBMerged.books.single()
+        assertNull("Device B must clear stale finishedAt on remote reread", deviceBBook.finishedAtMillis)
+        assertNull("Device B must clear stale lastReadAt on remote batch reread", deviceBBook.lastReadAtMillis)
+        assertEquals(0.0, deviceBBook.progress, 0.0001)
+        assertEquals(0, deviceBBook.currentChapterIndex)
+        assertEquals(2_000L, deviceBBook.readingResetAtMillis)
+
+        // 4. Re-finishing later (T=3000 > T=2000) cleanly restores finished state and survives sync
+        val localRefinished = localAfterReread.copy(
+            currentChapterIndex = 1,
+            currentPage = 9,
+            pageCount = 10,
+            progress = 1.0,
+            lastReadAtMillis = 3_000L,
+            finishedAtMillis = 3_000L,
+            metaUpdatedAtMillis = 3_000L,
+        )
+        val singleRereadRemote = repo.buildCloudSyncPayload(
+            books = listOf(localAfterReread),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+        )
+        val mergedRefinished = repo.mergeCloudSyncPayload(
+            payload = singleRereadRemote,
+            localBooks = listOf(localRefinished),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+        )
+        val refinishedBook = mergedRefinished.books.single()
+        assertEquals(3_000L, refinishedBook.finishedAtMillis)
+        assertTrue(refinishedBook.isFinished)
+        assertEquals(1.0, refinishedBook.progress, 0.0001)
+    }
 }

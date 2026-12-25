@@ -81,15 +81,22 @@ internal fun AppViewModel.restartReadingBooksImpl(bookIds: Set<String>) {
         if (book.id in cleanIds) {
             changed = true
             val isSingleRestart = cleanIds.size == 1
+            val resetAtMillis = maxOf(
+                nowMillis,
+                (book.finishedAtMillis ?: 0L) + 1L,
+                (book.lastReadAtMillis ?: 0L) + 1L,
+                (book.readingResetAtMillis ?: 0L) + 1L,
+            )
             book.copy(
                 currentChapterIndex = 0,
                 currentPage = 0,
                 progress = 0.0,
                 finishedAtMillis = null,
-                lastReadAtMillis = if (isSingleRestart || book.id == activeId) nowMillis else null,
-                startedAtMillis = if (isSingleRestart || book.id == activeId) (book.startedAtMillis ?: nowMillis) else book.startedAtMillis,
+                readingResetAtMillis = resetAtMillis,
+                lastReadAtMillis = if (isSingleRestart || book.id == activeId) resetAtMillis else null,
+                startedAtMillis = if (isSingleRestart || book.id == activeId) (book.startedAtMillis ?: resetAtMillis) else book.startedAtMillis,
                 isShelved = false,
-                metaUpdatedAtMillis = nowMillis,
+                metaUpdatedAtMillis = resetAtMillis,
             )
         } else {
             book
@@ -126,14 +133,19 @@ internal fun AppViewModel.markBooksFinishedImpl(bookIds: Set<String>) {
             val lastPageIdx = (book.pageCount - 1).coerceAtLeast(book.currentPage).coerceAtLeast(0)
             // Keep existing `lastReadAtMillis` untouched on unread books so batch-marking imported library books
             // as finished updates completion counts without hijacking the Tab-0 "Continue Reading" hero card.
+            val finishedAt = maxOf(
+                book.finishedAtMillis ?: 0L,
+                book.readingResetAtMillis ?: 0L,
+                nowMillis,
+            )
             book.copy(
                 currentChapterIndex = lastChapterIdx,
                 currentPage = lastPageIdx,
                 progress = 1.0,
-                finishedAtMillis = book.finishedAtMillis ?: nowMillis,
+                finishedAtMillis = finishedAt,
                 startedAtMillis = book.startedAtMillis ?: book.lastReadAtMillis,
                 isShelved = false,
-                metaUpdatedAtMillis = nowMillis,
+                metaUpdatedAtMillis = maxOf(nowMillis, finishedAt),
             )
         } else {
             book

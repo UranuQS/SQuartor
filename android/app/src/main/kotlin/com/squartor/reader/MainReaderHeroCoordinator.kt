@@ -234,6 +234,75 @@ internal data class AnnotationJumpTarget(
     val charOffset: Int = -1,
 )
 
+internal data class CloudDownloadLaunchContext(
+    val tab: Int,
+    val seriesOpen: Boolean,
+    val statsDetailOpen: Boolean,
+    val importOpen: Boolean,
+    val recentReadingOpen: Boolean,
+    val comicUpdatesOpen: Boolean,
+    val searchFaceOpen: Boolean,
+    val annotZoomOpen: Boolean,
+)
+
+/**
+ * Decides whether a cloud-only book that just finished downloading should still auto-open the Reader:
+ * - Suppresses auto-open if the app left foreground, another Reader/Detail/modal/multi-select opened,
+ *   or the user exited the Series sheet / switched tabs / navigated away from the originating view.
+ * - For scrollable book lists (Shelf, Series sheet, Recent Reading, Comic Updates), requires the
+ *   book's live attached cover rect to still intersect the visible viewport (screen & optional clip
+ *   viewport such as the Series sheet) by at least 20% of its extent (capped at 24px).
+ */
+internal fun shouldAutoOpenHydratedCloudBook(
+    origin: CloudDownloadLaunchContext,
+    current: CloudDownloadLaunchContext,
+    isAppForegroundResumed: Boolean,
+    hasActiveReaderOrRetained: Boolean,
+    hasActiveDetailOverlay: Boolean,
+    isSelectionModeActive: Boolean,
+    isSettingsSubPageOpen: Boolean,
+    liveBookRect: Rect?,
+    clipViewportRect: Rect?,
+    screenWidthPx: Float,
+    screenHeightPx: Float,
+): Boolean {
+    if (!isAppForegroundResumed ||
+        hasActiveReaderOrRetained ||
+        hasActiveDetailOverlay ||
+        isSelectionModeActive ||
+        isSettingsSubPageOpen
+    ) {
+        return false
+    }
+    if (origin != current) return false
+
+    val requiresLiveViewportVisibility = origin.tab == 1 ||
+        origin.recentReadingOpen ||
+        origin.comicUpdatesOpen
+    if (!requiresLiveViewportVisibility) return true
+
+    val rect = liveBookRect?.takeIf { it.width >= 8f && it.height >= 8f } ?: return false
+    if (screenWidthPx <= 0f || screenHeightPx <= 0f) return false
+
+    val screenRect = Rect(0f, 0f, screenWidthPx, screenHeightPx)
+    val effectiveViewport = if (clipViewportRect != null && clipViewportRect.width >= 8f && clipViewportRect.height >= 8f) {
+        val left = maxOf(screenRect.left, clipViewportRect.left)
+        val top = maxOf(screenRect.top, clipViewportRect.top)
+        val right = minOf(screenRect.right, clipViewportRect.right)
+        val bottom = minOf(screenRect.bottom, clipViewportRect.bottom)
+        if (right <= left || bottom <= top) return false
+        Rect(left, top, right, bottom)
+    } else {
+        screenRect
+    }
+
+    val overlapW = minOf(rect.right, effectiveViewport.right) - maxOf(rect.left, effectiveViewport.left)
+    val overlapH = minOf(rect.bottom, effectiveViewport.bottom) - maxOf(rect.top, effectiveViewport.top)
+    val minVisibleW = minOf(rect.width * 0.2f, 64f).coerceAtLeast(1f)
+    val minVisibleH = minOf(rect.height * 0.2f, 64f).coerceAtLeast(1f)
+    return overlapW >= minVisibleW && overlapH >= minVisibleH
+}
+
 /**
  * Centralized Reader lifecycle, Hero 3-axis spring flight, Shelf-series double-back retargeting,
  * parallel retiring Hero flight pool, and Audiobook host bridge state holder.
@@ -315,6 +384,8 @@ internal fun rememberMainReaderHeroCoordinator(
     val retiringFlightIdSeq = remember { longArrayOf(0L) }
     val coordinatorScope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val coordinatorHostView = androidx.compose.ui.platform.LocalView.current
+    val coordinatorLifecycleOwner = LocalLifecycleOwner.current
     val latestBooks by rememberUpdatedState(books)
     val latestStyle by rememberUpdatedState(style)
     val shelfBookBoundsResolverState = remember { mutableStateOf<((String) -> Rect?)?>(null) }
@@ -1012,6 +1083,55 @@ internal fun rememberMainReaderHeroCoordinator(
         }
     }
 
+    fun captureCloudDownloadLaunchContext(): CloudDownloadLaunchContext {
+        val detailHost = chromeState.homeSearchFlipHost
+        return CloudDownloadLaunchContext(
+            tab = selectedTabState.intValue,
+            seriesOpen = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value,
+            statsDetailOpen = showStatsDetailState.value,
+            importOpen = showImportPageState.value,
+            recentReadingOpen = detailHost.showRecentReadingPageState.value,
+            comicUpdatesOpen = detailHost.showComicUpdatesPageState.value,
+            searchFaceOpen = detailHost.isSearchFaceState.value,
+            annotZoomOpen = chromeState.sharedTopChromeHost.tab2AnnotationsZoomOpen,
+        )
+    }
+
+    fun resolveCloudDownloadAutoOpenRect(
+        bookId: String,
+        origin: CloudDownloadLaunchContext,
+        fallbackRect: Rect?,
+    ): Pair<Boolean, Rect?> {
+        val detailHost = chromeState.homeSearchFlipHost
+        val current = captureCloudDownloadLaunchContext()
+        val liveRect = detailHost.resolveLiveVisibleBookBounds(
+            bookId = bookId,
+            selectedTab = current.tab,
+        )
+        val clipRect = if (current.tab == 1 && current.seriesOpen) {
+            shelfClipBoundsResolverState.value?.invoke(bookId)
+        } else {
+            null
+        }
+        val screenW = coordinatorHostView.width.toFloat().takeIf { it > 0f } ?: (390f * density.density)
+        val screenH = coordinatorHostView.height.toFloat().takeIf { it > 0f } ?: (844f * density.density)
+        val shouldOpen = shouldAutoOpenHydratedCloudBook(
+            origin = origin,
+            current = current,
+            isAppForegroundResumed = coordinatorLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+            hasActiveReaderOrRetained = activeReaderBookIdState.value != null || retainedReaderBookIdState.value != null,
+            hasActiveDetailOverlay = detailHost.detailPageOverlayContentState.value != null ||
+                detailHost.standaloneDetailLaunchState.value != null,
+            isSelectionModeActive = chromeState.shelfSelectionModeState.value,
+            isSettingsSubPageOpen = chromeState.settingsSubPageOpenState.value,
+            liveBookRect = liveRect,
+            clipViewportRect = clipRect,
+            screenWidthPx = screenW,
+            screenHeightPx = screenH,
+        )
+        return shouldOpen to (liveRect ?: fallbackRect)
+    }
+
     fun openBookFromTracker(
         book: BookEntry,
         sourceRect: Rect?,
@@ -1021,10 +1141,17 @@ internal fun rememberMainReaderHeroCoordinator(
     ) {
         val latestBook = viewModel.books.value.firstOrNull { it.id == book.id } ?: book
         if (latestBook.isCloudOnly) {
+            val launchOrigin = captureCloudDownloadLaunchContext()
             viewModel.downloadCloudBookAndOpen(latestBook.id) { hydrated ->
+                val (shouldOpen, freshSourceRect) = resolveCloudDownloadAutoOpenRect(
+                    bookId = hydrated.id,
+                    origin = launchOrigin,
+                    fallbackRect = sourceRect,
+                )
+                if (!shouldOpen) return@downloadCloudBookAndOpen
                 openBookFromTracker(
                     book = hydrated,
-                    sourceRect = sourceRect,
+                    sourceRect = freshSourceRect,
                     slotKind = slotKind,
                     previewOnly = previewOnly,
                     annotationJumpTarget = annotationJumpTarget,
@@ -1089,7 +1216,14 @@ internal fun rememberMainReaderHeroCoordinator(
     ) {
         val latestBook = viewModel.books.value.firstOrNull { it.id == book.id } ?: book
         if (latestBook.isCloudOnly) {
+            val launchOrigin = captureCloudDownloadLaunchContext()
             viewModel.downloadCloudBookAndOpen(latestBook.id) { hydrated ->
+                val (shouldOpen, _) = resolveCloudDownloadAutoOpenRect(
+                    bookId = hydrated.id,
+                    origin = launchOrigin,
+                    fallbackRect = null,
+                )
+                if (!shouldOpen) return@downloadCloudBookAndOpen
                 openBook(
                     book = hydrated,
                     previewOnly = previewOnly,
@@ -1129,7 +1263,7 @@ internal fun rememberMainReaderHeroCoordinator(
 
     // 阅读器开启时仅在前台 RESUMED 且 90s 内有交互时按单调时钟精准记账；暂停/锁屏/退出均立即冲刷剩余秒数并写入会话日志
     // 使用 snapshotFlow 监听 activeReaderBookIdState，彻底避免开书/关书触发 SQuartorRootApp 整树重组！
-    val readingTimerLifecycleOwner = LocalLifecycleOwner.current
+    val readingTimerLifecycleOwner = coordinatorLifecycleOwner
     LaunchedEffect(activeReaderBookIdState, readingTimerLifecycleOwner) {
         snapshotFlow { activeReaderBookIdState.value }.distinctUntilChanged().collectLatest { bookId ->
             if (bookId == null) return@collectLatest
