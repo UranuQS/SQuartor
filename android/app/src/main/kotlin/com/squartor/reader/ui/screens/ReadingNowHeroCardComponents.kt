@@ -108,14 +108,11 @@ internal fun ContinueHeroCard(
     val readingStyle = LocalReadingStyle.current
     val labWaterfallVisible = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
-    val labHeroTinted = com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode ==
-        com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent
     val tab0HasWaterfallCovers = com.squartor.reader.LocalSharedTopChromeHost.current?.tab0HasWaterfallCovers ?: true
     val useWashGlassInk = isLight &&
         tab0HasWaterfallCovers &&
         readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
-        labWaterfallVisible &&
-        !labHeroTinted
+        labWaterfallVisible
     val tick = coverVersionTick
     val wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
     val primaryText = if (useWashGlassInk) wash.inkPrimary else palette.text

@@ -7,7 +7,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.ui.glass.LabHeroCardRenderMode
 import com.squartor.reader.ui.glass.LabPreBlurResolution
 import com.squartor.reader.ui.glass.LabWaterfallMode
 import com.squartor.reader.ui.glass.RenderPerfLabState
@@ -23,7 +22,6 @@ internal fun RenderPerfLabSubPage(
 
     val preBlurResOptions = remember { LabPreBlurResolution.entries.map { it to it.label } }
     val waterfallOptions = remember { LabWaterfallMode.entries.map { it to it.label } }
-    val heroCardOptions = remember { LabHeroCardRenderMode.entries.map { it to it.label } }
 
     SubPageScaffold(
         title = "渲染与性能实验室",
@@ -31,13 +29,12 @@ internal fun RenderPerfLabSubPage(
         onBack = onBack,
     ) {
         SettingsTonalSection(
-            header = "观测与快捷预设",
-            footer = "开启 FPS 浮窗后可在不同预设间切换，直观对比书架与在读页流畅度。",
+            header = "观测与快捷操作",
             palette = palette,
         ) {
             SettingsToggleRow(
-                title = "实时 FPS 帧率浮窗",
-                subtitle = "显示实时帧率与单帧最大耗时（绿 ≥130 / 黄 85–129 / 红 <85）",
+                title = "实时性能监控浮窗",
+                subtitle = "显示 FPS、峰值帧耗时、功耗、CPU 及 GPU 负载（仅本机生效）",
                 checked = RenderPerfLabState.showFpsHud,
                 palette = palette,
                 onCheckedChange = {
@@ -47,31 +44,31 @@ internal fun RenderPerfLabSubPage(
             )
             SettingsRowDivider(palette)
             SettingsActionRow(
-                title = "应用推荐流畅组合",
+                title = "一键开启全部实验优化",
                 palette = palette,
                 accentTitle = true,
                 onClick = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.applyRecommendedSmoothPreset(context)
+                    RenderPerfLabState.applyAllExperimentalPerfTweaks(context)
                 },
             )
             SettingsRowDivider(palette)
             SettingsActionRow(
-                title = "还原上一版基线",
+                title = "恢复默认配置",
                 palette = palette,
                 onClick = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.resetToBaseline(context)
+                    RenderPerfLabState.resetToDefaults(context)
                 },
             )
         }
 
         SettingsTonalSection(
-            header = "185Hz 渲染加速（P1）",
+            header = "基础渲染策略",
             palette = palette,
         ) {
             SettingsPickerRow(
-                title = "P1a 共享预模糊分辨率",
+                title = "共享预模糊分辨率",
                 subtitle = RenderPerfLabState.preBlurResolution.desc,
                 options = preBlurResOptions,
                 selected = RenderPerfLabState.preBlurResolution,
@@ -82,24 +79,8 @@ internal fun RenderPerfLabSubPage(
                 },
             )
             SettingsRowDivider(palette)
-            SettingsToggleRow(
-                title = "点击切 Tab 抬起折射液泡",
-                subtitle = "液态玻璃与毛玻璃下点按切页同步抬起放大折射液滴",
-                checked = RenderPerfLabState.tapLiftsDockDroplet,
-                palette = palette,
-                onCheckedChange = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateTapLiftsDockDroplet(context, it)
-                },
-            )
-        }
-
-        SettingsTonalSection(
-            header = "界面与视觉策略（P2 & P3）",
-            palette = palette,
-        ) {
             SettingsPickerRow(
-                title = "P2 在读背景瀑布流",
+                title = "背景瀑布流模式",
                 subtitle = RenderPerfLabState.waterfallMode.desc,
                 options = waterfallOptions,
                 selected = RenderPerfLabState.waterfallMode,
@@ -109,16 +90,53 @@ internal fun RenderPerfLabSubPage(
                     RenderPerfLabState.updateWaterfallMode(context, next)
                 },
             )
-            SettingsRowDivider(palette)
-            SettingsPickerRow(
-                title = "P3 在读大卡材质分级",
-                subtitle = RenderPerfLabState.heroCardMode.desc,
-                options = heroCardOptions,
-                selected = RenderPerfLabState.heroCardMode,
+        }
+
+        SettingsTonalSection(
+            header = "帧率与功耗实验",
+            palette = palette,
+        ) {
+            SettingsToggleRow(
+                title = "转场复用完整闲时金字塔",
+                subtitle = "在读/书架动态瀑布流起飞直接复用 4 层闲时硬件位图，省去首帧录屏与 L1 模糊",
+                checked = RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall,
                 palette = palette,
-                onSelect = { next ->
+                onCheckedChange = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateHeroCardMode(context, next)
+                    RenderPerfLabState.updateHeroFullIdlePyramidOnDynamicWaterfall(context, it)
+                },
+            )
+            SettingsRowDivider(palette)
+            SettingsToggleRow(
+                title = "滚动期预模糊降频",
+                subtitle = "列表与海报墙滑动时双带预模糊间隔由 28ms 放宽至 52ms，降低高速滚动 GPU 尖峰",
+                checked = RenderPerfLabState.throttlePreBlurDuringScroll,
+                palette = palette,
+                onCheckedChange = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    RenderPerfLabState.updateThrottlePreBlurDuringScroll(context, it)
+                },
+            )
+            SettingsRowDivider(palette)
+            SettingsToggleRow(
+                title = "动态瀑布流 24fps 节流",
+                subtitle = "首页顶部慢漂瀑布流由约 37fps 降至约 24fps，降低待机 GPU 占用与功耗",
+                checked = RenderPerfLabState.waterfallLowFps24,
+                palette = palette,
+                onCheckedChange = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    RenderPerfLabState.updateWaterfallLowFps24(context, it)
+                },
+            )
+            SettingsRowDivider(palette)
+            SettingsToggleRow(
+                title = "阅读器 HUD 落位后初始化",
+                subtitle = "开阅读器飞行期间延后挂载 HUD 与预模糊层，展开落位后再初始化削减首帧卡顿",
+                checked = RenderPerfLabState.deferReaderHudInitUntilSettled,
+                palette = palette,
+                onCheckedChange = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    RenderPerfLabState.updateDeferReaderHudInitUntilSettled(context, it)
                 },
             )
         }

@@ -276,7 +276,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 chromeState.homeSearchFlipHost.isUnderlyingComicFeedScrolling?.invoke() == true
             val isDynamicWaterfall =
                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
-                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
+                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                    !com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall
             val curL23Only = !curIsSearchFace && isDynamicWaterfall && (curTab == 0 || curTab == 1)
             val blocked = isThemeRevealing ||
                 curTab == 2 ||
@@ -317,7 +318,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
             }
             val isDynamicNow =
                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
-                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
+                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                    !com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall
             val curL23Only = !curIsSearchFace && isDynamicNow && (curTab == 0 || curTab == 1)
             if (idleHeroPyramid.valid && (
                     idleHeroPyramid.tab != curTab ||
@@ -349,7 +351,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     0
                 }
                 val dyn = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
-                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
+                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                    !com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall
                 val l23 = !sf && dyn && (settledDisplayTabState.intValue == 0 || settledDisplayTabState.intValue == 1)
                 return !AppInteractionQuietGate.isInteractionBusy() &&
                     (coldSplashPrebakeDoneState?.value != false) &&
@@ -989,7 +992,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             val curVisualTick = stageVisualInteractionTickState?.value ?: 0
                             val isDynamicWaterfall =
                                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
-                                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
+                                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                                    !com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall
                             val curFlowSec = when (curTab) {
                                 0 -> sharedFlowSecondsState?.floatValue ?: Float.NaN
                                 1 -> chromeState.sharedTopChromeHost.tab1WaterfallFlowSecProvider?.invoke()

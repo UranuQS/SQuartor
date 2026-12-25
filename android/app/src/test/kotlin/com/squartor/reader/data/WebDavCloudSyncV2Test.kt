@@ -1045,20 +1045,23 @@ class WebDavCloudSyncV2Test {
     @Test
     fun renderPerfLabCloudSync_mergesPerFieldLastWriteWins() {
         val app: Application = RuntimeEnvironment.getApplication()
+        com.squartor.reader.ui.glass.RenderPerfLabState.resetToDefaults(app)
         com.squartor.reader.ui.glass.RenderPerfLabState.updateWaterfallMode(
             app,
             com.squartor.reader.ui.glass.LabWaterfallMode.Static,
         )
         val remote = JSONObject().apply {
-            put("show_fps_hud", true)
+            put("show_fps_hud", true) // device-local diagnostic UI: must be ignored on cloud import!
             put("waterfall_mode", com.squartor.reader.ui.glass.LabWaterfallMode.Off.name)
-            put("hero_card_mode", com.squartor.reader.ui.glass.LabHeroCardRenderMode.FastFrostedBlit.name)
+            put("hero_full_idle_pyramid_dynamic_wf", true)
+            put("throttle_preblur_during_scroll", true)
             put(
                 "fieldTimestamps",
                 JSONObject().apply {
                     put("show_fps_hud", System.currentTimeMillis() + 50_000L)
                     put("waterfall_mode", 1_000L) // older than local
-                    put("hero_card_mode", System.currentTimeMillis() + 50_000L)
+                    put("hero_full_idle_pyramid_dynamic_wf", System.currentTimeMillis() + 50_000L)
+                    put("throttle_preblur_during_scroll", System.currentTimeMillis() + 50_000L)
                 },
             )
         }
@@ -1068,15 +1071,16 @@ class WebDavCloudSyncV2Test {
             overwriteAll = false,
         )
         assertTrue(changed)
-        assertTrue(com.squartor.reader.ui.glass.RenderPerfLabState.showFpsHud)
-        assertEquals(
-            com.squartor.reader.ui.glass.LabHeroCardRenderMode.FastFrostedBlit,
-            com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode,
-        )
+        assertFalse("Device-local FPS HUD must NOT be turned on via cloud sync", com.squartor.reader.ui.glass.RenderPerfLabState.showFpsHud)
+        assertTrue(com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall)
+        assertTrue(com.squartor.reader.ui.glass.RenderPerfLabState.throttlePreBlurDuringScroll)
         // Older remote waterfall_mode must not overwrite newer local value
         assertEquals(
             com.squartor.reader.ui.glass.LabWaterfallMode.Static,
             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode,
         )
+        val exported = com.squartor.reader.ui.glass.RenderPerfLabState.exportCloudSyncJson(app)
+        assertFalse("Exported cloud sync JSON must exclude device-local show_fps_hud", exported.has("show_fps_hud"))
+        com.squartor.reader.ui.glass.RenderPerfLabState.resetToDefaults(app)
     }
 }

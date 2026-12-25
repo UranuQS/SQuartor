@@ -378,14 +378,11 @@ internal fun TopReadingFootprintCard(
     val readingStyle = LocalReadingStyle.current
     val labWaterfallVisible = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
-    val labHeroTinted = com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode ==
-        com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent
     val tab0HasWaterfallCovers = com.squartor.reader.LocalSharedTopChromeHost.current?.tab0HasWaterfallCovers ?: true
     val useWashGlassInk = isLight &&
         tab0HasWaterfallCovers &&
         readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
-        labWaterfallVisible &&
-        !labHeroTinted
+        labWaterfallVisible
     // 浅色「水洗色（Color Wash）」舞台：液态玻璃/毛玻璃采用通透水洗白字；纯净质感瓷白卡改用深色高对比墨色。
     val wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
     val crispAccentInk = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, !isLight)

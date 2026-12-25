@@ -1022,14 +1022,8 @@ fun Modifier.ios27GlassSurface(
     pressGlowProvider: (androidx.compose.ui.unit.Density.(widthPx: Float, heightPx: Float) -> DockAgslPressGlow)? = null,
 ): Modifier {
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
-    val labHeroCardMode = RenderPerfLabState.heroCardMode
-    val labWaterfallVisible = RenderPerfLabState.waterfallMode != LabWaterfallMode.Off
-    val forceHeroTintedTranslucent = variant == Ios27GlassVariant.Card &&
-        labHeroCardMode == LabHeroCardRenderMode.TintedTranslucent
-    val forceHeroFastFrostedBlit = variant == Ios27GlassVariant.Card &&
-        labHeroCardMode == LabHeroCardRenderMode.FastFrostedBlit
     val forceModalSheetFastBlit = variant == Ios27GlassVariant.ReaderSheet
-    val effectiveBackdrop = if (forceHeroTintedTranslucent) null else backdrop
+    val effectiveBackdrop = backdrop
     val appearanceOverride = if (isDark) GlassAppearance.Dark else GlassAppearance.Light
     val baseGlass = glassOverride ?: rememberIos27Glass(
         style = style,
@@ -1094,18 +1088,8 @@ fun Modifier.ios27GlassSurface(
         null
     }
     val blur = style.glassBlurLevel.coerceIn(0f, 1f)
-    val fallbackAlpha = when {
-        forceHeroTintedTranslucent -> if (labWaterfallVisible) 0.82f else 0.94f
-        else -> (0.52f + blur * 0.42f).coerceIn(0.45f, 0.96f)
-    }
+    val fallbackAlpha = (0.52f + blur * 0.42f).coerceIn(0.45f, 0.96f)
     val fallbackColor = when {
-        forceHeroTintedTranslucent -> if (isDark) {
-            lerpColor(Color(0xFF171A24), palette.primary, 0.14f).copy(alpha = fallbackAlpha)
-        } else if (labWaterfallVisible) {
-            lerpColor(Color.White, palette.primarySoft, 0.18f).copy(alpha = fallbackAlpha)
-        } else {
-            lerpColor(Color(0xFFFCFCFE), palette.primarySoft, 0.08f).copy(alpha = fallbackAlpha)
-        }
         tintOverride.isSpecified && tintOverride.alpha > 0.05f -> tintOverride
         variant == Ios27GlassVariant.AccentPill -> if (isDark) {
             lerpColor(palette.primary, palette.primarySoft, 0.28f).copy(alpha = 0.34f + blur * 0.16f)
@@ -1239,7 +1223,6 @@ fun Modifier.ios27GlassSurface(
     val preBlurredHolder = sampling.preBlurredHolder
     val useSinglePassAgslLiquid = !isInteractive &&
         state == null &&
-        !forceHeroFastFrostedBlit &&
         !forceNativeFrostedBlit &&
         sampling.useSinglePassAgsl
     if (useSinglePassAgslLiquid) {
@@ -1268,8 +1251,7 @@ fun Modifier.ios27GlassSurface(
             .then(spotlightModifier)
     }
     val useNativeFrostedBlit = (
-        forceHeroFastFrostedBlit ||
-            forceModalSheetFastBlit ||
+        forceModalSheetFastBlit ||
             forceNativeFrostedBlit
         ) &&
         preBlurredHolder != null

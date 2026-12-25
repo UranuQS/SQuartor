@@ -655,7 +655,7 @@ fun LiquidNavigationDock(
     }
 
     val allowDragDropletLiftState = rememberUpdatedState(true)
-    val allowTapDropletLiftState = rememberUpdatedState(RenderPerfLabState.tapLiftsDockDroplet)
+    val allowTapDropletLiftState = rememberUpdatedState(true)
 
     LaunchedEffect(safeSelectedState) {
         snapshotFlow { safeSelectedState.value }.collect { targetIdx ->

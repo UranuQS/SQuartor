@@ -1260,7 +1260,20 @@ fun ReaderScreen(
         val readerPreBlurFullResDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
             blurLevel = style.glassBlurLevel,
         )
-        val useReaderSharedPreBlur = readerPreBlurScale > 0f &&
+        val labDeferReaderHudInit = com.squartor.reader.ui.glass.RenderPerfLabState.deferReaderHudInitUntilSettled
+        var readerHudMountReady by remember(book.id) {
+            mutableStateOf(!labDeferReaderHudInit || immersiveReady)
+        }
+        if (!readerHudMountReady &&
+            (!labDeferReaderHudInit ||
+                immersiveReady ||
+                interaction.chromeVisualVisible ||
+                hasActiveReaderGlassOverlay)
+        ) {
+            readerHudMountReady = true
+        }
+        val useReaderSharedPreBlur = readerHudMountReady &&
+            readerPreBlurScale > 0f &&
             readerPreBlurFullResDp > 0.01f
         val readerPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
             enabled = useReaderSharedPreBlur,
@@ -1664,86 +1677,88 @@ fun ReaderScreen(
             }
 
             // Layers 3-7: Chrome HUD, 2-row Liquid Glass Dock, TOC, Aa Settings, Search, Gallery, BookInfo, TTS Mini Capsule
-            ReaderChromeMountHost(
-                book = book,
-                style = style,
-                globalStyle = globalStyle,
-                baseEffectiveStyle = baseEffectiveStyle,
-                bookOverride = bookOverride,
-                importedFonts = importedFonts,
-                palette = palette,
-                effectiveGlassPalette = effectiveGlassPalette,
-                readerPaper = readerPaper,
-                glass = glass,
-                isPaperDark = isChromeDark,
-                chromeDarkFraction = chromeDarkFraction,
-                readerBackdrop = effectiveReaderChromeBackdrop,
-                readerRootCoordsHolder = readerRootCoordsHolder,
-                safeTop = safeTop,
-                dockBottomDp = dockBottomDp,
-                maxWidth = maxWidth,
-                maxHeight = maxHeight,
-                screenWidthPx = screenWidthPx,
-                topMarginPx = topMarginPx,
-                contentHeightPx = contentHeightPx,
-                density = density,
-                textArgb = textArgb,
-                footnoteAccentArgb = footnoteAccentArgb,
-                immersiveReady = immersiveReady,
-                totalReadSeconds = totalReadSeconds,
-                view = view,
-                contentState = contentState,
-                pagination = pagination,
-                interaction = interaction,
-                typographyDragStates = typographyDragStates,
-                ttsState = ttsState,
-                audiobookHost = audiobookHost,
-                localTtsController = localTtsController,
-                audiobookPlayerExpanded = audiobookPlayerExpanded,
-                audiobookSourceCapsuleAlphaState = audiobookSourceCapsuleAlphaState,
-                loadChapterBlocks = loadChapterBlocks,
-                onBack = onBack,
-                onToggleCurrentPageBookmark = { toggleCurrentPageBookmark() },
-                onRemoveBookmark = onRemoveBookmark,
-                onRenameBookmark = onRenameBookmark,
-                onUpdateStyle = onUpdateStyle,
-                onImportFontClick = onImportFontClick,
-                onEnableBookOverride = onEnableBookOverride?.let { cb ->
-                    { cb(sessionGlobalBaseline) }
-                },
-                onUpdateBookOverride = onUpdateBookOverride,
-                onResetBookOverride = onResetBookOverride?.let { cb ->
-                    {
-                        sessionGlobalBaseline = globalStyle
-                        cb()
-                    }
-                },
-                onPromoteBookOverrideToGlobal = onPromoteBookOverrideToGlobal?.let { cb ->
-                    {
-                        sessionGlobalBaseline = globalStyle.applyOverrideForMedia(
-                            override = bookOverride,
-                            isManga = isMangaUiMode,
-                        )
-                        cb()
-                    }
-                },
-                onJumpToSearchHit = { hit, idx, close -> jumpToSearchHit(hit, idx, close) },
-                onStepSearchHit = { delta -> stepSearchHit(delta) },
-                onLocateImageInText = { item -> locateImageInText(item) },
-                onUpdateBookRatingAndFavorite = onUpdateBookRatingAndFavorite,
-                onOpenSeries = onOpenSeries,
-                onEditBookInfo = onEditBookInfo ?: if (onUpdateBookMeta != null) ({ showEditBookMetaSheet = true }) else null,
-                onRestartReading = onRestartReading,
-                onShareExcerpt = { shareCurrentExcerpt() },
-                onDeleteAnnotation = { id -> deleteAnnotationById(id) },
-                hasExportAnnotationsMarkdown = onExportAnnotationsMarkdown != null,
-                onExportMarkdownShare = { exportAnnotationsMarkdownShare() },
-                onStartOrToggleTts = { startOrToggleTts() },
-                onOpenListenFromStrip = { rect -> openListenPageFromStrip(rect) },
-                onCycleTtsSpeed = { cycleTtsSpeed() },
-                fixedLayoutState = fixedLayoutState,
-                pdfReaderState = pdfReaderState,
-            )
+            if (readerHudMountReady) {
+                ReaderChromeMountHost(
+                    book = book,
+                    style = style,
+                    globalStyle = globalStyle,
+                    baseEffectiveStyle = baseEffectiveStyle,
+                    bookOverride = bookOverride,
+                    importedFonts = importedFonts,
+                    palette = palette,
+                    effectiveGlassPalette = effectiveGlassPalette,
+                    readerPaper = readerPaper,
+                    glass = glass,
+                    isPaperDark = isChromeDark,
+                    chromeDarkFraction = chromeDarkFraction,
+                    readerBackdrop = effectiveReaderChromeBackdrop,
+                    readerRootCoordsHolder = readerRootCoordsHolder,
+                    safeTop = safeTop,
+                    dockBottomDp = dockBottomDp,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    screenWidthPx = screenWidthPx,
+                    topMarginPx = topMarginPx,
+                    contentHeightPx = contentHeightPx,
+                    density = density,
+                    textArgb = textArgb,
+                    footnoteAccentArgb = footnoteAccentArgb,
+                    immersiveReady = immersiveReady,
+                    totalReadSeconds = totalReadSeconds,
+                    view = view,
+                    contentState = contentState,
+                    pagination = pagination,
+                    interaction = interaction,
+                    typographyDragStates = typographyDragStates,
+                    ttsState = ttsState,
+                    audiobookHost = audiobookHost,
+                    localTtsController = localTtsController,
+                    audiobookPlayerExpanded = audiobookPlayerExpanded,
+                    audiobookSourceCapsuleAlphaState = audiobookSourceCapsuleAlphaState,
+                    loadChapterBlocks = loadChapterBlocks,
+                    onBack = onBack,
+                    onToggleCurrentPageBookmark = { toggleCurrentPageBookmark() },
+                    onRemoveBookmark = onRemoveBookmark,
+                    onRenameBookmark = onRenameBookmark,
+                    onUpdateStyle = onUpdateStyle,
+                    onImportFontClick = onImportFontClick,
+                    onEnableBookOverride = onEnableBookOverride?.let { cb ->
+                        { cb(sessionGlobalBaseline) }
+                    },
+                    onUpdateBookOverride = onUpdateBookOverride,
+                    onResetBookOverride = onResetBookOverride?.let { cb ->
+                        {
+                            sessionGlobalBaseline = globalStyle
+                            cb()
+                        }
+                    },
+                    onPromoteBookOverrideToGlobal = onPromoteBookOverrideToGlobal?.let { cb ->
+                        {
+                            sessionGlobalBaseline = globalStyle.applyOverrideForMedia(
+                                override = bookOverride,
+                                isManga = isMangaUiMode,
+                            )
+                            cb()
+                        }
+                    },
+                    onJumpToSearchHit = { hit, idx, close -> jumpToSearchHit(hit, idx, close) },
+                    onStepSearchHit = { delta -> stepSearchHit(delta) },
+                    onLocateImageInText = { item -> locateImageInText(item) },
+                    onUpdateBookRatingAndFavorite = onUpdateBookRatingAndFavorite,
+                    onOpenSeries = onOpenSeries,
+                    onEditBookInfo = onEditBookInfo ?: if (onUpdateBookMeta != null) ({ showEditBookMetaSheet = true }) else null,
+                    onRestartReading = onRestartReading,
+                    onShareExcerpt = { shareCurrentExcerpt() },
+                    onDeleteAnnotation = { id -> deleteAnnotationById(id) },
+                    hasExportAnnotationsMarkdown = onExportAnnotationsMarkdown != null,
+                    onExportMarkdownShare = { exportAnnotationsMarkdownShare() },
+                    onStartOrToggleTts = { startOrToggleTts() },
+                    onOpenListenFromStrip = { rect -> openListenPageFromStrip(rect) },
+                    onCycleTtsSpeed = { cycleTtsSpeed() },
+                    fixedLayoutState = fixedLayoutState,
+                    pdfReaderState = pdfReaderState,
+                )
+            }
 
             // Layer 7.8: Text Selection / Highlights / Offline Dictionary
             ReaderRecapAndSelectionOverlays(

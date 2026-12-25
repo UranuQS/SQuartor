@@ -349,9 +349,14 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 !chromeState.showCreateShelfFromDockState.value
         }
     }
+    val waterfallMinFrameIntervalNanos = if (com.squartor.reader.ui.glass.RenderPerfLabState.waterfallLowFps24) {
+        42_000_000L
+    } else {
+        27_000_000L
+    }
     val sharedFlowSecondsState = rememberAmbientFlowSeconds(
         isActiveState = ambientFlowActiveState,
-        minFrameIntervalNanos = 27_000_000L,
+        minFrameIntervalNanos = waterfallMinFrameIntervalNanos,
     )
 
     val latestIsLightForTabTransState = rememberUpdatedState(isLight)

@@ -53,24 +53,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 临时「渲染与性能实验室」实验配置：
- * 集中管理性能与视觉 A/B 开关，支持持久化（方便冷启动对比），待最终定稿后迁入正式设置或移除。
+ * 「渲染与性能实验室」配置：
+ * 集中管理实时性能观测、共享预模糊分辨率、全站瀑布流模式，以及可随时 A/B 对比开关的
+ * 帧率与功耗实验项（支持持久化；FPS 浮窗仅本机生效，不参与跨端云同步）。
  */
 enum class LabWaterfallMode(val label: String, val desc: String) {
-    Dynamic("动态", "现有流动封面瀑布流（静止时持续重绘）"),
-    Static("静态", "保留氛围封面瀑布流但不漂移，静止 0 重绘"),
+    Dynamic("动态", "在读、书架与详情顶图保持缓慢流动的封面瀑布流"),
+    Static("静态", "保留氛围封面瀑布流但不漂移，静止 0 重绘并解锁完整 4 层闲时金字塔"),
     Off("关闭", "纯色极简底色，彻底零瀑布流开销"),
-}
-
-enum class LabHeroCardRenderMode(val label: String, val desc: String) {
-    FullLiquidRefraction("完整折射", "两张在读大卡保持完整 Vitro 实时折射"),
-    FastFrostedBlit("极速毛玻璃", "大卡用单次硬件毛玻璃贴图（0 AGSL 着色器），Dock/顶栏保持液态折射"),
-    TintedTranslucent("轻透主题卡", "大卡用 0 模糊柔和半透主题卡，极限流畅"),
 }
 
 enum class LabPreBlurResolution(val scale: Float, val label: String, val desc: String) {
     Half("0.5x 锐利", 0.5f, "1/2 分辨率硬件预模糊，细节更锐利"),
-    Third("0.35x 极速", 0.35f, "1/3 分辨率单趟图集模糊，像素量再砍半（冲 185Hz 推荐）"),
+    Third("0.35x 极速", 0.35f, "1/3 分辨率单趟图集模糊，默认平衡档（兼顾清晰度与像素带宽）"),
     ;
     constructor(label: String, scale: Float, desc: String) : this(scale, label, desc)
 }
@@ -79,40 +74,49 @@ object RenderPerfLabState {
     private const val PREFS_NAME = "squartor_render_perf_lab_v1"
     private var initialized = false
 
+    /** 实时性能监控浮窗（仅本机生效，不参与云同步） */
     var showFpsHud by mutableStateOf(false)
         private set
 
-    /** P1a: 共享预模糊分辨率档位（0.5x 锐利 / 0.35x 185Hz 极速） */
+    /** 共享预模糊分辨率档位（0.35x 极速 / 0.5x 锐利） */
     var preBlurResolution by mutableStateOf(LabPreBlurResolution.Third)
         private set
 
-    /** P1d: 液态玻璃/毛玻璃模式下点击切 Tab 是否抬起底部折射放大液泡（纯净质感与省电模式始终关闭） */
-    var tapLiftsDockDroplet by mutableStateOf(true)
-        private set
-
-    /** P2: 在读页背景瀑布流模式（动态 / 静态 / 关闭） */
+    /** 全站背景瀑布流模式（动态 / 静态 / 关闭） */
     var waterfallMode by mutableStateOf(LabWaterfallMode.Dynamic)
         private set
 
-    /** P3: 在读页两张大卡片的液态玻璃分级渲染策略 */
-    var heroCardMode by mutableStateOf(LabHeroCardRenderMode.FullLiquidRefraction)
+    /** 实验 1：动态瀑布流下，转场起飞直接复用完整 4 层闲时硬件金字塔（省去首帧整屏录屏与 L1 模糊） */
+    var heroFullIdlePyramidOnDynamicWaterfall by mutableStateOf(false)
+        private set
+
+    /** 实验 2：列表/海报墙滑动期间，双带预模糊间隔由 28ms 放宽至 52ms（降低高速滚动 GPU 尖峰） */
+    var throttlePreBlurDuringScroll by mutableStateOf(false)
+        private set
+
+    /** 实验 3：首页顶部流动瀑布流由 ~37fps 降至 ~24fps（降低待机 GPU 负载与功耗） */
+    var waterfallLowFps24 by mutableStateOf(false)
+        private set
+
+    /** 实验 4：开阅读器飞行期间延后挂载 HUD 与预模糊层，Hero 落位后再初始化以削减首帧卡顿 */
+    var deferReaderHudInitUntilSettled by mutableStateOf(false)
         private set
 
     fun init(context: Context) {
         if (initialized) return
         initialized = true
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        showFpsHud = prefs.getBoolean("show_fps_hud", false)
+        showFpsHud = prefs.getBoolean(KEY_SHOW_FPS_HUD, false)
         preBlurResolution = LabPreBlurResolution.entries.getOrElse(
-            prefs.getInt("pre_blur_resolution", LabPreBlurResolution.Third.ordinal),
+            prefs.getInt(KEY_PRE_BLUR_RESOLUTION, LabPreBlurResolution.Third.ordinal),
         ) { LabPreBlurResolution.Third }
-        tapLiftsDockDroplet = prefs.getBoolean("tap_lifts_dock_droplet_v2", true)
         waterfallMode = LabWaterfallMode.entries.getOrElse(
-            prefs.getInt("waterfall_mode", LabWaterfallMode.Dynamic.ordinal),
+            prefs.getInt(KEY_WATERFALL_MODE, LabWaterfallMode.Dynamic.ordinal),
         ) { LabWaterfallMode.Dynamic }
-        heroCardMode = LabHeroCardRenderMode.entries.getOrElse(
-            prefs.getInt("hero_card_mode", LabHeroCardRenderMode.FullLiquidRefraction.ordinal),
-        ) { LabHeroCardRenderMode.FullLiquidRefraction }
+        heroFullIdlePyramidOnDynamicWaterfall = prefs.getBoolean(KEY_HERO_FULL_IDLE_PYRAMID, false)
+        throttlePreBlurDuringScroll = prefs.getBoolean(KEY_THROTTLE_PREBLUR_SCROLL, false)
+        waterfallLowFps24 = prefs.getBoolean(KEY_WATERFALL_LOW_FPS_24, false)
+        deferReaderHudInitUntilSettled = prefs.getBoolean(KEY_DEFER_READER_HUD_INIT, false)
     }
 
     /** Off-main-thread startup initializer: reads SharedPreferences on Dispatchers.IO, updates Compose states on Main. */
@@ -121,42 +125,48 @@ object RenderPerfLabState {
         val appCtx = context.applicationContext
         val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val fps = prefs.getBoolean("show_fps_hud", false)
+            val fps = prefs.getBoolean(KEY_SHOW_FPS_HUD, false)
             val res = LabPreBlurResolution.entries.getOrElse(
-                prefs.getInt("pre_blur_resolution", LabPreBlurResolution.Third.ordinal),
+                prefs.getInt(KEY_PRE_BLUR_RESOLUTION, LabPreBlurResolution.Third.ordinal),
             ) { LabPreBlurResolution.Third }
-            val tap = prefs.getBoolean("tap_lifts_dock_droplet_v2", true)
             val wf = LabWaterfallMode.entries.getOrElse(
-                prefs.getInt("waterfall_mode", LabWaterfallMode.Dynamic.ordinal),
+                prefs.getInt(KEY_WATERFALL_MODE, LabWaterfallMode.Dynamic.ordinal),
             ) { LabWaterfallMode.Dynamic }
-            val hc = LabHeroCardRenderMode.entries.getOrElse(
-                prefs.getInt("hero_card_mode", LabHeroCardRenderMode.FullLiquidRefraction.ordinal),
-            ) { LabHeroCardRenderMode.FullLiquidRefraction }
-            arrayOf<Any>(fps, res, tap, wf, hc)
+            val heroFull = prefs.getBoolean(KEY_HERO_FULL_IDLE_PYRAMID, false)
+            val throttleScroll = prefs.getBoolean(KEY_THROTTLE_PREBLUR_SCROLL, false)
+            val lowFps = prefs.getBoolean(KEY_WATERFALL_LOW_FPS_24, false)
+            val deferHud = prefs.getBoolean(KEY_DEFER_READER_HUD_INIT, false)
+            arrayOf<Any>(fps, res, wf, heroFull, throttleScroll, lowFps, deferHud)
         }
         if (initialized) return
         initialized = true
         showFpsHud = loaded[0] as Boolean
         preBlurResolution = loaded[1] as LabPreBlurResolution
-        tapLiftsDockDroplet = loaded[2] as Boolean
-        waterfallMode = loaded[3] as LabWaterfallMode
-        heroCardMode = loaded[4] as LabHeroCardRenderMode
+        waterfallMode = loaded[2] as LabWaterfallMode
+        heroFullIdlePyramidOnDynamicWaterfall = loaded[3] as Boolean
+        throttlePreBlurDuringScroll = loaded[4] as Boolean
+        waterfallLowFps24 = loaded[5] as Boolean
+        deferReaderHudInitUntilSettled = loaded[6] as Boolean
     }
 
     private const val KEY_SHOW_FPS_HUD = "show_fps_hud"
     private const val KEY_PRE_BLUR_RESOLUTION = "pre_blur_resolution"
-    private const val KEY_TAP_LIFTS_DOCK_DROPLET = "tap_lifts_dock_droplet_v2"
     private const val KEY_WATERFALL_MODE = "waterfall_mode"
-    private const val KEY_HERO_CARD_MODE = "hero_card_mode"
+    private const val KEY_HERO_FULL_IDLE_PYRAMID = "hero_full_idle_pyramid_dynamic_wf"
+    private const val KEY_THROTTLE_PREBLUR_SCROLL = "throttle_preblur_during_scroll"
+    private const val KEY_WATERFALL_LOW_FPS_24 = "waterfall_low_fps_24"
+    private const val KEY_DEFER_READER_HUD_INIT = "defer_reader_hud_init"
 
     private fun save(context: Context, touchedKeys: Set<String> = emptySet(), nowMillis: Long = System.currentTimeMillis()) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val editor = prefs.edit()
             .putBoolean(KEY_SHOW_FPS_HUD, showFpsHud)
             .putInt(KEY_PRE_BLUR_RESOLUTION, preBlurResolution.ordinal)
-            .putBoolean(KEY_TAP_LIFTS_DOCK_DROPLET, tapLiftsDockDroplet)
             .putInt(KEY_WATERFALL_MODE, waterfallMode.ordinal)
-            .putInt(KEY_HERO_CARD_MODE, heroCardMode.ordinal)
+            .putBoolean(KEY_HERO_FULL_IDLE_PYRAMID, heroFullIdlePyramidOnDynamicWaterfall)
+            .putBoolean(KEY_THROTTLE_PREBLUR_SCROLL, throttlePreBlurDuringScroll)
+            .putBoolean(KEY_WATERFALL_LOW_FPS_24, waterfallLowFps24)
+            .putBoolean(KEY_DEFER_READER_HUD_INIT, deferReaderHudInitUntilSettled)
         for (k in touchedKeys) {
             editor.putLong("ts_$k", nowMillis.coerceAtLeast(1L))
         }
@@ -168,21 +178,23 @@ object RenderPerfLabState {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val tsObj = org.json.JSONObject()
         listOf(
-            KEY_SHOW_FPS_HUD,
             KEY_PRE_BLUR_RESOLUTION,
-            KEY_TAP_LIFTS_DOCK_DROPLET,
             KEY_WATERFALL_MODE,
-            KEY_HERO_CARD_MODE,
+            KEY_HERO_FULL_IDLE_PYRAMID,
+            KEY_THROTTLE_PREBLUR_SCROLL,
+            KEY_WATERFALL_LOW_FPS_24,
+            KEY_DEFER_READER_HUD_INIT,
         ).forEach { key ->
             val ts = prefs.getLong("ts_$key", 0L)
             if (ts > 0L) tsObj.put(key, ts)
         }
         return org.json.JSONObject().apply {
-            put(KEY_SHOW_FPS_HUD, showFpsHud)
             put(KEY_PRE_BLUR_RESOLUTION, preBlurResolution.name)
-            put(KEY_TAP_LIFTS_DOCK_DROPLET, tapLiftsDockDroplet)
             put(KEY_WATERFALL_MODE, waterfallMode.name)
-            put(KEY_HERO_CARD_MODE, heroCardMode.name)
+            put(KEY_HERO_FULL_IDLE_PYRAMID, heroFullIdlePyramidOnDynamicWaterfall)
+            put(KEY_THROTTLE_PREBLUR_SCROLL, throttlePreBlurDuringScroll)
+            put(KEY_WATERFALL_LOW_FPS_24, waterfallLowFps24)
+            put(KEY_DEFER_READER_HUD_INIT, deferReaderHudInitUntilSettled)
             if (tsObj.length() > 0) put("fieldTimestamps", tsObj)
         }
     }
@@ -211,15 +223,7 @@ object RenderPerfLabState {
             if (remoteTs > 0L) editor.putLong("ts_$key", remoteTs)
         }
 
-        if (obj.has(KEY_SHOW_FPS_HUD) && !obj.isNull(KEY_SHOW_FPS_HUD) && shouldTake(KEY_SHOW_FPS_HUD)) {
-            val next = obj.optBoolean(KEY_SHOW_FPS_HUD, showFpsHud)
-            if (next != showFpsHud) {
-                showFpsHud = next
-                changed = true
-            }
-            editor.putBoolean(KEY_SHOW_FPS_HUD, next)
-            recordTs(KEY_SHOW_FPS_HUD)
-        }
+        // Note: `show_fps_hud` is strictly device-local diagnostic UI and intentionally excluded from cloud sync.
         if (obj.has(KEY_PRE_BLUR_RESOLUTION) && !obj.isNull(KEY_PRE_BLUR_RESOLUTION) && shouldTake(KEY_PRE_BLUR_RESOLUTION)) {
             val name = obj.optString(KEY_PRE_BLUR_RESOLUTION, "")
             val next = LabPreBlurResolution.entries.firstOrNull { it.name == name } ?: preBlurResolution
@@ -229,15 +233,6 @@ object RenderPerfLabState {
             }
             editor.putInt(KEY_PRE_BLUR_RESOLUTION, next.ordinal)
             recordTs(KEY_PRE_BLUR_RESOLUTION)
-        }
-        if (obj.has(KEY_TAP_LIFTS_DOCK_DROPLET) && !obj.isNull(KEY_TAP_LIFTS_DOCK_DROPLET) && shouldTake(KEY_TAP_LIFTS_DOCK_DROPLET)) {
-            val next = obj.optBoolean(KEY_TAP_LIFTS_DOCK_DROPLET, tapLiftsDockDroplet)
-            if (next != tapLiftsDockDroplet) {
-                tapLiftsDockDroplet = next
-                changed = true
-            }
-            editor.putBoolean(KEY_TAP_LIFTS_DOCK_DROPLET, next)
-            recordTs(KEY_TAP_LIFTS_DOCK_DROPLET)
         }
         if (obj.has(KEY_WATERFALL_MODE) && !obj.isNull(KEY_WATERFALL_MODE) && shouldTake(KEY_WATERFALL_MODE)) {
             val name = obj.optString(KEY_WATERFALL_MODE, "")
@@ -249,15 +244,41 @@ object RenderPerfLabState {
             editor.putInt(KEY_WATERFALL_MODE, next.ordinal)
             recordTs(KEY_WATERFALL_MODE)
         }
-        if (obj.has(KEY_HERO_CARD_MODE) && !obj.isNull(KEY_HERO_CARD_MODE) && shouldTake(KEY_HERO_CARD_MODE)) {
-            val name = obj.optString(KEY_HERO_CARD_MODE, "")
-            val next = LabHeroCardRenderMode.entries.firstOrNull { it.name == name } ?: heroCardMode
-            if (next != heroCardMode) {
-                heroCardMode = next
+        if (obj.has(KEY_HERO_FULL_IDLE_PYRAMID) && !obj.isNull(KEY_HERO_FULL_IDLE_PYRAMID) && shouldTake(KEY_HERO_FULL_IDLE_PYRAMID)) {
+            val next = obj.optBoolean(KEY_HERO_FULL_IDLE_PYRAMID, heroFullIdlePyramidOnDynamicWaterfall)
+            if (next != heroFullIdlePyramidOnDynamicWaterfall) {
+                heroFullIdlePyramidOnDynamicWaterfall = next
                 changed = true
             }
-            editor.putInt(KEY_HERO_CARD_MODE, next.ordinal)
-            recordTs(KEY_HERO_CARD_MODE)
+            editor.putBoolean(KEY_HERO_FULL_IDLE_PYRAMID, next)
+            recordTs(KEY_HERO_FULL_IDLE_PYRAMID)
+        }
+        if (obj.has(KEY_THROTTLE_PREBLUR_SCROLL) && !obj.isNull(KEY_THROTTLE_PREBLUR_SCROLL) && shouldTake(KEY_THROTTLE_PREBLUR_SCROLL)) {
+            val next = obj.optBoolean(KEY_THROTTLE_PREBLUR_SCROLL, throttlePreBlurDuringScroll)
+            if (next != throttlePreBlurDuringScroll) {
+                throttlePreBlurDuringScroll = next
+                changed = true
+            }
+            editor.putBoolean(KEY_THROTTLE_PREBLUR_SCROLL, next)
+            recordTs(KEY_THROTTLE_PREBLUR_SCROLL)
+        }
+        if (obj.has(KEY_WATERFALL_LOW_FPS_24) && !obj.isNull(KEY_WATERFALL_LOW_FPS_24) && shouldTake(KEY_WATERFALL_LOW_FPS_24)) {
+            val next = obj.optBoolean(KEY_WATERFALL_LOW_FPS_24, waterfallLowFps24)
+            if (next != waterfallLowFps24) {
+                waterfallLowFps24 = next
+                changed = true
+            }
+            editor.putBoolean(KEY_WATERFALL_LOW_FPS_24, next)
+            recordTs(KEY_WATERFALL_LOW_FPS_24)
+        }
+        if (obj.has(KEY_DEFER_READER_HUD_INIT) && !obj.isNull(KEY_DEFER_READER_HUD_INIT) && shouldTake(KEY_DEFER_READER_HUD_INIT)) {
+            val next = obj.optBoolean(KEY_DEFER_READER_HUD_INIT, deferReaderHudInitUntilSettled)
+            if (next != deferReaderHudInitUntilSettled) {
+                deferReaderHudInitUntilSettled = next
+                changed = true
+            }
+            editor.putBoolean(KEY_DEFER_READER_HUD_INIT, next)
+            recordTs(KEY_DEFER_READER_HUD_INIT)
         }
         editor.apply()
         return changed
@@ -265,7 +286,7 @@ object RenderPerfLabState {
 
     fun updateShowFpsHud(context: Context, enabled: Boolean) {
         showFpsHud = enabled
-        save(context, setOf(KEY_SHOW_FPS_HUD))
+        save(context, emptySet())
     }
 
     fun updatePreBlurResolution(context: Context, res: LabPreBlurResolution) {
@@ -273,40 +294,65 @@ object RenderPerfLabState {
         save(context, setOf(KEY_PRE_BLUR_RESOLUTION))
     }
 
-    fun updateTapLiftsDockDroplet(context: Context, enabled: Boolean) {
-        tapLiftsDockDroplet = enabled
-        save(context, setOf(KEY_TAP_LIFTS_DOCK_DROPLET))
-    }
-
     fun updateWaterfallMode(context: Context, mode: LabWaterfallMode) {
         waterfallMode = mode
         save(context, setOf(KEY_WATERFALL_MODE))
     }
 
-    fun updateHeroCardMode(context: Context, mode: LabHeroCardRenderMode) {
-        heroCardMode = mode
-        save(context, setOf(KEY_HERO_CARD_MODE))
+    fun updateHeroFullIdlePyramidOnDynamicWaterfall(context: Context, enabled: Boolean) {
+        heroFullIdlePyramidOnDynamicWaterfall = enabled
+        save(context, setOf(KEY_HERO_FULL_IDLE_PYRAMID))
     }
 
-    fun applyRecommendedSmoothPreset(context: Context) {
-        preBlurResolution = LabPreBlurResolution.Third
-        tapLiftsDockDroplet = true
-        waterfallMode = LabWaterfallMode.Static
-        heroCardMode = LabHeroCardRenderMode.FastFrostedBlit
+    fun updateThrottlePreBlurDuringScroll(context: Context, enabled: Boolean) {
+        throttlePreBlurDuringScroll = enabled
+        save(context, setOf(KEY_THROTTLE_PREBLUR_SCROLL))
+    }
+
+    fun updateWaterfallLowFps24(context: Context, enabled: Boolean) {
+        waterfallLowFps24 = enabled
+        save(context, setOf(KEY_WATERFALL_LOW_FPS_24))
+    }
+
+    fun updateDeferReaderHudInitUntilSettled(context: Context, enabled: Boolean) {
+        deferReaderHudInitUntilSettled = enabled
+        save(context, setOf(KEY_DEFER_READER_HUD_INIT))
+    }
+
+    fun applyAllExperimentalPerfTweaks(context: Context) {
+        heroFullIdlePyramidOnDynamicWaterfall = true
+        throttlePreBlurDuringScroll = true
+        waterfallLowFps24 = true
+        deferReaderHudInitUntilSettled = true
         save(
             context,
-            setOf(KEY_PRE_BLUR_RESOLUTION, KEY_TAP_LIFTS_DOCK_DROPLET, KEY_WATERFALL_MODE, KEY_HERO_CARD_MODE),
+            setOf(
+                KEY_HERO_FULL_IDLE_PYRAMID,
+                KEY_THROTTLE_PREBLUR_SCROLL,
+                KEY_WATERFALL_LOW_FPS_24,
+                KEY_DEFER_READER_HUD_INIT,
+            ),
         )
     }
 
-    fun resetToBaseline(context: Context) {
-        preBlurResolution = LabPreBlurResolution.Half
-        tapLiftsDockDroplet = true
+    fun resetToDefaults(context: Context) {
+        showFpsHud = false
+        preBlurResolution = LabPreBlurResolution.Third
         waterfallMode = LabWaterfallMode.Dynamic
-        heroCardMode = LabHeroCardRenderMode.FullLiquidRefraction
+        heroFullIdlePyramidOnDynamicWaterfall = false
+        throttlePreBlurDuringScroll = false
+        waterfallLowFps24 = false
+        deferReaderHudInitUntilSettled = false
         save(
             context,
-            setOf(KEY_PRE_BLUR_RESOLUTION, KEY_TAP_LIFTS_DOCK_DROPLET, KEY_WATERFALL_MODE, KEY_HERO_CARD_MODE),
+            setOf(
+                KEY_PRE_BLUR_RESOLUTION,
+                KEY_WATERFALL_MODE,
+                KEY_HERO_FULL_IDLE_PYRAMID,
+                KEY_THROTTLE_PREBLUR_SCROLL,
+                KEY_WATERFALL_LOW_FPS_24,
+                KEY_DEFER_READER_HUD_INIT,
+            ),
         )
     }
 }

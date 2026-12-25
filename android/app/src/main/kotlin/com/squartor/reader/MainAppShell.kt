@@ -2309,7 +2309,11 @@ internal fun SQuartorRootApp(
                                                                         justClosedMiddleOverlay -> 0L
                                                                     homeFlipActive || isTabTransitioning -> 48L
                                                                     statsFlipActive || statsFocusAnimating -> 32L
-                                                                    else -> 28L
+                                                                    else -> if (com.squartor.reader.ui.glass.RenderPerfLabState.throttlePreBlurDuringScroll) {
+                                                                        52L
+                                                                    } else {
+                                                                        28L
+                                                                    }
                                                                 },
                                                                 topBandSourceLayerOverride = if (statsFlipInFlight) {
                                                                     chromeState.statsAdaptiveChromeHost.frontFaceSnapshotLayer

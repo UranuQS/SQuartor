@@ -7232,4 +7232,34 @@ class BugfixAndPerformanceRegressionPart3Test {
             bookInfoSrc.contains("SquartorIcons.Edit") || bookInfoSrc.contains("contentDescription = \"编辑书籍信息\""),
         )
     }
+
+    @Test
+    fun wave56_renderPerfLabCleanupAndFourLivePerfExperiments() {
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val perfLabSrc = java.io.File(root, "ui/glass/RenderPerfLab.kt").readText()
+        val labPageSrc = java.io.File(root, "ui/screens/SettingsRenderPerfLabSubPage.kt").readText()
+        val heroTransSrc = java.io.File(root, "MainReaderHeroTransitions.kt").readText()
+        val shellSrc = java.io.File(root, "MainAppShell.kt").readText()
+        val chromeHostSrc = java.io.File(root, "MainChromeAndDockHost.kt").readText()
+        val readerSrc = java.io.File(root, "ui/reader/ReaderScreen.kt").readText()
+
+        // 1. Obsolete lab knobs removed cleanly
+        assertFalse("Obsolete LabHeroCardRenderMode must be removed", perfLabSrc.contains("LabHeroCardRenderMode"))
+        assertFalse("Obsolete tapLiftsDockDroplet must be removed", perfLabSrc.contains("tapLiftsDockDroplet"))
+        assertFalse("Stale 185Hz copy must be removed from RenderPerfLabSubPage", labPageSrc.contains("185Hz"))
+
+        // 2. All 4 new live experimental switches wired cleanly into runtime hot paths
+        assertTrue(
+            "All 4 experimental switches must be present in RenderPerfLabSubPage and wired into rendering hot paths",
+            labPageSrc.contains("转场复用完整闲时金字塔") &&
+                labPageSrc.contains("滚动期预模糊降频") &&
+                labPageSrc.contains("动态瀑布流 24fps 节流") &&
+                labPageSrc.contains("阅读器 HUD 落位后初始化") &&
+                heroTransSrc.contains("!com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall") &&
+                shellSrc.contains("com.squartor.reader.ui.glass.RenderPerfLabState.throttlePreBlurDuringScroll") &&
+                chromeHostSrc.contains("com.squartor.reader.ui.glass.RenderPerfLabState.waterfallLowFps24") &&
+                readerSrc.contains("com.squartor.reader.ui.glass.RenderPerfLabState.deferReaderHudInitUntilSettled") &&
+                readerSrc.contains("if (readerHudMountReady)"),
+        )
+    }
 }
