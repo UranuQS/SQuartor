@@ -7192,7 +7192,7 @@ class BugfixAndPerformanceRegressionPart3Test {
         assertTrue("Milky frosted veil must stay luminous near-white", overDark.red > 0.95f && overDark.green > 0.96f && overDark.blue > 0.98f)
         assertTrue("Frost alpha must deepen over darker covers (${overDark.alpha} > ${overMid.alpha} > ${overBright.alpha})", overDark.alpha > overMid.alpha && overMid.alpha > overBright.alpha)
         assertTrue("Low blur must boost frost guard (${lowBlur.alpha} > ${overMid.alpha})", lowBlur.alpha > overMid.alpha)
-        assertTrue("Frost alpha must stay within balanced translucent bounds", overBright.alpha in 0.46f..0.60f && overDark.alpha in 0.62f..0.72f)
+        assertTrue("Frost alpha must stay within balanced translucent bounds", overBright.alpha in 0.08f..0.18f && overDark.alpha in 0.22f..0.32f)
 
         val viaAdaptive = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
             appIsLight = true,
@@ -7201,7 +7201,7 @@ class BugfixAndPerformanceRegressionPart3Test {
             luminance = 0.25f,
             lightPhotoFrost = true,
         )
-        assertTrue("Adaptive veil with lightPhotoFrost=true must emit milky light frost in Light Mode", viaAdaptive.red > 0.95f && viaAdaptive.alpha >= 0.60f)
+        assertTrue("Adaptive veil with lightPhotoFrost=true must emit translucent light frost in Light Mode", viaAdaptive.red > 0.95f && viaAdaptive.alpha in 0.20f..0.32f)
 
         // 2. Source contracts: Light Mode Stats PosterWall keeps unified Light polarity, zero edge fog,
         //    and feeds lightPhotoFrost into TopLeft, TopRight, MiniDock, and MainDock.
@@ -7225,6 +7225,11 @@ class BugfixAndPerformanceRegressionPart3Test {
                 topRightSrc.contains("lightPhotoFrost = isLight") &&
                 miniDockSrc.contains("lightPhotoFrost = shellIsLight") &&
                 dockSrc.contains("lightPhotoFrost = appIsLight"),
+        )
+        val bookInfoSrc = java.io.File(root, "ui/reader/ReaderBookInfoPanel.kt").readText()
+        assertFalse(
+            "ReaderBookInfoSheet must NOT render the top-right edit button on local book info cards",
+            bookInfoSrc.contains("SquartorIcons.Edit") || bookInfoSrc.contains("contentDescription = \"编辑书籍信息\""),
         )
     }
 }

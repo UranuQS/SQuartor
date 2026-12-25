@@ -92,12 +92,13 @@ internal object Ios26AdaptiveGlassPhysics {
         val b = blurLevel.coerceIn(0f, 1f)
         val lum = if (luminance >= 0f) luminance.coerceIn(0f, 1f) else 0.40f
         // Plan B (Light Mode full-bleed PosterWall without edge white-fog):
-        // Keep all capsules unified Light Liquid Glass with adaptive milky-frosted backing
-        // driven by per-zone cover luminance so dark ink stays crisp over both pure-black
-        // and vivid covers while preserving curved-bevel refraction and specular highlights.
-        val darkPressure = ((0.78f - lum) / 0.70f).coerceIn(0f, 1f)
-        val lowBlurGuard = (1f - b) * 0.08f
-        val alpha = (0.48f + darkPressure * 0.18f + lowBlurGuard).coerceIn(0.46f, 0.72f)
+        // Underlying Light AGSL glass already applies Vitro's `pale` brightness curve (`0.50` at
+        // default blur) plus white base tint; keep this supplemental frost light & crystalline
+        // (`~0.10..0.28`) so refracted cover colors, beveled rim optics, and active tab pills stay
+        // luminous while dark ink remains crisp over pure-black covers.
+        val darkPressure = ((0.76f - lum) / 0.68f).coerceIn(0f, 1f)
+        val lowBlurGuard = (1f - b) * 0.06f
+        val alpha = (0.10f + darkPressure * 0.16f + lowBlurGuard).coerceIn(0.08f, 0.32f)
         return Color(0xFFF8FAFE).copy(alpha = alpha)
     }
 

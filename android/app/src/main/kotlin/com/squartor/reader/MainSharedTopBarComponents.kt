@@ -1283,6 +1283,13 @@ internal fun rememberTab2AdaptiveGlassFractions(
     return tab2LightFracAnim to annotationsWallFracAnim
 }
 
+internal fun resolveStatsTopCapsuleShadowScale(
+    isLight: Boolean,
+    activeTab: Int,
+    isStatsBackVisualActive: Boolean,
+    hasPosterWallContent: Boolean,
+): Float = if (isLight && activeTab == 2 && !isStatsBackVisualActive && hasPosterWallContent) 1.5f else 1f
+
 @androidx.compose.runtime.Immutable
 internal data class Tab2CompositionInkFractions(
     val lightFrac: Float,

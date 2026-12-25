@@ -1320,7 +1320,12 @@ internal fun SharedTopLeftTitlePill(
                     isInteractive = false,
                     showContrastBorder = false,
                     darkPaperOverride = leftSpotIsDarkState.value,
-                    shadowScale = if (isLight && activeChromeTabState.value == 2 && !isStatsBackVisualActive && hasPosterWallContent) 1.5f else 1f,
+                    shadowScale = resolveStatsTopCapsuleShadowScale(
+                        isLight = isLight,
+                        activeTab = activeChromeTabState.value,
+                        isStatsBackVisualActive = isStatsBackVisualActive,
+                        hasPosterWallContent = hasPosterWallContent,
+                    ),
                     suspendVitroBlur = suspended || leftCapsuleBackdrop == null,
                     showFingerHighlight = false,
                     visibleWidthPxProvider = {

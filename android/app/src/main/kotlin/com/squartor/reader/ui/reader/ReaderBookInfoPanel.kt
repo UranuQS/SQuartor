@@ -228,9 +228,6 @@ internal fun ReaderBookInfoSheet(
     }
     val isWebNovelBook = book.format == com.squartor.reader.model.BookFormat.webNovel ||
         book.remoteNovelMeta != null
-    val isOnlineBook = book.format == com.squartor.reader.model.BookFormat.webComic ||
-        isWebNovelBook ||
-        book.remoteComicMeta != null
     val isImageDominantBook = isImageDominantBookForInfoPanel(
         format = book.format,
         hasRemoteNovelMeta = book.remoteNovelMeta != null,
@@ -852,7 +849,7 @@ internal fun ReaderBookInfoSheet(
                             Modifier
                         },
                     )
-                    .padding(start = 16.dp, end = 12.dp, top = 8.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp),
             ) {
                 val dockedAlpha = ((collapseT - 0.35f) / 0.55f).coerceIn(0f, 1f)
                 Row(
@@ -901,36 +898,6 @@ internal fun ReaderBookInfoSheet(
                             .weight(1f)
                             .horizontalRightEdgeFadeMask(),
                     )
-                }
-
-                if (!isOnlineBook && onEditBookInfo != null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .glassPressable(
-                                    onClick = onEditBookInfo,
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.Orb,
-                                    haptic = HapticFeedbackType.TextHandleMove,
-                                    isDarkSurface = glass.dark,
-                                    contentDescription = "编辑书籍信息",
-                                )
-                                .clip(CircleShape)
-                                .background(glass.solidOrb),
-                        ) {
-                            Icon(
-                                imageVector = SquartorIcons.Edit,
-                                contentDescription = null,
-                                tint = glass.text,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
                 }
             }
         }

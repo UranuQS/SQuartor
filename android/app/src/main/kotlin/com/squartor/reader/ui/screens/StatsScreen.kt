@@ -967,7 +967,7 @@ fun StatsScreen(
         isLightPosterWallNow -> com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
             appIsLight = true,
             blurLevel = blurLevel,
-            veilColor = Color(0xFFF8FAFE).copy(alpha = (restingStatsVeil.alpha + 0.14f).coerceIn(0.64f, 0.84f)),
+            veilColor = Color(0xFFF8FAFE).copy(alpha = (restingStatsVeil.alpha + 0.14f).coerceIn(0.28f, 0.46f)),
         )
         else -> Color.Unspecified
     }

@@ -761,7 +761,12 @@ internal fun SharedTopRightActionCapsule(
                 translationX = springDriver.impulsePx.value
             },
     ) {
-        val rightCapsuleShadowScale = if (isLight && activeChromeTabState.value == 2 && !isStatsBackVisualActive && hasPosterWallContent) 1.5f else 1f
+        val rightCapsuleShadowScale = resolveStatsTopCapsuleShadowScale(
+            isLight = isLight,
+            activeTab = activeChromeTabState.value,
+            isStatsBackVisualActive = isStatsBackVisualActive,
+            hasPosterWallContent = hasPosterWallContent,
+        )
         val preserveRightOuterAgslShadow = true
         // Shell 1: Constant-size Wide Vitro Capsule (~134dp × 44dp), pure Canvas clipPath (0 outlineChanged!), 0.00ms GPU on Tab 0!
         val rightWideClipPath = remember { Path() }
