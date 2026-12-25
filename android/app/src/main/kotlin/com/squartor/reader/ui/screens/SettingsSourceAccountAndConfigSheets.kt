@@ -359,7 +359,7 @@ internal fun VeneraSourceSettingsSheet(
                             ) {
                                 Text(
                                     text = item.buttonText.ifBlank { "执行" },
-                                    color = Color.White,
+                                    color = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -570,7 +570,11 @@ internal fun VeneraSourceAccountSheet(
                         label = "accountHeaderBtnBg",
                     )
                     val headerBtnTextColor by animateColorAsState(
-                        targetValue = if (headerActionEnabled) Color.White else palette.text.copy(alpha = SquartorSurfaces.DisabledAlpha),
+                        targetValue = if (headerActionEnabled) {
+                            com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill)
+                        } else {
+                            palette.text.copy(alpha = SquartorSurfaces.DisabledAlpha)
+                        },
                         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                         label = "accountHeaderBtnText",
                     )
@@ -1113,6 +1117,14 @@ internal fun VeneraWebviewLoginSheet(
         }
     }
 
+    val savedSeedCookieHeader = remember(target.key, target.webviewLoginUrl, target.isLoggedIn, visible) {
+        if (visible && target.isLoggedIn) {
+            repo.buildSavedSeedCookieHeader(target.webviewLoginUrl)
+        } else {
+            ""
+        }
+    }
+
     SafariImmersiveWebLoginOverlay(
         visible = visible && source != null,
         sessionKey = "comic::${target.key}",
@@ -1125,6 +1137,8 @@ internal fun VeneraWebviewLoginSheet(
         feedbackMessage = feedback,
         feedbackIsError = feedbackIsError,
         onDismissFeedback = { feedback = null },
+        seedCookieHeader = savedSeedCookieHeader,
+        seedUrls = listOfNotNull(target.webviewLoginUrl.takeIf { it.isNotBlank() }),
         onWebUrlChanged = { u, t ->
             currentUrl = u
             if (t.isNotBlank()) currentTitle = t

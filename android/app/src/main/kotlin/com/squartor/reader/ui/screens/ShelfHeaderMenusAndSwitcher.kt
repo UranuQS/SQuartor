@@ -84,6 +84,10 @@ import kotlinx.coroutines.delay
 internal fun ShelfHeaderMenus(
     sortMode: ShelfSortMode,
     onSelectSortMode: (ShelfSortMode) -> Unit,
+    sortAscending: Boolean = false,
+    onSelectSortAscending: (Boolean) -> Unit = {},
+    isManualReorderMode: Boolean = false,
+    onEnterManualReorderMode: () -> Unit = {},
     showSortMenu: Boolean,
     onDismissSortMenu: () -> Unit,
     sortAnchorRect: Rect?,
@@ -95,7 +99,7 @@ internal fun ShelfHeaderMenus(
     onSelectBrowseMode: (ShelfBrowseMode) -> Unit,
     selectedShelf: String,
     onSelectShelf: (String) -> Unit,
-    tabs: List<String> = listOf("在读", "未读", DEFAULT_SHELF_NAME),
+    tabs: List<String> = listOf("在读", "未读", DEFAULT_SHELF_NAME, "搁置"),
     selectedTab: String = "在读",
     onSelectTab: (String) -> Unit = {},
     onAddShelf: (String) -> Unit,
@@ -140,6 +144,8 @@ internal fun ShelfHeaderMenus(
             var shelfEditorPresenting by remember { mutableStateOf(false) }
             var shelfMenuOrbVis by remember { mutableFloatStateOf(1f) }
             var shelfEditorOrbVis by remember { mutableFloatStateOf(1f) }
+            var lastShelfMenuRectInRoot by remember { mutableStateOf<Rect?>(null) }
+            var morphEditorFromMenu by remember { mutableStateOf(false) }
             fun publishShelfAnchorState() {
                 onShelfPresentingChanged(shelfMenuPresenting || shelfEditorPresenting)
                 onShelfOrbVisibilityChanged(minOf(shelfMenuOrbVis, shelfEditorOrbVis))
@@ -147,6 +153,7 @@ internal fun ShelfHeaderMenus(
             LaunchedEffect(editorActive, shelfEditorPresenting) {
                 if (!editorActive && !shelfEditorPresenting) {
                     retainedRenameMode = false
+                    morphEditorFromMenu = false
                 }
             }
             val isRenameMode = if (editorActive) {
@@ -188,8 +195,8 @@ internal fun ShelfHeaderMenus(
                     palette.copy(
                         primary = Color.White,
                         primarySoft = Color.White,
-                        text = shelfWash.inkPrimary.copy(alpha = 0.84f),
-                        muted = shelfWash.inkSecondary.copy(alpha = 0.78f),
+                        text = shelfWash.inkPrimary.copy(alpha = 0.80f),
+                        muted = shelfWash.inkSecondary.copy(alpha = 0.74f),
                     )
                 }
             }
@@ -223,7 +230,7 @@ internal fun ShelfHeaderMenus(
                 if (isLight) {
                     Color(0xFFFDFDFF).copy(alpha = (0.34f + blur * 0.12f).coerceIn(0.32f, 0.46f))
                 } else {
-                    Color(0xFF0E0F15).copy(alpha = (0.64f + blur * 0.12f).coerceIn(0.62f, 0.76f))
+                    Color(0xFF1A1C26).copy(alpha = (0.56f + blur * 0.14f).coerceIn(0.54f, 0.70f))
                 }
             }
             val dismissShelfEditor: () -> Unit = {
@@ -254,8 +261,6 @@ internal fun ShelfHeaderMenus(
             }
 
             var deleteShelfArmedInMenu by remember { mutableStateOf(false) }
-            var lastShelfMenuRectInRoot by remember { mutableStateOf<Rect?>(null) }
-            var morphEditorFromMenu by remember { mutableStateOf(false) }
             LaunchedEffect(showShelfMenu, selectedShelf) {
                 deleteShelfArmedInMenu = false
             }
@@ -304,6 +309,8 @@ internal fun ShelfHeaderMenus(
                                     deleteShelfArmedInMenu = false
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     morphEditorFromMenu = lastShelfMenuRectInRoot != null
+                                    shelfEditorOrbVis = 0f
+                                    publishShelfAnchorState()
                                     showRenameShelfDialog = true
                                 },
                             ),
@@ -340,6 +347,8 @@ internal fun ShelfHeaderMenus(
                                 deleteShelfArmedInMenu = false
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 morphEditorFromMenu = lastShelfMenuRectInRoot != null
+                                shelfEditorOrbVis = 0f
+                                publishShelfAnchorState()
                                 showRenameShelfDialog = false
                                 onShowCreateShelfDialogChange(true)
                             },
@@ -416,16 +425,24 @@ internal fun ShelfHeaderMenus(
                 }
             }
             val shelfRightPillAnchorContent: @Composable () -> Unit = {
+                val icons = if (isManualReorderMode) {
+                    listOf(
+                        SquartorIcons.Close to restingTopIconTint,
+                        SquartorIcons.Check to accentOnGlass,
+                    )
+                } else {
+                    listOf(
+                        SquartorIcons.Search to restingTopIconTint,
+                        SquartorIcons.Sort to restingTopIconTint,
+                        SquartorIcons.MoreHoriz to restingTopIconTint,
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
                     modifier = Modifier.padding(horizontal = 4.dp),
                 ) {
-                    listOf(
-                        SquartorIcons.Search,
-                        SquartorIcons.Sort,
-                        SquartorIcons.MoreHoriz,
-                    ).forEach { ic ->
+                    icons.forEach { (ic, tint) ->
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.size(40.dp),
@@ -433,7 +450,7 @@ internal fun ShelfHeaderMenus(
                             Icon(
                                 imageVector = ic,
                                 contentDescription = null,
-                                tint = restingTopIconTint,
+                                tint = tint,
                                 modifier = Modifier.size(19.dp),
                             )
                         }
@@ -441,14 +458,7 @@ internal fun ShelfHeaderMenus(
                 }
             }
             // Keep native VitroGlassPopoverMenu 100% intact (preserving iOS 26 finger-scrub highlight capsule,
-            // typography & haptics), and hand off its exact live Rect to VitroGlassMorphingPanel so the menu
-            // morphs seamlessly into the Rename/Create card without shrinking back to the tiny top-left pill!
-            LaunchedEffect(editorActive, shelfEditorPresenting) {
-                if (!editorActive && !shelfEditorPresenting) {
-                    morphEditorFromMenu = false
-                }
-            }
-
+            // typography & haptics) while sharing the exact top-left pill anchor with VitroGlassMorphingPanel.
             VitroGlassPopoverMenu(
                 visible = showShelfMenu && !editorActive,
                 anchorBoundsInRoot = shelfAnchorRect,
@@ -480,30 +490,22 @@ internal fun ShelfHeaderMenus(
                 },
             )
 
-            val editorStartAnchor = if (editorActive && morphEditorFromMenu && lastShelfMenuRectInRoot != null) {
-                lastShelfMenuRectInRoot
-            } else {
-                shelfAnchorRect
-            }
-            val editorStartCorner = if (editorActive && morphEditorFromMenu && lastShelfMenuRectInRoot != null) {
-                24.dp
-            } else {
-                headerCornerDp
-            }
-            val usePillAnchorOverlay = !(editorActive && morphEditorFromMenu && lastShelfMenuRectInRoot != null)
-
+            // Morph Create/Rename directly from the open Shelf dropdown list rectangle on open,
+            // and collapse cleanly back into the stable top-left Shelf pill with its live portal on close.
+            val editorOpenFromMenu = morphEditorFromMenu && lastShelfMenuRectInRoot != null
             VitroGlassMorphingPanel(
                 visible = editorActive,
-                anchorBoundsInRoot = editorStartAnchor,
+                anchorBoundsInRoot = if (editorOpenFromMenu) lastShelfMenuRectInRoot else shelfAnchorRect,
+                closeAnchorBoundsInRoot = if (editorOpenFromMenu) shelfAnchorRect else null,
                 palette = palette,
                 onDismiss = dismissShelfEditor,
                 backdrop = activeScreenBackdrop,
                 width = createCardWidthDp,
                 horizontalMarginDp = 20.dp,
-                anchorCornerDp = editorStartCorner,
+                anchorCornerDp = headerCornerDp,
                 panelCornerDp = 28.dp,
-                anchorContent = if (usePillAnchorOverlay) shelfLeftPillAnchorContent else null,
-                anchorPortal = if (usePillAnchorOverlay) sharedTopChromeHost?.leftForegroundPortal else null,
+                anchorContent = shelfLeftPillAnchorContent,
+                anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
                 tintOverride = createTintOverride,
                 anchorTintOverride = if (popoverAnchorTint.isSpecified) {
                     popoverAnchorTint
@@ -691,29 +693,95 @@ internal fun ShelfHeaderMenus(
             }
 
             // 4. 独立窗口内 VitroGlassPopoverMenu 悬浮层（处于滚动容器外部，保持非空 items 以支撑收起形变动画）
-            val sortMenuItems = remember(sortMode, haptics) {
-                ShelfSortMode.entries.map { mode ->
-                    val modeIcon = when (mode) {
-                        ShelfSortMode.Recent -> SquartorIcons.History
-                        ShelfSortMode.Title -> SquartorIcons.SortByAlpha
-                        ShelfSortMode.Imported -> SquartorIcons.Schedule
-                        ShelfSortMode.Progress -> SquartorIcons.TrendingUp
+            val sortMenuItems = remember(sortMode, sortAscending, isManualReorderMode, haptics) {
+                buildList {
+                    ShelfSortMode.entries.forEach { mode ->
+                        val modeIcon = when (mode) {
+                            ShelfSortMode.Manual -> SquartorIcons.DragIndicator
+                            ShelfSortMode.Recent -> SquartorIcons.History
+                            ShelfSortMode.Title -> SquartorIcons.SortByAlpha
+                            ShelfSortMode.Imported -> SquartorIcons.Schedule
+                            ShelfSortMode.Progress -> SquartorIcons.TrendingUp
+                        }
+                        add(
+                            VitroGlassPopoverItem(
+                                label = mode.label,
+                                icon = modeIcon,
+                                selected = sortMode == mode,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectSortMode(mode)
+                                },
+                            ),
+                        )
                     }
-                    VitroGlassPopoverItem(
-                        label = mode.label,
-                        icon = modeIcon,
-                        selected = sortMode == mode,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectSortMode(mode)
-                        },
-                    )
+                    if (sortMode != ShelfSortMode.Manual) {
+                        add(
+                            VitroGlassPopoverItem(
+                                label = "正序",
+                                icon = SquartorIcons.ArrowUpward,
+                                selected = sortAscending,
+                                sectionBreakBefore = true,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectSortAscending(true)
+                                },
+                            ),
+                        )
+                        add(
+                            VitroGlassPopoverItem(
+                                label = "倒序",
+                                icon = SquartorIcons.ArrowDownward,
+                                selected = !sortAscending,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectSortAscending(false)
+                                },
+                            ),
+                        )
+                    } else {
+                        add(
+                            VitroGlassPopoverItem(
+                                label = "调整顺序",
+                                icon = SquartorIcons.DragHandle,
+                                selected = isManualReorderMode,
+                                sectionBreakBefore = true,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onEnterManualReorderMode()
+                                },
+                            ),
+                        )
+                    }
                 }
+            }
+            // Freeze sort menu items while closing so switching Manual <-> other sort modes never
+            // alters item count (6 vs 7 rows) mid-collapse and jolts the closing popover geometry.
+            var retainedSortMenuItems by remember { mutableStateOf(sortMenuItems) }
+            if (showSortMenu) {
+                retainedSortMenuItems = sortMenuItems
+            }
+            val displayedSortMenuItems = if (showSortMenu) sortMenuItems else retainedSortMenuItems
+            val reorderPillWidthPx = with(density) { (2 * 40 + 2 + 8).dp.toPx() }
+            val sortCloseAnchorRect = if (
+                isManualReorderMode &&
+                sortAnchorRect != null &&
+                sortAnchorRect.width > reorderPillWidthPx + 1f
+            ) {
+                Rect(
+                    left = sortAnchorRect.right - reorderPillWidthPx,
+                    top = sortAnchorRect.top,
+                    right = sortAnchorRect.right,
+                    bottom = sortAnchorRect.bottom,
+                )
+            } else {
+                null
             }
             VitroGlassPopoverMenu(
                 visible = showSortMenu,
                 anchorBoundsInRoot = sortAnchorRect,
-                items = sortMenuItems,
+                closeAnchorBoundsInRoot = sortCloseAnchorRect,
+                items = displayedSortMenuItems,
                 palette = popoverMenuPalette,
                 onDismiss = { onDismissSortMenu() },
                 backdrop = activeScreenBackdrop,

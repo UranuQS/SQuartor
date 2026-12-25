@@ -764,6 +764,8 @@ internal class VitroPopoverEntry(
     val token: Any,
     visible: Boolean,
     anchorBoundsInRoot: Rect?,
+    closeAnchorBoundsInRoot: Rect? = null,
+    liveAnchorBoundsProvider: (() -> Rect?)? = null,
     items: List<VitroGlassPopoverItem>,
     palette: AppPalette,
     style: ReadingStyle,
@@ -795,6 +797,8 @@ internal class VitroPopoverEntry(
 ) {
     var visible by mutableStateOf(visible)
     var anchorBoundsInRoot by mutableStateOf(anchorBoundsInRoot)
+    var closeAnchorBoundsInRoot by mutableStateOf(closeAnchorBoundsInRoot)
+    var liveAnchorBoundsProvider: (() -> Rect?)? = liveAnchorBoundsProvider
     var items by mutableStateOf(items)
     var palette by mutableStateOf(palette)
     var style by mutableStateOf(style)
@@ -832,6 +836,7 @@ internal class VitroMorphingPanelEntry(
     val token: Any,
     visible: Boolean,
     anchorBoundsInRoot: Rect?,
+    closeAnchorBoundsInRoot: Rect? = null,
     palette: AppPalette,
     style: ReadingStyle,
     onDismiss: () -> Unit,
@@ -849,6 +854,8 @@ internal class VitroMorphingPanelEntry(
     tintOverride: Color,
     anchorTintOverride: Color = Color.Unspecified,
     scrimAlpha: Float = 0f,
+    wrapContentWidth: Boolean = false,
+    thickBlurScale: Float = 1f,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
     preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
@@ -857,6 +864,7 @@ internal class VitroMorphingPanelEntry(
 ) {
     var visible by mutableStateOf(visible)
     var anchorBoundsInRoot by mutableStateOf(anchorBoundsInRoot)
+    var closeAnchorBoundsInRoot by mutableStateOf(closeAnchorBoundsInRoot)
     var palette by mutableStateOf(palette)
     var style by mutableStateOf(style)
     var onDismiss by mutableStateOf(onDismiss)
@@ -874,6 +882,8 @@ internal class VitroMorphingPanelEntry(
     var tintOverride by mutableStateOf(tintOverride)
     var anchorTintOverride by mutableStateOf(anchorTintOverride)
     var scrimAlpha by mutableFloatStateOf(scrimAlpha)
+    var wrapContentWidth by mutableStateOf(wrapContentWidth)
+    var thickBlurScale by mutableFloatStateOf(thickBlurScale)
     var onPresentingChanged by mutableStateOf(onPresentingChanged)
     var onOrbVisibilityChanged by mutableStateOf(onOrbVisibilityChanged)
     var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)

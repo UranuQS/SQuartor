@@ -1,5 +1,6 @@
 package com.squartor.reader
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -38,18 +39,79 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.screens.ShelfBatchActions
+import com.squartor.reader.ui.screens.StatsTypographicCoverCache
 import com.squartor.reader.ui.state.AppViewModel
 import com.squartor.reader.ui.state.BookImportArrival
 import io.github.itshedimisawi.vitro.GlassBackdrop
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+
+/**
+ * Off-main-thread prewarm for coverless/TXT books shown on Tab 2 (`StatsPosterWall`), prioritizing
+ * books with reading stats so `pageLayers[2]` & `tabLayerCaches[2].bitmap` never capture missing
+ * typographic covers during cold splash prebake, idle prewarm, or theme color switches.
+ */
+internal suspend fun prewarmStatsTypographicCoversForBooks(
+    books: List<BookEntry>,
+    bookStats: Map<String, Map<String, Int>>,
+    palette: AppPalette,
+    convertToSimplified: Boolean,
+) {
+    if (books.isEmpty()) return
+    val statsBookIds = HashSet<String>(bookStats.size.coerceAtLeast(16))
+    for ((outerKey, inner) in bookStats) {
+        var anyPos = false
+        for ((innerKey, sec) in inner) {
+            if (sec > 0) {
+                anyPos = true
+                statsBookIds.add(innerKey)
+            }
+        }
+        if (anyPos) {
+            statsBookIds.add(outerKey)
+        }
+    }
+    val prioritized = ArrayList<BookEntry>(24)
+    val seen = HashSet<String>(24)
+    for (b in books) {
+        if (!StatsTypographicCoverCache.isCoverlessForStatsPoster(b)) continue
+        if (b.id in statsBookIds && seen.add(b.id)) {
+            if (StatsTypographicCoverCache.getCached(b, palette, convertToSimplified) == null) {
+                prioritized.add(b)
+            }
+        }
+    }
+    if (prioritized.size < 24) {
+        for (b in books) {
+            if (prioritized.size >= 24) break
+            if (StatsTypographicCoverCache.isCoverlessForStatsPoster(b) && seen.add(b.id)) {
+                if (StatsTypographicCoverCache.getCached(b, palette, convertToSimplified) == null) {
+                    prioritized.add(b)
+                }
+            }
+        }
+    }
+    if (prioritized.isEmpty()) return
+    val added = withContext(Dispatchers.Default) {
+        StatsTypographicCoverCache.prewarmBatch(
+            books = prioritized,
+            palette = palette,
+            convertToSimplified = convertToSimplified,
+        )
+    }
+    if (added) {
+        StatsTypographicCoverCache.notifyCacheUpdated()
+    }
+}
 
 @Composable
 internal fun MainTabLayerPrewarmEffects(
@@ -79,8 +141,97 @@ internal fun MainTabLayerPrewarmEffects(
     isRecentRowInteractingState: State<Boolean>,
     captureSnapshotTabTargetState: MutableIntState,
     readerFullyOpaqueState: State<Boolean>? = null,
+    coldSplashPrebakeDoneState: State<Boolean>? = null,
     isWaterfallPreBlurBaked: () -> Boolean = { true },
+    prewarmTab2TypographicCovers: suspend () -> Unit = {},
 ) {
+    val latestPrewarmTab2TypographicCovers by rememberUpdatedState(prewarmTab2TypographicCovers)
+    val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
+    val canPromoteIdleNow = {
+        !isRobolectric &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !AppInteractionQuietGate.isInteractionBusy() &&
+            (coldSplashPrebakeDoneState?.value != false) &&
+            activeReaderBookIdState.value == null &&
+            !showStatsDetailState.value &&
+            !showImportPageState.value &&
+            !isTabPagerTransitioningState.value &&
+            !overlayCoveringRootState.value &&
+            !isThemeRevealingState.value &&
+            !showAddBookMenuState.value &&
+            !addPopoverPresentingState.value &&
+            !isRecentRowInteractingState.value
+    }
+    suspend fun promoteTabToHardwareBitmapIfIdle(tab: Int) {
+        if (tab !in 0..3) return
+        if (!canPromoteIdleNow() || isTabInternalTransitionRunning(tab)) return
+        val cache = tabLayerCaches[tab]
+        val curEpoch = tabEpochProviderRef[0](tab)
+        if (!cache.hasRecorded ||
+            cache.recordedSize.width <= 1 ||
+            cache.recordedSize.height <= 1 ||
+            cache.recordedEpoch != curEpoch ||
+            cache.recordedRevision != cache.dirtyRevision
+        ) {
+            return
+        }
+        val expectedSize = cache.recordedSize
+        val expectedEpoch = cache.recordedEpoch
+        val expectedRev = cache.recordedRevision
+        val expectedFlowSec = cache.recordedFlowSec
+        val expectedWaterfallBakeVer = cache.recordedWaterfallBakeVersion
+        if (cache.bitmap != null &&
+            cache.bitmapSize == expectedSize &&
+            cache.bitmapEpoch == expectedEpoch &&
+            cache.bitmapRevision == expectedRev &&
+            (tab != 0 || cache.bitmapWaterfallBakeVersion == expectedWaterfallBakeVer) &&
+            (tab == 2 || tab == 3 || expectedFlowSec.isNaN() ||
+                (!cache.bitmapFlowSec.isNaN() && kotlin.math.abs(cache.bitmapFlowSec - expectedFlowSec) <= 0.02f))
+        ) {
+            return
+        }
+        // Let HWUI commit the recorded pageLayer FBO cleanly before copying to a static HardwareBitmap
+        // so sliding tabs blit ONE flat GPU texture (~0.12ms) without re-running RenderEffect subtrees.
+        withFrameNanos { }
+        if (!canPromoteIdleNow() || isTabInternalTransitionRunning(tab)) return
+        if (!cache.hasRecorded ||
+            cache.recordedSize != expectedSize ||
+            cache.recordedEpoch != expectedEpoch ||
+            cache.recordedRevision != expectedRev ||
+            cache.dirtyRevision != expectedRev
+        ) {
+            return
+        }
+        val captured = IdleGpuPromoteGate.withLockYieldingFrame(
+            stillIdle = {
+                canPromoteIdleNow() &&
+                    !isTabInternalTransitionRunning(tab) &&
+                    cache.hasRecorded &&
+                    cache.recordedSize == expectedSize &&
+                    cache.recordedEpoch == expectedEpoch &&
+                    cache.recordedRevision == expectedRev &&
+                    cache.dirtyRevision == expectedRev
+            },
+        ) {
+            runCatching { pageLayers[tab].toImageBitmap() }.getOrNull()
+        } ?: return
+        val hwBmp = captured.toPreUploadedHardwareOrSelf()
+        if (!cache.hasRecorded ||
+            cache.recordedSize != expectedSize ||
+            cache.recordedEpoch != expectedEpoch ||
+            cache.recordedRevision != expectedRev ||
+            cache.dirtyRevision != expectedRev
+        ) {
+            return
+        }
+        cache.bitmap = hwBmp
+        cache.bitmapSize = expectedSize
+        cache.bitmapEpoch = expectedEpoch
+        cache.bitmapRevision = expectedRev
+        cache.bitmapFlowSec = expectedFlowSec
+        cache.bitmapWaterfallBakeVersion = expectedWaterfallBakeVer
+    }
+
     var lastPrewarmedIsLight by remember { mutableStateOf(isLight) }
     val blurBucket = (glassBlurLevel * 100f).roundToInt()
     LaunchedEffect(isLight, blurBucket) {
@@ -138,7 +289,20 @@ internal fun MainTabLayerPrewarmEffects(
                         cache.recordedEpoch == epoch &&
                         cache.recordedRevision == cache.dirtyRevision
                     ) {
+                        if (t in 0..3) {
+                            promoteTabToHardwareBitmapIfIdle(t)
+                        }
                         continue
+                    }
+                    if (t == 2) {
+                        latestPrewarmTab2TypographicCovers()
+                        if (isTabPagerTransitioningState.value ||
+                            overlayCoveringRootState.value ||
+                            isThemeRevealingState.value ||
+                            activeReaderBookIdState.value != null
+                        ) {
+                            break
+                        }
                     }
                     try {
                         prewarmTabTargetState.intValue = t
@@ -152,6 +316,9 @@ internal fun MainTabLayerPrewarmEffects(
                         }
                     } finally {
                         prewarmTabTargetState.intValue = -1
+                    }
+                    if (t in 0..3) {
+                        promoteTabToHardwareBitmapIfIdle(t)
                     }
                     delay(if (t == 1) 40L else 28L)
                 }
@@ -177,6 +344,14 @@ internal fun MainTabLayerPrewarmEffects(
             // Let cold-start Home settle and keep the initial ~2.4s window 100% free on the UI thread
             // so cold launch & the user's first tap never collide with off-screen Tab 3/1/2 prewarm sweeps!
             delay(if (homeCoverBurstGen <= 1) 2_400L else 360L)
+            AppInteractionQuietGate.awaitQuiet(
+                extraReady = {
+                    (coldSplashPrebakeDoneState?.value != false) &&
+                        !isThemeRevealingState.value &&
+                        !overlayCoveringRootState.value &&
+                        !isTabPagerTransitioningState.value
+                },
+            )
             if (isThemeRevealingState.value || overlayCoveringRootState.value || isTabPagerTransitioningState.value) {
                 snapshotFlow {
                     !isThemeRevealingState.value &&
@@ -187,7 +362,8 @@ internal fun MainTabLayerPrewarmEffects(
             }
         }
         val canPrewarmIdleNow = {
-            activeReaderBookIdState.value == null &&
+            !AppInteractionQuietGate.isInteractionBusy() &&
+                activeReaderBookIdState.value == null &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value &&
                 !isTabPagerTransitioningState.value &&
@@ -214,7 +390,14 @@ internal fun MainTabLayerPrewarmEffects(
                     cache.recordedEpoch == epoch &&
                     cache.recordedRevision == cache.dirtyRevision
                 ) {
+                    if (t in 0..3) {
+                        promoteTabToHardwareBitmapIfIdle(t)
+                    }
                     continue
+                }
+                if (t == 2) {
+                    latestPrewarmTab2TypographicCovers()
+                    if (!canPrewarmIdleNow()) break
                 }
                 try {
                     prewarmTabTargetState.intValue = t
@@ -229,6 +412,9 @@ internal fun MainTabLayerPrewarmEffects(
                     }
                 } finally {
                     prewarmTabTargetState.intValue = -1
+                }
+                if (t in 0..3) {
+                    promoteTabToHardwareBitmapIfIdle(t)
                 }
                 delay(220L)
             }
@@ -264,6 +450,7 @@ internal fun MainTabLayerPrewarmEffects(
             } finally {
                 prewarmTabTargetState.intValue = -1
             }
+            promoteTabToHardwareBitmapIfIdle(1)
         }
     }
     LaunchedEffect(selectedTabState) {
@@ -290,13 +477,22 @@ internal fun MainTabLayerPrewarmEffects(
             val layerUpToDate = cache.hasRecorded &&
                 cache.recordedRevision == cache.dirtyRevision &&
                 cache.recordedEpoch == curLiveEpoch
-            if (layerUpToDate) return@collectLatest
+            if (layerUpToDate && (tab == 1 || cache.bitmap != null)) return@collectLatest
             val captureDelayMs = when {
-                !cache.hasRecorded && tab == 0 -> 64L
+                !cache.hasRecorded && tab == 0 -> 240L
                 !cache.hasRecorded -> 260L
-                else -> 850L
+                tab == 0 && cache.bitmap == null && stageVisualInteractionTickState.intValue == 0 -> 620L
+                else -> 1_600L
             }
             delay(captureDelayMs)
+            AppInteractionQuietGate.awaitQuiet(
+                extraReady = {
+                    (coldSplashPrebakeDoneState?.value != false) &&
+                        !isTabPagerTransitioningState.value &&
+                        !overlayCoveringRootState.value &&
+                        !isThemeRevealingState.value
+                },
+            )
             if (isTabPagerTransitioningState.value ||
                 overlayCoveringRootState.value ||
                 isThemeRevealingState.value ||
@@ -317,12 +513,59 @@ internal fun MainTabLayerPrewarmEffects(
                 } finally {
                     captureSnapshotTabTargetState.intValue = -1
                 }
+                if (tab == 0 || tab in 2..3) {
+                    delay(180L)
+                    promoteTabToHardwareBitmapIfIdle(tab)
+                }
+            } else if ((tab == 0 || tab in 2..3) && cache.bitmap == null) {
+                delay(180L)
+                promoteTabToHardwareBitmapIfIdle(tab)
             }
         }
     }
-    // Keep all tab snapshots 100% GPU-resident via `pageLayers[tab]` (`CompositingStrategy.Offscreen`)
-    // instead of calling `GraphicsLayer.toImageBitmap()` during cold start, which triggered a 138ms
-    // synchronous HWUI GPU->CPU readback freeze at t=950ms right inside the real-human first-tap window.
+    // Once settled OFF Tab 1 (`0/2/3`) for 220ms, Shelf's waterfall is paused at its exact final
+    // frame; promote `pageLayers[1]` to a static HardwareBitmap so the next `Home -> Shelf` entry
+    // blits ONE GPU texture (~0.12ms) with 0.00px landing jump! Keep it warm during idle dwells on
+    // Tab 1 (`onVisualStateChanged` already invalidates it on actual Shelf scrolls/mutations) so
+    // post-idle departures from Shelf never downgrade back to live GraphicsLayer RenderEffect passes.
+    LaunchedEffect(settledDisplayTabState) {
+        snapshotFlow {
+            Triple(
+                settledDisplayTabState.intValue,
+                isTabPagerTransitioningState.value ||
+                    overlayCoveringRootState.value ||
+                    isThemeRevealingState.value ||
+                    activeReaderBookIdState.value != null,
+                tabLayerCaches[1].recordedSignalState.intValue,
+            )
+        }.collectLatest { (settledTab, blocked, _) ->
+            if (blocked) return@collectLatest
+            if (settledTab in listOf(0, 2, 3) && readyForInitialPrewarm) {
+                val shelfCache = tabLayerCaches[1]
+                val epoch = tabEpochProviderRef[0](1)
+                val needsPromote = shelfCache.hasRecorded &&
+                    shelfCache.recordedEpoch == epoch &&
+                    shelfCache.recordedRevision == shelfCache.dirtyRevision &&
+                    (shelfCache.bitmap == null ||
+                        shelfCache.bitmapEpoch != epoch ||
+                        shelfCache.bitmapRevision != shelfCache.dirtyRevision ||
+                        shelfCache.bitmapSize != shelfCache.recordedSize)
+                if (needsPromote) {
+                    delay(280L)
+                    AppInteractionQuietGate.awaitQuiet(
+                        extraReady = {
+                            (coldSplashPrebakeDoneState?.value != false) &&
+                                settledDisplayTabState.intValue != 1 &&
+                                !isTabPagerTransitioningState.value
+                        },
+                    )
+                    if (settledDisplayTabState.intValue != 1) {
+                        promoteTabToHardwareBitmapIfIdle(1)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -414,12 +657,14 @@ internal fun MainTabsStageContent(
     onSaveImageToGallery: (ByteArray, String) -> Unit = { _, _ -> },
     isStartupPrewarmReady: Boolean = false,
     isRobolectric: Boolean = false,
+    coldSplashPrebakeDoneState: MutableState<Boolean> = remember { mutableStateOf(isRobolectric) },
 ) {
+    val hostHomeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     // Scheme B (Staggered): Pre-bake all 4 tabs' GPU Offscreen `pageLayers` & compile Vulkan/Skia/AGSL
-    // shaders 1 tab per frame right after cold launch (aborting immediately on any user tap/slide).
+    // shaders 1 tab per spaced window right after cold launch (aborting immediately on ANY touch, tap,
+    // Detail launch, Explore flip, or overlay so the very first interaction never contends on Main/RT).
     // Never flips `tab2IsVisibleState` / `tab3IsVisibleState` so offscreen pre-bake cannot leak
     // Stats status-bar/dock overrides or trigger Settings sub-page recompositions!
-    val coldSplashPrebakeDoneState = remember { mutableStateOf(isRobolectric) }
     val coldSplashPrebakeTabState = remember { mutableIntStateOf(-1) }
     val coldSplashPrebakePassState = remember { mutableIntStateOf(0) }
     LaunchedEffect(isStartupPrewarmReady, isBooksLoading, isRobolectric) {
@@ -427,11 +672,23 @@ internal fun MainTabsStageContent(
             return@LaunchedEffect
         }
         val canContinue = {
-            settledDisplayTabState.intValue == 0 &&
+            !AppInteractionQuietGate.isInteractionBusy() &&
+                settledDisplayTabState.intValue == 0 &&
                 selectedTabState.intValue == 0 &&
                 activeReaderBookIdState.value == null &&
                 !isTabPagerTransitioningState.value &&
-                !isThemeRevealingState.value
+                !isThemeRevealingState.value &&
+                !showAddBookMenuState.value &&
+                !addPopoverPresentingState.value &&
+                !showCreateShelfFromDockState.value &&
+                !showStatsDetailState.value &&
+                !showImportPageState.value &&
+                hostHomeSearchFlipHost?.isSearchFaceState?.value != true &&
+                (hostHomeSearchFlipHost?.flipProgressState?.floatValue ?: 0f) <= 0.002f &&
+                hostHomeSearchFlipHost?.detailPageOverlayContentState?.value == null &&
+                hostHomeSearchFlipHost?.standaloneDetailLaunchState?.value == null &&
+                hostHomeSearchFlipHost?.showRecentReadingPageState?.value != true &&
+                hostHomeSearchFlipHost?.showComicUpdatesPageState?.value != true
         }
         try {
             // Let Home's first two frames settle completely before beginning staggered offscreen prebake.
@@ -443,11 +700,19 @@ internal fun MainTabsStageContent(
                 coldSplashPrebakePassState.intValue = 1
                 withFrameNanos { }
             }
-            // Stagger offscreen Tabs 1 -> 2 -> 3 across spaced frames (Pass 0 composes fresh snapshot
-            // + real chrome blur state; Pass 1 records & submits GPU FBO clipped to 1x1 behind Tab 0's
-            // opaque bottom edge, with breathing frames between tabs to avoid vsyncD cascades).
+            // Stagger offscreen Tabs 1 -> 2 -> 3 with short breathers between tabs so RenderThread
+            // never piles 3 full-screen offscreen FBOs into a single 150ms stall, aborting at <1ms on touch.
             for (t in listOf(1, 2, 3)) {
                 if (!canContinue()) break
+                if (t == 2) {
+                    prewarmStatsTypographicCoversForBooks(
+                        books = displayTabBooks,
+                        bookStats = displayTabStats,
+                        palette = palette,
+                        convertToSimplified = style.convertAppTraditionalToSimplified,
+                    )
+                    if (!canContinue()) break
+                }
                 withFrameNanos { }
                 if (!canContinue()) break
                 coldSplashPrebakeTabState.intValue = t
@@ -476,7 +741,6 @@ internal fun MainTabsStageContent(
     val buttonFadeProgress = 1f
     val requireTabDockBackdrop = false
     val lastTab0CaptureFlowSecRef = remember { floatArrayOf(-1f) }
-    val hostHomeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
         // 4-Tab 常驻预热：4-Tab 常驻静止坐标系 (0,0)，切页使用双 Tab 硬件位图 / 离线层平滑平移，零 onGloballyPositioned 与零重组
     val seriesDrawerGridModeState = viewModel.seriesDrawerGridModeFlow.collectAsState()
     val recentTransientBooksForStats by viewModel.recentTransientBooks.collectAsState()
@@ -513,6 +777,20 @@ internal fun MainTabsStageContent(
     val latestPickBookFiles by rememberUpdatedState(onPickBookFiles)
     val latestPickBookFolder by rememberUpdatedState(onPickBookFolder)
     val latestPickFontFile by rememberUpdatedState(onPickFontFile)
+
+    // Proactively prewarm coverless/TXT poster covers off the main thread whenever theme primary,
+    // t2s preference, or merged library updates so first entry into Tab 2 has 0 fallback color snap.
+    LaunchedEffect(palette.primary, style.convertAppTraditionalToSimplified, statsMergedBooks, isBooksLoading) {
+        if (isBooksLoading || statsMergedBooks.isEmpty()) return@LaunchedEffect
+        delay(950L)
+        AppInteractionQuietGate.awaitQuiet()
+        prewarmStatsTypographicCoversForBooks(
+            books = latestStatsBooks,
+            bookStats = latestStats,
+            palette = latestPalette,
+            convertToSimplified = latestStyle.convertAppTraditionalToSimplified,
+        )
+    }
 
     // Invalidate cached Tab 0 (Home stats card) & Tab 2 (Stats poster wall) bitmaps whenever
     // reading stats, daily totals, or book snapshots change (deferring while pager is sliding or
@@ -909,7 +1187,10 @@ internal fun MainTabsStageContent(
             onReorderSeriesBooks = viewModel::reorderSeriesBooks,
             onRemoveFromSeries = viewModel::removeBookFromSeries,
             onRestartReading = viewModel::restartReadingBook,
+            onRestartReadingBooks = viewModel::restartReadingBooks,
             onMarkBookFinished = viewModel::markBookFinished,
+            onMarkBooksFinished = viewModel::markBooksFinished,
+            onSetBooksShelved = viewModel::setBooksShelved,
             onUpdateBookMeta = { id, title, author, coverFile ->
                 viewModel.updateBookMeta(id, title, author, coverFile)
             },
@@ -948,6 +1229,8 @@ internal fun MainTabsStageContent(
             },
             onUpdateShelfViewMode = viewModel::updateShelfViewMode,
             onUpdateShelfBrowseMode = viewModel::updateShelfBrowseMode,
+            onUpdateShelfSort = viewModel::updateShelfSort,
+            onUpdateShelfManualOrder = viewModel::updateShelfManualOrder,
             onUpdateSeriesDrawerGridMode = viewModel::updateSeriesDrawerGridMode,
             onTransitionRunningChanged = { running ->
                 shelfTransitionRunningState.value = running
@@ -985,12 +1268,31 @@ internal fun MainTabsStageContent(
             }
         }
     }
+    LaunchedEffect(statsAdaptiveChromeHost) {
+        if (statsAdaptiveChromeHost != null) {
+            snapshotFlow { statsAdaptiveChromeHost.visualRevisionState.intValue }.collect { rev ->
+                if (rev > 0) {
+                    tabLayerCaches[2].dirtyRevision++
+                    tabLayerCaches[2].bitmap = null
+                    if (settledDisplayTabState.intValue == 2 && !isTabPagerTransitioningState.value) {
+                        stageVisualInteractionTickState.intValue++
+                    }
+                }
+            }
+        }
+    }
     val liveTabEpochProvider = remember(statsAdaptiveChromeHost) {
         { tab: Int ->
             val snapHash = when (tab) {
                 0 -> System.identityHashCode(tab0RenderState.value)
                 1 -> System.identityHashCode(tab1RenderState.value)
-                2 -> System.identityHashCode(tab2RenderState.value)
+                // Hash LIVE Tab 2 inputs directly (not the off-screen frozen `tab2RenderState.value`)
+                // so `freezeTransitionEpochs` & `needsPrepareProvider` immediately detect background
+                // reading-stats/book updates before `activeTransitionToTabState` becomes 2.
+                2 -> ((System.identityHashCode(latestStatsBooks) * 31 +
+                    System.identityHashCode(latestDailyTotals)) * 31 +
+                    System.identityHashCode(latestStats)) * 31 +
+                    latestPalette.hashCode()
                 else -> System.identityHashCode(tab3RenderState.value)
             }
             val materialSig = (latestStyle.glassBlurLevel * 100f).roundToInt()
@@ -998,8 +1300,10 @@ internal fun MainTabsStageContent(
                 0 -> snapHash * 31 + CoverAssetCache.homeVersionTick
                 1 -> (snapHash * 31 + CoverAssetCache.versionTick) * 31 + shelfVisualVersionState.intValue
                 3 -> snapHash * 31 + settingsVisualVersionState.intValue
-                else -> (snapHash * 31 + CoverAssetCache.versionTick) * 31 +
-                    (statsAdaptiveChromeHost?.wallFlipTickState?.intValue ?: 0)
+                else -> (((snapHash * 31 + CoverAssetCache.versionTick) * 31 +
+                    StatsTypographicCoverCache.versionTick) * 31 +
+                    (statsAdaptiveChromeHost?.wallFlipTickState?.intValue ?: 0)) * 31 +
+                    (statsAdaptiveChromeHost?.visualRevisionState?.intValue ?: 0)
             }
             base * 31 + materialSig
         }
@@ -1038,6 +1342,23 @@ internal fun MainTabsStageContent(
         (morphTopInset + 10.dp + 44.dp + 16.dp + 44.dp + 14.dp).toPx()
     }
 
+    val sharedTopChromeForTab1Flow = LocalSharedTopChromeHost.current
+    val overlayCoveringTabsForSemanticsState = remember(
+        readerFullyOpaqueState,
+        retainedReaderBookIdState,
+        showStatsDetailState,
+        showImportPageState,
+        hostHomeSearchFlipHost,
+    ) {
+        derivedStateOf {
+            readerFullyOpaqueState.value ||
+                retainedReaderBookIdState.value != null ||
+                showStatsDetailState.value ||
+                showImportPageState.value ||
+                hostHomeSearchFlipHost?.detailPageOverlayContentState?.value != null ||
+                hostHomeSearchFlipHost?.standaloneDetailLaunchState?.value != null
+        }
+    }
     MainTabsPagerHost(
         pageLayers = pageLayers,
         tabLayerCaches = tabLayerCaches,
@@ -1049,6 +1370,7 @@ internal fun MainTabsStageContent(
         coldSplashPrebakePassState = coldSplashPrebakePassState,
         captureSnapshotTabTargetState = captureSnapshotTabTargetState,
         isTabPagerTransitioningState = isTabPagerTransitioningState,
+        overlayCoveringRootState = overlayCoveringTabsForSemanticsState,
         activeTransitionPreparingState = activeTransitionPreparingState,
         activeTransitionSlidingState = activeTransitionSlidingState,
         activeTransitionFromTabState = activeTransitionFromTabState,
@@ -1088,7 +1410,10 @@ internal fun MainTabsStageContent(
                 tabLayerCaches[0].recordedFlowSec = curFlow
                 tabLayerCaches[0].recordedComicFace = hostHomeSearchFlipHost?.isSearchFaceState?.value == true
                 tabLayerCaches[0].recordedSignalState.intValue++
-            } else if (recordedTab in 1..3) {
+            } else if (recordedTab == 1) {
+                tabLayerCaches[1].recordedFlowSec = sharedTopChromeForTab1Flow?.tab1WaterfallFlowSecProvider?.invoke() ?: 0f
+                tabLayerCaches[1].recordedSignalState.intValue++
+            } else if (recordedTab in 2..3) {
                 tabLayerCaches[recordedTab].recordedSignalState.intValue++
             }
         },

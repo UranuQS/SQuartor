@@ -184,8 +184,6 @@ internal fun AppleSheetCloseButton(
                     Modifier
                 },
             )
-            .clip(CircleShape)
-            .background(colors.closeBg, CircleShape)
             .glassPressable(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -194,7 +192,9 @@ internal fun AppleSheetCloseButton(
                 shape = CircleShape,
                 tier = GlassPressTier.CapsuleItem,
                 isDarkSurface = colors.isDark,
-            ),
+            )
+            .clip(CircleShape)
+            .background(colors.closeBg, CircleShape),
     ) {
         Icon(
             imageVector = SquartorIcons.Close,
@@ -684,8 +684,6 @@ internal fun <T> AppleCompactFilterPillRow(
                         scaleX = selectScale
                         scaleY = selectScale
                     }
-                    .clip(CircleShape)
-                    .background(fill, CircleShape)
                     .glassPressable(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -695,6 +693,8 @@ internal fun <T> AppleCompactFilterPillRow(
                         tier = GlassPressTier.CapsuleItem,
                         isDarkSurface = colors.isDark,
                     )
+                    .clip(CircleShape)
+                    .background(fill, CircleShape)
                     .padding(horizontal = 13.dp),
             ) {
                 Text(

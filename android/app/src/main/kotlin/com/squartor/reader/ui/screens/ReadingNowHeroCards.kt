@@ -380,7 +380,9 @@ internal fun TopReadingFootprintCard(
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val labHeroTinted = com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode ==
         com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent
+    val tab0HasWaterfallCovers = com.squartor.reader.LocalSharedTopChromeHost.current?.tab0HasWaterfallCovers ?: true
     val useWashGlassInk = isLight &&
+        tab0HasWaterfallCovers &&
         readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         labWaterfallVisible &&
         !labHeroTinted
@@ -476,7 +478,7 @@ internal fun TopReadingFootprintCard(
                 } else {
                     Modifier.vitroInteractiveCard(
                         shape = cardShape,
-                        variant = Ios27GlassVariant.Card,
+                        variant = if (tab0HasWaterfallCovers) Ios27GlassVariant.Card else Ios27GlassVariant.Chrome,
                         palette = palette,
                         style = readingStyle,
                         backdrop = backdrop,

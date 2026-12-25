@@ -65,7 +65,10 @@ class VitroPopoverHostState internal constructor() {
         }
         var evicted = false
         val closingEntries = entries.filter { other ->
-            !other.visible && other.nearRestForEviction && containsInflated(other.anchorBoundsInRoot)
+            !other.visible && other.nearRestForEviction && (
+                containsInflated(other.closeAnchorBoundsInRoot) ||
+                    containsInflated(other.anchorBoundsInRoot)
+                )
         }
         closingEntries.forEach { other ->
             other.onOrbVisibilityChanged?.invoke(1f)
@@ -74,7 +77,10 @@ class VitroPopoverHostState internal constructor() {
             evicted = true
         }
         val closingPanels = panelEntries.filter { other ->
-            !other.visible && other.nearRestForEviction && containsInflated(other.anchorBoundsInRoot)
+            !other.visible && other.nearRestForEviction && (
+                containsInflated(other.closeAnchorBoundsInRoot) ||
+                    containsInflated(other.anchorBoundsInRoot)
+                )
         }
         closingPanels.forEach { other ->
             other.onOrbVisibilityChanged?.invoke(1f)
@@ -118,12 +124,19 @@ class VitroPopoverHostState internal constructor() {
         return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
     }
 
-    private fun evictClosingAtSameAnchor(openingToken: Any, anchor: Rect?) {
-        if (anchor == null || anchor.isEmpty) return
+    private fun evictClosingAtSameAnchor(
+        openingToken: Any,
+        anchor: Rect?,
+        closeAnchor: Rect? = null,
+    ) {
+        if ((anchor == null || anchor.isEmpty) && (closeAnchor == null || closeAnchor.isEmpty)) return
         val toRemoveEntries = entries.filter { other ->
             other.token !== openingToken && !other.visible && (
                 rectsOverlap(other.anchorBoundsInRoot, anchor) ||
-                    rectsOverlap(other.lastTargetBoundsInRoot, anchor)
+                    rectsOverlap(other.closeAnchorBoundsInRoot, anchor) ||
+                    rectsOverlap(other.lastTargetBoundsInRoot, anchor) ||
+                    rectsOverlap(other.anchorBoundsInRoot, closeAnchor) ||
+                    rectsOverlap(other.closeAnchorBoundsInRoot, closeAnchor)
                 )
         }
         toRemoveEntries.forEach { other ->
@@ -132,7 +145,12 @@ class VitroPopoverHostState internal constructor() {
             entries.remove(other)
         }
         val toRemovePanels = panelEntries.filter { other ->
-            other.token !== openingToken && !other.visible && rectsOverlap(other.anchorBoundsInRoot, anchor)
+            other.token !== openingToken && !other.visible && (
+                rectsOverlap(other.anchorBoundsInRoot, anchor) ||
+                    rectsOverlap(other.closeAnchorBoundsInRoot, anchor) ||
+                    rectsOverlap(other.anchorBoundsInRoot, closeAnchor) ||
+                    rectsOverlap(other.closeAnchorBoundsInRoot, closeAnchor)
+                )
         }
         toRemovePanels.forEach { other ->
             other.onOrbVisibilityChanged?.invoke(1f)
@@ -145,6 +163,8 @@ class VitroPopoverHostState internal constructor() {
         token: Any,
         visible: Boolean,
         anchorBoundsInRoot: Rect?,
+        closeAnchorBoundsInRoot: Rect? = null,
+        liveAnchorBoundsProvider: (() -> Rect?)? = null,
         items: List<VitroGlassPopoverItem>,
         palette: AppPalette,
         style: ReadingStyle,
@@ -182,6 +202,8 @@ class VitroPopoverHostState internal constructor() {
             if (anchorBoundsInRoot != null && anchorBoundsInRoot != Rect.Zero) {
                 existing.anchorBoundsInRoot = anchorBoundsInRoot
             }
+            existing.closeAnchorBoundsInRoot = closeAnchorBoundsInRoot?.takeIf { it != Rect.Zero }
+            existing.liveAnchorBoundsProvider = liveAnchorBoundsProvider
             existing.items = items
             existing.palette = palette
             existing.style = style
@@ -212,12 +234,12 @@ class VitroPopoverHostState internal constructor() {
             existing.preBlurredLayers = preBlurredLayers
             if (visible && items.isNotEmpty()) {
                 existing.nearRestForEviction = false
-                evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot)
+                evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot, existing.closeAnchorBoundsInRoot)
                 onPresentingChanged?.invoke(true)
                 onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
             }
         } else if (visible && items.isNotEmpty()) {
-            evictClosingAtSameAnchor(token, anchorBoundsInRoot)
+            evictClosingAtSameAnchor(token, anchorBoundsInRoot, closeAnchorBoundsInRoot)
             onPresentingChanged?.invoke(true)
             // When VitroPopoverOverlayHost is mounted, defer hiding the real resting anchor until
             // VitroGlassPopoverMenuCore actually enters composition on the next frame so there is
@@ -230,6 +252,8 @@ class VitroPopoverHostState internal constructor() {
                     token = token,
                     visible = true,
                     anchorBoundsInRoot = anchorBoundsInRoot,
+                    closeAnchorBoundsInRoot = closeAnchorBoundsInRoot?.takeIf { it != Rect.Zero },
+                    liveAnchorBoundsProvider = liveAnchorBoundsProvider,
                     items = items,
                     palette = palette,
                     style = style,
@@ -287,6 +311,7 @@ class VitroPopoverHostState internal constructor() {
         token: Any,
         visible: Boolean,
         anchorBoundsInRoot: Rect?,
+        closeAnchorBoundsInRoot: Rect? = null,
         palette: AppPalette,
         style: ReadingStyle,
         onDismiss: () -> Unit,
@@ -304,6 +329,8 @@ class VitroPopoverHostState internal constructor() {
         tintOverride: Color,
         anchorTintOverride: Color = Color.Unspecified,
         scrimAlpha: Float = 0f,
+        wrapContentWidth: Boolean = false,
+        thickBlurScale: Float = 1f,
         onPresentingChanged: ((Boolean) -> Unit)?,
         onOrbVisibilityChanged: ((Float) -> Unit)?,
         preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
@@ -318,6 +345,7 @@ class VitroPopoverHostState internal constructor() {
             if (anchorBoundsInRoot != null && anchorBoundsInRoot != Rect.Zero) {
                 existing.anchorBoundsInRoot = anchorBoundsInRoot
             }
+            existing.closeAnchorBoundsInRoot = closeAnchorBoundsInRoot?.takeIf { it != Rect.Zero }
             existing.palette = palette
             existing.style = style
             existing.onDismiss = onDismiss
@@ -335,6 +363,8 @@ class VitroPopoverHostState internal constructor() {
             existing.tintOverride = tintOverride
             existing.anchorTintOverride = anchorTintOverride
             existing.scrimAlpha = scrimAlpha
+            existing.wrapContentWidth = wrapContentWidth
+            existing.thickBlurScale = thickBlurScale
             existing.onPresentingChanged = onPresentingChanged
             existing.onOrbVisibilityChanged = onOrbVisibilityChanged
             existing.preBlurredBackdrops = preBlurredBackdrops
@@ -342,12 +372,12 @@ class VitroPopoverHostState internal constructor() {
             existing.content = content
             if (visible) {
                 existing.nearRestForEviction = false
-                evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot)
+                evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot, existing.closeAnchorBoundsInRoot)
                 onPresentingChanged?.invoke(true)
                 onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
             }
         } else if (visible) {
-            evictClosingAtSameAnchor(token, anchorBoundsInRoot)
+            evictClosingAtSameAnchor(token, anchorBoundsInRoot, closeAnchorBoundsInRoot)
             onPresentingChanged?.invoke(true)
             if (!hostAttached) {
                 onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
@@ -357,6 +387,7 @@ class VitroPopoverHostState internal constructor() {
                     token = token,
                     visible = true,
                     anchorBoundsInRoot = anchorBoundsInRoot,
+                    closeAnchorBoundsInRoot = closeAnchorBoundsInRoot?.takeIf { it != Rect.Zero },
                     palette = palette,
                     style = style,
                     onDismiss = onDismiss,
@@ -374,6 +405,8 @@ class VitroPopoverHostState internal constructor() {
                     tintOverride = tintOverride,
                     anchorTintOverride = anchorTintOverride,
                     scrimAlpha = scrimAlpha,
+                    wrapContentWidth = wrapContentWidth,
+                    thickBlurScale = thickBlurScale,
                     onPresentingChanged = onPresentingChanged,
                     onOrbVisibilityChanged = onOrbVisibilityChanged,
                     preBlurredBackdrops = preBlurredBackdrops,
@@ -451,6 +484,8 @@ fun VitroPopoverOverlayHost(
                     VitroGlassPopoverMenuCore(
                         visible = entry.visible,
                         anchorBoundsInRoot = entry.anchorBoundsInRoot,
+                        closeAnchorBoundsInRoot = entry.closeAnchorBoundsInRoot,
+                        liveAnchorBoundsProvider = entry.liveAnchorBoundsProvider,
                         initialOverlayOriginInRoot = liveHostOriginInRoot,
                         items = entry.items,
                         palette = entry.palette,
@@ -499,6 +534,7 @@ fun VitroPopoverOverlayHost(
                     VitroGlassMorphingPanelCore(
                         visible = panel.visible,
                         anchorBoundsInRoot = panel.anchorBoundsInRoot,
+                        closeAnchorBoundsInRoot = panel.closeAnchorBoundsInRoot,
                         palette = panel.palette,
                         readingStyle = panel.style,
                         onDismiss = panel.onDismiss,
@@ -516,6 +552,8 @@ fun VitroPopoverOverlayHost(
                         tintOverride = panel.tintOverride,
                         anchorTintOverride = panel.anchorTintOverride,
                         scrimAlpha = panel.scrimAlpha,
+                        wrapContentWidth = panel.wrapContentWidth,
+                        thickBlurScale = panel.thickBlurScale,
                         animateOnEnter = true,
                         onPresentingChanged = panel.onPresentingChanged,
                         onOrbVisibilityChanged = panel.onOrbVisibilityChanged,
@@ -566,6 +604,8 @@ fun VitroGlassPopoverMenu(
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
     onTargetBoundsChanged: ((Rect) -> Unit)? = null,
+    liveAnchorBoundsProvider: (() -> Rect?)? = null,
+    closeAnchorBoundsInRoot: Rect? = null,
 ) {
     val readingStyle = LocalReadingStyle.current
     val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
@@ -578,6 +618,8 @@ fun VitroGlassPopoverMenu(
                 token = token,
                 visible = visible,
                 anchorBoundsInRoot = anchorBoundsInRoot,
+                closeAnchorBoundsInRoot = closeAnchorBoundsInRoot,
+                liveAnchorBoundsProvider = liveAnchorBoundsProvider,
                 items = items,
                 palette = palette,
                 style = readingStyle,
@@ -619,6 +661,8 @@ fun VitroGlassPopoverMenu(
     VitroGlassPopoverMenuCore(
         visible = visible,
         anchorBoundsInRoot = anchorBoundsInRoot,
+        closeAnchorBoundsInRoot = closeAnchorBoundsInRoot,
+        liveAnchorBoundsProvider = liveAnchorBoundsProvider,
         items = items,
         palette = palette,
         readingStyle = readingStyle,

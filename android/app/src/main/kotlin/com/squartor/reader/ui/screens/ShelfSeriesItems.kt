@@ -174,16 +174,12 @@ internal fun SeriesVolumeGridTile(
         ).value.coerceIn(0f, 1f)
     }
     val hl = dragHighlightProgress.coerceIn(0f, 1f)
-    val normalHairline = if (isLight) {
-        Color.Black.copy(alpha = 0.08f)
-    } else {
-        Color.White.copy(alpha = 0.14f)
-    }
-    val reorderHairline = accentOnGlass.copy(alpha = 0.36f + 0.49f * hl)
-    val baseHairline = lerpColor(normalHairline, reorderHairline, reorderProgress.coerceIn(0f, 1f))
-    val hairline = lerpColor(baseHairline, palette.primary, selectedProgress)
-    val baseBorderWidth = 0.5f + 0.5f * reorderProgress + 0.5f * hl * reorderProgress
-    val borderWidthDp = (baseBorderWidth + (1.8f - baseBorderWidth) * selectedProgress).dp
+    val reorderP = reorderProgress.coerceIn(0f, 1f)
+    val selectedP = selectedProgress.coerceIn(0f, 1f)
+    val showGridCoverBorder = reorderP > 0.005f || selectedP > 0.005f
+    val reorderHairline = accentOnGlass.copy(alpha = (0.36f + 0.49f * hl) * reorderP)
+    val hairline = lerpColor(reorderHairline, palette.primary, selectedP)
+    val borderWidthDp = ((1.0f + 0.5f * hl) * reorderP + (1.8f - (1.0f + 0.5f * hl) * reorderP) * selectedP).coerceAtLeast(0.8f).dp
     val tileInteraction = remember { MutableInteractionSource() }
     val isPressed by tileInteraction.collectIsPressedAsState()
     val pressScale = if (skipCoverAndAnimationsForClosing || !interactive || isReorderMode) {
@@ -279,10 +275,16 @@ internal fun SeriesVolumeGridTile(
                         .graphicsLayer {
                             alpha = (coverAlpha * currentCoverAlphaProvider()).coerceIn(0f, 1f)
                         }
-                        .border(
-                            width = borderWidthDp,
-                            color = hairline,
-                            shape = coverShape,
+                        .then(
+                            if (showGridCoverBorder) {
+                                Modifier.border(
+                                    width = borderWidthDp,
+                                    color = hairline,
+                                    shape = coverShape,
+                                )
+                            } else {
+                                Modifier
+                            },
                         ),
                 ) {
                     BookCover(
@@ -367,7 +369,11 @@ internal fun SeriesVolumeGridTile(
                         }
                         .clip(CircleShape)
                         .background(
-                            lerpColor(Color.Black.copy(alpha = 0.42f), palette.primary, selectedProgress),
+                            lerpColor(
+                                Color.Black.copy(alpha = 0.42f),
+                                com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight),
+                                selectedProgress,
+                            ),
                         )
                         .border(
                             width = 1.6.dp,
@@ -377,10 +383,11 @@ internal fun SeriesVolumeGridTile(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selectedProgress > 0.01f) {
+                        val seriesCheckFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight)
                         Icon(
                             imageVector = SquartorIcons.Check,
                             contentDescription = "已选中",
-                            tint = Color.White,
+                            tint = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(seriesCheckFill),
                             modifier = Modifier
                                 .size(13.dp)
                                 .graphicsLayer {
@@ -596,11 +603,13 @@ internal fun SeriesVolumeGridTile(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val statusText = when {
+                    book.isShelved && progressPct > 0 -> "已搁置 · $progressPct%"
+                    book.isShelved -> "已搁置"
                     book.isFinished || progressPct >= 100 -> "100%"
                     progressPct > 0 -> "已读 $progressPct%"
                     else -> "未读"
                 }
-                val statusInProgress = !book.isFinished && progressPct in 1..99
+                val statusInProgress = !book.isShelved && !book.isFinished && progressPct in 1..99
                 val normalMoreVis = if (skipCoverAndAnimationsForClosing) {
                     0f
                 } else {
@@ -711,7 +720,9 @@ internal fun SeriesVolumeRow(
     }
     val eyebrowLabel = remember(authorClean, book.formatLabel) {
         when {
-            authorClean != null && !authorClean.equals("本地 ${book.formatLabel}", ignoreCase = true) ->
+            authorClean != null &&
+                !authorClean.equals("本地 ${book.formatLabel}", ignoreCase = true) &&
+                !authorClean.equals(book.formatLabel, ignoreCase = true) ->
                 "$authorClean · ${book.formatLabel}"
             authorClean != null -> authorClean
             else -> book.formatLabel
@@ -730,7 +741,6 @@ internal fun SeriesVolumeRow(
     val secondaryText = palette.text.copy(alpha = if (isLight) 0.56f else 0.62f)
     val subtitleText = palette.text.copy(alpha = if (isLight) 0.64f else 0.68f)
     val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.50f)
-    val baseCoverRimColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.16f)
     val dividerColor = SquartorSurfaces.hairline(isLight)
     val reorderProgress by animateFloatAsState(
         targetValue = if (isReorderMode) 1f else 0f,
@@ -750,8 +760,6 @@ internal fun SeriesVolumeRow(
     val selP = selectedProgress.coerceIn(0f, 1f)
     val hl = dragHighlightProgress.coerceIn(0f, 1f)
     val coverRimEmphasis = maxOf(selP, hl * 0.75f)
-    val coverRimColor = lerpColor(baseCoverRimColor, accentOnGlass.copy(alpha = 0.92f), coverRimEmphasis)
-    val coverRimWidthDp = (0.6f + 1.1f * coverRimEmphasis).dp
     val coverWidthDp = listRowMetrics.coverWidthDp
     val coverHeightDp = listRowMetrics.coverHeightDp
     val rowVerticalPadDp = rowVerticalPadOverride ?: listRowMetrics.rowVerticalPadDp
@@ -838,10 +846,16 @@ internal fun SeriesVolumeRow(
                         alpha = (heroSlotAlpha(book.id) * coverAlpha * currentCoverAlphaProvider()).coerceIn(0f, 1f)
                     }
                     .clip(SERIES_LIST_COVER_SHAPE)
-                    .border(
-                        width = coverRimWidthDp,
-                        color = coverRimColor,
-                        shape = SERIES_LIST_COVER_SHAPE,
+                    .then(
+                        if (coverRimEmphasis > 0.005f) {
+                            Modifier.border(
+                                width = 1.7.dp,
+                                color = accentOnGlass.copy(alpha = 0.92f * coverRimEmphasis),
+                                shape = SERIES_LIST_COVER_SHAPE,
+                            )
+                        } else {
+                            Modifier
+                        },
                     ),
             ) {
                 BookCover(
@@ -929,7 +943,7 @@ internal fun SeriesVolumeRow(
                                                 Icon(
                                                     imageVector = SquartorIcons.Check,
                                                     contentDescription = "已选中",
-                                                    tint = Color.White,
+                                                    tint = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(badgeFill),
                                                     modifier = Modifier.size(14.dp),
                                                 )
                                             }

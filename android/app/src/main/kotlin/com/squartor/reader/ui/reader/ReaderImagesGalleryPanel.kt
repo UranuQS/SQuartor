@@ -24,6 +24,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -223,6 +226,8 @@ internal fun ReaderImagesGallerySheet(
     readerPalette: ReaderPalette,
     style: ReadingStyle,
     backdrop: GlassSceneBackdrop?,
+    isInteractive: Boolean = true,
+    hiddenImageSrc: String? = null,
     onOpenImage: (BookImageItem, Int, Rect?) -> Unit,
     onJumpToImageLocation: (BookImageItem) -> Unit,
     onClose: () -> Unit,
@@ -337,7 +342,7 @@ internal fun ReaderImagesGallerySheet(
                     else -> {
                         val isSheetRobolectric = remember { isRobolectricRuntime() }
                         val pendingThumbLoadCount = remember { mutableIntStateOf(0) }
-                        val sharedShimmerPhaseState = if (!isSheetRobolectric && pendingThumbLoadCount.intValue > 0) {
+                        val sharedShimmerPhaseState = if (isInteractive && !isSheetRobolectric && pendingThumbLoadCount.intValue > 0) {
                             val inf = rememberInfiniteTransition(label = "gallerySharedThumbShimmer")
                             inf.animateFloat(
                                 initialValue = -0.5f,
@@ -374,6 +379,7 @@ internal fun ReaderImagesGallerySheet(
                                 GalleryWaterfallCard(
                                     item = item,
                                     glass = glass,
+                                    isHidden = hiddenImageSrc != null && hiddenImageSrc == item.imageSrc,
                                     sharedShimmerPhaseState = sharedShimmerPhaseState,
                                     onPendingShimmerChanged = { loadingNow ->
                                         pendingThumbLoadCount.intValue =
@@ -442,8 +448,6 @@ internal fun ReaderImagesGallerySheet(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(38.dp)
-                                .clip(CircleShape)
-                                .background(glass.solidOrb)
                                 .glassPressable(
                                     onClick = onClose,
                                     shape = CircleShape,
@@ -451,7 +455,9 @@ internal fun ReaderImagesGallerySheet(
                                     haptic = HapticFeedbackType.TextHandleMove,
                                     isDarkSurface = glass.dark,
                                     contentDescription = "关闭插图画廊",
-                                ),
+                                )
+                                .clip(CircleShape)
+                                .background(glass.solidOrb),
                         ) {
                             Icon(
                                 imageVector = SquartorIcons.Close,
@@ -481,16 +487,16 @@ internal fun ReaderImagesGallerySheet(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .height(32.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (selected) glass.solidSelectedFill else glass.solidCard,
-                                        )
                                         .glassPressable(
                                             onClick = { activeFilter = tab },
                                             shape = CircleShape,
                                             tier = GlassPressTier.CapsuleItem,
                                             haptic = HapticFeedbackType.TextHandleMove,
                                             isDarkSurface = glass.dark,
+                                        )
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) glass.solidSelectedFill else glass.solidCard,
                                         )
                                         .padding(horizontal = 14.dp),
                                 ) {
@@ -514,6 +520,7 @@ internal fun ReaderImagesGallerySheet(
 private fun GalleryWaterfallCard(
     item: BookImageItem,
     glass: ReaderGlassColors,
+    isHidden: Boolean = false,
     sharedShimmerPhaseState: State<Float>?,
     onPendingShimmerChanged: (Boolean) -> Unit,
     onOpen: (Rect?) -> Unit,
@@ -598,7 +605,7 @@ private fun GalleryWaterfallCard(
             contentAlignment = Alignment.Center,
         ) {
             val img = bitmap
-            if (img == null || revealProgress.value < 0.999f) {
+            if (!isHidden && (img == null || revealProgress.value < 0.999f)) {
                 val shimmerPhaseState = if (needsShimmer) sharedShimmerPhaseState else null
                 Box(
                     contentAlignment = Alignment.Center,
@@ -636,7 +643,7 @@ private fun GalleryWaterfallCard(
                         .fillMaxSize()
                         .graphicsLayer {
                             val t = revealProgress.value.coerceIn(0f, 1f)
-                            alpha = t
+                            alpha = if (isHidden) 0f else t
                             val s = 0.97f + 0.03f * t
                             scaleX = s
                             scaleY = s
@@ -644,7 +651,7 @@ private fun GalleryWaterfallCard(
                 )
             }
 
-            if (item.isColorPage) {
+            if (item.isColorPage && !isHidden) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -663,17 +670,19 @@ private fun GalleryWaterfallCard(
             }
 
             // Bottom subtle legibility gradient
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(32.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.34f)),
+            if (!isHidden) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.34f)),
+                            ),
                         ),
-                    ),
-            )
+                )
+            }
         }
 
         // Bottom caption + Jump-to-text quick pill
@@ -698,10 +707,6 @@ private fun GalleryWaterfallCard(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(
-                        if (glass.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f),
-                    )
                     .glassPressable(
                         onClick = onJump,
                         shape = CircleShape,
@@ -709,6 +714,10 @@ private fun GalleryWaterfallCard(
                         haptic = HapticFeedbackType.TextHandleMove,
                         isDarkSurface = glass.dark,
                         contentDescription = "跳至原文",
+                    )
+                    .clip(CircleShape)
+                    .background(
+                        if (glass.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f),
                     )
                     .padding(start = 7.dp, top = 3.dp, end = 4.dp, bottom = 3.dp),
             ) {
@@ -774,27 +783,22 @@ private fun compactReaderChapterEndpoint(title: String, fallbackIndex: Int): Str
 }
 
 /**
- * Online Comic Chapter Directory sheet mounted in the top-right fused capsule slot (`ReaderOverlayState.ImagesGallery`),
- * featuring Scheme 2A smart `单行本` / `连载话` auto-grouping, real-title 50-item range tabs, `正序/倒序`,
- * and instant active-chapter focus so the bottom-left TOC stays dedicated to manga page thumbnails!
+ * Online Comic Chapter Directory body embedded inside the bottom-left TOC sheet (`ReaderTocFloatingPanel`)
+ * so manga mode matches novel mode 1:1 (bottom-left = Chapters/TOC + Annotations, top-right middle = Page Gallery).
+ * Features Scheme 2A smart `单行本` / `连载话` auto-grouping, real-title 50-item range tabs, and active-chapter focus.
  */
 @Composable
-internal fun ReaderWebComicChaptersSheet(
+internal fun ReaderWebComicChaptersDirectoryBody(
     bookTitle: String,
     chapters: List<com.squartor.reader.model.ReaderChapter>,
     currentChapterIndex: Int,
-    palette: AppPalette,
-    readerPalette: ReaderPalette,
+    reverseOrder: Boolean,
+    isInteractive: Boolean,
+    glass: ReaderGlassColors,
+    accent: Color,
     onSelectChapter: (Int) -> Unit,
-    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = remember(palette, readerPalette) {
-        ReaderGlassColors.from(palette, readerPalette, 1f)
-    }
-    val accent = remember(palette.primary, glass.dark) {
-        resolveReaderCrispAccent(palette, glass.dark)
-    }
     val chipBg = glass.solidCard
 
     val groups = remember(chapters) { partitionReaderWebComicChapters(chapters) }
@@ -802,7 +806,6 @@ internal fun ReaderWebComicChaptersSheet(
         groups.indexOfFirst { g -> g.chapters.any { it.index == currentChapterIndex } }.coerceAtLeast(0)
     }
     var selectedGroupIdx by remember(bookTitle, groups.size) { mutableIntStateOf(initialGroupIndex) }
-    var reverseOrder by remember(bookTitle) { mutableStateOf(false) }
 
     val safeGroupIdx = selectedGroupIdx.coerceIn(0, (groups.size - 1).coerceAtLeast(0))
     val activeGroupChapters = remember(groups, safeGroupIdx, reverseOrder) {
@@ -823,251 +826,32 @@ internal fun ReaderWebComicChaptersSheet(
     val visibleChapters = chunks.getOrNull(safeChunkIdx).orEmpty()
     val gridState = rememberLazyGridState()
 
-    LaunchedEffect(safeGroupIdx, safeChunkIdx, currentChapterIndex) {
+    LaunchedEffect(isInteractive, safeGroupIdx, safeChunkIdx, currentChapterIndex) {
         val pos = visibleChapters.indexOfFirst { it.index == currentChapterIndex }
         if (pos >= 0) {
-            gridState.scrollToItem((pos - 3).coerceAtLeast(0))
+            // Keep rows 1–2 pinned cleanly at index 0 (zero mid-row scroll or top blur on opening);
+            // for deeper chapters, align to the start of the preceding 3-column row.
+            val targetIdx = if (pos < 6) 0 else ((pos / 3 - 1) * 3).coerceAtLeast(0)
+            gridState.scrollToItem(targetIdx)
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Header row: Title + Count + Reverse pill + Close orb
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "章节目录",
-                    color = glass.text,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "${bookTitle.ifBlank { "在线漫画" }} · 共 ${chapters.size} 话",
-                    color = glass.muted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .height(32.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidOrb)
-                    .glassPressable(
-                        onClick = { reverseOrder = !reverseOrder },
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        haptic = HapticFeedbackType.TextHandleMove,
-                        isDarkSurface = glass.dark,
-                    )
-                    .padding(horizontal = 11.dp),
-            ) {
-                Icon(
-                    imageVector = SquartorIcons.SwapVert,
-                    contentDescription = null,
-                    tint = glass.text,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = if (reverseOrder) "倒序" else "正序",
-                    color = glass.text,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidOrb)
-                    .glassPressable(
-                        onClick = onClose,
-                        shape = CircleShape,
-                        tier = GlassPressTier.Orb,
-                        haptic = HapticFeedbackType.TextHandleMove,
-                        isDarkSurface = glass.dark,
-                        contentDescription = "关闭章节目录",
-                    ),
-            ) {
-                Icon(
-                    imageVector = SquartorIcons.Close,
-                    contentDescription = "关闭",
-                    tint = glass.text,
-                    modifier = Modifier.size(17.dp),
-                )
-            }
-        }
-
-        // Scheme 2A Smart Group Pills (`单行本 · N` / `连载话 · M`) when mixed
-        val groupHaptics = LocalHapticFeedback.current
-        if (groups.size > 1) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                groups.forEachIndexed { gIdx, group ->
-                    androidx.compose.runtime.key(group.id) {
-                        val selected = gIdx == safeGroupIdx
-                        val pillBg by animateColorAsState(
-                            targetValue = if (selected) glass.solidSelectedFill else chipBg,
-                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                            label = "readerTocGroupBg",
-                        )
-                        val pillText by animateColorAsState(
-                            targetValue = if (selected) glass.solidSelectedInk else glass.text.copy(alpha = 0.84f),
-                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                            label = "readerTocGroupText",
-                        )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clip(CircleShape)
-                                .background(pillBg)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    if (selectedGroupIdx != gIdx) {
-                                        groupHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedGroupIdx = gIdx
-                                        selectedChunkIdx = 0
-                                    }
-                                }
-                                .padding(horizontal = 15.dp),
-                        ) {
-                            Text(
-                                text = group.label,
-                                color = pillText,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Real-title 50-item range strip (`01–49`, `50–98`, ...) with spring-gliding shared underline indicator!
-        val haptics = LocalHapticFeedback.current
-        if (chunks.size > 1) {
-            val rangeScrollState = rememberScrollState()
-            val rangeTabBounds = remember(safeGroupIdx, chunks.size, reverseOrder) {
-                mutableStateMapOf<Int, Pair<Float, Float>>()
-            }
-            val indLeftAnim = remember(bookTitle, safeGroupIdx, reverseOrder) { Animatable(0f) }
-            val indWidthAnim = remember(bookTitle, safeGroupIdx, reverseOrder) { Animatable(0f) }
-            var indInitialized by remember(bookTitle, safeGroupIdx, reverseOrder) { mutableStateOf(false) }
-
-            LaunchedEffect(safeChunkIdx, safeGroupIdx, chunks.size, reverseOrder) {
-                snapshotFlow { rangeTabBounds[safeChunkIdx] }.collectLatest { bounds ->
-                    if (bounds == null || bounds.second <= 0f) return@collectLatest
-                    val (targetLeft, targetW) = bounds
-                    val barW = (targetW * 0.56f).coerceIn(18f, targetW)
-                    val barLeft = targetLeft + (targetW - barW) * 0.5f
-                    if (!indInitialized) {
-                        indLeftAnim.snapTo(barLeft)
-                        indWidthAnim.snapTo(barW)
-                        indInitialized = true
-                    } else {
-                        coroutineScope {
-                            launch {
-                                indLeftAnim.animateTo(
-                                    targetValue = barLeft,
-                                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
-                                )
-                            }
-                            launch {
-                                indWidthAnim.animateTo(
-                                    targetValue = barW,
-                                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
-                                )
-                            }
-                        }
-                    }
-                    val viewport = rangeScrollState.viewportSize
-                    if (viewport > 0) {
-                        val centerTarget = (targetLeft + targetW * 0.5f - viewport * 0.5f)
-                            .roundToInt()
-                            .coerceIn(0, rangeScrollState.maxValue)
-                        rangeScrollState.animateScrollTo(centerTarget)
-                    }
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rangeScrollState)
-                    .padding(horizontal = 18.dp, vertical = 6.dp)
-                    .drawBehind {
-                        if (indInitialized && indWidthAnim.value > 1f) {
-                            val hPx = 2.4.dp.toPx()
-                            val yPx = size.height - hPx
-                            drawRoundRect(
-                                color = accent,
-                                topLeft = Offset(indLeftAnim.value, yPx),
-                                size = Size(indWidthAnim.value, hPx),
-                                cornerRadius = CornerRadius(hPx * 0.5f, hPx * 0.5f),
-                            )
-                        }
-                    },
-            ) {
-                chunks.forEachIndexed { cIdx, chunk ->
-                    val first = chunk.first()
-                    val last = chunk.last()
-                    val rangeLabel = "${compactReaderChapterEndpoint(first.title, first.index)}–${compactReaderChapterEndpoint(last.title, last.index)}"
-                    val selected = cIdx == safeChunkIdx
-                    val tabTextColor by animateColorAsState(
-                        targetValue = if (selected) accent else glass.muted,
-                        animationSpec = tween(180, easing = FastOutSlowInEasing),
-                        label = "readerTocRangeTextColor",
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .onPlaced { coords ->
-                                rangeTabBounds[cIdx] = coords.positionInParent().x to coords.size.width.toFloat()
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) {
-                                if (selectedChunkIdx != cIdx) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedChunkIdx = cIdx
-                                }
-                            }
-                            .padding(top = 2.dp, bottom = 7.dp),
-                    ) {
-                        Text(
-                            text = rangeLabel,
-                            color = tabTextColor,
-                            fontSize = 12.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3-column chapter pill grid with directional slide + crossfade on range/group switch
+    val hasSubHeaders = groups.size > 1 || chunks.size > 1
+    // Full-bleed Box + floating subheaders (matching `书内插图` & DESIGN.md §4.2/§5):
+    // ScrollEdgeTokens.TocSheet fades scrolling chapter pills cleanly BEHIND the floating top bar
+    // and group/range headers instead of leaving a dark mid-air blur band below the filter strip.
+    val topClearanceDp = if (!hasSubHeaders) {
+        62.dp
+    } else {
+        59.dp +
+            (if (groups.size > 1) 42.dp else 0.dp) +
+            (if (chunks.size > 1) 36.dp else 0.dp) +
+            6.dp
+    }
+    Box(
+        modifier = modifier.fillMaxSize(),
+    ) {
+        // 3-column chapter pill grid (full-bleed under floating top bar + subheaders)
         AnimatedContent(
             targetState = Triple(safeGroupIdx, safeChunkIdx, reverseOrder),
             transitionSpec = {
@@ -1103,14 +887,21 @@ internal fun ReaderWebComicChaptersSheet(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 state = chunkGridState,
+                userScrollEnabled = isInteractive,
                 flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+                contentPadding = PaddingValues(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = topClearanceDp,
+                    bottom = 16.dp,
+                ),
                 modifier = Modifier
                     .fillMaxSize()
                     .scrollEdgeVeil(
                         spec = ScrollEdgeTokens.TocSheet,
+                        topFadeEndOverride = if (hasSubHeaders) topClearanceDp else 64.dp,
                         enableTop = chunkGridState.canScrollBackward,
                         enableBottom = chunkGridState.canScrollForward,
                         enabled = true,
@@ -1124,6 +915,14 @@ internal fun ReaderWebComicChaptersSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(42.dp)
+                            .glassPressable(
+                                onClick = { onSelectChapter(ch.index) },
+                                shape = pillShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                enabled = isInteractive,
+                                haptic = HapticFeedbackType.TextHandleMove,
+                                isDarkSurface = glass.dark,
+                            )
                             .clip(pillShape)
                             .background(
                                 if (isCurrent) {
@@ -1131,13 +930,6 @@ internal fun ReaderWebComicChaptersSheet(
                                 } else {
                                     chipBg
                                 },
-                            )
-                            .glassPressable(
-                                onClick = { onSelectChapter(ch.index) },
-                                shape = pillShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                haptic = HapticFeedbackType.TextHandleMove,
-                                isDarkSurface = glass.dark,
                             )
                             .padding(horizontal = 8.dp),
                     ) {
@@ -1151,6 +943,407 @@ internal fun ReaderWebComicChaptersSheet(
                         )
                     }
                 }
+            }
+        }
+
+        if (hasSubHeaders) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(top = 59.dp),
+            ) {
+                // Scheme 2A Smart Group Pills (`单行本 · N` / `连载话 · M`) when mixed
+                if (groups.size > 1) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        groups.forEachIndexed { gIdx, group ->
+                            androidx.compose.runtime.key(group.id) {
+                                val selected = gIdx == safeGroupIdx
+                                val pillBg by animateColorAsState(
+                                    targetValue = if (selected) glass.solidSelectedFill else chipBg,
+                                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                    label = "readerTocGroupBg",
+                                )
+                                val pillText by animateColorAsState(
+                                    targetValue = if (selected) glass.solidSelectedInk else glass.text.copy(alpha = 0.84f),
+                                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                    label = "readerTocGroupText",
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .glassPressable(
+                                            onClick = {
+                                                if (selectedGroupIdx != gIdx) {
+                                                    selectedGroupIdx = gIdx
+                                                    selectedChunkIdx = 0
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            tier = GlassPressTier.CapsuleItem,
+                                            enabled = isInteractive,
+                                            haptic = HapticFeedbackType.TextHandleMove,
+                                            isDarkSurface = glass.dark,
+                                        )
+                                        .clip(CircleShape)
+                                        .background(pillBg)
+                                        .padding(horizontal = 15.dp),
+                                ) {
+                                    Text(
+                                        text = group.label,
+                                        color = pillText,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Real-title 50-item range strip (`01–49`, `50–98`, ...) with spring-gliding shared underline indicator!
+                val haptics = LocalHapticFeedback.current
+                if (chunks.size > 1) {
+                    val rangeScrollState = rememberScrollState()
+                    val rangeTabBounds = remember(safeGroupIdx, chunks.size, reverseOrder) {
+                        mutableStateMapOf<Int, Pair<Float, Float>>()
+                    }
+                    val indLeftAnim = remember(bookTitle, safeGroupIdx, reverseOrder) { Animatable(0f) }
+                    val indWidthAnim = remember(bookTitle, safeGroupIdx, reverseOrder) { Animatable(0f) }
+                    var indInitialized by remember(bookTitle, safeGroupIdx, reverseOrder) { mutableStateOf(false) }
+
+                    LaunchedEffect(safeChunkIdx, safeGroupIdx, chunks.size, reverseOrder) {
+                        snapshotFlow { rangeTabBounds[safeChunkIdx] }.collectLatest { bounds ->
+                            if (bounds == null || bounds.second <= 0f) return@collectLatest
+                            val (targetLeft, targetW) = bounds
+                            val barW = (targetW * 0.56f).coerceIn(18f, targetW)
+                            val barLeft = targetLeft + (targetW - barW) * 0.5f
+                            if (!indInitialized) {
+                                indLeftAnim.snapTo(barLeft)
+                                indWidthAnim.snapTo(barW)
+                                indInitialized = true
+                            } else {
+                                coroutineScope {
+                                    launch {
+                                        indLeftAnim.animateTo(
+                                            targetValue = barLeft,
+                                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
+                                        )
+                                    }
+                                    launch {
+                                        indWidthAnim.animateTo(
+                                            targetValue = barW,
+                                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
+                                        )
+                                    }
+                                }
+                            }
+                            val viewport = rangeScrollState.viewportSize
+                            if (viewport > 0) {
+                                val centerTarget = (targetLeft + targetW * 0.5f - viewport * 0.5f)
+                                    .roundToInt()
+                                    .coerceIn(0, rangeScrollState.maxValue)
+                                rangeScrollState.animateScrollTo(centerTarget)
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rangeScrollState)
+                            .padding(horizontal = 18.dp, vertical = 6.dp)
+                            .drawBehind {
+                                if (indInitialized && indWidthAnim.value > 1f) {
+                                    val hPx = 2.4.dp.toPx()
+                                    val yPx = size.height - hPx
+                                    drawRoundRect(
+                                        color = accent,
+                                        topLeft = Offset(indLeftAnim.value, yPx),
+                                        size = Size(indWidthAnim.value, hPx),
+                                        cornerRadius = CornerRadius(hPx * 0.5f, hPx * 0.5f),
+                                    )
+                                }
+                            },
+                    ) {
+                        chunks.forEachIndexed { cIdx, chunk ->
+                            val first = chunk.first()
+                            val last = chunk.last()
+                            val rangeLabel = "${compactReaderChapterEndpoint(first.title, first.index)}–${compactReaderChapterEndpoint(last.title, last.index)}"
+                            val selected = cIdx == safeChunkIdx
+                            val tabTextColor by animateColorAsState(
+                                targetValue = if (selected) accent else glass.muted,
+                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                label = "readerTocRangeTextColor",
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .onPlaced { coords ->
+                                        rangeTabBounds[cIdx] = coords.positionInParent().x to coords.size.width.toFloat()
+                                    }
+                                    .clickable(
+                                        enabled = isInteractive,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        if (selectedChunkIdx != cIdx) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedChunkIdx = cIdx
+                                        }
+                                    }
+                                    .padding(top = 2.dp, bottom = 7.dp),
+                            ) {
+                                Text(
+                                    text = rangeLabel,
+                                    color = tabTextColor,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Online Comic Current-Chapter Page Gallery mounted in the top-right fused capsule middle slot
+ * (`ReaderOverlayState.ImagesGallery`), unified with Novel mode's `书内插图` gallery slot.
+ */
+@Composable
+internal fun ReaderWebComicPageGridSheet(
+    bookTitle: String,
+    chapterTitle: String,
+    pageImageSrcs: List<String>,
+    currentPageIndex: Int,
+    isInteractive: Boolean,
+    palette: AppPalette,
+    readerPalette: ReaderPalette,
+    onSelectPage: (Int) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val glass = remember(palette, readerPalette) {
+        ReaderGlassColors.from(palette, readerPalette, 1f)
+    }
+    val selectedAccent = remember(palette.primary, glass.dark) {
+        resolveReaderCrispAccent(palette, glass.dark)
+    }
+    val gridState = rememberLazyGridState()
+    val tileShape = RoundedCornerShape(10.dp)
+
+    LaunchedEffect(isInteractive, pageImageSrcs.size, currentPageIndex) {
+        if (currentPageIndex in pageImageSrcs.indices) {
+            gridState.scrollToItem((currentPageIndex - 2).coerceAtLeast(0))
+        }
+    }
+
+    val topClearanceDp = 74.dp
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Content: Full-bleed under floating header so ScrollEdgeTokens.TocSheet (topFadeEnd = 74.dp)
+        // fades scrolled cards cleanly BEHIND the floating header (1:1 unified with ReaderImagesGallerySheet).
+        if (pageImageSrcs.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = topClearanceDp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LiquidGlassActivityIndicator(
+                        color = selectedAccent,
+                        modifier = Modifier.size(26.dp),
+                    )
+                    Text(
+                        text = "正在加载本话页面",
+                        color = glass.muted,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = gridState,
+                userScrollEnabled = isInteractive,
+                flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = topClearanceDp, bottom = 20.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scrollEdgeVeil(
+                        spec = ScrollEdgeTokens.TocSheet,
+                        enableTop = gridState.canScrollBackward,
+                        enableBottom = gridState.canScrollForward,
+                        enabled = true,
+                    ),
+            ) {
+                items(count = pageImageSrcs.size, key = { it }) { idx ->
+                    val selected = idx == currentPageIndex
+                    val src = pageImageSrcs[idx]
+                    val thumbBmp by produceState<ImageBitmap?>(
+                        initialValue = ReaderGalleryThumbCache.get(src),
+                        src,
+                    ) {
+                        value = ReaderGalleryThumbCache.get(src) ?: ReaderGalleryThumbCache.load(src)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.69f)
+                            .clip(tileShape)
+                            .background(glass.solidCard)
+                            .border(
+                                width = if (selected) 2.dp else 0.6.dp,
+                                color = if (selected) {
+                                    selectedAccent
+                                } else if (glass.dark) {
+                                    Color.White.copy(alpha = 0.12f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.08f)
+                                },
+                                shape = tileShape,
+                            )
+                            .glassPressable(
+                                onClick = { onSelectPage(idx) },
+                                shape = tileShape,
+                                tier = GlassPressTier.Row,
+                                enabled = isInteractive,
+                                haptic = HapticFeedbackType.TextHandleMove,
+                                isDarkSurface = glass.dark,
+                                contentDescription = "第 ${idx + 1} 页",
+                            ),
+                    ) {
+                        val bmp = thumbBmp
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = "第 ${idx + 1} 页",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = "${idx + 1}",
+                                color = glass.subtle,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(5.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (selected) {
+                                        selectedAccent.copy(alpha = 0.92f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.56f)
+                                    },
+                                )
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = "${idx + 1}",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                style = TextStyle(
+                                    fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            ReaderPanelGridFastScrollbar(
+                gridState = gridState,
+                totalCount = pageImageSrcs.size,
+                columns = 2,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(top = topClearanceDp, bottom = 18.dp, end = 3.dp),
+            )
+        }
+
+        // Floating header overlay (1:1 geometry with ReaderImagesGallerySheet)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "本话图览",
+                    color = glass.text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                val subtitlePrefix = chapterTitle.ifBlank { bookTitle.ifBlank { "在线漫画" } }
+                Text(
+                    text = if (pageImageSrcs.isNotEmpty()) "$subtitlePrefix · 共 ${pageImageSrcs.size} 页" else subtitlePrefix,
+                    color = glass.muted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .glassPressable(
+                        onClick = onClose,
+                        shape = CircleShape,
+                        tier = GlassPressTier.Orb,
+                        enabled = isInteractive,
+                        haptic = HapticFeedbackType.TextHandleMove,
+                        isDarkSurface = glass.dark,
+                        contentDescription = "关闭本话图览",
+                    )
+                    .clip(CircleShape)
+                    .background(glass.solidOrb),
+            ) {
+                Icon(
+                    imageVector = SquartorIcons.Close,
+                    contentDescription = "关闭",
+                    tint = glass.text,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

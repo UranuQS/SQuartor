@@ -182,6 +182,7 @@ internal fun VitroPopoverGlassPane(
 internal fun VitroGlassMorphingPanelCore(
     visible: Boolean,
     anchorBoundsInRoot: Rect?,
+    closeAnchorBoundsInRoot: Rect? = null,
     palette: AppPalette,
     readingStyle: ReadingStyle,
     onDismiss: () -> Unit,
@@ -199,6 +200,8 @@ internal fun VitroGlassMorphingPanelCore(
     tintOverride: Color,
     anchorTintOverride: Color = Color.Unspecified,
     scrimAlpha: Float = 0f,
+    wrapContentWidth: Boolean = false,
+    thickBlurScale: Float = 1f,
     animateOnEnter: Boolean,
     onPresentingChanged: ((Boolean) -> Unit)?,
     onOrbVisibilityChanged: ((Float) -> Unit)?,
@@ -220,10 +223,14 @@ internal fun VitroGlassMorphingPanelCore(
     }
 
     val anchorRectRef = remember { arrayOfNulls<Rect>(1) }
+    val closeAnchorRectRef = remember { arrayOfNulls<Rect>(1) }
     val targetRectRef = remember { arrayOfNulls<Rect>(1) }
     val frozenCloseTargetRectRef = remember { arrayOfNulls<Rect>(1) }
     val frozenCloseContentSizeRef = remember { arrayOfNulls<IntSize>(1) }
     val targetRectTick = remember { mutableIntStateOf(0) }
+    closeAnchorRectRef[0] = closeAnchorBoundsInRoot
+        ?.takeIf { it != Rect.Zero }
+        ?.translate(-overlayOriginInRoot.x, -overlayOriginInRoot.y)
     val driverPanelCornerPx = with(density) { panelCornerDp.toPx() }
     val driver = rememberLiquidGlassPopupDriver(
         visible = visible,
@@ -233,6 +240,7 @@ internal fun VitroGlassMorphingPanelCore(
         itemCount = 1,
         anchorRectProvider = { anchorRectRef[0] },
         targetRectProvider = { targetRectRef[0] },
+        closeAnchorRectProvider = { closeAnchorRectRef[0] },
         densityVal = density.density,
         panelRadiusPx = driverPanelCornerPx,
         onSettledClosedSync = {
@@ -409,7 +417,7 @@ internal fun VitroGlassMorphingPanelCore(
         fun evaluateSnapshot(): LiquidPopupFrameSnapshot? {
             @Suppress("UNUSED_EXPRESSION")
             targetRectTick.intValue
-            val a = anchorRectRef[0] ?: return null
+            val a = (if (!visible) closeAnchorRectRef[0] else null) ?: anchorRectRef[0] ?: return null
             val t = targetRectRef[0] ?: return null
             val neckLocalX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x }
             val snap = driver.evaluateSnapshot(
@@ -502,18 +510,9 @@ internal fun VitroGlassMorphingPanelCore(
                         },
                         panelTintOverride = tintOverride,
                         anchorTintOverride = if (anchorTintOverride.isSpecified) anchorTintOverride else tintOverride,
-                        pointerOverlayProvider = {
-                            val t = targetRectRef[0]
-                            if (localPointer != Offset.Unspecified && t != null) {
-                                Offset(
-                                    x = t.left + dragPullX.value + localPointer.x,
-                                    y = t.top + dragPullY.value + localPointer.y,
-                                )
-                            } else {
-                                Offset.Unspecified
-                            }
-                        },
-                        pointerPressedProvider = { isTouching },
+                        thickBlurScale = thickBlurScale,
+                        pointerOverlayProvider = { Offset.Unspecified },
+                        pointerPressedProvider = { false },
                         reserveRectProvider = { targetRectRef[0] },
                         openGlowProvider = { boxLeft, boxTop ->
                             val aOverlay = anchorRectRef[0]
@@ -584,9 +583,9 @@ internal fun VitroGlassMorphingPanelCore(
                         backdrop = backdrop,
                         stableTint = basePopoverTint,
                         glassState = glassState,
-                        fingerPointerProvider = { localPointer },
-                        fingerPressed = isTouching,
-                        showFingerHighlight = true,
+                        fingerPointerProvider = { Offset.Unspecified },
+                        fingerPressed = false,
+                        showFingerHighlight = false,
                     )
                 }
 
@@ -834,7 +833,7 @@ internal fun VitroGlassMorphingPanelCore(
                 } else if (anchorContent != null && !keepRealAnchorInStretchFallback) {
                     VitroPopoverAnchorContentOverlay(
                         snapshotProvider = { evaluateSnapshot() },
-                        anchorRectProvider = { anchorRectRef[0] },
+                        anchorRectProvider = { (if (!visible) closeAnchorRectRef[0] else null) ?: anchorRectRef[0] },
                         surfaceAlphaProvider = { resolveSmoothSurfaceAlpha() },
                         hasBorderlessAnchor = hasBorderlessAnchor,
                         anchorOverlayActiveProvider = { resolveSmoothOrbVisibility() < 0.5f },
@@ -881,7 +880,7 @@ internal fun VitroGlassMorphingPanelCore(
                     Constraints.fixed(effectiveWidthPx, maxPanelHeightPx)
                 } else {
                     Constraints(
-                        minWidth = effectiveWidthPx,
+                        minWidth = if (wrapContentWidth) 0 else effectiveWidthPx,
                         maxWidth = effectiveWidthPx,
                         minHeight = 0,
                         maxHeight = maxPanelHeightPx,
@@ -917,9 +916,18 @@ internal fun VitroGlassMorphingPanelCore(
             }
             val prevTarget = targetRectRef[0]
             anchorRectRef[0] = targetGeo.anchorRect
+            closeAnchorRectRef[0] = closeAnchorBoundsInRoot
+                ?.takeIf { it != Rect.Zero }
+                ?.translate(-overlayOriginInRoot.x, -overlayOriginInRoot.y)
             targetRectRef[0] = targetGeo.targetRect
             if (prevTarget != targetGeo.targetRect) {
                 targetRectTick.intValue = targetRectTick.intValue + 1
+            }
+            if (!visible) {
+                driver.syncClosingAnchorInLayout(
+                    anchorRect = targetGeo.anchorRect,
+                    closeAnchorRect = closeAnchorRectRef[0],
+                )
             }
 
             val fallbackSnap = if (!useSinglePassAgsl) evaluateSnapshot() else null
@@ -964,9 +972,10 @@ internal fun VitroGlassMorphingPanelCore(
                 if (useAnchorPortal) {
                     anchorPlaceable.placeRelative(0, 0)
                 } else if (anchorContent != null && !keepRealAnchorInStretchFallback) {
+                    val effectiveAnchor = (if (!visible) closeAnchorRectRef[0] else null) ?: targetGeo.anchorRect
                     anchorPlaceable.placeRelative(
-                        (targetGeo.anchorRect.center.x - anchorPlaceable.width * 0.5f).roundToInt(),
-                        (targetGeo.anchorRect.center.y - anchorPlaceable.height * 0.5f).roundToInt(),
+                        (effectiveAnchor.center.x - anchorPlaceable.width * 0.5f).roundToInt(),
+                        (effectiveAnchor.center.y - anchorPlaceable.height * 0.5f).roundToInt(),
                     )
                 }
                 rimPlaceable.placeRelative(0, 0)

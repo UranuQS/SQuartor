@@ -402,6 +402,7 @@ internal fun resolveEffectiveStatusBarPolarity(
     homeSearchFaceActive: Boolean = false,
     tab1WaterfallTopActive: Boolean = false,
     lightWaterfallUsesColorWash: Boolean = true,
+    tab0HasWaterfallCovers: Boolean = true,
 ): Pair<Boolean, Boolean> {
     if (!isMainOverlayClear) {
         return isLight to isLight
@@ -421,9 +422,11 @@ internal fun resolveEffectiveStatusBarPolarity(
         statsAnnotationsActive -> isLight
         statsActive -> statsStatusBarOverride ?: isLight
         // Tab 0 Online Search face sits on pure unified canvas (dark icons in light mode);
+        // Empty first-launch library (0 waterfall covers) sits on pure #FFFFFF / #000000 canvas;
         // Light Color-Wash waterfalls (`duotone`/`tritone`) keep crisp white status icons,
         // while Light Clear Colorless waterfalls (`split`/`cinema`) use dark icons over bright airy covers.
         homeActive && homeSearchFaceActive -> isLight
+        homeActive && !tab0HasWaterfallCovers -> isLight
         homeActive -> if (isLight && !lightWaterfallUsesColorWash) true else false
         effectiveTab == 1 && tab1WaterfallTopActive -> if (isLight && !lightWaterfallUsesColorWash) true else false
         else -> isLight
@@ -508,6 +511,7 @@ internal fun MainSystemBarsSyncEffects(
                 homeSearchFaceActive = homeSearchActive,
                 tab1WaterfallTopActive = sharedTopChromeHost?.tab1WaterfallTopActive == true,
                 lightWaterfallUsesColorWash = latestLightWaterfallUsesColorWash.value,
+                tab0HasWaterfallCovers = sharedTopChromeHost?.tab0HasWaterfallCovers ?: true,
             )
         }.distinctUntilChanged().collectLatest { (topLight, botLight) ->
             if (appliedTop == topLight && appliedBot == botLight) return@collectLatest

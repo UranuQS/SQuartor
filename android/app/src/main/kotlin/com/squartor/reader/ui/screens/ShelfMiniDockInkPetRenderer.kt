@@ -177,6 +177,7 @@ internal fun ShelfMiniDockInkPet(
                     var lastStepBucket = Long.MIN_VALUE
                     var lastObservedScrollY = Float.NaN
                     while (isActive) {
+                        var sleptForQuietIdle = false
                         withFrameNanos { nowNanos ->
                             val scrollNow = scrollYPxProvider?.invoke() ?: 0f
                             val scrollMoved = !lastObservedScrollY.isNaN() && abs(scrollNow - lastObservedScrollY) > 0.25f
@@ -194,13 +195,14 @@ internal fun ShelfMiniDockInkPet(
                                 abs(rig.squashSpring.velocity) <= 0.05f &&
                                 (rig.mood == InkPetMood.Idle || rig.mood == InkPetMood.Sleepy)
                             // At quiet idle (gentle breathing/dozing), phase-lock ticks to the same
-                            // 27ms vsync bucket as ShelfAdaptiveHeader's waterfall clock (~36Hz) so
-                            // both fire on the exact same vsync instead of interleaving at 72/144Hz;
-                            // any touch, scroll, blink, poke, or fling wakes to full 144Hz on Frame 0.
+                            // 27ms vsync bucket as ShelfAdaptiveHeader's waterfall clock (~36Hz) and
+                            // sleep between ticks instead of hammering Choreographer at 144Hz;
+                            // any touch, scroll, blink, poke, or fling wakes immediately.
                             val curBucket = nowNanos / 27_000_000L
                             if (quietIdle &&
                                 (curBucket == lastStepBucket || (nowNanos - lastStepNanos) < 13_500_000L)
                             ) {
+                                sleptForQuietIdle = true
                                 return@withFrameNanos
                             }
                             val dtSec = if (lastStepNanos == 0L) {
@@ -228,6 +230,12 @@ internal fun ShelfMiniDockInkPet(
                                 dockTopDp = dockTopDpProvider?.invoke() ?: Float.NaN,
                             )
                             frameTick.longValue = nowNanos
+                            if (quietIdle) {
+                                sleptForQuietIdle = true
+                            }
+                        }
+                        if (sleptForQuietIdle) {
+                            kotlinx.coroutines.delay(18L)
                         }
                     }
                 }

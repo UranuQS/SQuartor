@@ -11,6 +11,20 @@ import org.junit.Test
 class HeroInterruptibleFlightAndReorderTest {
 
     @Test
+    fun newDetailCoversClosingReaderButStaysUnderDock() {
+        val newDetail = detailOverlayZIndex(readerClosing = true, parentLaunchId = 0L, launchId = 22L)
+        assertTrue(newDetail > 65.5f && newDetail < 66f)
+        assertEquals(newDetail, detailOverlayZIndex(true, 21L, 22L), 0f)
+    }
+
+    @Test
+    fun readerStaysAboveItsOwnDetailDuringOpenAndReturn() {
+        assertTrue(detailOverlayZIndex(false, 0L, 22L) < 65.5f)
+        assertTrue(detailOverlayZIndex(true, 22L, 22L) < 65.5f)
+        assertTrue(detailOverlayZIndex(true, 22L, 0L) < 65.5f)
+    }
+
+    @Test
     fun heroMotionSpec_preservesImperceptibleLandingThresholdsAndStiffnesses() {
         assertEquals(0.002f, HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD, 0.0001f)
         assertEquals(0.002f, HeroMotionSpec.BACKDROP_VISIBILITY_THRESHOLD, 0.0001f)

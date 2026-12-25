@@ -674,18 +674,14 @@ internal fun ShelfBookGridListPageContent(
                                     launch {
                                         reorderDeltaY.animateTo(
                                             targetValue = 0f,
-                                            animationSpec = spring(
-                                                dampingRatio = 0.80f,
-                                                stiffness = 380f,
-                                                visibilityThreshold = 0.5f,
-                                            ),
+                                            animationSpec = SHELF_PAGED_LIST_MOVE_SPEC,
                                         )
                                     }
                                     if (needsFadeIn) {
                                         launch {
                                             pushInAlpha.animateTo(
                                                 targetValue = 1f,
-                                                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                                                animationSpec = SHELF_PAGED_PUSH_FADE_SPEC,
                                             )
                                         }
                                     }
@@ -1051,15 +1047,22 @@ internal fun ShelfBookGridPage(
                             deltaY.snapTo(startDy)
                             if (needsFadeIn) pushInAlpha.snapTo(0f) else if (pushInAlpha.value < 0.999f) pushInAlpha.snapTo(1f)
                             gridSlotTracker.hasPending = false
-                            val moveSpec = spring<Float>(dampingRatio = 0.80f, stiffness = 360f, visibilityThreshold = 0.5f)
                             coroutineScope {
-                                launch { deltaX.animateTo(0f, animationSpec = moveSpec) }
-                                launch { deltaY.animateTo(0f, animationSpec = moveSpec) }
+                                if (abs(startDx) > 0.5f) {
+                                    launch { deltaX.animateTo(0f, animationSpec = SHELF_PAGED_GRID_MOVE_SPEC) }
+                                } else {
+                                    deltaX.snapTo(0f)
+                                }
+                                if (abs(startDy) > 0.5f) {
+                                    launch { deltaY.animateTo(0f, animationSpec = SHELF_PAGED_GRID_MOVE_SPEC) }
+                                } else {
+                                    deltaY.snapTo(0f)
+                                }
                                 if (needsFadeIn) {
                                     launch {
                                         pushInAlpha.animateTo(
                                             targetValue = 1f,
-                                            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                                            animationSpec = SHELF_PAGED_PUSH_FADE_SPEC,
                                         )
                                     }
                                 }
@@ -1197,6 +1200,21 @@ internal fun ShelfBookGridPage(
         }
     }
 }
+
+private val SHELF_PAGED_LIST_MOVE_SPEC = spring<Float>(
+    dampingRatio = 0.80f,
+    stiffness = 380f,
+    visibilityThreshold = 0.5f,
+)
+private val SHELF_PAGED_GRID_MOVE_SPEC = spring<Float>(
+    dampingRatio = 0.80f,
+    stiffness = 360f,
+    visibilityThreshold = 0.5f,
+)
+private val SHELF_PAGED_PUSH_FADE_SPEC = tween<Float>(
+    durationMillis = 190,
+    easing = FastOutSlowInEasing,
+)
 
 internal fun smoothstepSeries(x: Float): Float {
     val c = x.coerceIn(0f, 1f)

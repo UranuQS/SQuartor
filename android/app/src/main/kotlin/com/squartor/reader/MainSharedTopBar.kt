@@ -97,6 +97,7 @@ internal class SharedTopChromeHost {
     var tab0ComicSecondaryBarAlphaProvider by mutableStateOf<(() -> Float)?>(null)
 
     // Tab 0 背面（发现页）底部悬浮小 Dock（[ ⊞ 分类 | ‹ 1 › ]）
+    var tab0HasWaterfallCovers by mutableStateOf(false)
     var tab0MiniDockVisible by mutableStateOf(false)
     var tab0MiniDockPage by mutableIntStateOf(1)
     var tab0MiniDockMaxPage by mutableStateOf<Int?>(null)
@@ -122,6 +123,10 @@ internal class SharedTopChromeHost {
 
     // Tab 1 (书架)
     var tab1AccentColor by mutableStateOf(Color.Unspecified)
+    var tab1AccentPalette by mutableStateOf<AppPalette?>(null)
+    var tab1AccentPaletteState by mutableStateOf<androidx.compose.runtime.State<AppPalette>?>(null)
+    val resolvedTab1AccentPalette: AppPalette?
+        get() = tab1AccentPaletteState?.value ?: tab1AccentPalette
     var tab1CountText by mutableStateOf("")
     var tab1ShelfLabel by mutableStateOf("默认书架")
     var tab1OnLeftPillClick by mutableStateOf<(() -> Unit)?>(null)
@@ -130,8 +135,11 @@ internal class SharedTopChromeHost {
     var tab1LeftPillHidden by mutableStateOf(false)
     var tab1LeftPillVisibilityProvider by mutableStateOf<(() -> Float)?>(null)
     var tab1IsSelectionMode by mutableStateOf(false)
+    var tab1IsReorderMode by mutableStateOf(false)
     var tab1WaterfallTopActive by mutableStateOf(false)
     var tab1WaterfallTopFracProvider by mutableStateOf<(() -> Float)?>(null)
+    /** Non-recomputing live provider for Bookshelf's independent waterfall phase (`shelfFlowSecondsState`). */
+    var tab1WaterfallFlowSecProvider: (() -> Float)? = null
     var tab1ScrollToTopReady by mutableStateOf(false)
     var tab1OnScrollToTop by mutableStateOf<(() -> Unit)?>(null)
     var tab1WashSeedColor by mutableStateOf(Color.Unspecified)

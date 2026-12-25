@@ -2,18 +2,13 @@ package com.squartor.reader.ui.reader
 
 import android.view.HapticFeedbackConstants
 import android.view.View
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -27,13 +22,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -44,6 +43,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.PrebakedOuterShadow
+import com.squartor.reader.computeUnifiedBottomDockRetreatAlpha
+import com.squartor.reader.ui.theme.SquartorMotion
 import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookBookmark
@@ -129,6 +130,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     onStepSearchHit: (Int) -> Unit = {},
     bookImages: List<BookImageItem> = emptyList(),
     isLoadingBookImages: Boolean = false,
+    hiddenGalleryImageSrc: String? = null,
     isMangaMode: Boolean = false,
     resolveChapterThumbSrc: (suspend (Int) -> String?)? = null,
     onOpenGalleryImage: (BookImageItem, Int, Rect?) -> Unit = { _, _, _ -> },
@@ -409,8 +411,22 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     val latestSearchVisible = rememberUpdatedState(searchSheetVisible)
     val latestImagesGalleryVisible = rememberUpdatedState(imagesGallerySheetVisible)
     var suppressTopBarForBottomSheetDismiss by remember { mutableStateOf(false) }
+    var suppressDockForTopModalDismiss by remember { mutableStateOf(false) }
+    val prevOverlayStateRef = remember { arrayOf(overlayState) }
+    val prevOverlayState = prevOverlayStateRef[0]
+    if (prevOverlayState != overlayState) {
+        prevOverlayStateRef[0] = overlayState
+    }
     val anyBottomSheetVisible = tocSheetVisible || settingsSheetVisible || bookInfoSheetVisible || ttsSheetVisible
-    if (overlayState == ReaderOverlayState.None && anyBottomSheetVisible) {
+    val cameDirectlyFromBottomSheet = prevOverlayState == ReaderOverlayState.Toc ||
+        prevOverlayState == ReaderOverlayState.Settings ||
+        prevOverlayState == ReaderOverlayState.BookInfo ||
+        prevOverlayState == ReaderOverlayState.TtsSettings
+    val cameDirectlyFromTopModal = prevOverlayState == ReaderOverlayState.Search ||
+        prevOverlayState == ReaderOverlayState.ImagesGallery
+    // Only suppress TopBar when dismissing DIRECTLY from a bottom sheet to None (e.g. chapter jump);
+    // never snap-hide TopBar on Chrome -> None even if a recently closed bottom sheet is still settling.
+    if (overlayState == ReaderOverlayState.None && cameDirectlyFromBottomSheet && anyBottomSheetVisible) {
         suppressTopBarForBottomSheetDismiss = true
     } else if (overlayState != ReaderOverlayState.None) {
         suppressTopBarForBottomSheetDismiss = false
@@ -437,12 +453,19 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     val topBarMounted = overlayState != ReaderOverlayState.None || anyTopCapsuleSheetVisible
     val topBarInteractive = overlayState == ReaderOverlayState.Chrome || topCapsuleSheetTargetOpen
     val hasActiveSearchSession = searchQuery.isNotBlank() && searchHits.isNotEmpty()
+    // Image-only books (web comics, CBZ/ZIP manga, image-only EPUBs, PDF, fixed-layout manga EPUBs)
+    // have no searchable text flow, so hide full-book Search from the top capsule. Local manga also
+    // hides the redundant middle gallery button because bottom-left TOC already shows the page grid.
+    val isWebComicBook = book.format == com.squartor.reader.model.BookFormat.webComic
+    val isImageOnlyBook = isMangaMode || LocalReaderFixedPageMode.current
+    val showTopSearchAction = !isImageOnlyBook
+    val showTopGalleryAction = !isMangaMode || isWebComicBook
     ChromeTopBarHost(
         visible = topBarMounted,
         topCapsuleSheetTargetOpen = topCapsuleSheetTargetOpen,
         sheetRevealProvider = topBarSheetRevealProvider,
         sheetInteractive = topBarInteractive,
-        hasActiveSearchSession = hasActiveSearchSession,
+        hasActiveSearchSession = showTopSearchAction && hasActiveSearchSession,
         searchHitsCount = searchHits.size,
         activeSearchHitIndex = activeSearchHitIndex,
         hasBookmarkHere = hasBookmarkHere,
@@ -465,7 +488,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             latestOnOverlayStateChange(targetOverlay)
         },
         onTopFusedCapsuleBoundsChanged = { topFusedCapsuleBoundsInRoot = it },
-        isWebComic = book.format == com.squartor.reader.model.BookFormat.webComic,
+        isWebComic = isWebComicBook,
+        showSearchAction = showTopSearchAction,
+        showGalleryAction = showTopGalleryAction,
     )
 
     val tocInteraction = remember { MutableInteractionSource() }
@@ -486,8 +511,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     val dockVisible = overlayState != ReaderOverlayState.None ||
         tocSheetVisible || settingsSheetVisible || bookInfoSheetVisible || ttsSheetVisible
     val latestDockVisible = rememberUpdatedState(dockVisible)
-    var suppressDockForTopModalDismiss by remember { mutableStateOf(false) }
-    if (overlayState == ReaderOverlayState.None && (searchSheetVisible || imagesGallerySheetVisible)) {
+    if (overlayState == ReaderOverlayState.None && cameDirectlyFromTopModal && (searchSheetVisible || imagesGallerySheetVisible)) {
         suppressDockForTopModalDismiss = true
     } else if (overlayState != ReaderOverlayState.None) {
         suppressDockForTopModalDismiss = false
@@ -553,38 +577,53 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         !fullHeightModalOpen && !tocTargetOpen && !settingsTargetOpen && !bookInfoTargetOpen && !ttsTargetOpen
 
     // 5. Apple Music-inspired 2-row Liquid Glass Dock (Row 1: [TOC] [Book+Progress -> BookInfo] [Aa]; Row 2: slim chapter strip)
-    val dockVisibleTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
-    dockVisibleTransitionState.targetState = dockVisible
-    AnimatedVisibility(
-        visibleState = dockVisibleTransitionState,
-        enter = slideInVertically(
-            initialOffsetY = { it * 2 },
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-        ) + fadeIn(tween(180)),
-        exit = slideOutVertically(
-            targetOffsetY = { it * 2 },
-            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
-        ) + fadeOut(tween(150)),
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = (dockBottomDp - 16.dp).coerceAtLeast(0.dp))
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.ModulateAlpha
-                val settingsGhostA = if (settingsTargetOpen) settingsGhostAlphaState.value else 1f
-                val modalReveal = if (latestSuppressDockForTopModalDismiss.value) {
-                    0f
-                } else {
-                    val topModalT = maxOf(
-                        if (latestSearchVisible.value && !searchMorph.isSettledClosed) searchMorph.boundsT else 0f,
-                        if (latestImagesGalleryVisible.value && !imagesGalleryMorph.isSettledClosed) imagesGalleryMorph.boundsT else 0f,
-                    )
-                    val modalRevealRaw = ((0.70f - topModalT) / (0.70f - 0.08f)).coerceIn(0f, 1f)
-                    modalRevealRaw * modalRevealRaw * (3f - 2f * modalRevealRaw)
+    // Unified with Main Dock retreat physics (DESIGN.md §4.1 / SquartorMotion.DockRetreatDown & DockRetreatUp).
+    // Always initialize offscreen (1f) so lazy ReaderOverlayChromeHost first-tap mounts glide smoothly in via DockRetreatUp instead of snapping in on Frame 0.
+    val dockRetreatAnim = remember { Animatable(1f) }
+    LaunchedEffect(dockVisible) {
+        val target = if (dockVisible) 0f else 1f
+        if (kotlin.math.abs(dockRetreatAnim.value - target) <= SquartorMotion.DockRetreatVisibilityThreshold) {
+            dockRetreatAnim.snapTo(target)
+        } else {
+            dockRetreatAnim.animateTo(
+                targetValue = target,
+                animationSpec = if (dockVisible) SquartorMotion.DockRetreatUp else SquartorMotion.DockRetreatDown,
+            )
+        }
+    }
+    val dockRetreatMounted by remember(dockRetreatAnim) {
+        derivedStateOf { dockRetreatAnim.value < 0.995f }
+    }
+    if (dockVisible || dockRetreatMounted) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = (dockBottomDp - 16.dp).coerceAtLeast(0.dp))
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    val slideT = dockRetreatAnim.value.coerceIn(0f, 1f)
+                    val retreatAlpha = computeUnifiedBottomDockRetreatAlpha(slideT)
+                    val settingsGhostA = if (settingsTargetOpen) settingsGhostAlphaState.value else 1f
+                    val modalReveal = if (latestSuppressDockForTopModalDismiss.value) {
+                        0f
+                    } else {
+                        val topModalT = maxOf(
+                            if (latestSearchVisible.value && !searchMorph.isSettledClosed) searchMorph.boundsT else 0f,
+                            if (latestImagesGalleryVisible.value && !imagesGalleryMorph.isSettledClosed) imagesGalleryMorph.boundsT else 0f,
+                        )
+                        val modalRevealRaw = ((0.70f - topModalT) / (0.70f - 0.08f)).coerceIn(0f, 1f)
+                        modalRevealRaw * modalRevealRaw * (3f - 2f * modalRevealRaw)
+                    }
+                    alpha = (settingsGhostA * modalReveal * retreatAlpha).coerceIn(0f, 1f)
+                    translationY = SquartorMotion.DockRetreatTravelDp.toPx() * slideT +
+                        (1f - modalReveal) * 20.dp.toPx()
                 }
-                alpha = (settingsGhostA * modalReveal).coerceIn(0f, 1f)
-                translationY = (1f - modalReveal) * 20.dp.toPx()
-            },
-    ) {
+                .drawWithContent {
+                    if (dockRetreatAnim.value < 0.995f) {
+                        drawContent()
+                    }
+                },
+        ) {
         val activeFraction = overallProgress.toFloat().coerceIn(0f, 1f)
         val activeChapterTitle = book.chapters.getOrNull(displayChapterIndex)?.title ?: displayChapterTitle
 
@@ -699,6 +738,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                 if (latestDockVisible.value && it.width > 0f && it.height > 0f) chapterStripBoundsInRoot = it
             },
         )
+        }
     }
 
     // 5.5 HUD-Hidden Minimalist Breathing Soundwave TTS Capsule
@@ -773,18 +813,29 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                 else -> lerpColor(lightDockOrbChromeTint, darkDockOrbChromeTint, t)
             }
         }
-        val morphSheetEnv = MorphSheetHostEnv(
-            safeTopDp = safeTop,
-            rootCoordsHolder = readerRootCoordsHolder,
-            dockBottomDp = dockBottomDp,
-            style = style,
-            isPaperDark = isPaperDark,
-            readerBackdrop = readerBackdrop,
-            effectiveGlassPalette = effectiveGlassPalette,
-            sheetBaseTint = sheetBaseTint,
-            dockOrbChromeTint = dockOrbChromeTint,
-            isWebComic = book.format == com.squartor.reader.model.BookFormat.webComic,
-        )
+        val morphSheetEnv = remember(
+            safeTop,
+            readerRootCoordsHolder,
+            dockBottomDp,
+            style,
+            isPaperDark,
+            readerBackdrop,
+            effectiveGlassPalette,
+            sheetBaseTint,
+            dockOrbChromeTint,
+        ) {
+            MorphSheetHostEnv(
+                safeTopDp = safeTop,
+                rootCoordsHolder = readerRootCoordsHolder,
+                dockBottomDp = dockBottomDp,
+                style = style,
+                isPaperDark = isPaperDark,
+                readerBackdrop = readerBackdrop,
+                effectiveGlassPalette = effectiveGlassPalette,
+                sheetBaseTint = sheetBaseTint,
+                dockOrbChromeTint = dockOrbChromeTint,
+            )
+        }
         val tocZIndex = if (activeFrontOverlay == ReaderOverlayState.Toc) 2f else 0f
         val settingsZIndex = if (activeFrontOverlay == ReaderOverlayState.Settings) 2f else 0f
         val pageWheelZIndex = if (activeFrontOverlay == ReaderOverlayState.PageWheel) 2f else 0f
@@ -792,6 +843,76 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         val imagesGalleryZIndex = if (activeFrontOverlay == ReaderOverlayState.ImagesGallery) 2f else 0f
         val bookInfoZIndex = if (activeFrontOverlay == ReaderOverlayState.BookInfo) 2f else 0f
         val ttsZIndex = if (activeFrontOverlay == ReaderOverlayState.TtsSettings) 2f else 0f
+
+        // Warm-retained sheet pool scoped to `book.id`:
+        // After Chrome settles (220ms), staggered 1-by-1 idle prewarm mounts the high-frequency
+        // Reader big sheets parked offscreen (0 draw, 0 glass, 0 touch, 0 FBO VRAM) so tapping
+        // Aa / TOC / BookInfo / Gallery NEVER pays a 15-35ms cold Compose mount hitch on Frame 0!
+        var tocWarmMounted by remember(book.id) { mutableStateOf(tocSheetVisible) }
+        var settingsWarmMounted by remember(book.id) { mutableStateOf(settingsSheetVisible) }
+        var bookInfoWarmMounted by remember(book.id) { mutableStateOf(bookInfoSheetVisible) }
+        var imagesGalleryWarmMounted by remember(book.id) { mutableStateOf(imagesGallerySheetVisible) }
+        var searchWarmMounted by remember(book.id) { mutableStateOf(searchSheetVisible) }
+        if (tocSheetVisible && !tocWarmMounted) tocWarmMounted = true
+        if (settingsSheetVisible && !settingsWarmMounted) settingsWarmMounted = true
+        if (bookInfoSheetVisible && !bookInfoWarmMounted) bookInfoWarmMounted = true
+        if (imagesGallerySheetVisible && !imagesGalleryWarmMounted) imagesGalleryWarmMounted = true
+        if (searchSheetVisible && !searchWarmMounted) searchWarmMounted = true
+
+        val latestAnySheetVisible = rememberUpdatedState(anySheetVisible)
+        val latestIsLoadingBookImages = rememberUpdatedState(isLoadingBookImages)
+        LaunchedEffect(book.id, isWebComicBook, showTopGalleryAction) {
+            delay(220L)
+            suspend fun waitUntilNoSheetInFlight() {
+                while (true) {
+                    var waitedForSheet = false
+                    while (latestAnySheetVisible.value) {
+                        waitedForSheet = true
+                        delay(120L)
+                    }
+                    if (waitedForSheet) {
+                        // Let closing sheet spring finish its exit cleanly before warm-mounting parked siblings.
+                        delay(450L)
+                        if (latestAnySheetVisible.value) continue
+                    }
+                    withFrameNanos { }
+                    break
+                }
+            }
+            if (!settingsWarmMounted) {
+                waitUntilNoSheetInFlight()
+                settingsWarmMounted = true
+                delay(90L)
+            }
+            if (!tocWarmMounted) {
+                waitUntilNoSheetInFlight()
+                tocWarmMounted = true
+                delay(90L)
+            }
+            if (!bookInfoWarmMounted) {
+                waitUntilNoSheetInFlight()
+                bookInfoWarmMounted = true
+                delay(90L)
+            }
+            // Prewarm local/EPUB illustration gallery once image index is ready; skip for local manga
+            // (gallery button hidden) and defer online webComic until first user tap to avoid unsolicited fetches.
+            if (showTopGalleryAction && !isWebComicBook && !imagesGalleryWarmMounted && !latestIsLoadingBookImages.value) {
+                waitUntilNoSheetInFlight()
+                imagesGalleryWarmMounted = true
+            }
+        }
+
+        // Freeze volatile page/chapter counters for parked sheets so PageWheel scrubbing and page
+        // flips never recompose parked TOC / BookInfo sheets in the background.
+        var tocSyncedChapterIndex by remember(book.id) { mutableIntStateOf(displayChapterIndex) }
+        if (tocSheetVisible || !tocWarmMounted) {
+            tocSyncedChapterIndex = displayChapterIndex
+        }
+        var bookInfoSyncedChapterIndex by remember(book.id) { mutableIntStateOf(displayChapterIndex) }
+        var bookInfoSyncedPageIndex by remember(book.id) { mutableIntStateOf(currentPageIndex) }
+        var bookInfoSyncedPageCount by remember(book.id) { mutableIntStateOf(pageCount.coerceAtLeast(1)) }
+        var bookInfoSyncedOverallProgress by remember(book.id) { mutableFloatStateOf(overallProgress.toFloat().coerceIn(0f, 1f)) }
+        var bookInfoSyncedReadSeconds by remember(book.id) { mutableStateOf(totalReadSeconds) }
 
         val hostMaxWidth = maxWidth
         val hostMaxHeight = maxHeight
@@ -823,15 +944,22 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         val activeChapterPageCount = (chapterPagesMap[displayChapterIndex]?.size ?: pageCount).coerceAtLeast(1)
         val activeChapterTitle = book.chapters.getOrNull(displayChapterIndex)?.title ?: displayChapterTitle
         val chapterTitles = remember(book.chapters) { book.chapters.map { it.title } }
-        val chapterProgressFraction = remember(currentPageIndex, activeChapterPageCount) {
-            ((currentPageIndex + 1).toFloat() / activeChapterPageCount.coerceAtLeast(1).toFloat())
+        if (bookInfoSheetVisible || !bookInfoWarmMounted) {
+            bookInfoSyncedChapterIndex = displayChapterIndex
+            bookInfoSyncedPageIndex = currentPageIndex
+            bookInfoSyncedPageCount = activeChapterPageCount
+            bookInfoSyncedOverallProgress = overallProgress.toFloat().coerceIn(0f, 1f)
+            bookInfoSyncedReadSeconds = totalReadSeconds
+        }
+        val bookInfoChapterProgressFraction = remember(bookInfoSyncedPageIndex, bookInfoSyncedPageCount) {
+            ((bookInfoSyncedPageIndex + 1).toFloat() / bookInfoSyncedPageCount.coerceAtLeast(1).toFloat())
                 .coerceIn(0f, 1f)
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            if (tocSheetVisible) {
+            if (tocSheetVisible || tocWarmMounted) {
                 MorphSheetZLayeredHost(
-                    zIndex = tocZIndex,
+                    zIndex = if (tocSheetVisible) tocZIndex else -1f,
                     env = morphSheetEnv,
                     morphOrigin = ReaderMorphOrigin.Toc,
                     sheetWidthDp = fullSheetWidthDp,
@@ -839,26 +967,16 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     sheetBottomOffsetDp = bottomAnchoredSheetOffsetDp,
                     endCornerDp = 28.dp,
                     targetOpen = tocTargetOpen,
+                    isSheetVisible = tocSheetVisible,
                     morph = tocMorph,
                     restingOriginBoundsInRoot = tocOrbBoundsInRoot,
                     tapOriginBoundsInRoot = tocTapOriginBoundsInRoot,
                     originIconColor = tocIconColor,
                     originSubLabelColor = tocIconColor,
                 ) {
-                    val currentChapterPageImageSrcs = remember(book.format, displayChapterIndex, chapterPagesMap[displayChapterIndex]) {
-                        if (book.format == com.squartor.reader.model.BookFormat.webComic) {
-                            chapterPagesMap[displayChapterIndex]
-                                ?.mapNotNull { page ->
-                                    page.elements.firstNotNullOfOrNull { (it as? PageElement.ImageSlice)?.imageSrc }
-                                }
-                                .orEmpty()
-                        } else {
-                            emptyList()
-                        }
-                    }
                     ReaderTocFloatingPanel(
                         book = book,
-                        currentChapterIndex = displayChapterIndex,
+                        currentChapterIndex = tocSyncedChapterIndex,
                         showBookmarks = tocShowsBookmarks,
                         isInteractive = tocTargetOpen,
                         onToggleBookmarks = {
@@ -903,19 +1021,6 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                         isMangaMode = isMangaMode,
                         bookImages = bookImages,
                         resolveChapterThumbSrc = resolveChapterThumbSrc,
-                        currentChapterPageImageSrcs = currentChapterPageImageSrcs,
-                        currentPageIndex = currentPageIndex,
-                        onSelectPageInCurrentChapter = if (book.format == com.squartor.reader.model.BookFormat.webComic) {
-                            { pgIdx ->
-                                if (tocTargetOpen) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onRequestExternalJump(displayChapterIndex, pgIdx)
-                                    onOverlayStateChange(ReaderOverlayState.None)
-                                }
-                            }
-                        } else {
-                            null
-                        },
                         onSelectAnnotation = { ann ->
                             if (tocTargetOpen) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -933,9 +1038,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                 }
             }
 
-            if (settingsSheetVisible) {
+            if (settingsSheetVisible || settingsWarmMounted) {
                 MorphSheetZLayeredHost(
-                    zIndex = settingsZIndex,
+                    zIndex = if (settingsSheetVisible) settingsZIndex else -1f,
                     env = morphSheetEnv,
                     morphOrigin = ReaderMorphOrigin.Settings,
                     sheetWidthDp = fullSheetWidthDp,
@@ -944,6 +1049,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     endCornerDp = 28.dp,
                     hasBookOverride = hasBookOverride,
                     targetOpen = settingsTargetOpen,
+                    isSheetVisible = settingsSheetVisible,
                     morph = settingsMorph,
                     restingOriginBoundsInRoot = aaPillBoundsInRoot,
                     tapOriginBoundsInRoot = aaTapOriginBoundsInRoot,
@@ -1005,7 +1111,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     originIconColor = dockActiveTint,
                     originSubLabelColor = dockActiveTint,
                     originInactiveIconColor = glass.text,
-                    hasActiveSearchSession = hasActiveSearchSession,
+                    hasActiveSearchSession = showTopSearchAction && hasActiveSearchSession,
+                    showTopSearchAction = showTopSearchAction,
+                    showTopGalleryAction = showTopGalleryAction,
                 ) {
                     ReaderChapterPageWheelPanel(
                         chapterTitle = activeChapterTitle,
@@ -1037,9 +1145,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             }
 
             // Full-Book Search sheet morphing seamlessly from the WHOLE top-right fused capsule
-            if (searchSheetVisible) {
+            if (showTopSearchAction && (searchSheetVisible || searchWarmMounted)) {
                 MorphSheetZLayeredHost(
-                    zIndex = searchZIndex,
+                    zIndex = if (searchSheetVisible) searchZIndex else -1f,
                     env = morphSheetEnv,
                     morphOrigin = ReaderMorphOrigin.Search,
                     sheetWidthDp = fullSheetWidthDp,
@@ -1047,6 +1155,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     sheetTopOffsetDp = safeTop + 6.dp,
                     endCornerDp = 28.dp,
                     targetOpen = searchTargetOpen,
+                    isSheetVisible = searchSheetVisible,
                     morph = searchMorph,
                     restingOriginBoundsInRoot = topFusedCapsuleBoundsInRoot,
                     tapOriginBoundsInRoot = topCapsuleTapOriginBoundsInRoot,
@@ -1054,6 +1163,8 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     originSubLabelColor = dockActiveTint,
                     originInactiveIconColor = glass.text,
                     hasActiveSearchSession = hasActiveSearchSession,
+                    showTopSearchAction = showTopSearchAction,
+                    showTopGalleryAction = showTopGalleryAction,
                 ) {
                     ReaderSearchOverlaySheet(
                         query = searchQuery,
@@ -1067,6 +1178,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                         readerPalette = readerPaper,
                         style = style,
                         backdrop = null,
+                        isInteractive = searchTargetOpen,
                         onSelectHit = { hit, idx ->
                             if (searchTargetOpen) {
                                 onSelectSearchHit(hit, idx)
@@ -1083,9 +1195,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             }
 
             // Book Images Gallery sheet morphing seamlessly from the WHOLE top-right fused capsule
-            if (imagesGallerySheetVisible) {
+            if (imagesGallerySheetVisible || (showTopGalleryAction && imagesGalleryWarmMounted)) {
                 MorphSheetZLayeredHost(
-                    zIndex = imagesGalleryZIndex,
+                    zIndex = if (imagesGallerySheetVisible) imagesGalleryZIndex else -1f,
                     env = morphSheetEnv,
                     morphOrigin = ReaderMorphOrigin.ImagesGallery,
                     sheetWidthDp = fullSheetWidthDp,
@@ -1093,25 +1205,37 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     sheetTopOffsetDp = safeTop + 6.dp,
                     endCornerDp = 28.dp,
                     targetOpen = imagesGalleryTargetOpen,
+                    isSheetVisible = imagesGallerySheetVisible,
                     morph = imagesGalleryMorph,
                     restingOriginBoundsInRoot = topFusedCapsuleBoundsInRoot,
                     tapOriginBoundsInRoot = topCapsuleTapOriginBoundsInRoot,
                     originIconColor = dockActiveTint,
                     originSubLabelColor = dockActiveTint,
                     originInactiveIconColor = glass.text,
-                    hasActiveSearchSession = hasActiveSearchSession,
+                    hasActiveSearchSession = showTopSearchAction && hasActiveSearchSession,
+                    showTopSearchAction = showTopSearchAction,
+                    showTopGalleryAction = showTopGalleryAction,
                 ) {
                     if (book.format == com.squartor.reader.model.BookFormat.webComic) {
-                        ReaderWebComicChaptersSheet(
+                        val currentChapterPageImageSrcs = remember(displayChapterIndex, chapterPagesMap[displayChapterIndex]) {
+                            chapterPagesMap[displayChapterIndex]
+                                ?.mapNotNull { page ->
+                                    page.elements.firstNotNullOfOrNull { (it as? PageElement.ImageSlice)?.imageSrc }
+                                }
+                                .orEmpty()
+                        }
+                        ReaderWebComicPageGridSheet(
                             bookTitle = book.title,
-                            chapters = book.chapters,
-                            currentChapterIndex = displayChapterIndex,
+                            chapterTitle = activeChapterTitle,
+                            pageImageSrcs = currentChapterPageImageSrcs,
+                            currentPageIndex = currentPageIndex,
+                            isInteractive = imagesGalleryTargetOpen,
                             palette = effectiveGlassPalette,
                             readerPalette = readerPaper,
-                            onSelectChapter = { chIdx ->
+                            onSelectPage = { pgIdx ->
                                 if (imagesGalleryTargetOpen) {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onRequestExternalJump(chIdx, 0)
+                                    onRequestExternalJump(displayChapterIndex, pgIdx)
                                     onOverlayStateChange(ReaderOverlayState.None)
                                 }
                             },
@@ -1130,6 +1254,8 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                             readerPalette = readerPaper,
                             style = style,
                             backdrop = null,
+                            isInteractive = imagesGalleryTargetOpen,
+                            hiddenImageSrc = hiddenGalleryImageSrc,
                             onOpenImage = { item, idx, bounds ->
                                 if (imagesGalleryTargetOpen) {
                                     onOpenGalleryImage(item, idx, bounds)
@@ -1152,9 +1278,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             }
 
             // Full-height Borderless Book Info sheet morphing from bottom Dock center Book capsule
-            if (bookInfoSheetVisible) {
+            if (bookInfoSheetVisible || bookInfoWarmMounted) {
                 MorphSheetZLayeredHost(
-                    zIndex = bookInfoZIndex,
+                    zIndex = if (bookInfoSheetVisible) bookInfoZIndex else -1f,
                     env = morphSheetEnv,
                     morphOrigin = ReaderMorphOrigin.BookInfo,
                     sheetWidthDp = fullSheetWidthDp,
@@ -1162,28 +1288,33 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     sheetBottomOffsetDp = maxOf(dockBottomDp, 16.dp),
                     endCornerDp = 28.dp,
                     targetOpen = bookInfoTargetOpen,
+                    isSheetVisible = bookInfoSheetVisible,
                     morph = bookInfoMorph,
                     restingOriginBoundsInRoot = chapterCapsuleBoundsInRoot,
                     tapOriginBoundsInRoot = chapterTapOriginBoundsInRoot,
                     originIconColor = dockActiveTint,
                     originSubLabelColor = dockActiveTint,
                     bookInfoPreviewBook = book,
-                    bookInfoPreviewProgress = overallProgress.toFloat().coerceIn(0f, 1f),
+                    bookInfoPreviewProgress = bookInfoSyncedOverallProgress,
                     externalDragOffsetYProvider = bookInfoPullController.offsetYProvider,
                 ) {
                     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
-                    DisposableEffect(homeSearchFlipHost, onRequestExternalJump, onOverlayStateChange, onBack) {
-                        homeSearchFlipHost?.onJumpOpenReaderToChapter = { targetChapterIdx ->
-                            onRequestExternalJump(targetChapterIdx, 0)
-                            onOverlayStateChange(ReaderOverlayState.None)
-                        }
-                        homeSearchFlipHost?.onDismissOpenReaderForTagSearch = {
-                            onOverlayStateChange(ReaderOverlayState.None)
-                            onBack()
+                    DisposableEffect(bookInfoSheetVisible, homeSearchFlipHost, onRequestExternalJump, onOverlayStateChange, onBack) {
+                        if (bookInfoSheetVisible) {
+                            homeSearchFlipHost?.onJumpOpenReaderToChapter = { targetChapterIdx ->
+                                onRequestExternalJump(targetChapterIdx, 0)
+                                onOverlayStateChange(ReaderOverlayState.None)
+                            }
+                            homeSearchFlipHost?.onDismissOpenReaderForTagSearch = {
+                                onOverlayStateChange(ReaderOverlayState.None)
+                                onBack()
+                            }
                         }
                         onDispose {
-                            homeSearchFlipHost?.onJumpOpenReaderToChapter = null
-                            homeSearchFlipHost?.onDismissOpenReaderForTagSearch = null
+                            if (bookInfoSheetVisible) {
+                                homeSearchFlipHost?.onJumpOpenReaderToChapter = null
+                                homeSearchFlipHost?.onDismissOpenReaderForTagSearch = null
+                            }
                         }
                     }
                     val openWebComicDetailAction: ((androidx.compose.ui.geometry.Rect, androidx.compose.ui.geometry.Rect) -> Unit)? =
@@ -1248,15 +1379,16 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     ReaderBookInfoSheet(
                         book = book,
                         extendedMeta = extendedMeta,
-                        totalReadSeconds = totalReadSeconds,
-                        currentChapterIndex = displayChapterIndex,
-                        currentPage = currentPageIndex,
-                        totalPages = activeChapterPageCount,
-                        chapterProgressFraction = chapterProgressFraction,
+                        totalReadSeconds = bookInfoSyncedReadSeconds,
+                        currentChapterIndex = bookInfoSyncedChapterIndex,
+                        currentPage = bookInfoSyncedPageIndex,
+                        totalPages = bookInfoSyncedPageCount,
+                        chapterProgressFraction = bookInfoChapterProgressFraction,
                         palette = effectiveGlassPalette,
                         readerPalette = readerPaper,
                         style = style,
                         backdrop = null,
+                        isSheetVisible = bookInfoSheetVisible,
                         hideCoverForDetailTransition = homeSearchFlipHost?.standaloneDetailHideCoverState?.value == true,
                         onRatingChange = { nextRating ->
                             onUpdateBookRatingAndFavorite(nextRating, null)

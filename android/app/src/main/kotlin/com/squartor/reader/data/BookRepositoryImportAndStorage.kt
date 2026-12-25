@@ -261,6 +261,43 @@ internal object BookRepositoryImportAndStorage {
         }
     }
 
+    fun evictLocalBookFilesKeepingCover(repo: BookRepository, book: BookEntry): Boolean {
+        if (book.bookDir.isBlank()) return false
+        return try {
+            val dir = File(book.bookDir)
+            if (!dir.exists() || !dir.isDirectory || dir.name == "custom_covers") return false
+            val dirCanon = dir.canonicalPath
+            val allowedRoots = candidateBooksRoots(repo).mapNotNull { runCatching { it.canonicalPath }.getOrNull() }
+            val underAllowedRoot = allowedRoots.any { root ->
+                dirCanon.startsWith(root + File.separator) && dirCanon != root
+            }
+            if (!underAllowedRoot) return false
+            val coverCanon = book.coverPath?.takeIf { it.isNotBlank() }?.let {
+                runCatching { File(it).canonicalPath }.getOrNull()
+            }
+            var freedAny = false
+            dir.listFiles()?.forEach { child ->
+                val lower = child.name.lowercase()
+                val childCanon = runCatching { child.canonicalPath }.getOrNull()
+                val keepFile = (coverCanon != null && childCanon == coverCanon) ||
+                    lower.startsWith("cover") ||
+                    lower.startsWith("custom_cover") ||
+                    lower.startsWith("cloud_cover") ||
+                    lower == BookRepository.ANNOTATIONS_FILE_NAME.lowercase() ||
+                    lower == BookRepository.CHARACTERS_FILE_NAME.lowercase() ||
+                    lower == BookRepository.COLOR_SEMANTICS_FILE_NAME.lowercase()
+                if (!keepFile) {
+                    if (child.deleteRecursively()) {
+                        freedAny = true
+                    }
+                }
+            }
+            freedAny
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun deleteBookFiles(repo: BookRepository, book: BookEntry) {
         if (book.bookDir.isBlank()) return
         try {
@@ -784,6 +821,21 @@ internal object BookRepositoryImportAndStorage {
         var changed = false
         val result = books.map { book ->
             var current = book
+            if (current.isCloudOnly) {
+                if (current.bookDir.isNotBlank()) {
+                    val bookDirFile = File(current.bookDir)
+                    val coverMissing = current.coverPath.isNullOrBlank() || !File(current.coverPath).exists()
+                    if (coverMissing) {
+                        val cloudCover = File(bookDirFile, "cloud_cover.jpg").takeIf { it.exists() && it.length() > 0L }
+                            ?: EpubStreamEngine.findExistingBookCover(bookDirFile)
+                        if (cloudCover != null) {
+                            current = current.copy(coverPath = cloudCover.absolutePath)
+                            changed = true
+                        }
+                    }
+                }
+                return@map current
+            }
             if (current.bookDir.isNotBlank()) {
                 val bookDirFile = File(current.bookDir)
                 val localFileName = current.format.managedFileName()

@@ -496,6 +496,7 @@ internal class SeriesMorphState(
     var density: Density = initialDensity
     var flyingEntries: List<SeriesFlyingEntry> = emptyList()
     var liveOriginRectProvider: (() -> Rect?)? = null
+    var isScrolledFromTopProvider: (() -> Boolean)? = null
 
     fun isBentoLayoutActive(bookCount: Int = workingBooksRef[0].size): Boolean =
         isGridMode && bookCount >= 2
@@ -747,7 +748,8 @@ internal class SeriesMorphState(
         }
 
         val deterministicRect = computeDeterministicLeadTargetRect(bentoActive, liveBooks.size)
-        return Triple(deterministicRect, defaultCornerDp, true)
+        val scrolledAwayFromTop = isScrolledFromTopProvider?.invoke() == true
+        return Triple(deterministicRect, defaultCornerDp, !scrolledAwayFromTop)
     }
 
     private fun computeDeterministicLeadTargetRect(bentoActive: Boolean, bookCount: Int): Rect {
@@ -922,11 +924,21 @@ internal class SeriesMorphState(
         )
 
         // Compute True One-Shot Hero Lead Cover trajectory (`[child 3]`):
-        // - Settled open OR interactive finger hold/return -> tile inside `[child 2]` owns the cover directly.
+        // - Settled open, user already scrolled away from top during open spring tail, OR interactive
+        //   finger hold/return -> tile inside `[child 2]` owns the cover directly (clipped natively inside
+        //   the card bounds so fast-scrolling down during open NEVER pins Vol 1 over scrolled volumes!).
         // - Open / programmatic close / interactive commit landing -> `[child 3]` flies the exact same
         //   lead cover continuously at alpha = 1f between Shelf `originRect` and Bento Hero slot (0 fade!).
         val leadSettled = isEffectivelySettledOpen
-        if (leadSettled || isInteractiveHoldOrReturn || !hasLeadCoverBitmap || workingBooksRef[0].isEmpty()) {
+        val scrolledWhileOpening = isSeriesOpen &&
+            isOpeningFlight &&
+            (isScrolledFromTopProvider?.invoke() == true)
+        if (leadSettled ||
+            scrolledWhileOpening ||
+            isInteractiveHoldOrReturn ||
+            !hasLeadCoverBitmap ||
+            workingBooksRef[0].isEmpty()
+        ) {
             hullState.oneShotLeadActive = false
             hullState.leadAlpha = 0f
         } else {

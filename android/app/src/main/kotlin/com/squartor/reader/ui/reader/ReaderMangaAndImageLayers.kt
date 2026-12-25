@@ -15,7 +15,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -34,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
 import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -847,9 +847,11 @@ internal fun MangaImagePageSlicesLayer(
                             }
                         }
                     } else if (!decodeDone) {
-                        // Subtle frosted breathing placeholder while online/streamed manga page downloads (ZERO harsh pop!)
+                        // Subtle frosted breathing placeholder while online/streamed manga page downloads (ZERO harsh pop!).
+                        // Read animated phase strictly inside `drawBehind` (never in composition!) so off-screen
+                        // prefetched HorizontalPager pages never trigger 144Hz Recomposer + Semantics storms!
                         val breathTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "mangaPageBreath")
-                        val breathPhase by breathTransition.animateFloat(
+                        val breathPhaseState = breathTransition.animateFloat(
                             initialValue = 0f,
                             targetValue = 1f,
                             animationSpec = androidx.compose.animation.core.infiniteRepeatable<Float>(
@@ -858,7 +860,6 @@ internal fun MangaImagePageSlicesLayer(
                             ),
                             label = "mangaPageBreathAlpha",
                         )
-                        val skelBase = mutedColor.copy(alpha = 0.08f + breathPhase * 0.09f)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -866,7 +867,9 @@ internal fun MangaImagePageSlicesLayer(
                                 .then(
                                     if (imageCornerRadiusDp > 0.dp) Modifier.clip(imageCornerShape) else Modifier,
                                 )
-                                .background(skelBase),
+                                .drawBehind {
+                                    drawRect(mutedColor.copy(alpha = 0.08f + breathPhaseState.value * 0.09f))
+                                },
                         ) {
                             if (showDelayedLoadingText) {
                                 Row(
@@ -893,8 +896,7 @@ internal fun MangaImagePageSlicesLayer(
                                 .then(
                                     if (imageCornerRadiusDp > 0.dp) Modifier.clip(imageCornerShape) else Modifier,
                                 )
-                                .background(mutedColor.copy(alpha = 0.07f))
-                                .border(0.6.dp, mutedColor.copy(alpha = 0.22f), imageCornerShape),
+                                .background(mutedColor.copy(alpha = 0.07f)),
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,

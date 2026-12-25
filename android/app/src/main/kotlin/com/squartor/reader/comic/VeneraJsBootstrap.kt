@@ -74,19 +74,68 @@ internal object VeneraJsBootstrap {
         return parsed ? parsed.value : null;
     }
 
-    async function _async(payload) {
-        const raw = await __sqAsync(JSON.stringify(payload));
-        if (raw == null || raw === "") return null;
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.__error) {
-            throw new Error(parsed.__error);
+    let _activeInitHttpBucket = null;
+
+    function _async(payload) {
+        const p = (async () => {
+            const raw = await __sqAsync(JSON.stringify(payload));
+            if (raw == null || raw === "") return null;
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.__error) {
+                throw new Error(parsed.__error);
+            }
+            return parsed ? parsed.value : null;
+        })();
+        if (_activeInitHttpBucket && payload && payload.method === "http") {
+            // Yield 8 microtask turns after HTTP resolves so multi-step fire-and-forget async helpers
+            // (`await fetch(...)` -> `await res.text()` / `await res.json()` + field assignments) commit cleanly.
+            _activeInitHttpBucket.push(
+                p.then(() => {}, () => {})
+                    .then(() => {})
+                    .then(() => {})
+                    .then(() => {})
+                    .then(() => {})
+                    .then(() => {})
+                    .then(() => {})
+                    .then(() => {})
+                    .then(() => {})
+            );
         }
-        return parsed ? parsed.value : null;
+        return p;
     }
+
+    globalThis.__sqRunSourceInit = async function(src, timeoutMs) {
+        if (!src || typeof src.init !== "function") return;
+        const bucket = [];
+        const prevBucket = _activeInitHttpBucket;
+        _activeInitHttpBucket = bucket;
+        let ret;
+        try {
+            ret = src.init();
+        } catch (_) {
+            ret = null;
+        } finally {
+            _activeInitHttpBucket = prevBucket;
+        }
+        const settledPromise = (async () => {
+            try { await Promise.resolve(ret); } catch (_) {}
+            if (bucket.length > 0) {
+                try { await Promise.all(bucket.slice()); } catch (_) {}
+            }
+        })();
+        src.__sqInitSettledPromise = settledPromise;
+        const cap = Math.max(200, Number(timeoutMs) || 3500);
+        try {
+            await Promise.race([
+                settledPromise,
+                _async({ method: "delay", time: cap }),
+            ]);
+        } catch (_) {}
+    };
 
     globalThis.__sqBytesToB64 = _bytesToB64;
     globalThis.__sqB64ToArrayBuffer = _b64ToArrayBuffer;
-    globalThis.appVersion = "1.5.0";
+    globalThis.appVersion = "1.6.2";
 
     globalThis.sendMessage = function(obj) {
         const m = obj && obj.method;
@@ -230,19 +279,40 @@ internal object VeneraJsBootstrap {
 
     globalThis.fetch = async function(url, options) {
         const opts = options || {};
-        const method = opts.method || "GET";
+        const method = String(opts.method || "GET").toUpperCase();
         const headers = opts.headers || {};
-        const res = await Network.fetchBytes(method, url, headers, opts.body ?? null);
+        const res = await _async({
+            method: "http",
+            http_method: method,
+            url: String(url || ""),
+            headers: headers,
+            dataB64: _normalizeBodyB64(opts.body ?? null),
+            bytes: true,
+        });
+        const status = (res && res.status) || 0;
+        const rawHeaders = (res && res.headers) || {};
+        const bodyB64 = (res && res.bodyB64) || "";
+        let cachedBuf = null;
+        let cachedText = null;
+        const readText = () => {
+            if (cachedText === null) {
+                cachedText = _sync({ method: "convert", type: "b64ToUtf8", value: bodyB64 }) || "";
+            }
+            return cachedText;
+        };
         return {
-            status: res.status,
-            ok: res.status >= 200 && res.status < 300,
+            status: status,
+            ok: status >= 200 && status < 300,
             headers: {
-                get: (k) => res.headers[String(k || "").toLowerCase()] ?? null,
-                raw: res.headers,
+                get: (k) => rawHeaders[String(k || "").toLowerCase()] ?? null,
+                raw: rawHeaders,
             },
-            arrayBuffer: async () => res.body,
-            text: async () => Convert.decodeUtf8(res.body),
-            json: async () => JSON.parse(Convert.decodeUtf8(res.body)),
+            arrayBuffer: async () => {
+                if (cachedBuf === null) cachedBuf = _b64ToArrayBuffer(bodyB64);
+                return cachedBuf;
+            },
+            text: async () => readText(),
+            json: async () => JSON.parse(readText()),
         };
     };
 

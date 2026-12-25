@@ -53,30 +53,43 @@ internal fun AppViewModel.openBookImpl(bookId: String, previewOnly: Boolean = fa
 
 internal fun AppViewModel.restartReadingBookImpl(bookId: String) {
     if (bookId.isBlank()) return
+    restartReadingBooksImpl(setOf(bookId))
+}
+
+internal fun AppViewModel.restartReadingBooksImpl(bookIds: Set<String>) {
+    val cleanIds = bookIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+    if (cleanIds.isEmpty()) return
     val nowMillis = System.currentTimeMillis()
-    if (_activeBookId.value == bookId) {
+    val activeId = _activeBookId.value
+    if (activeId != null && activeId in cleanIds) {
         activeBookPreviewOnly = false
         activeBookLastReadEarned = true
     }
-    if (lastClosedBookId == bookId) {
+    if (lastClosedBookId != null && lastClosedBookId in cleanIds) {
         lastClosedBookWasPreviewOnly = false
     }
     synchronized(patchLock) {
-        pendingBookPatches.remove(bookId)
-        syncPendingChapterOverlayLocked()
+        var removedAny = false
+        for (id in cleanIds) {
+            if (pendingBookPatches.remove(id) != null) removedAny = true
+        }
+        if (removedAny) syncPendingChapterOverlayLocked()
     }
     val current = _books.value
     var changed = false
     val updated = current.map { book ->
-        if (book.id == bookId) {
+        if (book.id in cleanIds) {
             changed = true
+            val isSingleRestart = cleanIds.size == 1
             book.copy(
                 currentChapterIndex = 0,
                 currentPage = 0,
                 progress = 0.0,
                 finishedAtMillis = null,
-                lastReadAtMillis = nowMillis,
-                startedAtMillis = book.startedAtMillis ?: nowMillis,
+                lastReadAtMillis = if (isSingleRestart || book.id == activeId) nowMillis else null,
+                startedAtMillis = if (isSingleRestart || book.id == activeId) (book.startedAtMillis ?: nowMillis) else book.startedAtMillis,
+                isShelved = false,
+                metaUpdatedAtMillis = nowMillis,
             )
         } else {
             book
@@ -85,29 +98,42 @@ internal fun AppViewModel.restartReadingBookImpl(bookId: String) {
     if (!changed) return
     _books.value = updated
     persistBooksDebounced(updated, delayMs = 200L)
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.markBookFinishedImpl(bookId: String) {
     if (bookId.isBlank()) return
+    markBooksFinishedImpl(setOf(bookId))
+}
+
+internal fun AppViewModel.markBooksFinishedImpl(bookIds: Set<String>) {
+    val cleanIds = bookIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+    if (cleanIds.isEmpty()) return
     val nowMillis = System.currentTimeMillis()
     synchronized(patchLock) {
-        pendingBookPatches.remove(bookId)
-        syncPendingChapterOverlayLocked()
+        var removedAny = false
+        for (id in cleanIds) {
+            if (pendingBookPatches.remove(id) != null) removedAny = true
+        }
+        if (removedAny) syncPendingChapterOverlayLocked()
     }
     val current = _books.value
     var changed = false
     val updated = current.map { book ->
-        if (book.id == bookId) {
+        if (book.id in cleanIds) {
             changed = true
             val lastChapterIdx = (book.chapters.size - 1).coerceAtLeast(book.currentChapterIndex).coerceAtLeast(0)
             val lastPageIdx = (book.pageCount - 1).coerceAtLeast(book.currentPage).coerceAtLeast(0)
+            // Keep existing `lastReadAtMillis` untouched on unread books so batch-marking imported library books
+            // as finished updates completion counts without hijacking the Tab-0 "Continue Reading" hero card.
             book.copy(
                 currentChapterIndex = lastChapterIdx,
                 currentPage = lastPageIdx,
                 progress = 1.0,
                 finishedAtMillis = book.finishedAtMillis ?: nowMillis,
-                lastReadAtMillis = nowMillis,
-                startedAtMillis = book.startedAtMillis ?: nowMillis,
+                startedAtMillis = book.startedAtMillis ?: book.lastReadAtMillis,
+                isShelved = false,
+                metaUpdatedAtMillis = nowMillis,
             )
         } else {
             book
@@ -116,6 +142,30 @@ internal fun AppViewModel.markBookFinishedImpl(bookId: String) {
     if (!changed) return
     _books.value = updated
     persistBooksDebounced(updated, delayMs = 200L)
+    markLocalCloudStateDirty()
+}
+
+internal fun AppViewModel.setBooksShelvedImpl(bookIds: Set<String>, shelved: Boolean) {
+    val cleanIds = bookIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+    if (cleanIds.isEmpty()) return
+    val nowMillis = System.currentTimeMillis()
+    val current = _books.value
+    var changed = false
+    val updated = current.map { book ->
+        if (book.id in cleanIds && book.isShelved != shelved) {
+            changed = true
+            book.copy(
+                isShelved = shelved,
+                metaUpdatedAtMillis = nowMillis,
+            )
+        } else {
+            book
+        }
+    }
+    if (!changed) return
+    _books.value = updated
+    persistBooksDebounced(updated, delayMs = 200L)
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.closeActiveBookImpl(bookId: String?) {
@@ -181,7 +231,14 @@ internal fun AppViewModel.closeActiveBookImpl(bookId: String?) {
         }
     }
     if (hasPending) {
+        // Immediately persist pending progress to disk without mutating `_books.value` mid-Hero-close,
+        // so even an instant process kill / `adb install -r` right after exiting preserves progress.
+        scheduleActiveReadingDiskCheckpoint(immediate = true)
         scheduleDeferredBookPatchCommitImpl(minDelayMs = 0L, debounceDelayMs = 1200L)
+    }
+    if (earnedLastRead || hasUnsyncedCloudProgress) {
+        hasUnsyncedCloudProgress = true
+        scheduleSilentAutoCloudSyncImpl(delayMs = 1800L, minThrottleMs = 15_000L)
     }
 }
 
@@ -373,12 +430,16 @@ internal fun AppViewModel.updateBookProgressImpl(
         syncPendingChapterOverlayLocked()
     }
 
+    val chapterChanged = latest.currentChapterIndex != safeChapterIndex
+    if (positionChanged || earnedLastRead) {
+        hasUnsyncedCloudProgress = true
+    }
     if (isMajorTransition && !withinCloseCoalesceWindow) {
         progressCommitJob?.cancel()
-        commitPendingBookPatches(bookId = null, immediateDiskWrite = false)
+        commitPendingBookPatches(bookId = null, immediateDiskWrite = chapterChanged)
     } else {
         if (isActiveOpen && positionChanged) {
-            scheduleActiveReadingDiskCheckpoint()
+            scheduleActiveReadingDiskCheckpoint(immediate = chapterChanged)
         }
         scheduleDeferredBookPatchCommitImpl(
             minDelayMs = if (isActiveOpen) 650L else 0L,
@@ -426,6 +487,10 @@ internal fun AppViewModel.flushPendingPersistenceImpl() {
             repository.saveBooks(booksSnapshot)
         }
     }
+
+    if (hasUnsyncedCloudProgress) {
+        scheduleSilentAutoCloudSyncImpl(delayMs = 250L, minThrottleMs = 20_000L)
+    }
 }
 
 internal fun AppViewModel.updateTtsSettingsImpl(updated: TtsSettings) {
@@ -434,6 +499,7 @@ internal fun AppViewModel.updateTtsSettingsImpl(updated: TtsSettings) {
     persistScope.launch {
         repository.saveTtsSettings(updated)
     }
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.startBookAudiobookAndOpenPlayerImpl(

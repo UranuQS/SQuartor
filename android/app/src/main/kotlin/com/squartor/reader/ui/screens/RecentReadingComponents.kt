@@ -23,9 +23,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,7 +55,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -247,49 +243,36 @@ internal fun RecentReadingGridCard(
     isSelectionMode: Boolean,
     isSelected: Boolean,
     selectionAccent: Color,
+    onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onClick: (Rect?) -> Unit,
     onLongPress: (Rect?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = !palette.isLight
     val book = model.book
-    val coverShape = remember { RoundedCornerShape(10.dp) }
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
-    val selectProgress by animateFloatAsState(
-        targetValue = if (isSelectionMode && isSelected) 1f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "recentGridSelectProgress",
-    )
-    val coverRimColor = lerpColor(
-        rimColor,
-        selectionAccent.copy(alpha = 0.92f),
-        selectProgress.coerceIn(0f, 1f),
-    )
-    val coverBoundsRef = remember(book.id) { arrayOfNulls<Rect>(1) }
-
-    val interaction = remember(book.id) { MutableInteractionSource() }
-    val pressScaleAnim = remember(book.id) { Animatable(1f) }
-    LaunchedEffect(interaction) {
-        var pressCount = 0
-        interaction.interactions.collect { ev ->
-            val wasPressed = pressCount > 0
-            when (ev) {
-                is PressInteraction.Press -> pressCount++
-                is PressInteraction.Release,
-                is PressInteraction.Cancel,
-                -> pressCount = (pressCount - 1).coerceAtLeast(0)
-            }
-            val nowPressed = pressCount > 0
-            if (nowPressed != wasPressed) {
-                launch {
-                    pressScaleAnim.animateTo(
-                        targetValue = if (nowPressed) com.squartor.reader.ui.theme.SquartorMotion.SolidRowPressScale else 1f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                    )
-                }
-            }
-        }
+    val coverShape = SHELF_GRID3_COVER_SHAPE
+    var everEnteredSelectionMode by remember { mutableStateOf(isSelectionMode) }
+    if (isSelectionMode && !everEnteredSelectionMode) {
+        everEnteredSelectionMode = true
     }
+    val selectProgress = if (everEnteredSelectionMode) {
+        animateFloatAsState(
+            targetValue = if (isSelectionMode && isSelected) 1f else 0f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "recentGridSelectProgress",
+        ).value
+    } else {
+        0f
+    }
+    val coverCoordsRef = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val uiFontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current
+    val titleStyle = remember(uiFontFamily) {
+        TextStyle(fontFamily = uiFontFamily, platformStyle = PlatformTextStyle(includeFontPadding = false))
+    }
+
+    val interaction = rememberLazyPressScaleInteractionSource(
+        book.id,
+        targetScale = com.squartor.reader.ui.theme.SquartorMotion.SolidRowPressScale,
+    )
 
     Column(
         modifier = modifier
@@ -297,8 +280,14 @@ internal fun RecentReadingGridCard(
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = { onClick(coverBoundsRef[0]) },
-                onLongClick = { onLongPress(coverBoundsRef[0]) },
+                onClick = {
+                    val b = coverCoordsRef[0]?.takeIf { it.isAttached }?.unclippedVisibleBoundsInRoot()?.takeUnless { it.isEmpty }
+                    onClick(b)
+                },
+                onLongClick = {
+                    val b = coverCoordsRef[0]?.takeIf { it.isAttached }?.unclippedVisibleBoundsInRoot()?.takeUnless { it.isEmpty }
+                    onLongPress(b)
+                },
             ),
     ) {
         val heroSlotAlphaProvider = com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha.current
@@ -306,35 +295,47 @@ internal fun RecentReadingGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.72f)
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) {
-                        coverBoundsRef[0] = coords.unclippedVisibleBoundsInRoot().takeUnless { it.isEmpty }
-                    }
+                .onPlaced { coords ->
+                    coverCoordsRef[0] = coords
+                    onCoverPlaced?.invoke(coords)
                 }
                 .graphicsLayer {
-                    val s = pressScaleAnim.value
+                    val s = interaction.scaleState.floatValue
                     scaleX = s
                     scaleY = s
                     alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f)
                 }
                 .clip(coverShape)
-                .border((0.6f + 1.1f * selectProgress).dp, coverRimColor, coverShape),
+                .then(
+                    if (selectProgress > 0.005f) {
+                        Modifier.border(
+                            width = 1.7.dp,
+                            color = selectionAccent.copy(alpha = 0.92f * selectProgress.coerceIn(0f, 1f)),
+                            shape = coverShape,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             BookCover(
                 book = book,
                 palette = palette,
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = 10.dp,
+                clipToShape = false,
             )
-            RecentSelectionBadge(
-                visible = isSelectionMode,
-                selected = isSelected,
-                palette = palette,
-                size = 23.dp,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp),
-            )
+            if (everEnteredSelectionMode) {
+                RecentSelectionBadge(
+                    visible = isSelectionMode,
+                    selected = isSelected,
+                    palette = palette,
+                    size = 23.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -345,7 +346,7 @@ internal fun RecentReadingGridCard(
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             lineHeight = 15.sp,
-            style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            style = titleStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -362,48 +363,31 @@ internal fun RecentReadingListRow(
     isSelectionMode: Boolean,
     isSelected: Boolean,
     selectionAccent: Color,
+    onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onClick: (Rect?) -> Unit,
     onLongPress: (Rect?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = !palette.isLight
     val book = model.book
-    val coverShape = remember { RoundedCornerShape(8.dp) }
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
-    val selectProgress by animateFloatAsState(
-        targetValue = if (isSelectionMode && isSelected) 1f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "recentListSelectProgress",
-    )
-    val coverRimColor = lerpColor(
-        rimColor,
-        selectionAccent.copy(alpha = 0.92f),
-        selectProgress.coerceIn(0f, 1f),
-    )
-    val coverBoundsRef = remember(book.id) { arrayOfNulls<Rect>(1) }
-    val rowInteraction = remember(book.id) { MutableInteractionSource() }
-    val rowPressScaleAnim = remember(book.id) { Animatable(1f) }
-    LaunchedEffect(rowInteraction) {
-        var pressCount = 0
-        rowInteraction.interactions.collect { ev ->
-            val wasPressed = pressCount > 0
-            when (ev) {
-                is PressInteraction.Press -> pressCount++
-                is PressInteraction.Release,
-                is PressInteraction.Cancel,
-                -> pressCount = (pressCount - 1).coerceAtLeast(0)
-            }
-            val nowPressed = pressCount > 0
-            if (nowPressed != wasPressed) {
-                launch {
-                    rowPressScaleAnim.animateTo(
-                        targetValue = if (nowPressed) com.squartor.reader.ui.theme.SquartorMotion.SolidRowPressScale else 1f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                    )
-                }
-            }
-        }
+    val coverShape = SHELF_LIST_COVER_SHAPE
+    var everEnteredSelectionMode by remember { mutableStateOf(isSelectionMode) }
+    if (isSelectionMode && !everEnteredSelectionMode) {
+        everEnteredSelectionMode = true
     }
+    val selectProgress = if (everEnteredSelectionMode) {
+        animateFloatAsState(
+            targetValue = if (isSelectionMode && isSelected) 1f else 0f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "recentListSelectProgress",
+        ).value
+    } else {
+        0f
+    }
+    val coverCoordsRef = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val rowInteraction = rememberLazyPressScaleInteractionSource(
+        book.id,
+        targetScale = com.squartor.reader.ui.theme.SquartorMotion.SolidRowPressScale,
+    )
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -413,8 +397,14 @@ internal fun RecentReadingListRow(
                 .combinedClickable(
                     interactionSource = rowInteraction,
                     indication = null,
-                    onClick = { onClick(coverBoundsRef[0]) },
-                    onLongClick = { onLongPress(coverBoundsRef[0]) },
+                    onClick = {
+                        val b = coverCoordsRef[0]?.takeIf { it.isAttached }?.unclippedVisibleBoundsInRoot()?.takeUnless { it.isEmpty }
+                        onClick(b)
+                    },
+                    onLongClick = {
+                        val b = coverCoordsRef[0]?.takeIf { it.isAttached }?.unclippedVisibleBoundsInRoot()?.takeUnless { it.isEmpty }
+                        onLongPress(b)
+                    },
                 )
                 .padding(vertical = 10.dp),
         ) {
@@ -422,19 +412,28 @@ internal fun RecentReadingListRow(
             Box(
                 modifier = Modifier
                     .size(width = 58.dp, height = 78.dp)
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
-                            coverBoundsRef[0] = coords.unclippedVisibleBoundsInRoot().takeUnless { it.isEmpty }
-                        }
+                    .onPlaced { coords ->
+                        coverCoordsRef[0] = coords
+                        onCoverPlaced?.invoke(coords)
                     }
                     .graphicsLayer {
-                        val s = rowPressScaleAnim.value
+                        val s = rowInteraction.scaleState.floatValue
                         scaleX = s
                         scaleY = s
                         alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f)
                     }
                     .clip(coverShape)
-                    .border((0.6f + 1.1f * selectProgress).dp, coverRimColor, coverShape),
+                    .then(
+                        if (selectProgress > 0.005f) {
+                            Modifier.border(
+                                width = 1.7.dp,
+                                color = selectionAccent.copy(alpha = 0.92f * selectProgress.coerceIn(0f, 1f)),
+                                shape = coverShape,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 BookCover(
                     book = book,
@@ -443,6 +442,7 @@ internal fun RecentReadingListRow(
                     width = 58.dp,
                     height = 78.dp,
                     cornerRadius = 8.dp,
+                    clipToShape = false,
                 )
             }
 

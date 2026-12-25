@@ -213,7 +213,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         });
     };
 
-    globalThis.__sqLoadComments = async function(sourceKey, comicId, subId, page) {
+    globalThis.__sqLoadComments = async function(sourceKey, comicId, subId, page, replyTo) {
         const src = ComicSource.sources[sourceKey];
         if (!src || !src.comic || typeof src.comic.loadComments !== "function") {
             return JSON.stringify({ supported: false, comments: [], maxPage: 1 });
@@ -223,9 +223,10 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         if ((keyLow === "jm" || keyLow.includes("jmcomic")) && /^jm\d+$/i.test(cleanComicId)) {
             cleanComicId = cleanComicId.substring(2);
         }
+        const cleanReplyTo = replyTo != null && String(replyTo).trim() !== "" ? String(replyTo) : null;
         const res = await _withJmDomainFailover(
             src,
-            () => src.comic.loadComments.call(src, cleanComicId, subId || null, page || 1, null)
+            () => src.comic.loadComments.call(src, cleanComicId, subId || null, page || 1, cleanReplyTo)
         );
         const rawList = (res && Array.isArray(res.comments)) ? res.comments : (Array.isArray(res) ? res : []);
         const comments = rawList.map((cm, idx) => {
@@ -249,9 +250,45 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         });
     };
 
+    async function _runDeclaredRefreshHooks(src, pattern, timeoutMs) {
+        if (!src || typeof src !== "object") return false;
+        const names = new Set();
+        let obj = src;
+        while (obj && obj !== Object.prototype && obj !== ComicSource.prototype) {
+            for (const k of Object.getOwnPropertyNames(obj)) {
+                if (k !== "constructor" && pattern.test(k) && typeof src[k] === "function") {
+                    names.add(k);
+                }
+            }
+            obj = Object.getPrototypeOf(obj);
+        }
+        if (names.size === 0) return false;
+        const tasks = [];
+        for (const fnName of names) {
+            try {
+                tasks.push(Promise.resolve().then(() => src[fnName].call(src)).catch(() => {}));
+            } catch (_) {}
+        }
+        try {
+            await Promise.race([
+                Promise.all(tasks),
+                _async({ method: "delay", time: Math.max(500, Number(timeoutMs) || 4500) }),
+            ]);
+        } catch (_) {}
+        return true;
+    }
+
     globalThis.__sqSearch = async function(sourceKey, keyword, optionsJson, page, nextToken) {
         const src = ComicSource.sources[sourceKey];
         if (!src || !src.search) throw new Error("Source does not support search: " + sourceKey);
+        if (src.__sqInitSettledPromise) {
+            try {
+                await Promise.race([
+                    src.__sqInitSettledPromise,
+                    _async({ method: "delay", time: 2500 }),
+                ]);
+            } catch (_) {}
+        }
         let options = optionsJson ? JSON.parse(optionsJson) : [];
         if ((!Array.isArray(options) || options.length === 0) && Array.isArray(src.search.optionList)) {
             options = src.search.optionList.map((grp) => {
@@ -271,13 +308,30 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
                 return idx >= 0 ? firstRaw.slice(0, idx) : firstRaw;
             });
         }
+        const execSearch = async () => {
+            if (typeof src.search.load === "function") {
+                return await _withJmDomainFailover(src, () => src.search.load.call(src, keyword, options, page));
+            } else if (typeof src.search.loadNext === "function") {
+                return await _withJmDomainFailover(src, () => src.search.loadNext.call(src, keyword, options, nextToken || null));
+            } else {
+                throw new Error("Source search.load not implemented");
+            }
+        };
         let res;
-        if (typeof src.search.load === "function") {
-            res = await _withJmDomainFailover(src, () => src.search.load.call(src, keyword, options, page));
-        } else if (typeof src.search.loadNext === "function") {
-            res = await _withJmDomainFailover(src, () => src.search.loadNext.call(src, keyword, options, nextToken || null));
-        } else {
-            throw new Error("Source search.load not implemented");
+        try {
+            res = await execSearch();
+        } catch (err) {
+            const msg = String(err && err.message ? err.message : err || "");
+            if (msg.includes("404")) {
+                const refreshed = await _runDeclaredRefreshHooks(src, /^refresh.*(search|api)/i, 4500);
+                if (refreshed) {
+                    res = await execSearch();
+                } else {
+                    throw err;
+                }
+            } else {
+                throw err;
+            }
         }
         const comics = (res && Array.isArray(res.comics) ? res.comics : [])
             .map(_normalizeComic)
@@ -732,7 +786,27 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
             throw new Error("Source does not support account login");
         }
         await src.account.login(account, pwd);
+        if (typeof src.saveData === "function") {
+            src.saveData("account", [String(account ?? ""), String(pwd ?? "")]);
+        }
         return "ok";
+    };
+
+    globalThis.__sqReLogin = async function(sourceKey) {
+        const src = ComicSource.sources[sourceKey];
+        if (!src || !src.account) return "false";
+        if (typeof src.account.reLogin === "function") {
+            await src.account.reLogin();
+            return "true";
+        }
+        if (typeof src.account.login === "function" && typeof src.loadData === "function") {
+            const acct = src.loadData("account");
+            if (Array.isArray(acct) && acct.length >= 2 && acct[0] && acct[1]) {
+                await src.account.login(String(acct[0]), String(acct[1]));
+                return "true";
+            }
+        }
+        return "false";
     };
 
     globalThis.__sqValidateCookies = async function(sourceKey, valuesJson) {
@@ -761,6 +835,9 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         const src = ComicSource.sources[sourceKey];
         if (src && src.account && typeof src.account.logout === "function") {
             await src.account.logout();
+        }
+        if (src && typeof src.deleteData === "function") {
+            src.deleteData("account");
         }
         return "ok";
     };

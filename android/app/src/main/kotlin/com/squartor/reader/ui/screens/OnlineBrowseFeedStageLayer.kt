@@ -731,12 +731,59 @@ internal fun OnlineBrowseFeedStageLayer(
                                     label = "onlineSearchInnerModeTransition",
                                     modifier = Modifier.fillMaxSize(),
                                 ) { grouped ->
+                                    val stageBlockStyle = com.squartor.reader.ui.glass.LocalReadingStyle.current
+                                    val filteredDirectMatches = remember(
+                                        directMatches,
+                                        stageBlockStyle.blockedTags,
+                                        stageBlockStyle.blockMatchTitle,
+                                    ) {
+                                        if (stageBlockStyle.blockedTags.isEmpty()) {
+                                            directMatches
+                                        } else {
+                                            directMatches.filterNot { comic ->
+                                                com.squartor.reader.model.ContentBlockingFilter.shouldBlockOnlineItem(
+                                                    title = comic.title,
+                                                    tags = comic.tags,
+                                                    subtitle = comic.subtitle,
+                                                    blockedTags = stageBlockStyle.blockedTags,
+                                                    matchTitle = stageBlockStyle.blockMatchTitle,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val rawGroupedSections = if (isNovelBrowseMode) novelController.searchSections else searchSections
+                                    val filteredGroupedSections = remember(
+                                        rawGroupedSections,
+                                        stageBlockStyle.blockedTags,
+                                        stageBlockStyle.blockMatchTitle,
+                                        novelController.novelBySummaryKey.size,
+                                    ) {
+                                        if (stageBlockStyle.blockedTags.isEmpty()) {
+                                            rawGroupedSections
+                                        } else {
+                                            rawGroupedSections.map { sec ->
+                                                sec.copy(
+                                                    comics = sec.comics.filterNot { comic ->
+                                                        val novelTags = novelController.novelBySummaryKey["${comic.sourceKey}::${comic.id}"]?.tags
+                                                        val combinedTags = if (novelTags.isNullOrEmpty()) comic.tags else (comic.tags + novelTags)
+                                                        com.squartor.reader.model.ContentBlockingFilter.shouldBlockOnlineItem(
+                                                            title = comic.title,
+                                                            tags = combinedTags,
+                                                            subtitle = comic.subtitle,
+                                                            blockedTags = stageBlockStyle.blockedTags,
+                                                            matchTitle = stageBlockStyle.blockMatchTitle,
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                     if (!grouped) {
                                         OnlineSearchTypingHistoryView(
                                             browseMode = browseMode,
                                             searchQuery = searchQuery,
                                             searchHistory = searchHistory,
-                                            directMatches = directMatches,
+                                            directMatches = filteredDirectMatches,
                                             directMatchLoading = directMatchLoading,
                                             savedWebComicsByKey = savedWebComicsByKey,
                                             listRowSlotHeightDp = metrics.listRowSlotHeightDp,
@@ -783,7 +830,7 @@ internal fun OnlineBrowseFeedStageLayer(
                                     } else {
                                         OnlineGroupedSearchResultsView(
                                             isNovelBrowseMode = isNovelBrowseMode,
-                                            activeSearchSections = if (isNovelBrowseMode) novelController.searchSections else searchSections,
+                                            activeSearchSections = filteredGroupedSections,
                                             novelController = novelController,
                                             searchExpanded = true,
                                             topInset = metrics.topInset,
@@ -1041,7 +1088,6 @@ internal fun launchTagNextPagePrefetch(
 
 @Composable
 internal fun OnlineBrowsePendingRequestsEffects(
-    context: Context,
     flipHost: HomeSearchFlipHost?,
     repo: VeneraSourceRepository,
     novelController: OnlineLightNovelBrowseController,
@@ -1065,7 +1111,6 @@ internal fun OnlineBrowsePendingRequestsEffects(
         param: String?,
     ) -> Unit,
     onRunSearch: (String) -> Unit,
-    onLaunchComicDetail: (ActiveOnlineComicLaunch) -> Unit,
     directMatches: List<VeneraComicSummary>,
     onDirectMatchesChanged: (List<VeneraComicSummary>) -> Unit,
     onDirectMatchLoadingChanged: (Boolean) -> Unit,
@@ -1119,69 +1164,6 @@ internal fun OnlineBrowsePendingRequestsEffects(
                 flipHost?.searchQueryState?.value = kw
                 onRunSearch(kw)
             }
-        }
-    }
-
-    // Consume Shelf / ReadingNow / Reader Book Info -> unified Online Detail open requests (comic + novel)
-    val pendingOpenDetailToken = flipHost?.pendingOpenDetailTokenState?.intValue ?: 0
-    androidx.compose.runtime.LaunchedEffect(pendingOpenDetailToken) {
-        val targetSummary = flipHost?.pendingOpenDetailSummaryState?.value
-        val targetNovelSummary = flipHost?.pendingOpenDetailNovelSummaryState?.value
-        val originRect = flipHost?.pendingOpenDetailOriginRectState?.value ?: Rect.Zero
-        val sourceBookId = flipHost?.pendingOpenDetailSourceBookIdState?.value
-        val sourceSlotKind = flipHost?.pendingOpenDetailSlotKindState?.value
-            ?: HeroLandingSlotKind.Other
-        val sourceCover = flipHost?.pendingOpenDetailInitialCoverState?.value
-        val instant = flipHost?.pendingOpenDetailInstantState?.value == true
-        val landingBottomFadeActive = flipHost?.pendingOpenDetailLandingBottomFadeActiveState?.value == true
-        val landingBottomFadeShelfSpec = flipHost?.pendingOpenDetailLandingBottomFadeShelfSpecState?.value == true
-        val landingBottomFadeMiniDockOnly = flipHost?.pendingOpenDetailLandingBottomFadeMiniDockOnlyState?.value == true
-        val restingSlotAlpha = (flipHost?.pendingOpenDetailRestingSlotAlphaState?.floatValue ?: 1f).coerceIn(0.4f, 1f)
-        val statsChromeSnapshot = flipHost?.pendingOpenDetailStatsChromeSnapshotState?.value
-        if (pendingOpenDetailToken > 0 && targetSummary != null) {
-            flipHost.pendingOpenDetailSummaryState.value = null
-            flipHost.pendingOpenDetailNovelSummaryState.value = null
-            flipHost.pendingOpenDetailOriginRectState.value = null
-            flipHost.pendingOpenDetailSourceBookIdState.value = null
-            flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.Other
-            flipHost.pendingOpenDetailInitialCoverState.value = null
-            flipHost.pendingOpenDetailInstantState.value = false
-            flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = false
-            flipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = false
-            flipHost.pendingOpenDetailLandingBottomFadeMiniDockOnlyState.value = false
-            flipHost.pendingOpenDetailRestingSlotAlphaState.floatValue = 1f
-            flipHost.pendingOpenDetailStatsChromeSnapshotState.value = null
-            val cachedCover = sourceCover ?: if (sourceBookId != null) {
-                // Library/Recent books with no local cover render typographic covers at rest;
-                // never swap in an unrelated network thumbnail that would flash on landing.
-                null
-            } else if (targetNovelSummary != null) {
-                LegadoSourceRepository.getInstance(context)
-                    .getCachedCoverBitmap(targetNovelSummary.sourceUrl, targetNovelSummary.coverUrl)
-            } else {
-                repo.getCachedCoverBitmap(targetSummary.sourceKey, targetSummary.cover)
-            }
-            onLaunchComicDetail(
-                ActiveOnlineComicLaunch(
-                    summary = targetSummary,
-                    originRect = originRect,
-                    initialCoverBitmap = cachedCover,
-                    skipOpenHeroAnimation = instant,
-                    sourceBookId = sourceBookId,
-                    sourceSlotKind = sourceSlotKind,
-                    novelSummary = targetNovelSummary,
-                    landingBottomFadeActive = landingBottomFadeActive,
-                    landingBottomFadeUseShelfSpec = landingBottomFadeShelfSpec,
-                    landingBottomFadeMiniDockOnly = landingBottomFadeMiniDockOnly,
-                    landingMainDockVisible = landingBottomFadeActive && !landingBottomFadeMiniDockOnly,
-                    restingSlotAlpha = restingSlotAlpha,
-                    statsChromeSnapshot = if (sourceSlotKind == HeroLandingSlotKind.StatsPosterTile) {
-                        statsChromeSnapshot
-                    } else {
-                        null
-                    },
-                ),
-            )
         }
     }
 

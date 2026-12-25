@@ -288,15 +288,15 @@ internal fun DailyActivityTrendOverlay(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(28.dp)
-                    .clip(CircleShape)
-                    .background(closeOrbBg)
                     .glassPressable(
                         onClick = onDismiss,
                         shape = CircleShape,
                         tier = GlassPressTier.CapsuleItem,
                         isDarkSurface = !isLight,
                         contentDescription = "关闭活跃趋势",
-                    ),
+                    )
+                    .clip(CircleShape)
+                    .background(closeOrbBg),
             ) {
                 Icon(
                     imageVector = SquartorIcons.Close,

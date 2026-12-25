@@ -261,7 +261,16 @@ internal class SharedPreBlurredVitroBackdrop(
     private var cachedEffect: RenderEffect? = null
     private var cachedBottomSig: Long = Long.MIN_VALUE
     private var cachedBottomBaseSig: Long = Long.MIN_VALUE
+    private var cachedBottomStaticBaseSig: Long = Long.MIN_VALUE
     private var hasBakedBottom: Boolean = false
+    var bottomBakedHardwarePromoted: Boolean = false
+        private set
+    val tab0BottomBakeTickState: androidx.compose.runtime.MutableIntState =
+        androidx.compose.runtime.mutableIntStateOf(0)
+    var bakedLayerHardwarePromoted: Boolean = false
+        private set
+    val bakedLayerBakeTickState: androidx.compose.runtime.MutableIntState =
+        androidx.compose.runtime.mutableIntStateOf(0)
     private var bakedBottomTopPx: Float = 0f
     private var bakedBottomInvSx: Float = 1f
     private var bakedBottomInvSy: Float = 1f
@@ -380,6 +389,128 @@ internal class SharedPreBlurredVitroBackdrop(
             lastCompositeWasTab0 &&
             cachedBottomBaseSig == bottomStripSignature
 
+    fun matchesTab0RestBottomCache(staticBaseSignature: Long): Boolean =
+        hasTab0DirectBottomBand &&
+            bakedHeroPatchSignature == 0L &&
+            cachedBottomStaticBaseSig == staticBaseSignature
+
+    suspend fun promoteTab0BottomToHardwareBitmap(
+        density: androidx.compose.ui.unit.Density,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        toHardware: suspend (ImageBitmap) -> ImageBitmap,
+    ): Boolean {
+        if (!hasTab0DirectBottomBand || bottomBakedHardwarePromoted) return false
+        val dsSize = bottomBakedLayer.size
+        if (dsSize.width <= 1 || dsSize.height <= 1) return false
+        val expectedSig = cachedBottomSig
+        val expectedVer = bottomBakeVersion
+        val captured = runCatching { bottomBakedLayer.toImageBitmap() }.getOrNull() ?: return false
+        val hwBmp = toHardware(captured)
+        if (!hasTab0DirectBottomBand ||
+            bottomBakedHardwarePromoted ||
+            cachedBottomSig != expectedSig ||
+            bottomBakeVersion != expectedVer ||
+            bottomBakedLayer.size != dsSize
+        ) {
+            return false
+        }
+        bottomBakedLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        bottomBakedLayer.renderEffect = null
+        bottomBakedLayer.clip = true
+        bottomBakedLayer.record(
+            density = density,
+            layoutDirection = layoutDirection,
+            size = dsSize,
+        ) {
+            drawImage(
+                image = hwBmp,
+                dstSize = dsSize,
+                filterQuality = FilterQuality.Low,
+            )
+        }
+        bottomBakedHardwarePromoted = true
+        bottomBakeVersion++
+        return true
+    }
+
+    /**
+     * Strictly idle-only HardwareBitmap promotion for [bakedLayer] (used by static subpages such as
+     * `OnlineComicDetailPage`, `ReaderScreen` static pages, and `Settings`): severs Android 16 HWUI's
+     * per-frame `downsampleLayer` BlurEffect cascade across every subsequent frame (`378x235 x2 -> 0`,
+     * `readerPreBlur -> 0`) while leaving `outputLayer`'s draw list and Vitro panes completely untouched!
+     */
+    suspend fun promoteBakedLayerToHardwareBitmap(
+        density: androidx.compose.ui.unit.Density,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        toHardware: suspend (ImageBitmap) -> ImageBitmap,
+    ): Boolean {
+        if (!hasBaked || lastCompositeWasTab0 || directImageBitmap != null || bakedLayerHardwarePromoted) {
+            return false
+        }
+        val dsSize = bakedLayer.size
+        if (dsSize.width <= 1 || dsSize.height <= 1) return false
+        val expectedVer = topBakeVersion
+        val captured = runCatching { bakedLayer.toImageBitmap() }.getOrNull() ?: return false
+        val hwBmp = toHardware(captured)
+        if (!hasBaked ||
+            lastCompositeWasTab0 ||
+            directImageBitmap != null ||
+            bakedLayerHardwarePromoted ||
+            topBakeVersion != expectedVer ||
+            bakedLayer.size != dsSize
+        ) {
+            return false
+        }
+        bakedLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        bakedLayer.renderEffect = null
+        bakedLayer.clip = true
+        bakedLayer.record(
+            density = density,
+            layoutDirection = layoutDirection,
+            size = dsSize,
+        ) {
+            drawImage(
+                image = hwBmp,
+                dstSize = dsSize,
+                filterQuality = FilterQuality.Low,
+            )
+        }
+        downsampleLayer.renderEffect = null
+        bakedLayerHardwarePromoted = true
+        lastBakeUptimeMs = SystemClock.uptimeMillis()
+        bakeVersion++
+        topBakeVersion++
+        return true
+    }
+
+    /**
+     * Fast read-only throttle probe used by `subpageGlassSceneBackdrop` to skip redundant full-screen
+     * `singlePassContentLayer` + `backingRecordLayer` records on frames where `bakeTopRegion` /
+     * `bakeDualBands` / `bakeFrom` will early-return due to [minBakeIntervalMs].
+     */
+    fun willSkipBakeForThrottle(
+        widthPx: Int,
+        heightPx: Int,
+        fullResBlurPx: Float,
+        downsampleScale: Float,
+        minBakeIntervalMs: Long,
+        heroPatchSignature: Long = 0L,
+        expectedRegionHeightPx: Int = -1,
+        requireFullFrame: Boolean = false,
+    ): Boolean {
+        if (minBakeIntervalMs <= 0L || !hasBaked || lastCompositeWasTab0 || needsReadyNotifyOnNextBake) {
+            return false
+        }
+        if (bakedFullWidthPx != widthPx || bakedHeroPatchSignature != heroPatchSignature) {
+            return false
+        }
+        if (requireFullFrame && !isFullFrameBaked) return false
+        if (expectedRegionHeightPx > 0 && bakedRegionHeightPx != expectedRegionHeightPx) return false
+        if (!matchesBlurConfig(fullResBlurPx, downsampleScale)) return false
+        val nowMs = SystemClock.uptimeMillis()
+        return (nowMs - lastBakeUptimeMs) in 0L until minBakeIntervalMs
+    }
+
     fun releaseOffscreen() {
         halfResLayer.renderEffect = null
         halfResLayer.compositingStrategy = LayerCompositingStrategy.Auto
@@ -396,6 +527,9 @@ internal class SharedPreBlurredVitroBackdrop(
         cachedEffect = null
         cachedBottomSig = Long.MIN_VALUE
         cachedBottomBaseSig = Long.MIN_VALUE
+        cachedBottomStaticBaseSig = Long.MIN_VALUE
+        bottomBakedHardwarePromoted = false
+        bakedLayerHardwarePromoted = false
         lastBakeUptimeMs = 0L
         lastContentSig = Long.MIN_VALUE
         lastCompositedWaterfallVersion = -1L
@@ -513,6 +647,10 @@ internal class SharedPreBlurredVitroBackdrop(
             targetBakedLayer.record(size = dsSize) {
                 drawLayer(targetDownsampleLayer)
             }
+        }
+        if (targetBakedLayer === bakedLayer) {
+            bakedLayerHardwarePromoted = false
+            bakedLayerBakeTickState.intValue++
         }
     }
 
@@ -656,6 +794,8 @@ internal class SharedPreBlurredVitroBackdrop(
         lastContentSig = contentSignature
         cachedBottomSig = Long.MIN_VALUE
         cachedBottomBaseSig = Long.MIN_VALUE
+        cachedBottomStaticBaseSig = Long.MIN_VALUE
+        bottomBakedHardwarePromoted = false
         hasBakedBottom = false
         lastCompositeWasTab0 = false
         lastTab0OutW = -1
@@ -690,6 +830,37 @@ internal class SharedPreBlurredVitroBackdrop(
         val hPx = drawScope.size.height.roundToInt()
         if (wPx <= 4 || hPx <= 4) return
 
+        copyDirectFromScaledLayer(
+            drawScope = drawScope,
+            sourceLayer = sourceLayer,
+            sourceScaleX = 1f,
+            sourceScaleY = 1f,
+            sourceCoords = sourceCoords,
+            minBakeIntervalMs = minBakeIntervalMs,
+            contentSignature = contentSignature,
+        )
+    }
+
+    /**
+     * Copies a pre-composited [sourceLayer] recorded at ([sourceScaleX], [sourceScaleY]) directly
+     * into full-size [outputLayer] with ZERO extra Gaussian blur pass, cutting composite FBO
+     * allocation & rasterization fillrate by `1 / (scaleX * scaleY)` (e.g. 4x at 0.5x scale)
+     * while preserving 1:1 sharpness & luminance parity behind thick-glass popovers.
+     */
+    fun copyDirectFromScaledLayer(
+        drawScope: DrawScope,
+        sourceLayer: GraphicsLayer,
+        sourceScaleX: Float,
+        sourceScaleY: Float,
+        sourceCoords: LayoutCoordinates? = null,
+        minBakeIntervalMs: Long = 0L,
+        contentSignature: Long = Long.MIN_VALUE,
+    ) {
+        val targetBackdrop = backdrop ?: return
+        val wPx = drawScope.size.width.roundToInt()
+        val hPx = drawScope.size.height.roundToInt()
+        if (wPx <= 4 || hPx <= 4 || sourceScaleX <= 0.01f || sourceScaleY <= 0.01f) return
+
         val nowMs = if (minBakeIntervalMs > 0L) SystemClock.uptimeMillis() else 0L
         if (minBakeIntervalMs > 0L &&
             hasBaked &&
@@ -697,7 +868,7 @@ internal class SharedPreBlurredVitroBackdrop(
             bakedFullWidthPx == wPx &&
             bakedRegionHeightPx == hPx &&
             bakedFullResBlurPx == 0f &&
-            bakedDownsampleScale == 1f &&
+            abs(bakedDownsampleScale - sourceScaleX) <= 0.01f &&
             contentSignature == lastContentSig &&
             (nowMs - lastBakeUptimeMs) in 0L until minBakeIntervalMs
         ) {
@@ -705,26 +876,38 @@ internal class SharedPreBlurredVitroBackdrop(
             return
         }
 
+        val invSx = 1f / sourceScaleX
+        val invSy = 1f / sourceScaleY
         outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
         with(drawScope) {
             outputLayer.record(size = IntSize(wPx, hPx)) {
-                drawLayer(sourceLayer)
+                if (abs(invSx - 1f) <= 0.002f && abs(invSy - 1f) <= 0.002f) {
+                    drawLayer(sourceLayer)
+                } else {
+                    withTransform({
+                        scale(scaleX = invSx, scaleY = invSy, pivot = Offset.Zero)
+                    }) {
+                        drawLayer(sourceLayer)
+                    }
+                }
             }
         }
         val wasFullFrame = isFullFrameBaked
         val notifyReady = !hasBaked || !wasFullFrame || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
         bakedFullWidthPx = wPx
         bakedRegionHeightPx = hPx
-        bakedInvSx = 1f
-        bakedInvSy = 1f
+        bakedInvSx = invSx
+        bakedInvSy = invSy
         directImageBitmap = null
         directImageSize = IntSize.Zero
         bakedFullResBlurPx = 0f
-        bakedDownsampleScale = 1f
+        bakedDownsampleScale = sourceScaleX
         lastBakeUptimeMs = if (minBakeIntervalMs > 0L) nowMs else SystemClock.uptimeMillis()
         lastContentSig = contentSignature
         cachedBottomSig = Long.MIN_VALUE
         cachedBottomBaseSig = Long.MIN_VALUE
+        cachedBottomStaticBaseSig = Long.MIN_VALUE
+        bottomBakedHardwarePromoted = false
         hasBakedBottom = false
         lastCompositeWasTab0 = false
         lastTab0OutW = -1
@@ -819,6 +1002,9 @@ internal class SharedPreBlurredVitroBackdrop(
         lastContentSig = contentSignature
         cachedBottomSig = Long.MIN_VALUE
         cachedBottomBaseSig = Long.MIN_VALUE
+        cachedBottomStaticBaseSig = Long.MIN_VALUE
+        bottomBakedHardwarePromoted = false
+        bakedLayerHardwarePromoted = false
         hasBakedBottom = false
         lastCompositeWasTab0 = false
         lastTab0OutW = -1
@@ -985,6 +1171,8 @@ internal class SharedPreBlurredVitroBackdrop(
         lastContentSig = contentSignature
         cachedBottomSig = Long.MIN_VALUE
         cachedBottomBaseSig = Long.MIN_VALUE
+        cachedBottomStaticBaseSig = Long.MIN_VALUE
+        bottomBakedHardwarePromoted = false
         hasBakedBottom = false
         lastCompositeWasTab0 = false
         lastTab0OutW = -1
@@ -1012,6 +1200,7 @@ internal class SharedPreBlurredVitroBackdrop(
         downsampleScale: Float,
         bottomBandPx: Float,
         bottomStripSignature: Long,
+        staticBottomBaseSignature: Long = Long.MIN_VALUE,
         forceRefreshBottom: Boolean = false,
         sourceCoords: LayoutCoordinates? = null,
         heroPatchSignature: Long = 0L,
@@ -1071,7 +1260,10 @@ internal class SharedPreBlurredVitroBackdrop(
             bakedBottomInvSy = bandH.toFloat() / dsH.toFloat()
             cachedBottomSig = fullBottomSig
             cachedBottomBaseSig = bottomStripSignature
+            cachedBottomStaticBaseSig = staticBottomBaseSignature
             hasBakedBottom = true
+            bottomBakedHardwarePromoted = false
+            tab0BottomBakeTickState.intValue++
         }
 
         if (!needRebakeBottom &&
@@ -1349,6 +1541,8 @@ internal class SharedPreBlurredVitroBackdrop(
                     drawLayer(downsampleLayer)
                 }
             }
+            bakedLayerHardwarePromoted = false
+            bakedLayerBakeTickState.intValue++
 
             val invSx = wPx.toFloat() / dsW.toFloat()
             val invSyTop = topH.toFloat() / dsTopH.toFloat()
@@ -1402,6 +1596,8 @@ internal class SharedPreBlurredVitroBackdrop(
         bakedBottomTopPx = bottomTop
         cachedBottomSig = Long.MIN_VALUE
         cachedBottomBaseSig = Long.MIN_VALUE
+        cachedBottomStaticBaseSig = Long.MIN_VALUE
+        bottomBakedHardwarePromoted = false
         hasBakedBottom = false
         directImageBitmap = null
         directImageSize = IntSize.Zero
@@ -1437,6 +1633,7 @@ internal class SharedPreBlurredVitroBackdrop(
         topBandPx: Float,
         sourceCoords: LayoutCoordinates? = null,
         contentSignature: Long = Long.MIN_VALUE,
+        bandOverlay: (DrawScope.() -> Unit)? = null,
     ) {
         val targetBackdrop = backdrop ?: return
         val wPx = drawScope.size.width.roundToInt()
@@ -1466,6 +1663,7 @@ internal class SharedPreBlurredVitroBackdrop(
                         clipRect(left = 0f, top = 0f, right = wPx.toFloat(), bottom = topH.toFloat())
                     }) {
                         drawLayer(sourceLayer)
+                        bandOverlay?.invoke(this)
                     }
                 }
             }
@@ -1490,6 +1688,7 @@ internal class SharedPreBlurredVitroBackdrop(
                 midHalfResLayer = halfResLayer,
                 targetDownsampleLayer = downsampleLayer,
                 targetBakedLayer = bakedLayer,
+                bandOverlay = bandOverlay,
             )
 
             val invSx = wPx.toFloat() / dsW.toFloat()
@@ -1520,6 +1719,8 @@ internal class SharedPreBlurredVitroBackdrop(
         lastTopOverrideIdentity = layerId
         cachedBottomSig = Long.MIN_VALUE
         cachedBottomBaseSig = Long.MIN_VALUE
+        cachedBottomStaticBaseSig = Long.MIN_VALUE
+        bottomBakedHardwarePromoted = false
         hasBakedBottom = false
         lastCompositeWasTab0 = false
         lastTab0OutW = -1

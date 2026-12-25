@@ -73,6 +73,7 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27BaseTintAlpha
+import kotlinx.coroutines.delay
 import com.squartor.reader.ui.glass.ios27ChromeTint
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
@@ -110,9 +111,10 @@ internal class SeriesSubModalUiState {
     val volumeContextOrbVisibilityState: MutableFloatState = mutableFloatStateOf(1f)
 
     val editingVolumeBookState: MutableState<BookEntry?> = mutableStateOf(null)
-    val editBookMorphPresentingState: MutableState<Boolean> = mutableStateOf(false)
-    val editBookMorphFromMenuState: MutableState<Boolean> = mutableStateOf(false)
-    val editBookMorphOrbVisibilityState: MutableFloatState = mutableFloatStateOf(1f)
+    val editBookSheetPresentingState: MutableState<Boolean> = mutableStateOf(false)
+
+    val showReadingStatusSheetState: MutableState<Boolean> = mutableStateOf(false)
+    val readingStatusSheetPresentingState: MutableState<Boolean> = mutableStateOf(false)
 
     val backdropBakeRevisionState: MutableIntState = mutableIntStateOf(0)
 
@@ -120,7 +122,8 @@ internal class SeriesSubModalUiState {
         headerMoreMenuOpenState.value ||
             volumeContextBookState.value != null ||
             renamingSeriesBlockState.value != null ||
-            editingVolumeBookState.value != null
+            editingVolumeBookState.value != null ||
+            showReadingStatusSheetState.value
 
     fun isDialogBackdropActive(): Boolean =
         renamingSeriesBlockState.value != null ||
@@ -130,7 +133,9 @@ internal class SeriesSubModalUiState {
             volumeContextBookState.value != null ||
             volumeContextPresentingState.value ||
             editingVolumeBookState.value != null ||
-            editBookMorphPresentingState.value
+            editBookSheetPresentingState.value ||
+            showReadingStatusSheetState.value ||
+            readingStatusSheetPresentingState.value
 
     fun headerMoreOrbAlpha(): Float =
         minOf(
@@ -139,10 +144,7 @@ internal class SeriesSubModalUiState {
         ).coerceIn(0f, 1f)
 
     fun volumeContextOrbAlpha(): Float =
-        minOf(
-            volumeContextOrbVisibilityState.floatValue,
-            editBookMorphOrbVisibilityState.floatValue,
-        ).coerceIn(0f, 1f)
+        volumeContextOrbVisibilityState.floatValue.coerceIn(0f, 1f)
 
     fun volumeMoreOrbAlphaFor(bookId: String): Float =
         if (volumeContextActiveBookIdState.value != bookId) {
@@ -155,6 +157,9 @@ internal class SeriesSubModalUiState {
         volumeContextBookState.value = null
         editingVolumeBookState.value = null
         renamingSeriesBlockState.value = null
+        // Hide the resting `···` orb synchronously BEFORE Frame-0 backdrop capture so we capture
+        // ONCE with zero anchor-orb ghost and zero Frame-1 `orbHiddenMask` double-capture!
+        headerMoreOrbVisibilityState.floatValue = 0f
         backdropBakeRevisionState.intValue++
         headerMoreMenuOpenState.value = true
     }
@@ -168,6 +173,7 @@ internal class SeriesSubModalUiState {
         editingVolumeBookState.value = null
         renameMorphFromMenuState.value = headerMoreMenuRectState.value != null
         headerMoreMenuOpenState.value = false
+        renameMorphOrbVisibilityState.floatValue = 0f
         backdropBakeRevisionState.intValue++
         renamingSeriesBlockState.value = block
     }
@@ -182,6 +188,7 @@ internal class SeriesSubModalUiState {
         editingVolumeBookState.value = null
         volumeContextAnchorRectState.value = anchorRect
         volumeContextActiveBookIdState.value = book.id
+        volumeContextOrbVisibilityState.floatValue = 0f
         backdropBakeRevisionState.intValue++
         volumeContextBookState.value = book
     }
@@ -190,15 +197,11 @@ internal class SeriesSubModalUiState {
         volumeContextBookState.value = null
     }
 
-    fun openEditVolumeBook(book: BookEntry, fromMenu: Boolean, fallbackAnchorRect: Rect? = null) {
+    fun openEditVolumeBook(book: BookEntry) {
         headerMoreMenuOpenState.value = false
         renamingSeriesBlockState.value = null
-        if (!fromMenu) {
-            volumeContextAnchorRectState.value = fallbackAnchorRect
-            volumeContextActiveBookIdState.value = book.id
-        }
-        editBookMorphFromMenuState.value = fromMenu && volumeContextMenuRectState.value != null
         volumeContextBookState.value = null
+        editBookSheetPresentingState.value = true
         backdropBakeRevisionState.intValue++
         editingVolumeBookState.value = book
     }
@@ -207,11 +210,26 @@ internal class SeriesSubModalUiState {
         editingVolumeBookState.value = null
     }
 
+    fun openReadingStatusSheet() {
+        headerMoreMenuOpenState.value = false
+        renamingSeriesBlockState.value = null
+        volumeContextBookState.value = null
+        editingVolumeBookState.value = null
+        readingStatusSheetPresentingState.value = true
+        backdropBakeRevisionState.intValue++
+        showReadingStatusSheetState.value = true
+    }
+
+    fun closeReadingStatusSheet() {
+        showReadingStatusSheetState.value = false
+    }
+
     fun closeAllPopovers() {
         headerMoreMenuOpenState.value = false
         volumeContextBookState.value = null
         renamingSeriesBlockState.value = null
         editingVolumeBookState.value = null
+        showReadingStatusSheetState.value = false
     }
 
     fun enterManageMode(initialSelectedBookId: String? = null) {
@@ -226,6 +244,7 @@ internal class SeriesSubModalUiState {
     }
 
     fun exitManageMode() {
+        showReadingStatusSheetState.value = false
         seriesManageModeState.value = false
         selectedVolumeIdsState.value = emptySet()
     }
@@ -557,7 +576,7 @@ internal fun ShelfSeriesModalHeader(
                         }
                         val tint = when {
                             mode == 1 && isAllSel -> orbAccentTint
-                            mode == 2 && hasReorderChanges -> Color.White
+                            mode == 2 && hasReorderChanges -> com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(prominentLeftOrbGlassTint)
                             mode == 2 -> orbIconTint.copy(alpha = orbIconTint.alpha * leftOrbIconAlpha)
                             else -> orbIconTint
                         }
@@ -610,7 +629,7 @@ internal fun ShelfSeriesModalHeader(
  * Floating 100% opaque solid L1 action pills for Series multi-select mode (aligned with DESIGN.md §2.1 / §4.4):
  * floats directly over the scrollable Series book card with zero opaque bottom slab, zero hairline divider,
  * and zero outer stroke/border, relying strictly on solid surface contrast + subtle [PrebakedOuterShadow]
- * elevation for the symmetric 2-pill batch actions (`从头阅读` / `移出`).
+ * elevation for the symmetric 2-pill batch actions (`阅读状态` / `移出`).
  */
 @Composable
 internal fun ShelfSeriesManageBottomBar(
@@ -619,7 +638,6 @@ internal fun ShelfSeriesManageBottomBar(
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
     palette: AppPalette,
-    onRestartReading: (String) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -661,6 +679,7 @@ internal fun ShelfSeriesManageBottomBar(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // Modifier order: `.glassPressable(...)` BEFORE `.drawBehind`/`.clip`/`.background` so the press scale
             // and full-pill highlight halo cover 100% of the solid capsule edge-to-edge (zero unscaled outer rim).
@@ -671,8 +690,7 @@ internal fun ShelfSeriesManageBottomBar(
                     .height(pillHeightDp)
                     .glassPressable(
                         onClick = {
-                            selectedBooks.forEach { onRestartReading(it.id) }
-                            subModalUiState.exitManageMode()
+                            subModalUiState.openReadingStatusSheet()
                         },
                         shape = btnShape,
                         tier = GlassPressTier.CapsuleItem,
@@ -697,13 +715,12 @@ internal fun ShelfSeriesManageBottomBar(
                     .background(neutralSolidBg),
             ) {
                 Text(
-                    text = "从头阅读",
+                    text = "阅读状态",
                     color = palette.text.copy(alpha = batchLabelAlpha),
                     style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
                     maxLines = 1,
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -772,8 +789,10 @@ internal fun ShelfSeriesSubModalsHost(
     palette: AppPalette,
     onEditBook: (BookEntry) -> Unit,
     onUpdateBookMeta: ((bookId: String, title: String, author: String, coverFile: File?) -> Unit)? = null,
-    onMarkBookFinished: ((String) -> Unit)? = null,
     onRestartReading: (String) -> Unit,
+    onRestartReadingBooks: ((Set<String>) -> Unit)? = null,
+    onMarkBooksFinished: ((Set<String>) -> Unit)? = null,
+    onSetBooksShelved: ((Set<String>, Boolean) -> Unit)? = null,
     onRemoveFromSeries: (String) -> Unit,
     onGroupSeries: (Set<String>, String) -> Unit,
     onRenameSeriesInPlace: ((newKey: String, newTitle: String) -> Unit)? = null,
@@ -827,6 +846,7 @@ internal fun ShelfSeriesSubModalsHost(
 
     val renameActive = subModalUiState.renamingSeriesBlockState.value != null
     val editBookActive = subModalUiState.editingVolumeBookState.value != null
+    val readingStatusActive = subModalUiState.showReadingStatusSheetState.value
     LaunchedEffect(isSeriesOpen) {
         if (!isSeriesOpen) {
             subModalUiState.headerMoreMenuOpenState.value = false
@@ -836,19 +856,47 @@ internal fun ShelfSeriesSubModalsHost(
             subModalUiState.volumeContextPresentingState.value = false
             subModalUiState.volumeContextOrbVisibilityState.floatValue = 1f
             subModalUiState.volumeContextActiveBookIdState.value = null
+            subModalUiState.showReadingStatusSheetState.value = false
+            subModalUiState.readingStatusSheetPresentingState.value = false
+        }
+    }
+    LaunchedEffect(
+        subModalUiState.headerMoreMenuOpenState.value,
+        subModalUiState.headerMorePresentingState.value,
+    ) {
+        if (!subModalUiState.headerMoreMenuOpenState.value && !subModalUiState.headerMorePresentingState.value) {
+            subModalUiState.headerMoreOrbVisibilityState.floatValue = 1f
         }
     }
     LaunchedEffect(renameActive, subModalUiState.renameMorphPresentingState.value) {
         if (!renameActive && !subModalUiState.renameMorphPresentingState.value) {
             subModalUiState.renameMorphFromMenuState.value = false
+            subModalUiState.renameMorphOrbVisibilityState.floatValue = 1f
         }
     }
-    LaunchedEffect(editBookActive, subModalUiState.editBookMorphPresentingState.value) {
-        if (!editBookActive && !subModalUiState.editBookMorphPresentingState.value) {
-            subModalUiState.editBookMorphFromMenuState.value = false
-            if (subModalUiState.volumeContextBookState.value == null && !subModalUiState.volumeContextPresentingState.value) {
-                subModalUiState.volumeContextActiveBookIdState.value = null
-            }
+    LaunchedEffect(
+        subModalUiState.volumeContextBookState.value != null,
+        subModalUiState.volumeContextPresentingState.value,
+    ) {
+        if (subModalUiState.volumeContextBookState.value == null && !subModalUiState.volumeContextPresentingState.value) {
+            subModalUiState.volumeContextOrbVisibilityState.floatValue = 1f
+        }
+    }
+    LaunchedEffect(editBookActive) {
+        if (editBookActive) {
+            subModalUiState.editBookSheetPresentingState.value = true
+        } else if (subModalUiState.editBookSheetPresentingState.value) {
+            // Keep Series modal pre-blurred backdrop alive through BookMetaEditBottomSheet's slide-down exit.
+            delay(380L)
+            subModalUiState.editBookSheetPresentingState.value = false
+        }
+    }
+    LaunchedEffect(readingStatusActive) {
+        if (readingStatusActive) {
+            subModalUiState.readingStatusSheetPresentingState.value = true
+        } else if (subModalUiState.readingStatusSheetPresentingState.value) {
+            delay(380L)
+            subModalUiState.readingStatusSheetPresentingState.value = false
         }
     }
 
@@ -947,21 +995,11 @@ internal fun ShelfSeriesSubModalsHost(
                         icon = SquartorIcons.Edit,
                         onClick = {
                             if (onUpdateBookMeta != null) {
-                                subModalUiState.openEditVolumeBook(target, fromMenu = true)
+                                subModalUiState.openEditVolumeBook(target)
                             } else {
                                 subModalUiState.closeVolumeContextMenu()
                                 onEditBook(target)
                             }
-                        },
-                    ),
-                )
-                add(
-                    VitroGlassPopoverItem(
-                        label = "从头阅读",
-                        icon = SquartorIcons.Replay,
-                        onClick = {
-                            subModalUiState.closeVolumeContextMenu()
-                            onRestartReading(target.id)
                         },
                     ),
                 )
@@ -997,11 +1035,7 @@ internal fun ShelfSeriesSubModalsHost(
             tintOverride = Color.Unspecified,
             onPresentingChanged = { presenting ->
                 subModalUiState.volumeContextPresentingState.value = presenting
-                if (!presenting &&
-                    subModalUiState.volumeContextBookState.value == null &&
-                    subModalUiState.editingVolumeBookState.value == null &&
-                    !subModalUiState.editBookMorphPresentingState.value
-                ) {
+                if (!presenting && subModalUiState.volumeContextBookState.value == null) {
                     subModalUiState.volumeContextActiveBookIdState.value = null
                 }
             },
@@ -1014,27 +1048,28 @@ internal fun ShelfSeriesSubModalsHost(
         )
     }
 
-    // 3. Series Rename Liquid Glass Morphing Panel (morphs directly from `···` popover list -> collapses back to `···` orb)
-    val morphRenameFromMenu = renameActive &&
-        subModalUiState.renameMorphFromMenuState.value &&
+    // 3. Series Rename Liquid Glass Morphing Panel: morphs directly from the open `···` dropdown
+    // menu on open and collapses smoothly back into the `···` orb on close via closeAnchorBoundsInRoot.
+    val renameFromMenu = subModalUiState.renameMorphFromMenuState.value &&
         subModalUiState.headerMoreMenuRectState.value != null
-    val renameAnchorRect = if (morphRenameFromMenu) {
+    val renameAnchorRect = if (renameFromMenu) {
         subModalUiState.headerMoreMenuRectState.value
     } else {
         subModalUiState.headerMoreAnchorRectState.value
     }
-    val renameAnchorCorner = if (morphRenameFromMenu) 24.dp else 22.dp
-    val renameOrbAnchorContent: (@Composable () -> Unit)? = if (morphRenameFromMenu) {
-        null
+    val renameCloseAnchorRect = if (renameFromMenu) {
+        subModalUiState.headerMoreAnchorRectState.value
     } else {
-        {
-            Icon(
-                imageVector = headerAnchorIcon,
-                contentDescription = null,
-                tint = headerIconTint,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        null
+    }
+    val renameAnchorCorner = 22.dp
+    val renameOrbAnchorContent: (@Composable () -> Unit) = {
+        Icon(
+            imageVector = headerAnchorIcon,
+            contentDescription = null,
+            tint = headerIconTint,
+            modifier = Modifier.size(20.dp),
+        )
     }
     ShelfSeriesVolumeAndRenameDialogs(
         renamingSeriesBlock = subModalUiState.renamingSeriesBlockState.value,
@@ -1045,6 +1080,7 @@ internal fun ShelfSeriesSubModalsHost(
         onGroupSeries = onGroupSeries,
         onRenameSeriesInPlace = onRenameSeriesInPlace,
         anchorBoundsInRoot = renameAnchorRect,
+        closeAnchorBoundsInRoot = renameCloseAnchorRect,
         anchorCornerDp = renameAnchorCorner,
         anchorContent = renameOrbAnchorContent,
         onPresentingChanged = { presenting ->
@@ -1055,39 +1091,50 @@ internal fun ShelfSeriesSubModalsHost(
         },
     )
 
-    // 4. Single-Volume Edit Info Liquid Glass Morphing Panel (morphs directly from long-press context menu list)
+    // 4. Single-Volume Edit Info Canonical Bottom Liquid Glass Sheet (pure metadata edit)
     if (onUpdateBookMeta != null) {
-        val morphEditFromMenu = editBookActive &&
-            subModalUiState.editBookMorphFromMenuState.value &&
-            subModalUiState.volumeContextMenuRectState.value != null
-        val editAnchorRect = if (morphEditFromMenu) {
-            subModalUiState.volumeContextMenuRectState.value
-        } else {
-            subModalUiState.volumeContextAnchorRectState.value
-        }
-        val editAnchorCorner = if (morphEditFromMenu) 24.dp else 16.dp
-        val editAnchorContent = if (morphEditFromMenu) null else volumeAnchorContent
-        BookMetaEditMorphingPanel(
+        BookMetaEditBottomSheet(
             visible = editBookActive,
             book = subModalUiState.editingVolumeBookState.value,
             palette = palette,
             backdrop = effectiveSeriesDialogBackdrop,
-            anchorBoundsInRoot = editAnchorRect,
-            anchorCornerDp = editAnchorCorner,
-            anchorContent = editAnchorContent,
-            onPresentingChanged = { presenting ->
-                subModalUiState.editBookMorphPresentingState.value = presenting
-            },
-            onOrbVisibilityChanged = { orbAlpha ->
-                subModalUiState.editBookMorphOrbVisibilityState.floatValue = orbAlpha
-            },
+            zIndex = 88f,
             onDismiss = { subModalUiState.closeEditVolumeBook() },
             onSave = { id, title, author, coverFile ->
                 onUpdateBookMeta(id, title, author, coverFile)
                 subModalUiState.closeEditVolumeBook()
             },
-            onRestartReading = onRestartReading,
-            onMarkBookFinished = onMarkBookFinished,
         )
     }
+
+    // 5. Series Multi-Select Unified Reading Status Bottom Sheet (`重读` / `已读完` + `搁置/移出搁置`)
+    val selectedSeriesIds = subModalUiState.selectedVolumeIdsState.value
+    val selectedSeriesVolumes = remember(retainedSeriesBlock?.books, selectedSeriesIds) {
+        val all = retainedSeriesBlock?.books.orEmpty()
+        if (selectedSeriesIds.isEmpty()) emptyList() else all.filter { it.id in selectedSeriesIds }
+    }
+    BatchReadingStatusBottomSheet(
+        visible = readingStatusActive && selectedSeriesVolumes.isNotEmpty(),
+        selectedBooks = selectedSeriesVolumes,
+        palette = palette,
+        backdrop = effectiveSeriesDialogBackdrop,
+        zIndex = 88f,
+        onDismiss = { subModalUiState.closeReadingStatusSheet() },
+        onRestartReading = { ids ->
+            if (onRestartReadingBooks != null) {
+                onRestartReadingBooks(ids)
+            } else {
+                ids.forEach(onRestartReading)
+            }
+            subModalUiState.exitManageMode()
+        },
+        onMarkFinished = { ids ->
+            onMarkBooksFinished?.invoke(ids)
+            subModalUiState.exitManageMode()
+        },
+        onSetShelved = { ids, shelved ->
+            onSetBooksShelved?.invoke(ids, shelved)
+            subModalUiState.exitManageMode()
+        },
+    )
 }

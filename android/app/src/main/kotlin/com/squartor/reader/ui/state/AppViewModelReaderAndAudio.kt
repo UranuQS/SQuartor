@@ -251,25 +251,37 @@ internal fun AppViewModel.enableBookLayoutOverrideImpl(
 ) {
     if (bookId.isBlank()) return
     val currentGlobal = _style.value
-    val newOverride = BookReadingOverride.fromGlobal(currentGlobal)
-    // Option A (Session Global Baseline Rollback): if the user adjusted layout settings (e.g.,
-    // switched to Scroll mode) BEFORE toggling「独立版式」ON, snapshot those adjusted settings
-    // into this book's override and restore ONLY the overridable layout fields of global default
-    // back to the pre-session baseline so other books cleanly keep the global default!
-    val restoredGlobal = restoreGlobalBaseline
-        ?.let { baseline -> currentGlobal.applyOverride(BookReadingOverride.fromGlobal(baseline)) }
-        ?.takeIf { it != currentGlobal }
-    val paginationChangedOnGlobalRestore = restoredGlobal != null && stylePaginationDiffers(currentGlobal, restoredGlobal)
-
+    var isMangaBook = false
+    var restoredGlobal: ReadingStyle? = null
     var updatedShelfBooks: List<BookEntry>? = null
     var matchedTransient: BookEntry? = null
     synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         val index = currentBooks.indexOfFirst { it.id == bookId }
+        val targetBook = if (index >= 0) currentBooks[index] else findTransientBookById(bookId)
+        if (targetBook == null || targetBook.readingOverride != null) return
+        isMangaBook = targetBook.format == com.squartor.reader.model.BookFormat.pdf ||
+            com.squartor.reader.data.BookMangaDetector.isMangaBook(targetBook)
+        val newOverride = BookReadingOverride.fromGlobal(currentGlobal, isManga = isMangaBook)
+        // Option A (Session Global Baseline Rollback): if the user adjusted layout settings (e.g.,
+        // switched to Scroll mode) BEFORE toggling「独立版式」ON, snapshot those adjusted settings
+        // into this book's override and restore ONLY the overridable layout fields of global default
+        // back to the pre-session baseline so other books cleanly keep the global default!
+        val restored = restoreGlobalBaseline
+            ?.let { baseline ->
+                currentGlobal
+                    .applyOverride(BookReadingOverride.fromGlobal(baseline, isManga = false))
+                    .copy(
+                        mangaReadingFlow = baseline.mangaReadingFlow,
+                        mangaReaderBackground = baseline.mangaReaderBackground,
+                    )
+            }
+            ?.takeIf { it != currentGlobal }
+        restoredGlobal = restored
+        val paginationChangedOnGlobalRestore = restored != null &&
+            stylePaginationDiffers(currentGlobal, restored)
         if (index >= 0) {
-            val stored = currentBooks[index]
-            if (stored.readingOverride != null) return
-            val updatedBook = stored.copy(readingOverride = newOverride)
+            val updatedBook = targetBook.copy(readingOverride = newOverride)
             updatedShelfBooks = currentBooks.mapIndexed { i, book ->
                 when {
                     i == index -> updatedBook
@@ -279,9 +291,7 @@ internal fun AppViewModel.enableBookLayoutOverrideImpl(
                 }
             }.also { _books.value = it }
         } else {
-            val transientStored = findTransientBookById(bookId) ?: return
-            if (transientStored.readingOverride != null) return
-            matchedTransient = transientStored.copy(readingOverride = newOverride)
+            matchedTransient = targetBook.copy(readingOverride = newOverride)
             if (paginationChangedOnGlobalRestore) {
                 updatedShelfBooks = currentBooks.map { book ->
                     if (book.readingOverride == null) {
@@ -293,9 +303,9 @@ internal fun AppViewModel.enableBookLayoutOverrideImpl(
             }
         }
     }
-    if (restoredGlobal != null) {
-        _style.value = restoredGlobal
-        pendingStyleToSave = restoredGlobal
+    restoredGlobal?.let { nextRestored ->
+        _style.value = nextRestored
+        pendingStyleToSave = nextRestored
         styleSaveJob?.cancel()
         styleSaveJob = viewModelScope.launch(Dispatchers.IO) {
             delay(150L)
@@ -321,13 +331,15 @@ internal fun AppViewModel.updateBookLayoutOverrideImpl(
         val index = currentBooks.indexOfFirst { it.id == bookId }
         if (index >= 0) {
             val stored = currentBooks[index]
+            val isManga = stored.format == com.squartor.reader.model.BookFormat.pdf ||
+                com.squartor.reader.data.BookMangaDetector.isMangaBook(stored)
             val prevOverride = stored.readingOverride
-            val baseOverride = prevOverride ?: BookReadingOverride.fromGlobal(global)
+            val baseOverride = prevOverride ?: BookReadingOverride.fromGlobal(global, isManga = isManga)
             val nextOverride = transform(baseOverride)
             if (prevOverride == nextOverride) return
             val paginationChanged = stylePaginationDiffers(
-                global.applyOverride(prevOverride),
-                global.applyOverride(nextOverride),
+                global.effectiveStyleForMedia(isManga, prevOverride),
+                global.effectiveStyleForMedia(isManga, nextOverride),
             )
             val nextChapters = if (paginationChanged) {
                 stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
@@ -341,13 +353,15 @@ internal fun AppViewModel.updateBookLayoutOverrideImpl(
             updatedShelfBooks = currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
         } else {
             val stored = findTransientBookById(bookId) ?: return
+            val isManga = stored.format == com.squartor.reader.model.BookFormat.pdf ||
+                com.squartor.reader.data.BookMangaDetector.isMangaBook(stored)
             val prevOverride = stored.readingOverride
-            val baseOverride = prevOverride ?: BookReadingOverride.fromGlobal(global)
+            val baseOverride = prevOverride ?: BookReadingOverride.fromGlobal(global, isManga = isManga)
             val nextOverride = transform(baseOverride)
             if (prevOverride == nextOverride) return
             val paginationChanged = stylePaginationDiffers(
-                global.applyOverride(prevOverride),
-                global.applyOverride(nextOverride),
+                global.effectiveStyleForMedia(isManga, prevOverride),
+                global.effectiveStyleForMedia(isManga, nextOverride),
             )
             val nextChapters = if (paginationChanged) {
                 stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
@@ -375,7 +389,12 @@ internal fun AppViewModel.resetBookLayoutOverrideToGlobalImpl(bookId: String) {
         if (index >= 0) {
             val stored = currentBooks[index]
             val prevOverride = stored.readingOverride ?: return
-            val paginationChanged = stylePaginationDiffers(global.applyOverride(prevOverride), global)
+            val isManga = stored.format == com.squartor.reader.model.BookFormat.pdf ||
+                com.squartor.reader.data.BookMangaDetector.isMangaBook(stored)
+            val paginationChanged = stylePaginationDiffers(
+                global.effectiveStyleForMedia(isManga, prevOverride),
+                global.effectiveStyleForMedia(isManga, null),
+            )
             val nextChapters = if (paginationChanged) {
                 stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
             } else {
@@ -389,7 +408,12 @@ internal fun AppViewModel.resetBookLayoutOverrideToGlobalImpl(bookId: String) {
         } else {
             val stored = findTransientBookById(bookId) ?: return
             val prevOverride = stored.readingOverride ?: return
-            val paginationChanged = stylePaginationDiffers(global.applyOverride(prevOverride), global)
+            val isManga = stored.format == com.squartor.reader.model.BookFormat.pdf ||
+                com.squartor.reader.data.BookMangaDetector.isMangaBook(stored)
+            val paginationChanged = stylePaginationDiffers(
+                global.effectiveStyleForMedia(isManga, prevOverride),
+                global.effectiveStyleForMedia(isManga, null),
+            )
             val nextChapters = if (paginationChanged) {
                 stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
             } else {
@@ -409,6 +433,7 @@ internal fun AppViewModel.promoteBookLayoutOverrideToGlobalImpl(bookId: String) 
     if (bookId.isBlank()) return
     val prevGlobal = _style.value
     var targetOverride: BookReadingOverride? = null
+    var targetIsManga = false
     var updatedShelfBooks: List<BookEntry>? = null
     var updatedTransient: BookEntry? = null
     synchronized(patchLock) {
@@ -417,8 +442,10 @@ internal fun AppViewModel.promoteBookLayoutOverrideToGlobalImpl(bookId: String) 
         if (storedShelf != null) {
             val override = storedShelf.readingOverride ?: return
             targetOverride = override
-            val nextGlobal = prevGlobal.applyOverride(override)
-            val paginationChanged = stylePaginationDiffers(prevGlobal, nextGlobal)
+            targetIsManga = storedShelf.format == com.squartor.reader.model.BookFormat.pdf ||
+                com.squartor.reader.data.BookMangaDetector.isMangaBook(storedShelf)
+            val nextGlobal = prevGlobal.applyOverrideForMedia(override, isManga = targetIsManga)
+            val paginationChanged = !targetIsManga && stylePaginationDiffers(prevGlobal, nextGlobal)
             updatedShelfBooks = currentBooks.map { book ->
                 when {
                     book.id == bookId -> book.copy(readingOverride = null)
@@ -431,8 +458,10 @@ internal fun AppViewModel.promoteBookLayoutOverrideToGlobalImpl(bookId: String) 
             val storedTransient = findTransientBookById(bookId) ?: return
             val override = storedTransient.readingOverride ?: return
             targetOverride = override
-            val nextGlobal = prevGlobal.applyOverride(override)
-            val paginationChanged = stylePaginationDiffers(prevGlobal, nextGlobal)
+            targetIsManga = storedTransient.format == com.squartor.reader.model.BookFormat.pdf ||
+                com.squartor.reader.data.BookMangaDetector.isMangaBook(storedTransient)
+            val nextGlobal = prevGlobal.applyOverrideForMedia(override, isManga = targetIsManga)
+            val paginationChanged = !targetIsManga && stylePaginationDiffers(prevGlobal, nextGlobal)
             updatedTransient = storedTransient.copy(readingOverride = null)
             if (paginationChanged) {
                 updatedShelfBooks = currentBooks.map { book ->
@@ -446,7 +475,7 @@ internal fun AppViewModel.promoteBookLayoutOverrideToGlobalImpl(bookId: String) 
         }
     }
     val override = targetOverride ?: return
-    val nextGlobal = prevGlobal.applyOverride(override)
+    val nextGlobal = prevGlobal.applyOverrideForMedia(override, isManga = targetIsManga)
     if (nextGlobal != prevGlobal) {
         _style.value = nextGlobal
         pendingStyleToSave = nextGlobal
@@ -487,11 +516,19 @@ internal fun AppViewModel.updateStyleImpl(newStyle: ReadingStyle) {
     }
     val mergedStyle = buildPersistableStyle(newStyle)
     _style.value = mergedStyle
-    pendingStyleToSave = null
+    pendingStyleToSave = mergedStyle
     styleSaveJob?.cancel()
-    // Persist immediately via non-blocking SharedPreferences.apply() so discrete toggles
-    // (e.g. mangaEnhancePreset, brightnessMode) are never lost on rapid exit or WebDAV sync.
-    repository.saveStyle(mergedStyle)
+    // Persist off the Main thread immediately via persistScope (pendingStyleToSave is already
+    // flushed synchronously on onStop & WebDAV sync) so discrete Aa toggles never block 144Hz UI
+    // frames on JSON serialization or SharedPreferences lock contention.
+    styleSaveJob = persistScope.launch {
+        val snapshot = pendingStyleToSave ?: mergedStyle
+        if (pendingStyleToSave === snapshot) {
+            pendingStyleToSave = null
+        }
+        repository.saveStyle(snapshot)
+    }
+    markLocalCloudStateDirty()
 
     if (paginationChanged && _books.value.isNotEmpty()) {
         val baseBooks = consumePendingPatchesInto(_books.value)

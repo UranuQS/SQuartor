@@ -209,7 +209,6 @@ internal fun BoxScope.ReaderViewportStageLayer(
     paperWipeState: ReaderPaperWipeState? = null,
     immersiveReady: Boolean,
     isClosing: Boolean,
-    showRecapCard: Boolean,
     clockText: String,
     screenWidthPx: Int,
     screenHeightPx: Int,
@@ -236,10 +235,64 @@ internal fun BoxScope.ReaderViewportStageLayer(
     view: View,
     loadImageBytes: suspend (String) -> ByteArray?,
     onPostBackdropDraw: ((DrawScope) -> Unit)? = null,
+    mangaScrollOverlayState: ReaderMangaScrollOverlayState? = null,
 ) {
     val scope = rememberCoroutineScope()
     val detectedImageBook = contentState.detectedImageBook
     val chapterCount = contentState.chapterCount
+    val liveOuterGlassBackdrop = com.squartor.reader.ui.glass.LocalVitroBackdrop.current
+    val scrollFooterFadeSpec = remember(style.readingFlow.isPaged, detectedImageBook, isPaperDark) {
+        resolveReaderScrollFooterFadeSpec(
+            isScrollMode = !style.readingFlow.isPaged,
+            isMangaMode = detectedImageBook,
+            isPaperDark = isPaperDark,
+        )
+    }
+    var holdFooterForSheetClose by remember { mutableStateOf(false) }
+    val isSideOverlayOpen = interaction.isSideOverlayOpen
+    LaunchedEffect(isSideOverlayOpen) {
+        if (isSideOverlayOpen) {
+            holdFooterForSheetClose = true
+        } else if (holdFooterForSheetClose) {
+            delay(190L)
+            holdFooterForSheetClose = false
+        }
+    }
+    val footerAlphaState = animateFloatAsState(
+        targetValue = if (interaction.overlayState == ReaderOverlayState.None && !holdFooterForSheetClose) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "footerAlpha",
+    )
+    val footerVisible by remember {
+        derivedStateOf { footerAlphaState.value > 0.01f }
+    }
+    val bookmarkedPageKeys by remember(book.bookmarks) {
+        derivedStateOf {
+            if (book.bookmarks.isEmpty()) {
+                emptySet()
+            } else {
+                val keys = HashSet<Long>(book.bookmarks.size)
+                for (bm in book.bookmarks) {
+                    val chPages = pagination.chapterPagesMap[bm.chapterIndex]
+                    val resolvedPage = if (bm.charOffset > 0 && !chPages.isNullOrEmpty()) {
+                        NativeStaticLayoutPager.findPageIndexForCharOffset(chPages, bm.charOffset)
+                    } else {
+                        bm.page
+                    }
+                    keys.add(CurlFooterConfig.bookmarkKey(bm.chapterIndex, resolvedPage))
+                }
+                keys
+            }
+        }
+    }
+    val hasBookmarkHere = CurlFooterConfig.bookmarkKey(
+        pagination.displayChapterIndex,
+        pagination.currentPageIndex,
+    ) in bookmarkedPageKeys
+    val footerAccentColor = effectiveGlassPalette.accentText
+    val footerHorizontalPadding = maxOf(style.pageMargin.dp, 20.dp)
+    val footerBottomPadding = maxOf(navBarBottom, 10.dp)
+    val footerAlphaProvider = remember(footerAlphaState) { { footerAlphaState.value } }
 
     // Track whether scroll list or pager was mid-fling at touch down so stopping a scroll doesn't pop Chrome
     var wasScrollingOnDown by remember { mutableStateOf(false) }
@@ -271,9 +324,6 @@ internal fun BoxScope.ReaderViewportStageLayer(
         if (interaction.activeSelectionRange != null || interaction.characterPopoverNote != null) {
             interaction.requestDismissSelection()
             return
-        }
-        if (showRecapCard) {
-            interaction.recapDismissed = true
         }
         if (interaction.activeFootnote != null) {
             interaction.activeFootnote = null
@@ -456,52 +506,6 @@ internal fun BoxScope.ReaderViewportStageLayer(
                 },
             ),
     ) {
-        // Minimalist Apple Books-inspired bottom typographic margin footer state
-        var holdFooterForSheetClose by remember { mutableStateOf(false) }
-        val isSideOverlayOpen = interaction.isSideOverlayOpen
-        LaunchedEffect(isSideOverlayOpen) {
-            if (isSideOverlayOpen) {
-                holdFooterForSheetClose = true
-            } else if (holdFooterForSheetClose) {
-                delay(190L)
-                holdFooterForSheetClose = false
-            }
-        }
-        val footerAlphaState = animateFloatAsState(
-            targetValue = if (interaction.overlayState == ReaderOverlayState.None && !holdFooterForSheetClose) 1f else 0f,
-            animationSpec = tween(durationMillis = 180),
-            label = "footerAlpha",
-        )
-        val footerVisible by remember {
-            derivedStateOf { footerAlphaState.value > 0.01f }
-        }
-        val bookmarkedPageKeys by remember(book.bookmarks) {
-            derivedStateOf {
-                if (book.bookmarks.isEmpty()) {
-                    emptySet()
-                } else {
-                    val keys = HashSet<Long>(book.bookmarks.size)
-                    for (bm in book.bookmarks) {
-                        val chPages = pagination.chapterPagesMap[bm.chapterIndex]
-                        val resolvedPage = if (bm.charOffset > 0 && !chPages.isNullOrEmpty()) {
-                            NativeStaticLayoutPager.findPageIndexForCharOffset(chPages, bm.charOffset)
-                        } else {
-                            bm.page
-                        }
-                        keys.add(CurlFooterConfig.bookmarkKey(bm.chapterIndex, resolvedPage))
-                    }
-                    keys
-                }
-            }
-        }
-        val hasBookmarkHere = CurlFooterConfig.bookmarkKey(
-            pagination.displayChapterIndex,
-            pagination.currentPageIndex,
-        ) in bookmarkedPageKeys
-        val footerAccentColor = effectiveGlassPalette.accentText
-        val footerHorizontalPadding = maxOf(style.pageMargin.dp, 20.dp)
-        val footerBottomPadding = maxOf(navBarBottom, 10.dp)
-        val footerAlphaProvider = remember(footerAlphaState) { { footerAlphaState.value } }
         val curlFooterConfig = remember(
             pagination.useCurlStage,
             clockText,
@@ -545,7 +549,6 @@ internal fun BoxScope.ReaderViewportStageLayer(
                     interaction.activeFootnote == null &&
                     interaction.activeImageViewer == null
                 ) {
-                    interaction.recapDismissed = true
                     interaction.characterPopoverRect = null
                     interaction.characterPopoverNote = null
                     interaction.editingAnnotation = ann
@@ -569,7 +572,6 @@ internal fun BoxScope.ReaderViewportStageLayer(
                     interaction.activeFootnote == null &&
                     interaction.activeImageViewer == null
                 ) {
-                    interaction.recapDismissed = true
                     interaction.dismissSelectionImmediate()
                     interaction.characterPopoverNote = note
                     interaction.characterPopoverRect = rect
@@ -586,7 +588,6 @@ internal fun BoxScope.ReaderViewportStageLayer(
                 ) {
                     val pageObj = pagination.currentActivePageObj
                     if (pageObj != null) {
-                        interaction.recapDismissed = true
                         interaction.characterPopoverRect = null
                         interaction.characterPopoverNote = null
                         interaction.editingAnnotation = null
@@ -743,6 +744,7 @@ internal fun BoxScope.ReaderViewportStageLayer(
             } else {
                 null
             },
+            mangaScrollOverlayState = mangaScrollOverlayState,
         )
         }
 
@@ -824,23 +826,11 @@ internal fun BoxScope.ReaderViewportStageLayer(
             }
         }
 
-        // 2. Outer footer for paged slide/cover & scroll modes (curl mode renders footer inside each page layer)
-        val scrollFooterFadeSpec = remember(style.readingFlow.isPaged, detectedImageBook, isPaperDark) {
-            resolveReaderScrollFooterFadeSpec(
-                isScrollMode = !style.readingFlow.isPaged,
-                isMangaMode = detectedImageBook,
-                isPaperDark = isPaperDark,
-            )
-        }
+        // 2. Outer footer for paged slide/cover & novel scroll modes (curl renders inside each page;
+        // manga scroll corner Liquid Glass pills render outside glassSceneBackdrop below for live refraction!)
         val scrollFooterBgBrush = remember(scrollFooterFadeSpec, readerPaper.background) {
             if (!scrollFooterFadeSpec.hasBackdrop) {
                 null
-            } else if (detectedImageBook) {
-                Brush.verticalGradient(
-                    0.0f to Color.Transparent,
-                    0.55f to readerPaper.background.copy(alpha = scrollFooterFadeSpec.midStopAlpha),
-                    1.0f to readerPaper.background.copy(alpha = scrollFooterFadeSpec.bottomStopAlpha),
-                )
             } else {
                 Brush.verticalGradient(
                     colors = listOf(
@@ -851,7 +841,10 @@ internal fun BoxScope.ReaderViewportStageLayer(
                 )
             }
         }
-        if (footerVisible && (!pagination.useCurlStage || pagination.composedPages.isEmpty())) {
+        if (footerVisible &&
+            !scrollFooterFadeSpec.useCornerPills &&
+            (!pagination.useCurlStage || pagination.composedPages.isEmpty())
+        ) {
             ReaderPaperFooter(
                 clockText = clockText,
                 isPaperDark = isPaperDark,
@@ -868,10 +861,55 @@ internal fun BoxScope.ReaderViewportStageLayer(
                 scrollFadeBrush = scrollFooterBgBrush,
                 isMangaPageMode = detectedImageBook,
                 useLegibleTextShadow = scrollFooterFadeSpec.useLegibleTextShadow,
+                useCornerPills = false,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .graphicsLayer { alpha = footerAlphaState.value },
             )
         }
+    }
+
+    // 2.5 Borderless Liquid Glass manga scroll corner pills & pull-to-chapter progress capsule
+    // mounted OUTSIDE `glassSceneBackdrop` so both refract the live scrolling manga panels safely!
+    if (footerVisible && scrollFooterFadeSpec.useCornerPills) {
+        ReaderPaperFooter(
+            clockText = clockText,
+            isPaperDark = isPaperDark,
+            currentPage = pagination.currentPageIndex + 1,
+            pageCount = pagination.pageCount.coerceAtLeast(1),
+            currentChapter = pagination.displayChapterIndex + 1,
+            chapterCount = chapterCount.coerceAtLeast(1),
+            isBookmarked = hasBookmarkHere,
+            readerPaper = readerPaper,
+            accentColor = footerAccentColor,
+            horizontalPadding = footerHorizontalPadding,
+            bottomPadding = footerBottomPadding,
+            topFadePadding = 0.dp,
+            scrollFadeBrush = null,
+            isMangaPageMode = detectedImageBook,
+            useLegibleTextShadow = false,
+            useCornerPills = true,
+            glassPalette = effectiveGlassPalette,
+            glassStyle = style,
+            glassBackdrop = liveOuterGlassBackdrop,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .graphicsLayer { alpha = footerAlphaState.value },
+        )
+    }
+    if (mangaScrollOverlayState != null &&
+        book.format == com.squartor.reader.model.BookFormat.webComic &&
+        !style.readingFlow.isPaged &&
+        !isClosing
+    ) {
+        ReaderChapterPullGlassOverlay(
+            state = mangaScrollOverlayState,
+            palette = effectiveGlassPalette,
+            style = style,
+            isPaperDark = isPaperDark,
+            backdrop = liveOuterGlassBackdrop,
+            effectiveTopPadding = effectiveTopPadding,
+            navBarBottom = navBarBottom,
+        )
     }
 }

@@ -3,13 +3,19 @@ package com.squartor.reader.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -19,9 +25,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -50,11 +58,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.squartor.reader.comic.VeneraBackupImporter
 import com.squartor.reader.comic.VeneraImportOptions
 import com.squartor.reader.comic.VeneraImportProgress
@@ -159,6 +169,7 @@ internal fun ComicSourcesSubPage(
         repoUrls.firstOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
     }
     var busyMessage by remember { mutableStateOf<String?>(null) }
+    var reLoginBusy by remember { mutableStateOf(false) }
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
@@ -687,57 +698,46 @@ internal fun ComicSourcesSubPage(
                     style.onlineComicExtensionEnabled,
                     style.onlineNovelExtensionEnabled,
                 ) {
-                    val hasTopActions = anyExtensionEnabled || canReorderAny
-                    buildList {
-                        if (anyExtensionEnabled) {
-                            add(
-                                VitroGlassPopoverItem(
-                                    label = "检查全部更新",
-                                    icon = SquartorIcons.Refresh,
-                                    dismissOnClick = true,
-                                    onClick = { handleBatchCheckUpdates() },
-                                ),
-                            )
-                        }
-                        if (canReorderAny) {
-                            add(
-                                VitroGlassPopoverItem(
-                                    label = "书源排序",
-                                    icon = SquartorIcons.SwapVert,
-                                    dismissOnClick = true,
-                                    onClick = {
-                                        if (selectedSourceTab == SettingsSourceKindTab.Comic && !canReorderComics && canReorderNovels) {
-                                            selectedSourceTab = SettingsSourceKindTab.LightNovel
-                                        } else if (selectedSourceTab == SettingsSourceKindTab.LightNovel && !canReorderNovels && canReorderComics) {
-                                            selectedSourceTab = SettingsSourceKindTab.Comic
-                                        }
-                                        reorderMode = true
-                                    },
-                                ),
-                            )
-                        }
-                        add(
-                            VitroGlassPopoverItem(
-                                label = "在线漫画扩展",
-                                selected = style.onlineComicExtensionEnabled,
-                                sectionBreakBefore = hasTopActions,
-                                dismissOnClick = false,
-                                onClick = {
-                                    onUpdateStyle(style.copy(onlineComicExtensionEnabled = !style.onlineComicExtensionEnabled))
-                                },
-                            ),
-                        )
-                        add(
-                            VitroGlassPopoverItem(
-                                label = "在线轻小说扩展",
-                                selected = style.onlineNovelExtensionEnabled,
-                                dismissOnClick = false,
-                                onClick = {
-                                    onUpdateStyle(style.copy(onlineNovelExtensionEnabled = !style.onlineNovelExtensionEnabled))
-                                },
-                            ),
-                        )
-                    }
+                    listOf(
+                        VitroGlassPopoverItem(
+                            label = "检查全部更新",
+                            icon = SquartorIcons.Refresh,
+                            enabled = anyExtensionEnabled,
+                            dismissOnClick = true,
+                            onClick = { handleBatchCheckUpdates() },
+                        ),
+                        VitroGlassPopoverItem(
+                            label = "书源排序",
+                            icon = SquartorIcons.SwapVert,
+                            enabled = canReorderAny,
+                            dismissOnClick = true,
+                            onClick = {
+                                if (selectedSourceTab == SettingsSourceKindTab.Comic && !canReorderComics && canReorderNovels) {
+                                    selectedSourceTab = SettingsSourceKindTab.LightNovel
+                                } else if (selectedSourceTab == SettingsSourceKindTab.LightNovel && !canReorderNovels && canReorderComics) {
+                                    selectedSourceTab = SettingsSourceKindTab.Comic
+                                }
+                                reorderMode = true
+                            },
+                        ),
+                        VitroGlassPopoverItem(
+                            label = "在线漫画扩展",
+                            selected = style.onlineComicExtensionEnabled,
+                            sectionBreakBefore = true,
+                            dismissOnClick = false,
+                            onClick = {
+                                onUpdateStyle(style.copy(onlineComicExtensionEnabled = !style.onlineComicExtensionEnabled))
+                            },
+                        ),
+                        VitroGlassPopoverItem(
+                            label = "在线轻小说扩展",
+                            selected = style.onlineNovelExtensionEnabled,
+                            dismissOnClick = false,
+                            onClick = {
+                                onUpdateStyle(style.copy(onlineNovelExtensionEnabled = !style.onlineNovelExtensionEnabled))
+                            },
+                        ),
+                    )
                 }
 
                 val topRightOrbContent: @Composable () -> Unit = {
@@ -763,7 +763,7 @@ internal fun ComicSourcesSubPage(
                             2 -> Icon(
                                 imageVector = SquartorIcons.Check,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill),
                                 modifier = Modifier.size(SquartorIconSizes.Bar),
                             )
 
@@ -865,33 +865,26 @@ internal fun ComicSourcesSubPage(
                         )
                     },
                 ) {
+                    val crossfadeLiftPx = with(LocalDensity.current) { 8.dp.roundToPx() }
                     AnimatedContent(
                         targetState = anyExtensionEnabled,
                         transitionSpec = {
-                            fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
-                                fadeOut(tween(140, easing = FastOutSlowInEasing))
+                            (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { crossfadeLiftPx })
+                                .togetherWith(
+                                    fadeOut(tween(160, easing = FastOutSlowInEasing)),
+                                ) using SizeTransform(clip = false)
                         },
                         label = "extensionsHubContentSwitch",
                     ) { extensionsActive ->
                         if (!extensionsActive) {
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                OnlineExtensionsToggleSection(
-                                    style = style,
-                                    onUpdateStyle = onUpdateStyle,
-                                    palette = palette,
-                                )
-                                SettingsTonalSection(
-                                    header = "说明",
-                                    palette = palette,
-                                    contentPadding = PaddingValues(horizontal = SquartorSpacing.Md, vertical = 14.dp),
-                                ) {
-                                    Text(
-                                        text = "应用不内置任何第三方书源与默认仓库链接。开启对应扩展后，可订阅书源仓库或导入本地书源；关闭扩展不会删除已加入书架的记录与阅读统计。开启后可在右上角「···」菜单中随时管理。",
-                                        color = settingsSecondaryTextColor(palette),
-                                        style = SquartorTypography.Subhead.copy(fontWeight = FontWeight.Normal),
-                                    )
-                                }
-                            }
+                            AppleEmptyStateView(
+                                icon = SquartorIcons.Extension,
+                                headline = "尚未开启在线扩展",
+                                subtitle = "点击右上角「···」开启在线漫画或轻小说扩展。\n应用不内置任何第三方书源，关闭扩展不会删除书架记录与阅读统计。",
+                                palette = palette,
+                                modifier = Modifier.padding(top = 72.dp, bottom = 24.dp),
+                            )
                         } else {
                             val totalRepoCount = (if (style.onlineComicExtensionEnabled) repoUrls.size else 0) +
                                 (if (style.onlineNovelExtensionEnabled) novelRepoUrls.size else 0)
@@ -906,7 +899,7 @@ internal fun ComicSourcesSubPage(
                                 style.onlineComicExtensionEnabled -> SettingsSourceKindTab.Comic
                                 else -> SettingsSourceKindTab.LightNovel
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 SettingsTonalSection(
                                     header = "获取",
                                     palette = palette,
@@ -940,61 +933,139 @@ internal fun ComicSourcesSubPage(
                                             )
                                         },
                                     )
-                                    if (style.onlineComicExtensionEnabled && settingsHostBridge != null) {
-                                        SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
-                                        ComicSourcesHubNavRow(
-                                            title = "导入兼容漫画备份",
-                                            trailingText = ".venera",
-                                            icon = SquartorIcons.FolderOpen,
-                                            iconTint = monoIconTint,
-                                            palette = palette,
-                                            enabled = !reorderMode && busyMessage == null,
-                                            onClick = {
-                                                veneraBackupPicker.launch(
-                                                    arrayOf(
-                                                        "application/octet-stream",
-                                                        "application/zip",
-                                                        "application/x-venera",
-                                                        "*/*",
-                                                    ),
-                                                )
-                                            },
-                                        )
+                                    AnimatedVisibility(
+                                        visible = style.onlineComicExtensionEnabled && settingsHostBridge != null,
+                                        enter = expandVertically(
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                            expandFrom = Alignment.Top,
+                                        ) + fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                                        exit = shrinkVertically(
+                                            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                                            shrinkTowards = Alignment.Top,
+                                        ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                                        label = "veneraBackupRowVisibility",
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
+                                            ComicSourcesHubNavRow(
+                                                title = "导入兼容漫画备份",
+                                                trailingText = ".venera",
+                                                icon = SquartorIcons.FolderOpen,
+                                                iconTint = monoIconTint,
+                                                palette = palette,
+                                                enabled = !reorderMode && busyMessage == null,
+                                                onClick = {
+                                                    veneraBackupPicker.launch(
+                                                        arrayOf(
+                                                            "application/octet-stream",
+                                                            "application/zip",
+                                                            "application/x-venera",
+                                                            "*/*",
+                                                        ),
+                                                    )
+                                                },
+                                            )
+                                        }
                                     }
                                 }
 
-                                if (bothExtensionsEnabled) {
-                                    SettingsSourceTypeSegmentedPill(
-                                        selectedTab = effectiveTab,
-                                        comicLabel = "漫画（${sources.size}）",
-                                        novelLabel = "轻小说（${novelSources.size}）",
-                                        onSelectTab = { selectedSourceTab = it },
-                                        palette = palette,
-                                    )
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                AnimatedVisibility(
+                                    visible = bothExtensionsEnabled,
+                                    enter = expandVertically(
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                        expandFrom = Alignment.Top,
+                                    ) + fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                                    exit = shrinkVertically(
+                                        animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                                        shrinkTowards = Alignment.Top,
+                                    ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                                    label = "sourceTypeSegmentedPillVisibility",
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        SettingsSourceTypeSegmentedPill(
+                                            selectedTab = effectiveTab,
+                                            comicLabel = "漫画（${sources.size}）",
+                                            novelLabel = "轻小说（${novelSources.size}）",
+                                            onSelectTab = { selectedSourceTab = it },
+                                            palette = palette,
+                                        )
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                    }
                                 }
 
-                                AnimatedContent(
-                                    targetState = effectiveTab,
-                                    transitionSpec = {
-                                        val dir = if (targetState == SettingsSourceKindTab.LightNovel) 1 else -1
-                                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                                            slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 8 * dir })
-                                            .togetherWith(
-                                                fadeOut(tween(120, easing = FastOutSlowInEasing)) +
-                                                    slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 10 * dir },
-                                            )
-                                    },
-                                    label = "sourcesSingleListSwitch",
-                                ) { activeTab ->
-                                    when (activeTab) {
-                                        SettingsSourceKindTab.Comic -> {
-                                            val activeComicRepo = comicRepo
-                                            if (activeComicRepo != null) {
-                                                SettingsTonalSection(
-                                                    header = if (bothExtensionsEnabled) null else "漫画书源",
-                                                    palette = palette,
-                                                ) {
-                                                    if (sources.isEmpty()) {
+                                val hasActiveRepoForTab = when (effectiveTab) {
+                                    SettingsSourceKindTab.Comic -> comicRepo != null
+                                    SettingsSourceKindTab.LightNovel -> novelRepo != null
+                                }
+                                if (hasActiveRepoForTab) {
+                                    // Keep one persistent SettingsTonalSection card outside AnimatedContent so
+                                    // switching Comic <-> LightNovel smoothly springs card height with zero
+                                    // PrebakedOuterShadow clipping or double-shadow flicker.
+                                    AnimatedVisibility(
+                                        visible = !bothExtensionsEnabled,
+                                        enter = expandVertically(
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                            expandFrom = Alignment.Top,
+                                        ) + fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                                        exit = shrinkVertically(
+                                            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                                            shrinkTowards = Alignment.Top,
+                                        ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                                        label = "singleSourceSectionHeaderVisibility",
+                                    ) {
+                                        Text(
+                                            text = if (effectiveTab == SettingsSourceKindTab.Comic) "漫画书源" else "轻小说书源",
+                                            color = settingsSecondaryTextColor(palette),
+                                            style = SquartorTypography.Caption.copy(
+                                                fontWeight = FontWeight.Medium,
+                                                letterSpacing = 0.2.sp,
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    start = SquartorSpacing.Md,
+                                                    end = SquartorSpacing.Md,
+                                                    bottom = SquartorSpacing.Xs,
+                                                ),
+                                        )
+                                    }
+                                    SettingsTonalSection(
+                                        header = null,
+                                        palette = palette,
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = effectiveTab,
+                                            transitionSpec = {
+                                                val dir = if (targetState == SettingsSourceKindTab.LightNovel) 1 else -1
+                                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 8 * dir })
+                                                    .togetherWith(
+                                                        fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+                                                            slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 10 * dir },
+                                                    ) using SizeTransform(
+                                                    clip = false,
+                                                    sizeAnimationSpec = { _, _ ->
+                                                        spring(
+                                                            dampingRatio = 0.90f,
+                                                            stiffness = 380f,
+                                                        )
+                                                    },
+                                                )
+                                            },
+                                            label = "sourcesSingleListSwitch",
+                                        ) { activeTab ->
+                                            // AnimatedContent uses a Box container; wrap rows in a vertical Column
+                                            // so DraggableSourceListContent lays out rows sequentially instead of overlapping.
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                            when (activeTab) {
+                                                SettingsSourceKindTab.Comic -> {
+                                                    val activeComicRepo = comicRepo
+                                                    if (activeComicRepo != null) {
+                                                        if (sources.isEmpty()) {
                                                         Text(
                                                             text = "暂未安装漫画书源，可前往「书源仓库」订阅或导入本地 .js 脚本。",
                                                             color = settingsSecondaryTextColor(palette),
@@ -1123,18 +1194,13 @@ internal fun ComicSourcesSubPage(
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
                                         }
 
                                         SettingsSourceKindTab.LightNovel -> {
                                             val activeNovelRepo = novelRepo
                                             if (activeNovelRepo != null) {
-                                                SettingsTonalSection(
-                                                    header = if (bothExtensionsEnabled) null else "轻小说书源",
-                                                    palette = palette,
-                                                ) {
-                                                    if (novelSources.isEmpty()) {
+                                                if (novelSources.isEmpty()) {
                                                         Text(
                                                             text = "暂未安装轻小说书源，可前往「书源仓库」订阅或导入本地 .json 文件。",
                                                             color = settingsSecondaryTextColor(palette),
@@ -1274,11 +1340,13 @@ internal fun ComicSourcesSubPage(
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
                                         }
                                     }
+                                            }
                                 }
+                                }
+                            }
                             }
                         }
                     }
@@ -1362,6 +1430,7 @@ internal fun ComicSourcesSubPage(
                                     repo = activeComicRepo,
                                     palette = palette,
                                     busyMessage = busyMessage,
+                                    reLoginBusy = reLoginBusy,
                                     statusMessage = statusMessage,
                                     statusIsError = statusIsError,
                                     onOpenAuth = { s ->
@@ -1369,6 +1438,33 @@ internal fun ComicSourcesSubPage(
                                             activeWebviewAuthSource = s
                                         } else {
                                             activeAuthSource = s
+                                        }
+                                    },
+                                    onReLoginSource = { s ->
+                                        scope.launch {
+                                            reLoginBusy = true
+                                            statusIsError = false
+                                            statusMessage = null
+                                            val res = runCatching { activeComicRepo.reLogin(s.key) }
+                                            reLoginBusy = false
+                                            res.onSuccess { ok ->
+                                                if (ok) {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "「${s.name}」已重新登录",
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                } else {
+                                                    if (s.hasWebviewLogin && s.webviewLoginUrl.isNotBlank()) {
+                                                        activeWebviewAuthSource = s
+                                                    } else {
+                                                        activeAuthSource = s
+                                                    }
+                                                }
+                                            }.onFailure { err ->
+                                                statusIsError = true
+                                                statusMessage = "重新登录失败：${err.message ?: "未知错误"}"
+                                            }
                                         }
                                     },
                                     onLogoutSource = { s ->
@@ -1435,9 +1531,35 @@ internal fun ComicSourcesSubPage(
                                     repo = activeNovelRepo,
                                     loginStateVersion = novelLoginStateVersion,
                                     palette = palette,
+                                    busyMessage = busyMessage,
+                                    reLoginBusy = reLoginBusy,
                                     statusMessage = statusMessage,
                                     statusIsError = statusIsError,
                                     onOpenLogin = { novelLoginTargetSource = it },
+                                    onReLoginSource = { s ->
+                                        scope.launch {
+                                            reLoginBusy = true
+                                            statusIsError = false
+                                            statusMessage = null
+                                            val res = activeNovelRepo.reLoginSource(s.bookSourceUrl)
+                                            reLoginBusy = false
+                                            res.onSuccess { ok ->
+                                                if (ok) {
+                                                    novelLoginStateVersion++
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "「${s.bookSourceName}」已重新登录",
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                } else {
+                                                    novelLoginTargetSource = s
+                                                }
+                                            }.onFailure { err ->
+                                                statusIsError = true
+                                                statusMessage = "重新登录失败：${err.message ?: "未知错误"}"
+                                            }
+                                        }
+                                    },
                                     onClearLoginState = { s ->
                                         activeNovelRepo.clearSourceLoginState(s.bookSourceUrl)
                                         novelLoginStateVersion++

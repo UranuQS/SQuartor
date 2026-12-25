@@ -688,8 +688,6 @@ internal fun SwipeableBookmarkRow(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(CircleShape)
-                            .background(glass.solidSelectedFill)
                             .glassPressable(
                                 onClick = { onCommitRename(draftTitle.trim().ifBlank { null }) },
                                 shape = CircleShape,
@@ -697,7 +695,9 @@ internal fun SwipeableBookmarkRow(
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = glass.dark,
                                 contentDescription = "保存书签标题",
-                            ),
+                            )
+                            .clip(CircleShape)
+                            .background(glass.solidSelectedFill),
                     ) {
                         Icon(
                             imageVector = SquartorIcons.Check,
@@ -710,8 +710,6 @@ internal fun SwipeableBookmarkRow(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(CircleShape)
-                            .background(glass.solidOrb)
                             .glassPressable(
                                 onClick = onCancelRename,
                                 shape = CircleShape,
@@ -719,7 +717,9 @@ internal fun SwipeableBookmarkRow(
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = glass.dark,
                                 contentDescription = "取消重命名",
-                            ),
+                            )
+                            .clip(CircleShape)
+                            .background(glass.solidOrb),
                     ) {
                         Icon(
                             imageVector = SquartorIcons.Close,

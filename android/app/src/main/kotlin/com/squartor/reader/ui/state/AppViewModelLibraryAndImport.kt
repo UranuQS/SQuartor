@@ -203,6 +203,18 @@ internal fun AppViewModel.cancelPreparingImportImpl() {
     _importActivity.value = null
 }
 
+internal fun AppViewModel.cancelActiveImportImpl() {
+    importSessionSeq.incrementAndGet()
+    importJob?.cancel()
+    importJob = null
+    importClearJob?.cancel()
+    importClearJob = null
+    _importInProgress.value = false
+    _importJustCompleted.value = false
+    _importProgress.value = 0f
+    _importActivity.value = null
+}
+
 internal fun AppViewModel.importFilesImpl(
     paths: List<String>,
     sourceFolderName: String?,
@@ -305,6 +317,9 @@ internal fun AppViewModel.importFilesImpl(
                 validSources.map { source ->
                     async(Dispatchers.IO) {
                         gate.withPermit {
+                            if (importSessionSeq.get() != sessionToken) {
+                                throw kotlinx.coroutines.CancellationException("Import cancelled")
+                            }
                             val isContentUri = AppContentResolverHolder.isContentUri(source)
                             val localFile = if (isContentUri) null else File(source)
                             val effectiveMode = if (source in forceManagedCopyPaths) {
@@ -356,6 +371,10 @@ internal fun AppViewModel.importFilesImpl(
                 }.awaitAll()
             }
             progressTickerJob.cancel()
+            if (importSessionSeq.get() != sessionToken) {
+                runCatching { repository.cleanupTransientPickerCaches(maxAgeMillis = 0L) }
+                return@launch
+            }
             val accepted = storeImportedBooksBatchImpl(
                 books = parsedBooks,
                 sessionToken = sessionToken,
@@ -370,7 +389,9 @@ internal fun AppViewModel.importFilesImpl(
                 }
                 booksSaveJob?.cancel()
                 pendingBooksToSave = null
+                repository.clearDeletedBookTombstones(accepted)
                 repository.saveBooksSync(snapshotToSave)
+                triggerAutoUploadCloudBooksIfEligibleImpl()
             }
             runCatching { repository.cleanupTransientPickerCaches(maxAgeMillis = 0L) }
             val latestBooks = _books.value
@@ -382,8 +403,13 @@ internal fun AppViewModel.importFilesImpl(
                 "已导入 $finalAdded 本书"
             }
             finishImportBannerImpl(detailMsg, failed = false, total = total, sessionToken = sessionToken)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            progressTickerJob.cancel()
+            runCatching { repository.cleanupTransientPickerCaches(maxAgeMillis = 0L) }
+            throw ce
         } catch (t: Throwable) {
             progressTickerJob.cancel()
+            if (importSessionSeq.get() != sessionToken) return@launch
             finishImportBannerImpl("导入失败", failed = true, total = total, sessionToken = sessionToken)
             _errorMessage.value = "导入书籍失败：${t.message ?: "未知错误"}"
         }
@@ -423,7 +449,9 @@ internal fun AppViewModel.deleteBooksImpl(ids: Set<String>) {
     val remainingDirs = remainingBooks.mapNotNullTo(HashSet()) { b ->
         b.bookDir.takeIf { it.isNotBlank() }?.let { runCatching { File(it).canonicalPath }.getOrNull() }
     }
+    val deletedAtMillis = System.currentTimeMillis()
     viewModelScope.launch(Dispatchers.IO) {
+        repository.recordDeletedBookTombstones(toDelete, deletedAtMillis)
         repository.saveBooks(remainingBooks)
         if (statsChanged) {
             repository.saveReadingStats(nextStats)
@@ -438,6 +466,8 @@ internal fun AppViewModel.deleteBooksImpl(ids: Set<String>) {
         }
         _storageStats.value = repository.calculateStorageStats(remainingBooks)
         AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(remainingBooks)
+        hasUnsyncedCloudProgress = true
+        scheduleSilentAutoCloudSyncImpl(delayMs = 1500L, minThrottleMs = 4_000L)
     }
 }
 
@@ -452,6 +482,7 @@ internal fun AppViewModel.addShelfImpl(name: String) {
     viewModelScope.launch(Dispatchers.IO) {
         repository.saveShelves(next)
     }
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.renameShelfImpl(oldName: String, newName: String) {
@@ -499,6 +530,7 @@ internal fun AppViewModel.renameShelfImpl(oldName: String, newName: String) {
             lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
         }
     }
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.deleteShelfImpl(name: String) {
@@ -538,6 +570,7 @@ internal fun AppViewModel.deleteShelfImpl(name: String) {
             lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
         }
     }
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.moveBooksToShelfImpl(ids: Set<String>, shelfName: String?) {
@@ -570,6 +603,7 @@ internal fun AppViewModel.moveBooksToShelvesImpl(ids: Set<String>, customShelves
         }.also { _books.value = it }
     }
     persistBooksAsync(nextBooks)
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.groupBooksAsSeriesImpl(ids: Set<String>, seriesName: String) {
@@ -589,6 +623,7 @@ internal fun AppViewModel.groupBooksAsSeriesImpl(ids: Set<String>, seriesName: S
         }.also { _books.value = it }
     }
     persistBooksAsync(nextBooks)
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.removeBookFromSeriesImpl(bookId: String) {
@@ -608,6 +643,7 @@ internal fun AppViewModel.removeBookFromSeriesImpl(bookId: String) {
         }.also { _books.value = it }
     }
     persistBooksAsync(nextBooks)
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.reorderSeriesBooksImpl(orderedIds: List<String>) {
@@ -625,6 +661,7 @@ internal fun AppViewModel.reorderSeriesBooksImpl(orderedIds: List<String>) {
         }.also { _books.value = it }
     }
     persistBooksAsync(nextBooks)
+    markLocalCloudStateDirty()
 }
 
 internal fun AppViewModel.updateBookMetaImpl(
@@ -681,6 +718,7 @@ internal fun AppViewModel.updateBookMetaImpl(
                 repository.saveBooksSync(nextBooksToSave)
                 lastProgressCheckpointElapsedMs = android.os.SystemClock.elapsedRealtime()
             }
+            markLocalCloudStateDirty()
         }
         val changedCover = newCoverPath != stored.coverPath
         if (changedCover) {
@@ -733,8 +771,11 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
             val localTtsUpdatedAt = repository.loadTtsUpdatedAtMillis().let { ts ->
                 if (ts > 0L) ts else if (repository.hasSavedTtsSettings()) fallbackSyncBaseline else 0L
             }
+            val localStyleFieldTimestamps = repository.loadStyleFieldTimestamps()
             val localBooks = consumePendingPatchesInto(_books.value)
             val currentStats = synchronized(readingStatsLock) { _readingStats.value }
+            val localTombstones = repository.loadDeletedBookTombstones()
+            val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
             val mergeResult = repository.mergeCloudSyncPayload(
                 payload = payload,
                 localBooks = localBooks,
@@ -744,8 +785,13 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                 localTtsSettings = _ttsSettings.value,
                 localRecentTransientBooks = _recentTransientBooks.value,
                 localStyleUpdatedAtMillis = localStyleUpdatedAt,
+                localStyleFieldTimestamps = localStyleFieldTimestamps,
                 localTtsUpdatedAtMillis = localTtsUpdatedAt,
                 preferRemoteSettings = false,
+                localDeletedBookTombstones = localTombstones,
+                localRecentRemovedTombstones = localRecentRemovedTombstones,
+                localRecentHiddenBookIds = _recentHiddenBookIds.value,
+                localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
             )
 
             if (mergeResult.veneraSourcesSnapshot != null) {
@@ -763,7 +809,25 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                 }
             }
             if (mergeResult.shouldApplyOnlineBrowsePrefs) {
-                importOnlineBrowsePrefsJson(app, mergeResult.onlineBrowsePrefs)
+                importOnlineBrowsePrefsJson(
+                    context = app,
+                    prefsObj = mergeResult.onlineBrowsePrefs,
+                    preferRemote = false,
+                    fallbackRemoteUpdatedAtMillis = mergeResult.remotePayloadUpdatedAtMillis,
+                )
+            }
+            runCatching {
+                com.squartor.reader.ui.screens.OnlineComicUpdateStore.importCloudSyncSeenWatermarksJson(
+                    app,
+                    mergeResult.comicUpdatesSeenWatermarks,
+                )
+            }
+            runCatching {
+                com.squartor.reader.ui.glass.RenderPerfLabState.importCloudSyncJson(
+                    app,
+                    mergeResult.renderPerfLabPrefs,
+                    overwriteAll = false,
+                )
             }
             // If the user is currently mid-flight in their first Hero/Detail/Tab transition,
             // wait briefly until landing so StateFlow commits never stall the animation frame!
@@ -774,13 +838,88 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                     waited += 45
                 }
             }
-            applyMergedCloudSyncResultImpl(
+            val applyOutcome = applyMergedCloudSyncResultImpl(
                 mergeResult = mergeResult,
                 localBooks = localBooks,
             )
+            val remotePayloadUpdatedAtMillis = payload.optLong("updatedAtMillis", 0L).takeIf { it > 0L }
+                ?: com.squartor.reader.model.parseIso8601(payload.optString("updatedAt", ""))
+                ?: 0L
+            val localNewestReadAt = maxOf(
+                mergeResult.books.maxOfOrNull { it.lastReadAtMillis ?: 0L } ?: 0L,
+                mergeResult.books.maxOfOrNull { it.metaUpdatedAtMillis ?: 0L } ?: 0L,
+                (mergeResult.recentTransientBooks ?: _recentTransientBooks.value)
+                    .maxOfOrNull { it.lastReadAtMillis ?: 0L } ?: 0L,
+                mergeResult.deletedBookTombstones.values.maxOrNull() ?: 0L,
+                mergeResult.recentRemovedTombstones.values.maxOrNull() ?: 0L,
+                _recentHiddenBeforeMillis.value,
+                localStyleUpdatedAt,
+                localTtsUpdatedAt,
+                com.squartor.reader.ui.screens.loadMaxOnlineBrowsePrefTimestamp(app),
+            )
+            var uploadedAtMillis = _cloudSyncSettings.value.lastUploadAtMillis
+            if (localNewestReadAt > remotePayloadUpdatedAtMillis) {
+                // Local device holds reading progress strictly newer than the cloud snapshot
+                // (e.g. offline reading or sudden reinstall before last upload): push the merged
+                // state back up silently so cloud stays in sync with this device.
+                val nowPushMs = System.currentTimeMillis()
+                val pushSuccess = runCatching {
+                    val pushStyle = buildPersistableStyle(_style.value)
+                    val pushTts = _ttsSettings.value
+                    val pushBooks = synchronized(patchLock) {
+                        consumePendingPatchesLocked(_books.value).also { _books.value = it }
+                    }
+                    val pushStats = synchronized(readingStatsLock) { _readingStats.value }
+                    val pushShelves = _shelves.value
+                    val pushTransient = _recentTransientBooks.value
+                    val uploadStyleTs = (applyOutcome.appliedStyleUpdatedAtMillis ?: localStyleUpdatedAt)
+                        .takeIf { it > 0L } ?: nowPushMs
+                    val uploadStyleFieldTs = mergeResult.styleFieldTimestamps.ifEmpty { localStyleFieldTimestamps }
+                    val uploadTtsTs = (applyOutcome.appliedTtsUpdatedAtMillis ?: localTtsUpdatedAt)
+                        .takeIf { it > 0L } ?: nowPushMs
+                    val veneraSnap = runCatching {
+                        com.squartor.reader.comic.VeneraSourceRepository.getInstance(app).exportCloudSyncSnapshot()
+                    }.getOrNull()
+                    val legadoSnap = runCatching {
+                        com.squartor.reader.novel.LegadoSourceRepository.getInstance(app).exportCloudSyncSnapshot()
+                    }.getOrNull()
+                    repository.uploadCloudSync(
+                        settings = settings,
+                        books = pushBooks,
+                        shelves = pushShelves,
+                        readingStats = pushStats,
+                        style = pushStyle,
+                        ttsSettings = pushTts,
+                        styleUpdatedAtMillis = uploadStyleTs,
+                        styleFieldTimestamps = uploadStyleFieldTs,
+                        ttsSettingsUpdatedAtMillis = uploadTtsTs,
+                        recentTransientBooks = pushTransient,
+                        onlineBrowsePrefs = exportOnlineBrowsePrefsJson(app),
+                        comicUpdatesSeenWatermarks = runCatching {
+                            com.squartor.reader.ui.screens.OnlineComicUpdateStore.exportCloudSyncSeenWatermarksJson(app)
+                        }.getOrNull(),
+                        renderPerfLabPrefs = runCatching {
+                            com.squartor.reader.ui.glass.RenderPerfLabState.exportCloudSyncJson(app)
+                        }.getOrNull(),
+                        veneraSourcesSnapshot = veneraSnap,
+                        legadoSourcesSnapshot = legadoSnap,
+                        pendingRemoteLocalBooks = repository.loadPendingCloudBooks(),
+                        deletedBookTombstones = repository.loadDeletedBookTombstones(),
+                        recentRemovedTombstones = snapshotLocalRecentRemovedTombstones(pushBooks),
+                        recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                    )
+                    true
+                }.getOrDefault(false)
+                if (pushSuccess) {
+                    uploadedAtMillis = nowPushMs
+                    hasUnsyncedCloudProgress = false
+                    lastAutoCloudSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
+                }
+            }
             val updatedSettings = _cloudSyncSettings.value.copy(
                 enabled = true,
                 lastDownloadAtMillis = System.currentTimeMillis(),
+                lastUploadAtMillis = uploadedAtMillis,
             )
             _cloudSyncSettings.value = updatedSettings
             repository.saveCloudSyncSettings(updatedSettings)
@@ -805,7 +944,7 @@ internal fun AppViewModel.syncBidirectionalImpl() {
     if (_isSyncing.value) return
     val settings = _cloudSyncSettings.value
     if (!settings.configured) {
-        _errorMessage.value = "请先填写 WebDAV 地址、账号和密码"
+        _errorMessage.value = settings.missingConfigHint
         return
     }
     _isSyncing.value = true
@@ -816,104 +955,182 @@ internal fun AppViewModel.syncBidirectionalImpl() {
             val app = getApplication<android.app.Application>()
             val veneraRepo = runCatching { com.squartor.reader.comic.VeneraSourceRepository.getInstance(app) }.getOrNull()
             val legadoRepo = runCatching { com.squartor.reader.novel.LegadoSourceRepository.getInstance(app) }.getOrNull()
-
-            // Step 1: Pull and merge remote cloud snapshot if one exists (404 / empty treated as first sync)
-            val remotePayload = runCatching { repository.downloadCloudSync(settings) }.getOrNull()
+            val useEtagLock = settings.provider == com.squartor.reader.model.CloudSyncProvider.S3
+            var hadRemoteSnapshot = false
             var downloadAtMillis = settings.lastDownloadAtMillis
-            val fallbackSyncBaseline = maxOf(settings.lastUploadAtMillis ?: 0L, settings.lastDownloadAtMillis ?: 0L)
-            val localStyleUpdatedAt = repository.loadStyleUpdatedAtMillis().let { ts ->
-                if (ts > 0L) ts else if (repository.hasSavedStyle()) fallbackSyncBaseline else 0L
-            }
-            val localTtsUpdatedAt = repository.loadTtsUpdatedAtMillis().let { ts ->
-                if (ts > 0L) ts else if (repository.hasSavedTtsSettings()) fallbackSyncBaseline else 0L
-            }
-            var effectiveStyleUpdatedAt = localStyleUpdatedAt
-            var effectiveTtsUpdatedAt = localTtsUpdatedAt
-            if (remotePayload != null) {
-                val localBooks = consumePendingPatchesInto(_books.value)
-                val currentStats = synchronized(readingStatsLock) { _readingStats.value }
-                val mergeResult = repository.mergeCloudSyncPayload(
-                    payload = remotePayload,
-                    localBooks = localBooks,
-                    localShelves = _shelves.value,
-                    localReadingStats = currentStats,
-                    localStyle = _style.value,
-                    localTtsSettings = _ttsSettings.value,
-                    localRecentTransientBooks = _recentTransientBooks.value,
-                    localStyleUpdatedAtMillis = localStyleUpdatedAt,
-                    localTtsUpdatedAtMillis = localTtsUpdatedAt,
-                    preferRemoteSettings = false,
-                )
-                runCatching { veneraRepo?.importCloudSyncSnapshot(mergeResult.veneraSourcesSnapshot, overwriteExisting = false) }
-                runCatching { legadoRepo?.importCloudSyncSnapshot(mergeResult.legadoSourcesSnapshot, overwriteExisting = false) }
-                if (mergeResult.shouldApplyOnlineBrowsePrefs) {
-                    importOnlineBrowsePrefsJson(app, mergeResult.onlineBrowsePrefs)
+            var completedUploadAtMillis = System.currentTimeMillis()
+
+            var lastAttemptedEtag: String? = null
+            for (attempt in 0..2) {
+                // Step 1: Pull and merge remote cloud snapshot if one exists (404 / empty treated as first sync)
+                val remoteDownload = runCatching { repository.downloadCloudSyncWithEtag(settings) }.getOrNull()
+                val remotePayload = remoteDownload?.payload
+                val normalizedRemoteEtag = if (useEtagLock) {
+                    com.squartor.reader.data.normalizeStrongEtagForIfMatch(remoteDownload?.etag)
+                } else {
+                    null
                 }
-                val applyOutcome = applyMergedCloudSyncResultImpl(
-                    mergeResult = mergeResult,
-                    localBooks = localBooks,
-                )
-                applyOutcome.appliedStyleUpdatedAtMillis?.let { effectiveStyleUpdatedAt = it }
-                applyOutcome.appliedTtsUpdatedAtMillis?.let { effectiveTtsUpdatedAt = it }
-                downloadAtMillis = System.currentTimeMillis()
+                val effectiveIfMatchEtag = if (
+                    attempt > 0 &&
+                    normalizedRemoteEtag != null &&
+                    normalizedRemoteEtag == lastAttemptedEtag
+                ) {
+                    null
+                } else {
+                    normalizedRemoteEtag
+                }
+                if (remotePayload != null) hadRemoteSnapshot = true
+
+                val fallbackSyncBaseline = maxOf(settings.lastUploadAtMillis ?: 0L, settings.lastDownloadAtMillis ?: 0L)
+                val localStyleUpdatedAt = repository.loadStyleUpdatedAtMillis().let { ts ->
+                    if (ts > 0L) ts else if (repository.hasSavedStyle()) fallbackSyncBaseline else 0L
+                }
+                val localStyleFieldTimestamps = repository.loadStyleFieldTimestamps()
+                val localTtsUpdatedAt = repository.loadTtsUpdatedAtMillis().let { ts ->
+                    if (ts > 0L) ts else if (repository.hasSavedTtsSettings()) fallbackSyncBaseline else 0L
+                }
+                var effectiveStyleUpdatedAt = localStyleUpdatedAt
+                var effectiveStyleFieldTimestamps = localStyleFieldTimestamps
+                var effectiveTtsUpdatedAt = localTtsUpdatedAt
+                if (remotePayload != null) {
+                    val localBooks = consumePendingPatchesInto(_books.value)
+                    val currentStats = synchronized(readingStatsLock) { _readingStats.value }
+                    val localTombstones = repository.loadDeletedBookTombstones()
+                    val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
+                    val mergeResult = repository.mergeCloudSyncPayload(
+                        payload = remotePayload,
+                        localBooks = localBooks,
+                        localShelves = _shelves.value,
+                        localReadingStats = currentStats,
+                        localStyle = _style.value,
+                        localTtsSettings = _ttsSettings.value,
+                        localRecentTransientBooks = _recentTransientBooks.value,
+                        localStyleUpdatedAtMillis = localStyleUpdatedAt,
+                        localStyleFieldTimestamps = localStyleFieldTimestamps,
+                        localTtsUpdatedAtMillis = localTtsUpdatedAt,
+                        preferRemoteSettings = false,
+                        localDeletedBookTombstones = localTombstones,
+                        localRecentRemovedTombstones = localRecentRemovedTombstones,
+                        localRecentHiddenBookIds = _recentHiddenBookIds.value,
+                        localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                    )
+                    runCatching { veneraRepo?.importCloudSyncSnapshot(mergeResult.veneraSourcesSnapshot, overwriteExisting = false) }
+                    runCatching { legadoRepo?.importCloudSyncSnapshot(mergeResult.legadoSourcesSnapshot, overwriteExisting = false) }
+                    if (mergeResult.shouldApplyOnlineBrowsePrefs) {
+                        importOnlineBrowsePrefsJson(
+                            context = app,
+                            prefsObj = mergeResult.onlineBrowsePrefs,
+                            preferRemote = false,
+                            fallbackRemoteUpdatedAtMillis = mergeResult.remotePayloadUpdatedAtMillis,
+                        )
+                    }
+                    runCatching {
+                        com.squartor.reader.ui.screens.OnlineComicUpdateStore.importCloudSyncSeenWatermarksJson(
+                            app,
+                            mergeResult.comicUpdatesSeenWatermarks,
+                        )
+                    }
+                    runCatching {
+                        com.squartor.reader.ui.glass.RenderPerfLabState.importCloudSyncJson(
+                            app,
+                            mergeResult.renderPerfLabPrefs,
+                            overwriteAll = false,
+                        )
+                    }
+                    val applyOutcome = applyMergedCloudSyncResultImpl(
+                        mergeResult = mergeResult,
+                        localBooks = localBooks,
+                    )
+                    applyOutcome.appliedStyleUpdatedAtMillis?.let { effectiveStyleUpdatedAt = it }
+                    if (mergeResult.styleFieldTimestamps.isNotEmpty()) {
+                        effectiveStyleFieldTimestamps = mergeResult.styleFieldTimestamps
+                    }
+                    applyOutcome.appliedTtsUpdatedAtMillis?.let { effectiveTtsUpdatedAt = it }
+                    downloadAtMillis = System.currentTimeMillis()
+                }
+
+                // Step 2: Push the unified merged state back to cloud storage (with S3 If-Match CAS retry on 412)
+                val styleSnapshot = buildPersistableStyle(_style.value)
+                val ttsSnapshot = _ttsSettings.value
+                pendingStyleToSave = null
+                styleSaveJob?.cancel()
+                val booksSnapshot = synchronized(patchLock) {
+                    consumePendingPatchesLocked(_books.value).also { _books.value = it }
+                }
+                booksSaveJob?.cancel()
+                pendingBooksToSave = null
+                val statsSnapshot = synchronized(readingStatsLock) { _readingStats.value }
+                val shelvesSnapshot = _shelves.value
+                val transientSnapshot = _recentTransientBooks.value
+
+                repository.saveStyle(styleSnapshot, touchTimestamp = false)
+                repository.saveTtsSettings(ttsSnapshot, touchTimestamp = false)
+                repository.saveBooks(booksSnapshot)
+                repository.saveReadingStats(statsSnapshot)
+                repository.saveShelves(shelvesSnapshot)
+
+                val nowMs = System.currentTimeMillis()
+                val uploadStyleTs = effectiveStyleUpdatedAt.takeIf { it > 0L } ?: nowMs
+                val uploadTtsTs = effectiveTtsUpdatedAt.takeIf { it > 0L } ?: nowMs
+                repository.saveStyleUpdatedAtMillis(uploadStyleTs)
+                repository.saveTtsUpdatedAtMillis(uploadTtsTs)
+
+                val onlineBrowsePrefs = exportOnlineBrowsePrefsJson(app)
+                val comicUpdatesSeenWatermarks = runCatching {
+                    com.squartor.reader.ui.screens.OnlineComicUpdateStore.exportCloudSyncSeenWatermarksJson(app)
+                }.getOrNull()
+                val renderPerfLabPrefs = runCatching {
+                    com.squartor.reader.ui.glass.RenderPerfLabState.exportCloudSyncJson(app)
+                }.getOrNull()
+                val veneraSnapshot = runCatching { veneraRepo?.exportCloudSyncSnapshot() }.getOrNull()
+                val legadoSnapshot = runCatching { legadoRepo?.exportCloudSyncSnapshot() }.getOrNull()
+                val pendingLocalBooks = repository.loadPendingCloudBooks()
+                val deletedTombstones = repository.loadDeletedBookTombstones()
+                val recentRemovedTombstones = snapshotLocalRecentRemovedTombstones(booksSnapshot)
+
+                try {
+                    repository.uploadCloudSync(
+                        settings = settings,
+                        books = booksSnapshot,
+                        shelves = shelvesSnapshot,
+                        readingStats = statsSnapshot,
+                        style = styleSnapshot,
+                        ttsSettings = ttsSnapshot,
+                        styleUpdatedAtMillis = uploadStyleTs,
+                        styleFieldTimestamps = effectiveStyleFieldTimestamps,
+                        ttsSettingsUpdatedAtMillis = uploadTtsTs,
+                        recentTransientBooks = transientSnapshot,
+                        onlineBrowsePrefs = onlineBrowsePrefs,
+                        comicUpdatesSeenWatermarks = comicUpdatesSeenWatermarks,
+                        renderPerfLabPrefs = renderPerfLabPrefs,
+                        veneraSourcesSnapshot = veneraSnapshot,
+                        legadoSourcesSnapshot = legadoSnapshot,
+                        pendingRemoteLocalBooks = pendingLocalBooks,
+                        deletedBookTombstones = deletedTombstones,
+                        recentRemovedTombstones = recentRemovedTombstones,
+                        recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                        ifMatchEtag = effectiveIfMatchEtag,
+                    )
+                    completedUploadAtMillis = nowMs
+                    break
+                } catch (conflict: com.squartor.reader.data.CloudSyncConflictException) {
+                    lastAttemptedEtag = effectiveIfMatchEtag
+                    if (attempt == 2) throw conflict
+                }
             }
-
-            // Step 2: Push the unified merged state back to WebDAV
-            val styleSnapshot = buildPersistableStyle(_style.value)
-            val ttsSnapshot = _ttsSettings.value
-            pendingStyleToSave = null
-            styleSaveJob?.cancel()
-            val booksSnapshot = synchronized(patchLock) {
-                consumePendingPatchesLocked(_books.value).also { _books.value = it }
-            }
-            booksSaveJob?.cancel()
-            pendingBooksToSave = null
-            val statsSnapshot = synchronized(readingStatsLock) { _readingStats.value }
-            val shelvesSnapshot = _shelves.value
-            val transientSnapshot = _recentTransientBooks.value
-
-            repository.saveStyle(styleSnapshot, touchTimestamp = false)
-            repository.saveTtsSettings(ttsSnapshot, touchTimestamp = false)
-            repository.saveBooks(booksSnapshot)
-            repository.saveReadingStats(statsSnapshot)
-            repository.saveShelves(shelvesSnapshot)
-
-            val nowMs = System.currentTimeMillis()
-            val uploadStyleTs = effectiveStyleUpdatedAt.takeIf { it > 0L } ?: nowMs
-            val uploadTtsTs = effectiveTtsUpdatedAt.takeIf { it > 0L } ?: nowMs
-            repository.saveStyleUpdatedAtMillis(uploadStyleTs)
-            repository.saveTtsUpdatedAtMillis(uploadTtsTs)
-
-            val onlineBrowsePrefs = exportOnlineBrowsePrefsJson(app)
-            val veneraSnapshot = runCatching { veneraRepo?.exportCloudSyncSnapshot() }.getOrNull()
-            val legadoSnapshot = runCatching { legadoRepo?.exportCloudSyncSnapshot() }.getOrNull()
-            val pendingLocalBooks = repository.loadPendingCloudBooks()
-
-            repository.uploadCloudSync(
-                settings = settings,
-                books = booksSnapshot,
-                shelves = shelvesSnapshot,
-                readingStats = statsSnapshot,
-                style = styleSnapshot,
-                ttsSettings = ttsSnapshot,
-                styleUpdatedAtMillis = uploadStyleTs,
-                ttsSettingsUpdatedAtMillis = uploadTtsTs,
-                recentTransientBooks = transientSnapshot,
-                onlineBrowsePrefs = onlineBrowsePrefs,
-                veneraSourcesSnapshot = veneraSnapshot,
-                legadoSourcesSnapshot = legadoSnapshot,
-                pendingRemoteLocalBooks = pendingLocalBooks,
-            )
             val updatedSettings = settings.copy(
                 enabled = true,
-                lastUploadAtMillis = nowMs,
+                lastUploadAtMillis = completedUploadAtMillis,
                 lastDownloadAtMillis = downloadAtMillis,
             )
             _cloudSyncSettings.value = updatedSettings
             repository.saveCloudSyncSettings(updatedSettings)
+            hasUnsyncedCloudProgress = false
+            lastAutoCloudSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
             markCloudSyncSucceeded()
             _errorMessage.value = null
-            _syncFeedbackMessage.value = if (remotePayload != null) "已完成双向同步" else "已首次同步至云端"
+            _syncFeedbackMessage.value = if (hadRemoteSnapshot) "已完成双向同步" else "已首次同步至云端"
+            triggerAutoUploadCloudBooksIfEligibleImpl()
         } catch (t: Throwable) {
             _cloudSyncFailed.value = true
             _errorMessage.value = t.message ?: "双向同步失败"
@@ -927,7 +1144,7 @@ internal fun AppViewModel.syncToCloudImpl() {
     if (_isSyncing.value) return
     val settings = _cloudSyncSettings.value
     if (!settings.configured) {
-        _errorMessage.value = "请先填写 WebDAV 地址、账号和密码"
+        _errorMessage.value = settings.missingConfigHint
         return
     }
     _isSyncing.value = true
@@ -953,8 +1170,22 @@ internal fun AppViewModel.syncToCloudImpl() {
 
             val nowMs = System.currentTimeMillis()
             val forceUploadStyleTs = maxOf(repository.loadStyleUpdatedAtMillis(), nowMs)
+            val forceUploadFieldTs = LinkedHashMap<String, Long>(repository.loadStyleFieldTimestamps()).apply {
+                val styleKeys = styleSnapshot.toJson().keys()
+                while (styleKeys.hasNext()) {
+                    val k = styleKeys.next()
+                    if (k != "statsEchoCoverFilterSchemaVersion") {
+                        put(k, forceUploadStyleTs)
+                    }
+                }
+            }
             val forceUploadTtsTs = maxOf(repository.loadTtsUpdatedAtMillis(), nowMs)
-            repository.saveStyle(styleSnapshot, updatedAtMillis = forceUploadStyleTs, touchTimestamp = true)
+            repository.saveStyle(
+                styleSnapshot,
+                updatedAtMillis = forceUploadStyleTs,
+                touchTimestamp = true,
+                fieldTimestampsOverride = forceUploadFieldTs,
+            )
             repository.saveTtsSettings(ttsSnapshot, updatedAtMillis = forceUploadTtsTs, touchTimestamp = true)
             repository.saveStyleUpdatedAtMillis(forceUploadStyleTs)
             repository.saveTtsUpdatedAtMillis(forceUploadTtsTs)
@@ -963,6 +1194,12 @@ internal fun AppViewModel.syncToCloudImpl() {
             repository.saveShelves(shelvesSnapshot)
 
             val onlineBrowsePrefs = exportOnlineBrowsePrefsJson(app)
+            val comicUpdatesSeenWatermarks = runCatching {
+                com.squartor.reader.ui.screens.OnlineComicUpdateStore.exportCloudSyncSeenWatermarksJson(app)
+            }.getOrNull()
+            val renderPerfLabPrefs = runCatching {
+                com.squartor.reader.ui.glass.RenderPerfLabState.exportCloudSyncJson(app)
+            }.getOrNull()
             val veneraSnapshot = runCatching {
                 com.squartor.reader.comic.VeneraSourceRepository.getInstance(app).exportCloudSyncSnapshot()
             }.getOrNull()
@@ -970,6 +1207,8 @@ internal fun AppViewModel.syncToCloudImpl() {
                 com.squartor.reader.novel.LegadoSourceRepository.getInstance(app).exportCloudSyncSnapshot()
             }.getOrNull()
             val pendingLocalBooks = repository.loadPendingCloudBooks()
+            val deletedTombstones = repository.loadDeletedBookTombstones()
+            val recentRemovedTombstones = snapshotLocalRecentRemovedTombstones(booksSnapshot)
 
             repository.uploadCloudSync(
                 settings = settings,
@@ -979,12 +1218,18 @@ internal fun AppViewModel.syncToCloudImpl() {
                 style = styleSnapshot,
                 ttsSettings = ttsSnapshot,
                 styleUpdatedAtMillis = forceUploadStyleTs,
+                styleFieldTimestamps = forceUploadFieldTs,
                 ttsSettingsUpdatedAtMillis = forceUploadTtsTs,
                 recentTransientBooks = transientSnapshot,
                 onlineBrowsePrefs = onlineBrowsePrefs,
+                comicUpdatesSeenWatermarks = comicUpdatesSeenWatermarks,
+                renderPerfLabPrefs = renderPerfLabPrefs,
                 veneraSourcesSnapshot = veneraSnapshot,
                 legadoSourcesSnapshot = legadoSnapshot,
                 pendingRemoteLocalBooks = pendingLocalBooks,
+                deletedBookTombstones = deletedTombstones,
+                recentRemovedTombstones = recentRemovedTombstones,
+                recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
             )
             val updatedSettings = settings.copy(
                 enabled = true,
@@ -992,12 +1237,229 @@ internal fun AppViewModel.syncToCloudImpl() {
             )
             _cloudSyncSettings.value = updatedSettings
             repository.saveCloudSyncSettings(updatedSettings)
+            hasUnsyncedCloudProgress = false
+            lastAutoCloudSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
             markCloudSyncSucceeded()
             _errorMessage.value = null
             _syncFeedbackMessage.value = "已上传全部进度、统计、设置、书源与 Cookie 至云端"
         } catch (t: Throwable) {
             _cloudSyncFailed.value = true
             _errorMessage.value = t.message ?: "上传同步数据失败"
+        } finally {
+            _isSyncing.value = false
+        }
+    }
+}
+
+/**
+ * Debounced, throttled silent bidirectional WebDAV sync (pull -> merge -> upload) triggered after
+ * closing a book or backgrounding the app when local reading progress has changed.
+ * Aborts without uploading if the remote GET fails for a non-404 network error so another device's
+ * cloud snapshot is never overwritten blindly.
+ */
+internal fun AppViewModel.scheduleSilentAutoCloudSyncImpl(
+    delayMs: Long = 1800L,
+    minThrottleMs: Long = 15_000L,
+) {
+    if ("robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) return
+    val initialSettings = _cloudSyncSettings.value
+    if (!initialSettings.configured || !initialSettings.autoDownloadOnStartup) return
+    if (!hasUnsyncedCloudProgress) return
+
+    autoCloudSyncJob?.cancel()
+    autoCloudSyncJob = viewModelScope.launch(Dispatchers.IO) {
+        val elapsedSinceLast = (android.os.SystemClock.elapsedRealtime() - lastAutoCloudSyncElapsedMs)
+            .coerceAtLeast(0L)
+        val throttleRemain = (minThrottleMs - elapsedSinceLast).coerceAtLeast(0L)
+        val totalDelay = maxOf(delayMs, throttleRemain)
+        if (totalDelay > 0L) {
+            delay(totalDelay)
+        }
+        val settings = _cloudSyncSettings.value
+        if (!settings.configured || !settings.autoDownloadOnStartup) return@launch
+        if (!hasUnsyncedCloudProgress) return@launch
+        if (_isSyncing.value) return@launch
+
+        _isSyncing.value = true
+        _cloudSyncFailed.value = false
+        try {
+            val app = getApplication<android.app.Application>()
+            val veneraRepo = runCatching { com.squartor.reader.comic.VeneraSourceRepository.getInstance(app) }.getOrNull()
+            val legadoRepo = runCatching { com.squartor.reader.novel.LegadoSourceRepository.getInstance(app) }.getOrNull()
+
+            // Step 1-2: Safe pull -> merge -> upload with S3 If-Match CAS retry & unchanged-ETag fallback
+            val useEtagLock = settings.provider == com.squartor.reader.model.CloudSyncProvider.S3
+            var downloadAtMillis = settings.lastDownloadAtMillis
+            var completedUploadAtMillis = System.currentTimeMillis()
+            var lastAttemptedEtag: String? = null
+            for (attempt in 0..2) {
+                var remoteNotFound = false
+                val remoteDownload = try {
+                    kotlinx.coroutines.withTimeout(15_000L) {
+                        repository.downloadCloudSyncWithEtag(settings)
+                    }
+                } catch (t: Throwable) {
+                    if (t.message?.contains("远端还没有同步数据") == true) {
+                        remoteNotFound = true
+                        null
+                    } else {
+                        return@launch
+                    }
+                }
+                val remotePayload = remoteDownload?.payload
+                val normalizedRemoteEtag = if (useEtagLock) {
+                    com.squartor.reader.data.normalizeStrongEtagForIfMatch(remoteDownload?.etag)
+                } else {
+                    null
+                }
+                val effectiveIfMatchEtag = if (
+                    attempt > 0 &&
+                    normalizedRemoteEtag != null &&
+                    normalizedRemoteEtag == lastAttemptedEtag
+                ) {
+                    null
+                } else {
+                    normalizedRemoteEtag
+                }
+
+                val fallbackSyncBaseline = maxOf(settings.lastUploadAtMillis ?: 0L, settings.lastDownloadAtMillis ?: 0L)
+                val localStyleUpdatedAt = repository.loadStyleUpdatedAtMillis().let { ts ->
+                    if (ts > 0L) ts else if (repository.hasSavedStyle()) fallbackSyncBaseline else 0L
+                }
+                val localStyleFieldTimestamps = repository.loadStyleFieldTimestamps()
+                val localTtsUpdatedAt = repository.loadTtsUpdatedAtMillis().let { ts ->
+                    if (ts > 0L) ts else if (repository.hasSavedTtsSettings()) fallbackSyncBaseline else 0L
+                }
+                var effectiveStyleUpdatedAt = localStyleUpdatedAt
+                var effectiveStyleFieldTimestamps = localStyleFieldTimestamps
+                var effectiveTtsUpdatedAt = localTtsUpdatedAt
+
+                if (remotePayload != null) {
+                    val localBooks = consumePendingPatchesInto(_books.value)
+                    val currentStats = synchronized(readingStatsLock) { _readingStats.value }
+                    val localTombstones = repository.loadDeletedBookTombstones()
+                    val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
+                    val mergeResult = repository.mergeCloudSyncPayload(
+                        payload = remotePayload,
+                        localBooks = localBooks,
+                        localShelves = _shelves.value,
+                        localReadingStats = currentStats,
+                        localStyle = _style.value,
+                        localTtsSettings = _ttsSettings.value,
+                        localRecentTransientBooks = _recentTransientBooks.value,
+                        localStyleUpdatedAtMillis = localStyleUpdatedAt,
+                        localStyleFieldTimestamps = localStyleFieldTimestamps,
+                        localTtsUpdatedAtMillis = localTtsUpdatedAt,
+                        preferRemoteSettings = false,
+                        localDeletedBookTombstones = localTombstones,
+                        localRecentRemovedTombstones = localRecentRemovedTombstones,
+                        localRecentHiddenBookIds = _recentHiddenBookIds.value,
+                        localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                    )
+                    runCatching { veneraRepo?.importCloudSyncSnapshot(mergeResult.veneraSourcesSnapshot, overwriteExisting = false) }
+                    runCatching { legadoRepo?.importCloudSyncSnapshot(mergeResult.legadoSourcesSnapshot, overwriteExisting = false) }
+                    if (mergeResult.shouldApplyOnlineBrowsePrefs) {
+                        importOnlineBrowsePrefsJson(
+                            context = app,
+                            prefsObj = mergeResult.onlineBrowsePrefs,
+                            preferRemote = false,
+                            fallbackRemoteUpdatedAtMillis = mergeResult.remotePayloadUpdatedAtMillis,
+                        )
+                    }
+                    runCatching {
+                        com.squartor.reader.ui.screens.OnlineComicUpdateStore.importCloudSyncSeenWatermarksJson(
+                            app,
+                            mergeResult.comicUpdatesSeenWatermarks,
+                        )
+                    }
+                    val applyOutcome = applyMergedCloudSyncResultImpl(
+                        mergeResult = mergeResult,
+                        localBooks = localBooks,
+                    )
+                    applyOutcome.appliedStyleUpdatedAtMillis?.let { effectiveStyleUpdatedAt = it }
+                    if (mergeResult.styleFieldTimestamps.isNotEmpty()) {
+                        effectiveStyleFieldTimestamps = mergeResult.styleFieldTimestamps
+                    }
+                    applyOutcome.appliedTtsUpdatedAtMillis?.let { effectiveTtsUpdatedAt = it }
+                    downloadAtMillis = System.currentTimeMillis()
+                } else if (!remoteNotFound) {
+                    return@launch
+                }
+
+                // Step 2: Push merged state to cloud storage without disturbing active UI animations
+                val styleSnapshot = buildPersistableStyle(_style.value)
+                val ttsSnapshot = _ttsSettings.value
+                val booksSnapshot = synchronized(patchLock) {
+                    val cur = _books.value
+                    if (pendingBookPatches.isEmpty()) {
+                        cur
+                    } else {
+                        cur.map { b ->
+                            val patch = pendingBookPatches[b.id]
+                            if (patch != null) applyProgressPatch(b, patch) else b
+                        }
+                    }
+                }
+                val statsSnapshot = synchronized(readingStatsLock) { _readingStats.value }
+                val shelvesSnapshot = _shelves.value
+                val transientSnapshot = _recentTransientBooks.value
+
+                val nowMs = System.currentTimeMillis()
+                val uploadStyleTs = effectiveStyleUpdatedAt.takeIf { it > 0L } ?: nowMs
+                val uploadTtsTs = effectiveTtsUpdatedAt.takeIf { it > 0L } ?: nowMs
+
+                val veneraSnapshot = runCatching { veneraRepo?.exportCloudSyncSnapshot() }.getOrNull()
+                val legadoSnapshot = runCatching { legadoRepo?.exportCloudSyncSnapshot() }.getOrNull()
+
+                try {
+                    kotlinx.coroutines.withTimeout(20_000L) {
+                        repository.uploadCloudSync(
+                            settings = settings,
+                            books = booksSnapshot,
+                            shelves = shelvesSnapshot,
+                            readingStats = statsSnapshot,
+                            style = styleSnapshot,
+                            ttsSettings = ttsSnapshot,
+                            styleUpdatedAtMillis = uploadStyleTs,
+                            styleFieldTimestamps = effectiveStyleFieldTimestamps,
+                            ttsSettingsUpdatedAtMillis = uploadTtsTs,
+                            recentTransientBooks = transientSnapshot,
+                            onlineBrowsePrefs = exportOnlineBrowsePrefsJson(app),
+                            comicUpdatesSeenWatermarks = runCatching {
+                                com.squartor.reader.ui.screens.OnlineComicUpdateStore.exportCloudSyncSeenWatermarksJson(app)
+                            }.getOrNull(),
+                            renderPerfLabPrefs = runCatching {
+                                com.squartor.reader.ui.glass.RenderPerfLabState.exportCloudSyncJson(app)
+                            }.getOrNull(),
+                            veneraSourcesSnapshot = veneraSnapshot,
+                            legadoSourcesSnapshot = legadoSnapshot,
+                            pendingRemoteLocalBooks = repository.loadPendingCloudBooks(),
+                            deletedBookTombstones = repository.loadDeletedBookTombstones(),
+                            recentRemovedTombstones = snapshotLocalRecentRemovedTombstones(booksSnapshot),
+                            recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                            ifMatchEtag = effectiveIfMatchEtag,
+                        )
+                    }
+                    completedUploadAtMillis = nowMs
+                    break
+                } catch (conflict: com.squartor.reader.data.CloudSyncConflictException) {
+                    lastAttemptedEtag = effectiveIfMatchEtag
+                    if (attempt == 2) throw conflict
+                }
+            }
+            val updatedSettings = _cloudSyncSettings.value.copy(
+                enabled = true,
+                lastUploadAtMillis = completedUploadAtMillis,
+                lastDownloadAtMillis = downloadAtMillis,
+            )
+            _cloudSyncSettings.value = updatedSettings
+            repository.saveCloudSyncSettings(updatedSettings)
+            hasUnsyncedCloudProgress = false
+            lastAutoCloudSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
+            markCloudSyncSucceeded()
+        } catch (_: Throwable) {
+            // Keep silent on background auto-sync failures; local progress remains marked unsynced
+            // so the next book exit / pause / cold-start will retry cleanly.
         } finally {
             _isSyncing.value = false
         }

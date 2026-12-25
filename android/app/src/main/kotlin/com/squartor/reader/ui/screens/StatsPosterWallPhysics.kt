@@ -68,6 +68,7 @@ internal class StatsPosterWallPhysicsState(
     initialThumbs: Map<String, ImageBitmap?>,
     initialLabels: Map<String, PremeasuredTileLabels>,
     initialContextKey: String,
+    initialStructuralViewKey: String = "",
 ) {
     // Direct float states for zero-latency, zero-coroutine-spam 144Hz dragging & continuous pinch zoom!
     var panX by mutableFloatStateOf(0f)
@@ -94,6 +95,7 @@ internal class StatsPosterWallPhysicsState(
     var cameraInitialized by mutableStateOf(false)
     var hasUserMovedCamera by mutableStateOf(false)
     var lastContextKey by mutableStateOf(initialContextKey)
+    var lastStructuralViewKey by mutableStateOf(initialStructuralViewKey)
 
     val lastStableLayerRef = PosterWallStableLayerSnapshot(
         layout = initialLayout,
@@ -103,23 +105,53 @@ internal class StatsPosterWallPhysicsState(
     )
 
     /**
-     * Frame-0 synchronous fit-width camera latch (zero 1-frame uncalibrated jump on first open).
+     * Frame-0 synchronous fit-width camera latch (zero 1-frame uncalibrated jump on first open
+     * AND when returning to Tab 2 after reading stats updated off-screen within the same view).
      */
     fun syncFrame0CameraIfNeeded(
         screenW: Float,
         screenH: Float,
         layoutContextKey: String,
         restingCamera: RestingWallCamera,
+        structuralViewKey: String = lastStructuralViewKey,
+        hasPendingTransition: Boolean = false,
     ) {
-        if (!cameraInitialized && screenW > 1f && screenH > 1f) {
+        if (screenW <= 1f || screenH <= 1f) return
+        if (!cameraInitialized) {
             cameraInitialized = true
             lastContextKey = layoutContextKey
+            lastStructuralViewKey = structuralViewKey
             panX = restingCamera.panX
             panY = restingCamera.panY
             userZoom = restingCamera.zoom
             lastStableLayerRef.panX = restingCamera.panX
             lastStableLayerRef.panY = restingCamera.panY
             lastStableLayerRef.zoom = restingCamera.zoom
+            return
+        }
+        if (frozenTransitionLayer == null &&
+            !hasPendingTransition &&
+            activeFocus == null &&
+            structuralViewKey == lastStructuralViewKey
+        ) {
+            val contextChanged = layoutContextKey != lastContextKey
+            val cameraDrifted = abs(panX - restingCamera.panX) > 0.5f ||
+                abs(panY - restingCamera.panY) > 0.5f ||
+                abs(userZoom - restingCamera.zoom) > 0.001f
+            if (contextChanged || (!hasUserMovedCamera && cameraDrifted)) {
+                activeFlingJob?.cancel()
+                pinchSettleJob?.cancel()
+                if (contextChanged) {
+                    hasUserMovedCamera = false
+                    lastContextKey = layoutContextKey
+                }
+                panX = restingCamera.panX
+                panY = restingCamera.panY
+                userZoom = restingCamera.zoom
+                lastStableLayerRef.panX = restingCamera.panX
+                lastStableLayerRef.panY = restingCamera.panY
+                lastStableLayerRef.zoom = restingCamera.zoom
+            }
         }
     }
 
@@ -135,6 +167,7 @@ internal class StatsPosterWallPhysicsState(
         incomingUnitMap: Map<String, PosterWallBookUnit>,
         incomingThumbs: Map<String, ImageBitmap?>,
         incomingLabels: Map<String, PremeasuredTileLabels>,
+        structuralViewKey: String = lastStructuralViewKey,
     ) {
         if (pendingTransitionRequest != null && pendingTransitionRequest.nonce != handledTransitionNonce) {
             handledTransitionNonce = pendingTransitionRequest.nonce
@@ -157,6 +190,7 @@ internal class StatsPosterWallPhysicsState(
             activeFocus = null
             hasUserMovedCamera = false
             lastContextKey = layoutContextKey
+            lastStructuralViewKey = structuralViewKey
             panX = restingCamera.panX
             panY = restingCamera.panY
             userZoom = restingCamera.zoom
@@ -475,11 +509,13 @@ internal class StatsPosterWallPhysicsState(
         layoutContextKey: String,
         restingCamera: RestingWallCamera,
         onCameraFocusedChanged: (Boolean) -> Unit,
+        structuralViewKey: String = lastStructuralViewKey,
     ) {
         if (!cameraInitialized || frozenTransitionLayer != null) return
-        val contextChanged = layoutContextKey != lastContextKey
+        val contextChanged = layoutContextKey != lastContextKey || structuralViewKey != lastStructuralViewKey
         if (contextChanged) {
             lastContextKey = layoutContextKey
+            lastStructuralViewKey = structuralViewKey
             hasUserMovedCamera = false
         }
         if (!contextChanged && (hasUserMovedCamera || activeFocus != null)) return

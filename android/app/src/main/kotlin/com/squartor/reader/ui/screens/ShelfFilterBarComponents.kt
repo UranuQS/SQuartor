@@ -10,16 +10,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import kotlin.math.abs
 import kotlin.math.tanh
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.clickable
@@ -456,8 +450,9 @@ internal fun ShelfFilterCapsuleTrack(
                             )
                             val count = when (tab) {
                                 DEFAULT_SHELF_NAME -> books.size
-                                "在读" -> books.count { (it.progress > 0.0 || it.lastReadAtMillis != null) && it.progress < 0.999 }
-                                "未读" -> books.count { it.progress <= 0.0 && it.lastReadAtMillis == null }
+                                "在读" -> books.count { !it.isShelved && (it.progress > 0.0 || it.lastReadAtMillis != null) && !it.isFinished }
+                                "未读" -> books.count { !it.isShelved && it.progress <= 0.0 && it.lastReadAtMillis == null && !it.isFinished }
+                                "搁置" -> books.count { it.isShelved }
                                 else -> books.count { it.belongsToCustomShelf(tab) }
                             }
                             val label = tabLabelOverride?.invoke(tab)
@@ -648,30 +643,6 @@ internal fun ShelfSearchFilterSlot(
                                             .fillMaxWidth()
                                             .focusRequester(focusRequester),
                                     )
-                                }
-                                AnimatedVisibility(
-                                    visible = searchQuery.isNotEmpty(),
-                                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.72f),
-                                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.72f),
-                                ) {
-                                    val clearSearchInteraction = remember { MutableInteractionSource() }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .clickable(
-                                                interactionSource = clearSearchInteraction,
-                                                indication = null,
-                                            ) { onSearchQueryChange("") },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = SquartorIcons.Close,
-                                            contentDescription = "清除搜索词",
-                                            tint = palette.text.copy(alpha = 0.68f),
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
                                 }
                             }
                         }

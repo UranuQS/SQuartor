@@ -2,6 +2,7 @@ package com.squartor.reader.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -33,11 +35,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.node.invalidateSemantics
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.comic.VeneraComicComment
 import com.squartor.reader.comic.VeneraComicDetails
@@ -49,6 +59,7 @@ import com.squartor.reader.ui.glass.WaterfallCoverBackdropHostState
 import com.squartor.reader.ui.glass.WaterfallFixedCoverBackdrop
 import com.squartor.reader.ui.glass.WaterfallWaveLiquidGlassCurtain
 import com.squartor.reader.ui.glass.rememberWaterfallCoverBackdropHostState
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -220,6 +231,104 @@ private fun rememberOnlineDetailMainBodyDerived(
     )
 }
 
+internal data class DetailBackdropAndWaveMetrics(
+    val fixedBackdropHeightDp: androidx.compose.ui.unit.Dp,
+    val ctaTopDp: androidx.compose.ui.unit.Dp,
+    val ctaBottomDp: androidx.compose.ui.unit.Dp,
+    val meltStartYDp: androidx.compose.ui.unit.Dp,
+    val floorEndYDp: androidx.compose.ui.unit.Dp,
+    val waveCurtainHeightDp: androidx.compose.ui.unit.Dp,
+)
+
+/**
+ * Single source of truth for Detail's pinned portrait height and curved-wave Liquid Glass melt
+ * runway (shared by Detail body and all tap-prewarm call sites so GPU bake keys match 1:1).
+ *
+ * Guarantees [DetailBackdropAndWaveMetrics.fixedBackdropHeightDp] strictly exceeds
+ * [DetailBackdropAndWaveMetrics.waveCurtainHeightDp] (`+4.dp` margin) so `bakedBlurLayer` never
+ * terminates early inside `WaterfallWaveLiquidGlassCurtain` on shorter displays.
+ */
+internal fun computeDetailBackdropAndWaveMetrics(
+    windowHeightDp: androidx.compose.ui.unit.Dp,
+    headerMetrics: DetailLayout1HeaderMetrics,
+    heroCoverWidthDp: androidx.compose.ui.unit.Dp,
+): DetailBackdropAndWaveMetrics {
+    val coverHeightDp = heroCoverWidthDp / 0.71f
+    val ctaTopDp = headerMetrics.coverTopDp + coverHeightDp + 16.dp
+    val ctaBottomDp = ctaTopDp + 48.dp
+    val meltStartYDp = ctaTopDp - 14.dp
+    val floorEndYDp = ctaBottomDp + 74.dp
+    val waveCurtainHeightDp = floorEndYDp + 18.dp
+    val fixedBackdropHeightDp = maxOf(windowHeightDp * 0.61f, waveCurtainHeightDp + 4.dp)
+    return DetailBackdropAndWaveMetrics(
+        fixedBackdropHeightDp = fixedBackdropHeightDp,
+        ctaTopDp = ctaTopDp,
+        ctaBottomDp = ctaBottomDp,
+        meltStartYDp = meltStartYDp,
+        floorEndYDp = floorEndYDp,
+        waveCurtainHeightDp = waveCurtainHeightDp,
+    )
+}
+
+/**
+ * C0-continuous scroll offset across `detail_top_header` (`index = 0`) and the first few lower
+ * directory/comment rows so synopsis-less books (where `topHeaderHeightPx < waveCurtainHeightPx`)
+ * continue sliding the curved-wave curtain smoothly off the top of the viewport without freezing.
+ */
+internal fun computeDetailEffectiveScrollOffsetPx(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    topHeaderHeightPx: Float,
+    leadingLowerItemHeightsPx: IntArray,
+    waveCurtainHeightPx: Float,
+): Float {
+    val safeOffset = firstVisibleItemScrollOffset.coerceAtLeast(0).toFloat()
+    if (firstVisibleItemIndex <= 0) return safeOffset
+    val safeTopH = topHeaderHeightPx.coerceAtLeast(0f)
+    if (firstVisibleItemIndex == 1) return safeTopH + safeOffset
+    val maxTracked = leadingLowerItemHeightsPx.size
+    if (firstVisibleItemIndex <= maxTracked) {
+        var acc = safeTopH
+        for (idx in 1 until firstVisibleItemIndex) {
+            acc += leadingLowerItemHeightsPx[idx].coerceAtLeast(0).toFloat()
+        }
+        return acc + safeOffset
+    }
+    var acc = safeTopH
+    for (idx in 1 until maxTracked) {
+        acc += leadingLowerItemHeightsPx[idx].coerceAtLeast(0).toFloat()
+    }
+    return maxOf(acc, waveCurtainHeightPx + 1f) + safeOffset
+}
+
+/**
+ * Exact 1:1 horizon-locked stretchy header scale when pulling down at the top (`pullPx > 0`):
+ * anchored to `TransformOrigin(0.5f, 0f)`, `y = 0` stays flush with the top edge (zero white/black
+ * gap) and the sharp portrait feature at `y = waveAnchorPx` tracks the downward-gliding curved
+ * glass wave crest at `y = waveAnchorPx + pullPx` with zero aspect distortion.
+ */
+internal fun computeDetailBackdropPullScale(
+    pullPx: Float,
+    waveAnchorPx: Float,
+): Float {
+    if (pullPx <= 0.25f) return 1f
+    val anchor = waveAnchorPx.coerceAtLeast(1f)
+    return (1f + pullPx / anchor).coerceAtMost(1.45f)
+}
+
+/**
+ * Computes the top edge of Detail's solid L0 `canvasBg` sheet (`z = 1`), anchored strictly to the
+ * bottom of the curved-wave curtain (where both `auroraWave` and `prismCloud` melts are guaranteed
+ * 100% solid `canvasBg`) and moving 1:1 with both vertical scroll and overscroll pull.
+ */
+internal fun computeDetailCanvasSheetTopYPx(
+    waveCurtainHeightPx: Float,
+    scrollOffsetPx: Float,
+    overscrollPullPx: Float,
+    viewportHeightPx: Float,
+): Float = (waveCurtainHeightPx - scrollOffsetPx + overscrollPullPx - 2f)
+    .coerceIn(0f, viewportHeightPx.coerceAtLeast(0f))
+
 /**
  * Suppresses the pinned bottom strip of `detail_top_header` (`加入书架` / `▶ 开始阅读` / `章节目录 | 吐槽`)
  * when switching lower tabs while scrolled past the header so `scrollToItem(1, -topVisibleThresholdPx)`
@@ -286,6 +395,10 @@ internal fun OnlineComicDetailMainBody(
     onOpenShelfSheet: () -> Unit,
     onTagCopied: (String) -> Unit,
     onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
+    onTagTapMenu: ((sourceKey: String, namespace: String, tag: String, anchorBoundsInRoot: Rect, edgeMask: com.squartor.reader.ui.glass.TagStripEdgeMask?) -> Unit)? = null,
+    hiddenTagKey: String? = null,
+    hiddenTagAlphaProvider: (() -> Float)? = null,
+    onHiddenTagBoundsUpdated: ((Rect) -> Unit)? = null,
     sourceSupportsComments: Boolean,
     commentsSupported: Boolean,
     activeLowerTab: Int,
@@ -315,6 +428,9 @@ internal fun OnlineComicDetailMainBody(
     chapterTileBoundsMap: HashMap<Int, Rect>,
     onRetryDetail: () -> Unit,
     onFetchCommentsPage: (Int, Boolean) -> Unit,
+    commentRepliesMap: Map<String, CommentRepliesThreadState> = emptyMap(),
+    onToggleCommentReplies: ((VeneraComicComment) -> Unit)? = null,
+    onLoadMoreCommentReplies: ((VeneraComicComment) -> Unit)? = null,
     onStartReading: (Int, Rect?, com.squartor.reader.ui.glass.AnnotationHeroCardSpec?) -> Unit,
     lowerTabBridge: OnlineDetailLowerTabBridge? = null,
 ) {
@@ -469,6 +585,12 @@ internal fun OnlineComicDetailMainBody(
             val curIdx = lazyListState.firstVisibleItemIndex
             val curOff = lazyListState.firstVisibleItemScrollOffset
             if (curIdx > 0 || curOff > 2) {
+                val infoNow = lazyListState.layoutInfo
+                pagerCtrl.pinLowerTabFillHeightPxState.floatValue = (
+                    (infoNow.viewportEndOffset - infoNow.viewportStartOffset).toFloat() -
+                        topVisibleThresholdPx -
+                        infoNow.afterContentPadding.toFloat()
+                    ).coerceAtLeast(0f)
                 pagerCtrl.pinLowerTabAtTopState.value = true
                 val deepScrollThresholdPx = with(density) { 360.dp.toPx() }.roundToInt()
                 if (curIdx > 0 || curOff > deepScrollThresholdPx) {
@@ -489,9 +611,14 @@ internal fun OnlineComicDetailMainBody(
         }
     }
 
+    val detailOverscroll = rememberTanhVerticalOverscrollState(
+        maxPullDp = 88.dp,
+        resetKey = summaryKey,
+    )
+
     // Calm idle vertical breathing runs ONLY when resting at the top of the page; the moment the
-    // user touches or scrolls up, the portrait nails itself rock-steady at the top of the screen.
-    val bannerFlowActiveState = remember(lazyListState, heroOpenSettled, isClosing, isReaderOpen) {
+    // user touches, overscrolls, or scrolls up, the portrait nails itself rock-steady at the top.
+    val bannerFlowActiveState = remember(lazyListState, detailOverscroll, heroOpenSettled, isClosing, isReaderOpen) {
         derivedStateOf {
             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                 com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
@@ -500,7 +627,8 @@ internal fun OnlineComicDetailMainBody(
                 !isReaderOpen &&
                 !lazyListState.isScrollInProgress &&
                 lazyListState.firstVisibleItemIndex == 0 &&
-                lazyListState.firstVisibleItemScrollOffset == 0
+                lazyListState.firstVisibleItemScrollOffset == 0 &&
+                abs(detailOverscroll.pullPxState.value) <= 0.5f
         }
     }
     val windowHeightDp = with(density) { windowHeightPx.toDp() }
@@ -511,31 +639,56 @@ internal fun OnlineComicDetailMainBody(
             heroCoverWidthDp = heroCoverWidthDp,
         )
     }
+    val detailBackdropMetrics = remember(windowHeightDp, detailHeaderMetrics, heroCoverWidthDp) {
+        computeDetailBackdropAndWaveMetrics(
+            windowHeightDp = windowHeightDp,
+            headerMetrics = detailHeaderMetrics,
+            heroCoverWidthDp = heroCoverWidthDp,
+        )
+    }
     val predictedTopHeaderHeightPx = remember(detailHeaderMetrics, heroCoverWidthDp, density) {
         with(density) {
             (detailHeaderMetrics.coverTopDp + heroCoverWidthDp / 0.71f + 16.dp + 48.dp + 14.dp + 58.dp).toPx()
         }
     }
     val topHeaderHeightPxState = remember(summaryKey) { mutableFloatStateOf(0f) }
-    val fixedBackdropHeightDp = remember(windowHeightDp, detailHeaderMetrics, heroCoverWidthDp) {
-        val coverH = heroCoverWidthDp / 0.71f
-        val minNeeded = detailHeaderMetrics.coverTopDp + coverH + 132.dp
-        maxOf(windowHeightDp * 0.61f, minNeeded)
-    }
+    val leadingLowerItemHeightsPx = remember(summaryKey, derived.effectiveLowerTab) { IntArray(4) }
+    val fixedBackdropHeightDp = detailBackdropMetrics.fixedBackdropHeightDp
     val backdropHostState = rememberWaterfallCoverBackdropHostState(
         flowActiveState = bannerFlowActiveState,
     )
     val readingStyle = LocalReadingStyle.current
     val activeWaterfallFilter = readingStyle.activeWaterfallFilter(!theme.isDark)
-    val scrollOffsetPxProvider: () -> Float = {
-        val topH = topHeaderHeightPxState.floatValue.takeIf { it > 1f } ?: predictedTopHeaderHeightPx
-        if (lazyListState.firstVisibleItemIndex == 0) {
-            lazyListState.firstVisibleItemScrollOffset.toFloat()
-        } else {
-            topH
-        }
-    }
     val waveAnchorPx = with(density) { detailHeaderMetrics.waterfallBackdropHeightDp.toPx() }
+    val pinnedHeaderFadeDistPx = with(density) { 28.dp.toPx() }
+    val meltStartYDp = detailBackdropMetrics.meltStartYDp
+    val floorEndYDp = detailBackdropMetrics.floorEndYDp
+    val waveCurtainHeightDp = detailBackdropMetrics.waveCurtainHeightDp
+    val waveCurtainHeightPx = with(density) { waveCurtainHeightDp.toPx() }
+    val scrollOffsetPxProvider: () -> Float = {
+        val visibleItems = lazyListState.layoutInfo.visibleItemsInfo
+        for (i in visibleItems.indices) {
+            val item = visibleItems[i]
+            val idx = item.index
+            if (idx in leadingLowerItemHeightsPx.indices && item.size > 0) {
+                leadingLowerItemHeightsPx[idx] = item.size
+            }
+        }
+        val topH = topHeaderHeightPxState.floatValue.takeIf { it > 1f }
+            ?: leadingLowerItemHeightsPx[0].takeIf { it > 0 }?.toFloat()
+            ?: predictedTopHeaderHeightPx
+        computeDetailEffectiveScrollOffsetPx(
+            firstVisibleItemIndex = lazyListState.firstVisibleItemIndex,
+            firstVisibleItemScrollOffset = lazyListState.firstVisibleItemScrollOffset,
+            topHeaderHeightPx = topH,
+            leadingLowerItemHeightsPx = leadingLowerItemHeightsPx,
+            waveCurtainHeightPx = waveCurtainHeightPx,
+        )
+    }
+    val isOpeningScaleCacheEligible = !isClosing &&
+        !suppressCloseHeroFlight &&
+        !heroOpenSettled &&
+        launch.originRect != Rect.Zero
 
     Box(
         modifier = Modifier
@@ -547,8 +700,8 @@ internal fun OnlineComicDetailMainBody(
             .then(pagerCtrl.lowerContinuousSwipeModifier),
     ) {
         // Pinned non-scrolling 0-blur colored-pencil / obsidian-skylight portrait backdrop (z = 0).
-        // Stays nailed in place while the user scrolls up and feeds its edge-clamped pre-blurred
-        // GraphicsLayer into the scrollable Vitro-parity curved-wave Liquid Glass curtain above it.
+        // Stays nailed in place while the user scrolls up, stretches seamlessly from top-center
+        // during pull-down overscroll, and feeds its pre-blurred GraphicsLayer into the wave curtain.
         WaterfallFixedCoverBackdrop(
             hostState = backdropHostState,
             coverBitmap = coverBmp,
@@ -558,32 +711,92 @@ internal fun OnlineComicDetailMainBody(
             filterMode = activeWaterfallFilter,
             waveAnchorY = detailHeaderMetrics.waterfallBackdropHeightDp,
             backdropAlphaProvider = {
-                val scrollY = scrollOffsetPxProvider()
+                val visualScrollY = (scrollOffsetPxProvider() - detailOverscroll.clampedPullPx()).coerceAtLeast(0f)
                 val fadeStart = waveAnchorPx
                 val fadeEnd = waveAnchorPx + with(density) { 36.dp.toPx() }
-                if (scrollY <= fadeStart) {
+                if (visualScrollY <= fadeStart) {
                     1f
                 } else {
-                    (1f - (scrollY - fadeStart) / (fadeEnd - fadeStart).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    (1f - (visualScrollY - fadeStart) / (fadeEnd - fadeStart).coerceAtLeast(1f)).coerceIn(0f, 1f)
                 }
             },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(fixedBackdropHeightDp)
                 .align(Alignment.TopCenter)
-                .clipToBounds(),
+                .clipToBounds()
+                .graphicsLayer {
+                    val pull = detailOverscroll.clampedPullPx()
+                    val pullScale = computeDetailBackdropPullScale(pull, waveAnchorPx)
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                    scaleX = pullScale
+                    scaleY = pullScale
+                },
         )
 
-        // Solid opaque L0 canvas sheet sliding smoothly upward right below the top header divider
-        // (`y = topHeaderHeight - scrollOffset`, where the extended wave dissolve is 100% solid
-        // canvasBg) so the pinned top portrait NEVER bleeds behind chapters or comments.
+        // Scroll-coupled curved-wave Liquid Glass curtain hoisted as a strict sibling BEHIND LazyColumn
+        // (z = 0.5, between backdrop and lower solid canvasBg sheet):
+        // - Exact 1:1 visual geometry, scroll, & rubber-band overscroll tracking
+        //   (`translationY = -scrollOffsetPx + overscrollPullPx`), seamlessly handing off at its
+        //   100% solid `canvasBg` floor (`waveCurtainHeightDp - 2px`) to the `z = 1` canvasBg sheet.
+        // - Keeps `LazyColumn` 100% RenderEffect-free so the ENTIRE Detail foreground (Hero Cover,
+        //   Title, Tags, CTA, Tabs, Group Pills, Range Tabs, and ALL Chapter Pills) can safely use
+        //   ONE 1.0x Offscreen layer during Hero Open scaling with ZERO Android 16 HWUI flush cascade!
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(waveCurtainHeightDp)
+                .align(Alignment.TopStart)
+                .graphicsLayer {
+                    val scrollY = scrollOffsetPxProvider()
+                    val pull = detailOverscroll.clampedPullPx()
+                    translationY = -scrollY + pull
+                    val visualScrollY = (scrollY - pull).coerceAtLeast(0f)
+                    alpha = if (visualScrollY >= size.height) {
+                        0f
+                    } else {
+                        computePinnedDetailTopHeaderAlpha(
+                            hideBehindTopBar = pagerCtrl.hidePinnedTopHeaderBehindBarState.value,
+                            dividerBottomInRootPx = pagerCtrl.dividerBottomInRootPxState.floatValue,
+                            topVisibleThresholdPx = topVisibleThresholdPx,
+                            fadeDistancePx = pinnedHeaderFadeDistPx,
+                        )
+                    }
+                }
+                .clipToBounds(),
+        ) {
+            WaterfallWaveLiquidGlassCurtain(
+                hostState = backdropHostState,
+                seedColor = theme.auraPrimary,
+                canvasBg = theme.canvasBg,
+                isLight = !theme.isDark,
+                palette = theme.palette,
+                waveAnchorY = detailHeaderMetrics.waterfallBackdropHeightDp,
+                meltStartY = meltStartYDp,
+                floorEndY = floorEndYDp,
+                scrollOffsetPxProvider = {
+                    (scrollOffsetPxProvider() - detailOverscroll.clampedPullPx()).coerceAtLeast(0f)
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Solid opaque L0 canvas sheet anchored strictly to the bottom of the curved-wave curtain
+        // (`waveCurtainHeightPx - scrollOffset + overscrollPull - 2px`, where the extended wave
+        // dissolve is guaranteed 100% solid `canvasBg`), so synopsis-less books never get horizontally
+        // sliced across the fade AND the pinned portrait never bleeds behind chapters or comments.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    val topH = topHeaderHeightPxState.floatValue.takeIf { it > 1f } ?: predictedTopHeaderHeightPx
                     val scrollY = scrollOffsetPxProvider()
-                    val sheetTopY = (topH - scrollY - 1f).coerceIn(0f, size.height)
+                    val pull = detailOverscroll.clampedPullPx()
+                    val sheetTopY = computeDetailCanvasSheetTopYPx(
+                        waveCurtainHeightPx = waveCurtainHeightDp.toPx(),
+                        scrollOffsetPx = scrollY,
+                        overscrollPullPx = pull,
+                        viewportHeightPx = size.height,
+                    )
                     if (sheetTopY < size.height) {
                         drawRect(
                             color = theme.canvasBg,
@@ -594,14 +807,36 @@ internal fun OnlineComicDetailMainBody(
                 },
         )
 
-        LazyColumn(
-            state = lazyListState,
-            flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
-            contentPadding = PaddingValues(bottom = navBottom + 88.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
+        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+            LazyColumn(
+                state = lazyListState,
+                flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
+                contentPadding = PaddingValues(bottom = navBottom + 88.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(detailOverscroll.nestedScrollConnection)
+                    .then(
+                        ClearFlyingDetailSemanticsElement(
+                            cleared = !heroOpenSettled || isClosing,
+                        ),
+                    )
+                    .graphicsLayer {
+                        translationY = detailOverscroll.clampedPullPx()
+                        // RenderEffect-free Detail foreground (Header + Tabs + Chapter Grid): isolate
+                        // into a single 1.0x hardware Offscreen layer strictly during Hero Open scaling
+                        // so Skia rasterizes all CJK glyphs & pills ONCE instead of thrashing the glyph
+                        // atlas across all 50 opening frames!
+                        val useLazyOpenScaleLayer = isOpeningScaleCacheEligible &&
+                            heroProgress.value < com.squartor.reader.HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
+                            !lazyListState.isScrollInProgress
+                        compositingStrategy = if (useLazyOpenScaleLayer) {
+                            androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                        } else {
+                            androidx.compose.ui.graphics.CompositingStrategy.Auto
+                        }
+                    },
+            ) {
             item(key = "detail_top_header") {
-                val pinnedHeaderFadeDistPx = with(density) { 28.dp.toPx() }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -629,6 +864,7 @@ internal fun OnlineComicDetailMainBody(
                     displayAuthor = displayAuthor,
                     displayUpdateTime = displayUpdateTime,
                     topInset = topInset,
+                    windowWidthPx = windowWidthPx,
                     windowHeightDp = windowHeightDp,
                     heroCoverWidthDp = heroCoverWidthDp,
                     canvasBg = theme.canvasBg,
@@ -659,6 +895,10 @@ internal fun OnlineComicDetailMainBody(
                     rimCol = theme.rimCol,
                     onTagCopied = onTagCopied,
                     onComicTagClicked = onComicTagClicked,
+                    onTagTapMenu = onTagTapMenu,
+                    hiddenTagKey = hiddenTagKey,
+                    hiddenTagAlphaProvider = hiddenTagAlphaProvider,
+                    onHiddenTagBoundsUpdated = onHiddenTagBoundsUpdated,
                     inShelf = inShelf,
                     actionBusy = actionBusy,
                     pendingAutoStartReading = pendingAutoStartReading,
@@ -691,6 +931,7 @@ internal fun OnlineComicDetailMainBody(
                     backdropHostState = backdropHostState,
                     scrollOffsetPxProvider = scrollOffsetPxProvider,
                     onTopHeaderHeightPxChanged = { topHeaderHeightPxState.floatValue = it },
+                    useHeaderOpenScaleCacheProvider = { false },
                 )
                 }
             }
@@ -773,14 +1014,23 @@ internal fun OnlineComicDetailMainBody(
                 onRetryDetail = onRetryDetail,
                 onRetryComments = { if (!isLightNovel) onFetchCommentsPage(1, false) },
                 onLoadMoreComments = { if (!isLightNovel) onFetchCommentsPage(commentsPage + 1, true) },
+                commentRepliesMap = commentRepliesMap,
+                onToggleCommentReplies = onToggleCommentReplies,
+                onLoadMoreCommentReplies = onLoadMoreCommentReplies,
                 onStartReading = onStartReading,
             )
             if (pagerCtrl.pinLowerTabAtTopState.value) {
-                item(key = "lower_scroll_pin_fill") {
-                    androidx.compose.foundation.layout.Spacer(
-                        modifier = Modifier.height(with(density) { windowHeightPx.toDp() }),
-                    )
+                val fillHeightPx = pagerCtrl.pinLowerTabFillHeightPxState.floatValue
+                    .takeIf { it > 0.5f }
+                    ?: 0f
+                if (fillHeightPx > 0.5f) {
+                    item(key = "lower_scroll_pin_fill") {
+                        androidx.compose.foundation.layout.Spacer(
+                            modifier = Modifier.height(with(density) { fillHeightPx.toDp() }),
+                        )
+                    }
                 }
+            }
             }
         }
 
@@ -864,6 +1114,7 @@ internal fun OnlineComicDetailTopHeaderColumn(
     displayAuthor: String,
     displayUpdateTime: String,
     topInset: androidx.compose.ui.unit.Dp,
+    windowWidthPx: Float,
     windowHeightDp: androidx.compose.ui.unit.Dp,
     heroCoverWidthDp: androidx.compose.ui.unit.Dp,
     canvasBg: Color,
@@ -881,6 +1132,10 @@ internal fun OnlineComicDetailTopHeaderColumn(
     @Suppress("UNUSED_PARAMETER") rimCol: Color,
     onTagCopied: (String) -> Unit,
     onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
+    onTagTapMenu: ((sourceKey: String, namespace: String, tag: String, anchorBoundsInRoot: Rect, edgeMask: com.squartor.reader.ui.glass.TagStripEdgeMask?) -> Unit)? = null,
+    hiddenTagKey: String? = null,
+    hiddenTagAlphaProvider: (() -> Float)? = null,
+    onHiddenTagBoundsUpdated: ((Rect) -> Unit)? = null,
     inShelf: Boolean,
     actionBusy: Boolean,
     pendingAutoStartReading: Boolean,
@@ -903,9 +1158,10 @@ internal fun OnlineComicDetailTopHeaderColumn(
     onDividerBottomInRootChanged: (Float) -> Unit,
     onSelectLowerTab: (Int) -> Unit,
     onToggleSortForTab: (Int) -> Unit,
-    backdropHostState: WaterfallCoverBackdropHostState,
-    scrollOffsetPxProvider: () -> Float,
+    @Suppress("UNUSED_PARAMETER") backdropHostState: WaterfallCoverBackdropHostState,
+    @Suppress("UNUSED_PARAMETER") scrollOffsetPxProvider: () -> Float,
     onTopHeaderHeightPxChanged: (Float) -> Unit,
+    useHeaderOpenScaleCacheProvider: () -> Boolean = { false },
 ) {
     val headerMetrics = remember(windowHeightDp, topInset, heroCoverWidthDp) {
         computeDetailLayout1HeaderMetrics(
@@ -914,13 +1170,13 @@ internal fun OnlineComicDetailTopHeaderColumn(
             heroCoverWidthDp = heroCoverWidthDp,
         )
     }
-    val ctaTopDp = headerMetrics.coverTopDp + heroCoverWidthDp / 0.71f + 16.dp
-    val ctaBottomDp = ctaTopDp + 48.dp
-    // Anchor the ~136dp ReadingNow-style OKLAB dissolve runway strictly to the CTA row so the
-    // jewel glass cradles the Bookmark Orb & CTA pill evenly and blooms softly into pure canvasBg
-    // by the chapter tab hairline — unaffected when a Light Novel expands a multi-line synopsis!
-    val meltStartYDp = ctaTopDp - 14.dp
-    val floorEndYDp = ctaBottomDp + 74.dp
+    val waveCurtainHeightDp = remember(windowHeightDp, headerMetrics, heroCoverWidthDp) {
+        computeDetailBackdropAndWaveMetrics(
+            windowHeightDp = windowHeightDp,
+            headerMetrics = headerMetrics,
+            heroCoverWidthDp = heroCoverWidthDp,
+        ).waveCurtainHeightDp
+    }
 
     Box(
         modifier = Modifier
@@ -930,24 +1186,33 @@ internal fun OnlineComicDetailTopHeaderColumn(
                     onTopHeaderHeightPxChanged(coords.size.height.toFloat())
                 }
             }
+            .drawBehind {
+                val overlapStartY = (waveCurtainHeightDp.toPx() - 2f).coerceAtLeast(0f)
+                if (size.height > overlapStartY) {
+                    drawRect(
+                        color = canvasBg,
+                        topLeft = Offset(0f, overlapStartY),
+                        size = Size(size.width, size.height - overlapStartY),
+                    )
+                }
+            }
             .clipToBounds(),
     ) {
-        WaterfallWaveLiquidGlassCurtain(
-            hostState = backdropHostState,
-            seedColor = auraPrimary,
-            canvasBg = canvasBg,
-            isLight = !isDark,
-            palette = palette,
-            waveAnchorY = headerMetrics.waterfallBackdropHeightDp,
-            meltStartY = meltStartYDp,
-            floorEndY = floorEndYDp,
-            scrollOffsetPxProvider = scrollOffsetPxProvider,
+        Column(
             modifier = Modifier
-                .matchParentSize()
-                .clipToBounds(),
-        )
-
-        Column(modifier = Modifier.fillMaxWidth()) {
+                .fillMaxWidth()
+                .graphicsLayer {
+                    // Cold-book Frame 0..2 glyph-atlas protection: while Waterfall backdrop/wave
+                    // GPU pre-bake is still finishing (outer Box Offscreen inactive), isolate the
+                    // pure text/chips/CTA foreground Column into a 1.0x Offscreen layer so Skia
+                    // rasterizes hero glyphs once instead of thrashing glyph atlas tiles every frame!
+                    compositingStrategy = if (useHeaderOpenScaleCacheProvider()) {
+                        androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                    } else {
+                        androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    }
+                },
+        ) {
             OnlineDetailHeroCoverSection(
                 summaryKey = summaryKey,
                 heroBookId = heroBookId,
@@ -963,6 +1228,7 @@ internal fun OnlineComicDetailTopHeaderColumn(
                 displayAuthor = displayAuthor,
                 displayUpdateTime = displayUpdateTime,
                 topInset = topInset,
+                windowWidthPx = windowWidthPx,
                 windowHeightDp = windowHeightDp,
                 heroCoverWidthDp = heroCoverWidthDp,
                 canvasBg = canvasBg,
@@ -979,6 +1245,10 @@ internal fun OnlineComicDetailTopHeaderColumn(
                 chipGlassBg = chipGlassBg,
                 onTagCopied = onTagCopied,
                 onComicTagClicked = onComicTagClicked,
+                onTagTapMenu = onTagTapMenu,
+                hiddenTagKey = hiddenTagKey,
+                hiddenTagAlphaProvider = hiddenTagAlphaProvider,
+                onHiddenTagBoundsUpdated = onHiddenTagBoundsUpdated,
                 inShelf = inShelf,
                 actionBusy = actionBusy,
                 pendingAutoStartReading = pendingAutoStartReading,
@@ -995,6 +1265,7 @@ internal fun OnlineComicDetailTopHeaderColumn(
                 synopsisExpanded = synopsisExpanded,
                 onToggleSynopsis = onToggleSynopsis,
                 palette = palette,
+                windowWidthPx = windowWidthPx,
                 detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
             )
 
@@ -1017,6 +1288,31 @@ internal fun OnlineComicDetailTopHeaderColumn(
                 onToggleSortForTab = onToggleSortForTab,
             )
         }
+    }
+}
+
+private data class ClearFlyingDetailSemanticsElement(
+    val cleared: Boolean,
+) : ModifierNodeElement<ClearFlyingDetailSemanticsNode>() {
+    override fun create() = ClearFlyingDetailSemanticsNode(cleared)
+    override fun update(node: ClearFlyingDetailSemanticsNode) {
+        if (node.cleared != cleared) {
+            node.cleared = cleared
+            node.invalidateSemantics()
+        }
+    }
+    override fun InspectorInfo.inspectableProperties() {
+        name = "clearFlyingDetailSemantics"
+        properties["cleared"] = cleared
+    }
+}
+
+private class ClearFlyingDetailSemanticsNode(
+    var cleared: Boolean,
+) : Modifier.Node(), SemanticsModifierNode {
+    override val shouldClearDescendantSemantics: Boolean get() = cleared
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        if (cleared) hideFromAccessibility()
     }
 }
 

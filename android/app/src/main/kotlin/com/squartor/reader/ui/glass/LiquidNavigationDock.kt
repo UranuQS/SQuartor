@@ -66,7 +66,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -174,6 +173,7 @@ fun LiquidNavigationDock(
     batchDeleteArmed: Boolean = false,
     onBatchSelectAll: () -> Unit = {},
     onBatchMoveToShelf: () -> Unit = {},
+    onBatchReadingStatus: () -> Unit = {},
     onBatchEditSingleBook: () -> Unit = {},
     onBatchMergeSeries: () -> Unit = {},
     onBatchEditAnnotation: () -> Unit = {},
@@ -182,6 +182,7 @@ fun LiquidNavigationDock(
     importInProgress: Boolean = false,
     importProgress: Float = 0f,
     importJustCompleted: Boolean = false,
+    onCancelImport: (() -> Unit)? = null,
     unmountWhenOffscreen: Boolean = true,
     suspendGlassBlur: Boolean = false,
     suspendBackgroundBlur: Boolean = false,
@@ -194,6 +195,7 @@ fun LiquidNavigationDock(
     compactMode: Boolean = false,
     onExpandFromCompact: (() -> Unit)? = null,
     settingsAccentPalette: AppPalette? = null,
+    shelfAccentPaletteProvider: (() -> AppPalette?)? = null,
     hideContextualActionOnSettingsTab: Boolean = false,
 ) {
     val density = LocalDensity.current
@@ -336,9 +338,46 @@ fun LiquidNavigationDock(
         }
     }
     val settingsAccentFracState = settingsAccentFracAnim.asState()
+    val isShelfTabState = remember(safeSelectedState) {
+        derivedStateOf { safeSelectedState.value == 1 }
+    }
+    val shelfAccentFracAnim = remember {
+        Animatable(if (Snapshot.withoutReadObservation { isShelfTabState.value }) 1f else 0f)
+    }
+    LaunchedEffect(isShelfTabState) {
+        snapshotFlow { isShelfTabState.value }.distinctUntilChanged().collectLatest { active ->
+            val target = if (active) 1f else 0f
+            shelfAccentFracAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+            )
+        }
+    }
+    val shelfAccentFracState = shelfAccentFracAnim.asState()
+    val latestShelfAccentPaletteProvider = rememberUpdatedState(shelfAccentPaletteProvider)
+    val resolveEffectiveOrbAccentPalette: () -> AppPalette = remember(
+        palette,
+        shelfAccentFracState,
+    ) {
+        {
+            val shFrac = shelfAccentFracState.value.coerceIn(0f, 1f)
+            val shPalette = latestShelfAccentPaletteProvider.value?.invoke()
+            if (shFrac <= 0.001f || shPalette == null) {
+                palette
+            } else if (shFrac >= 0.999f) {
+                shPalette
+            } else {
+                palette.copy(
+                    primary = lerpColor(palette.primary, shPalette.primary, shFrac),
+                    primarySoft = lerpColor(palette.primarySoft, shPalette.primarySoft, shFrac),
+                )
+            }
+        }
+    }
     val currentBatchMode by currentBatchModeState
     val currentBatchSelectAll by rememberUpdatedState(onBatchSelectAll)
     val currentBatchMoveToShelf by rememberUpdatedState(onBatchMoveToShelf)
+    val currentBatchReadingStatus by rememberUpdatedState(onBatchReadingStatus)
     val currentBatchEditSingleBook by rememberUpdatedState(onBatchEditSingleBook)
     val currentBatchMergeSeries by rememberUpdatedState(onBatchMergeSeries)
     val currentBatchEditAnnotation by rememberUpdatedState(onBatchEditAnnotation)
@@ -907,16 +946,8 @@ fun LiquidNavigationDock(
     val cachedActiveClipPath = remember { Path() }
     val cachedPillRimPath = remember { Path() }
     val rimStrokeWidthPx = with(density) { 0.8.dp.toPx() }
-    val progressRingStrokePx = with(density) { 2.6.dp.toPx() }
-    val progressGlowStrokePx = with(density) { 5.dp.toPx() }
     val cachedRimStroke = remember(rimStrokeWidthPx) {
         Stroke(width = rimStrokeWidthPx)
-    }
-    val cachedProgressArcStroke = remember(progressRingStrokePx) {
-        Stroke(width = progressRingStrokePx, cap = StrokeCap.Round)
-    }
-    val cachedProgressGlowStroke = remember(progressGlowStrokePx) {
-        Stroke(width = progressGlowStrokePx, cap = StrokeCap.Round)
     }
     val lightOpticalRimBrush = remember {
         Brush.verticalGradient(
@@ -973,20 +1004,46 @@ fun LiquidNavigationDock(
         darkSurfaceFracState,
         photoOverlayFracState,
         settingsAccentFracState,
+        shelfAccentFracState,
+        blurLevel,
     ) {
         {
             val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
             val photoFrac = photoOverlayFracState.value.coerceIn(0f, 1f)
             val sFrac = settingsAccentFracState.value.coerceIn(0f, 1f)
+            val shFrac = shelfAccentFracState.value.coerceIn(0f, 1f)
+            val shPalette = if (shFrac > 0.001f) latestShelfAccentPaletteProvider.value?.invoke() else null
+            val baseLightRestFill = if (shPalette != null) {
+                val shelfLightFill = ios27DockRestingPillColorFor(
+                    palette = shPalette,
+                    blurLevel = blurLevel,
+                    isDark = false,
+                    isPhotoWall = false,
+                )
+                if (shFrac >= 0.999f) shelfLightFill else lerpColor(lightRestCapsuleFill, shelfLightFill, shFrac)
+            } else {
+                lightRestCapsuleFill
+            }
+            val baseDarkRestFill = if (shPalette != null) {
+                val shelfDarkFill = ios27DockRestingPillColorFor(
+                    palette = shPalette,
+                    blurLevel = blurLevel,
+                    isDark = true,
+                    isPhotoWall = false,
+                )
+                if (shFrac >= 0.999f) shelfDarkFill else lerpColor(darkBaseRestCapsuleFill, shelfDarkFill, shFrac)
+            } else {
+                darkBaseRestCapsuleFill
+            }
             val effLightRestFill = when {
-                sFrac <= 0.001f -> lightRestCapsuleFill
+                sFrac <= 0.001f -> baseLightRestFill
                 sFrac >= 0.999f -> settingsLightRestCapsuleFill
-                else -> lerpColor(lightRestCapsuleFill, settingsLightRestCapsuleFill, sFrac)
+                else -> lerpColor(baseLightRestFill, settingsLightRestCapsuleFill, sFrac)
             }
             val effDarkBaseRestFill = when {
-                sFrac <= 0.001f -> darkBaseRestCapsuleFill
+                sFrac <= 0.001f -> baseDarkRestFill
                 sFrac >= 0.999f -> settingsDarkBaseRestCapsuleFill
-                else -> lerpColor(darkBaseRestCapsuleFill, settingsDarkBaseRestCapsuleFill, sFrac)
+                else -> lerpColor(baseDarkRestFill, settingsDarkBaseRestCapsuleFill, sFrac)
             }
             val darkRestFill = premulLerpColor(effDarkBaseRestFill, darkPhotoRestCapsuleFill, photoFrac)
             premulLerpColor(effLightRestFill, darkRestFill, darkFrac)
@@ -1307,7 +1364,7 @@ fun LiquidNavigationDock(
                 val rawSlots = if (latestBatchVariantState.value == DockBatchModeVariant.Annotations) {
                     2f + annotationEditMorphState.value.coerceIn(0f, 1f)
                 } else {
-                    4f
+                    5f
                 }
                 val desiredDp = (rawSlots * DOCK_BATCH_ICON_SLOT_WIDTH_DP + DOCK_BATCH_ROW_HPAD_DP * 2f).dp
                 desiredDp.coerceIn(96.dp, expandedPillWidthState.value)
@@ -1777,13 +1834,11 @@ fun LiquidNavigationDock(
                     rimStrokeWidthPx = rimStrokeWidthPx,
                     orbRingAlphaAnim = orbRingAlphaAnim,
                     orbRingProgressAnim = orbRingProgressAnim,
-                    progressRingStrokePx = progressRingStrokePx,
-                    cachedProgressArcStroke = cachedProgressArcStroke,
-                    cachedProgressGlowStroke = cachedProgressGlowStroke,
                     showImportCompletedCheck = showImportCompletedCheck,
                     importSpinScale = importSpinScale,
                     importSpinActive = importSpinActive,
                     importSpinAngle = importSpinAngle,
+                    onCancelImport = onCancelImport,
                     lastReportedOrbBoundsState = lastReportedOrbBoundsState,
                     performConfirmHaptic = ::performConfirmHaptic,
                     onBatchExit = { currentBatchExit() },
@@ -1812,6 +1867,7 @@ fun LiquidNavigationDock(
                     } else {
                         null
                     },
+                    accentPaletteProvider = resolveEffectiveOrbAccentPalette,
                 )
             }
         }
@@ -1873,7 +1929,12 @@ fun LiquidNavigationDock(
                 }
                 val lightInactiveColor = Color(0xFF14151A)
                 val darkInactiveColor = Color(0xFFF2F2F7)
-                val batchActiveTint = if (appIsLight) lightActiveTint else darkActiveTint
+                val batchPalette = if (batchMode && retainedBatchVariant == DockBatchModeVariant.ShelfBooks) {
+                    resolveEffectiveOrbAccentPalette()
+                } else {
+                    palette
+                }
+                val batchActiveTint = resolveVibrantDockActiveInk(batchPalette.primary, isDark = !appIsLight)
                 val batchInactiveColor = if (appIsLight) lightInactiveColor else darkInactiveColor
                 val batchDangerTint = if (appIsLight) Color(0xFFDC3545) else Color(0xFFFF6B76)
 
@@ -1887,22 +1948,37 @@ fun LiquidNavigationDock(
                     settingsDarkActiveTint,
                     darkSurfaceFracState,
                     settingsAccentFracState,
+                    shelfAccentFracState,
                 ) {
                     {
                         val sFrac = settingsAccentFracState.value.coerceIn(0f, 1f)
-                        val lTint = if (sFrac <= 0.001f) {
+                        val shFrac = shelfAccentFracState.value.coerceIn(0f, 1f)
+                        val shPalette = if (shFrac > 0.001f) latestShelfAccentPaletteProvider.value?.invoke() else null
+                        val baseLightTint = if (shPalette != null) {
+                            val shelfLightTint = resolveVibrantDockActiveInk(shPalette.primary, isDark = false)
+                            if (shFrac >= 0.999f) shelfLightTint else lerpColor(lightActiveTint, shelfLightTint, shFrac)
+                        } else {
                             lightActiveTint
+                        }
+                        val baseDarkTint = if (shPalette != null) {
+                            val shelfDarkTint = resolveVibrantDockActiveInk(shPalette.primary, isDark = true)
+                            if (shFrac >= 0.999f) shelfDarkTint else lerpColor(darkActiveTint, shelfDarkTint, shFrac)
+                        } else {
+                            darkActiveTint
+                        }
+                        val lTint = if (sFrac <= 0.001f) {
+                            baseLightTint
                         } else if (sFrac >= 0.999f) {
                             settingsLightActiveTint
                         } else {
-                            lerpColor(lightActiveTint, settingsLightActiveTint, sFrac)
+                            lerpColor(baseLightTint, settingsLightActiveTint, sFrac)
                         }
                         val dTint = if (sFrac <= 0.001f) {
-                            darkActiveTint
+                            baseDarkTint
                         } else if (sFrac >= 0.999f) {
                             settingsDarkActiveTint
                         } else {
-                            lerpColor(darkActiveTint, settingsDarkActiveTint, sFrac)
+                            lerpColor(baseDarkTint, settingsDarkActiveTint, sFrac)
                         }
                         lerpColor(lTint, dTint, resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value))
                     }
@@ -2142,6 +2218,7 @@ fun LiquidNavigationDock(
                                         dangerTint = batchDangerTint,
                                         onBatchSelectAll = { currentBatchSelectAll() },
                                         onBatchMoveToShelf = { currentBatchMoveToShelf() },
+                                        onBatchReadingStatus = { currentBatchReadingStatus() },
                                         onBatchEditSingleBook = { currentBatchEditSingleBook() },
                                         onBatchMergeSeries = { currentBatchMergeSeries() },
                                         onBatchEditAnnotation = { currentBatchEditAnnotation() },
@@ -2262,13 +2339,11 @@ fun LiquidNavigationDock(
                         rimStrokeWidthPx = rimStrokeWidthPx,
                         orbRingAlphaAnim = orbRingAlphaAnim,
                         orbRingProgressAnim = orbRingProgressAnim,
-                        progressRingStrokePx = progressRingStrokePx,
-                        cachedProgressArcStroke = cachedProgressArcStroke,
-                        cachedProgressGlowStroke = cachedProgressGlowStroke,
                         showImportCompletedCheck = showImportCompletedCheck,
                         importSpinScale = importSpinScale,
                         importSpinActive = importSpinActive,
                         importSpinAngle = importSpinAngle,
+                        onCancelImport = onCancelImport,
                         lastReportedOrbBoundsState = lastReportedOrbBoundsState,
                         performConfirmHaptic = ::performConfirmHaptic,
                         onBatchExit = { currentBatchExit() },
@@ -2297,6 +2372,7 @@ fun LiquidNavigationDock(
                         } else {
                             null
                         },
+                        accentPaletteProvider = resolveEffectiveOrbAccentPalette,
                         zeroLayoutMode = true,
                     )
                 }

@@ -7,8 +7,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +41,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -312,51 +311,41 @@ internal fun OnlineNovelTextOnlyListRow(
     onSelect: (Rect) -> Unit,
 ) {
     val comicKey = "${comic.sourceKey}::${comic.id}"
-    val rowBoundsRef = remember { arrayOf(Rect.Zero) }
+    val flipHostForRowCoords = LocalHomeSearchFlipHost.current
+    val rowCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val rectToken = remember { Any() }
-    DisposableEffect(liveRowRects, comicKey) {
+    DisposableEffect(liveRowRects, flipHostForRowCoords, comicKey) {
         onDispose {
+            if (flipHostForRowCoords?.liveOnlineCoverCoords?.get(comicKey)?.first === rectToken) {
+                flipHostForRowCoords.liveOnlineCoverCoords.remove(comicKey)
+            }
             if (liveRowRects?.get(comicKey)?.first === rectToken) {
                 liveRowRects.remove(comicKey)
             }
         }
     }
 
-    val rowInteraction = remember(comic.sourceKey, comic.id) { MutableInteractionSource() }
-    val pressScaleAnim = remember(comic.sourceKey, comic.id) { Animatable(1f) }
-    LaunchedEffect(rowInteraction) {
-        var pressCount = 0
-        rowInteraction.interactions.collect { interaction ->
-            val wasPressed = pressCount > 0
-            when (interaction) {
-                is androidx.compose.foundation.interaction.PressInteraction.Press -> pressCount++
-                is androidx.compose.foundation.interaction.PressInteraction.Release,
-                is androidx.compose.foundation.interaction.PressInteraction.Cancel,
-                -> pressCount = (pressCount - 1).coerceAtLeast(0)
-            }
-            val nowPressed = pressCount > 0
-            if (nowPressed != wasPressed) {
-                launch {
-                    pressScaleAnim.animateTo(
-                        targetValue = if (nowPressed) 0.985f else 1f,
-                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
-                    )
-                }
-            }
-        }
-    }
+    val rowInteraction = rememberLazyPressScaleInteractionSource(
+        comic.sourceKey,
+        comic.id,
+        targetScale = 0.985f,
+        dampingRatio = 0.74f,
+        stiffness = 540f,
+    )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (slotHeightDp != null) Modifier.height(slotHeightDp) else Modifier)
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) {
+            .onPlaced { coords ->
+                rowCoordsRef[0] = coords
+                if (flipHostForRowCoords != null) {
+                    flipHostForRowCoords.liveOnlineCoverCoords[comicKey] = rectToken to coords
+                } else if (liveRowRects != null && coords.isAttached) {
                     val b = coords.unclippedVisibleBoundsInRoot()
-                    rowBoundsRef[0] = b
                     if (b != Rect.Zero) {
-                        liveRowRects?.put(comicKey, rectToken to b)
-                    } else if (liveRowRects?.get(comicKey)?.first === rectToken) {
+                        liveRowRects[comicKey] = rectToken to b
+                    } else if (liveRowRects[comicKey]?.first === rectToken) {
                         liveRowRects.remove(comicKey)
                     }
                 }
@@ -364,7 +353,14 @@ internal fun OnlineNovelTextOnlyListRow(
             .clickable(
                 interactionSource = rowInteraction,
                 indication = null,
-                onClick = { onSelect(rowBoundsRef[0]) },
+                onClick = {
+                    val b = rowCoordsRef[0]
+                        ?.takeIf { it.isAttached }
+                        ?.unclippedVisibleBoundsInRoot()
+                        ?.takeUnless { it.isEmpty }
+                        ?: Rect.Zero
+                    onSelect(b)
+                },
             ),
     ) {
         OnlineNovelTextOnlyRowBody(
@@ -377,7 +373,7 @@ internal fun OnlineNovelTextOnlyListRow(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .graphicsLayer {
-                    val s = pressScaleAnim.value
+                    val s = rowInteraction.scaleState.floatValue
                     scaleX = s
                     scaleY = s
                 }
@@ -422,11 +418,10 @@ internal fun OnlineComicHorizontalSearchCard(
     val isDark = !palette.isLight
     val isLight = palette.isLight
     val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.085f)
     val cardWidth = 104.dp
     val coverHeight = 146.dp
     val coverCorner = 10.dp
-    val coverShape = remember { RoundedCornerShape(coverCorner) }
+    val coverShape = SHELF_GRID3_COVER_SHAPE
     val comicKey = "${comic.sourceKey}::${comic.id}"
 
     val initialCachedCover = remember(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
@@ -447,18 +442,22 @@ internal fun OnlineComicHorizontalSearchCard(
         mutableStateOf(initialCachedCover)
     }
     var coverLoadFailed by remember(comic.sourceKey, comic.cover) { mutableStateOf(initialKnownMissing) }
-    val coverBoundsRef = remember { arrayOf(Rect.Zero) }
+    val flipHostForSearchCoords = LocalHomeSearchFlipHost.current
+    val coverCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val rectToken = remember { Any() }
-    DisposableEffect(liveCoverRects, comicKey) {
+    DisposableEffect(liveCoverRects, flipHostForSearchCoords, comicKey) {
         onDispose {
+            if (flipHostForSearchCoords?.liveOnlineCoverCoords?.get(comicKey)?.first === rectToken) {
+                flipHostForSearchCoords.liveOnlineCoverCoords.remove(comicKey)
+            }
             if (liveCoverRects?.get(comicKey)?.first === rectToken) {
                 liveCoverRects.remove(comicKey)
             }
         }
     }
 
-    LaunchedEffect(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
-        if (coverBitmap == null && comic.cover.isNotBlank() && !coverLoadFailed) {
+    if (coverBitmap == null && comic.cover.isNotBlank() && !coverLoadFailed) {
+        LaunchedEffect(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
             val loaded = if (isLightNovel && novelRepo != null) {
                 novelRepo.loadCoverBitmap(comic.sourceKey, comic.cover)
             } else {
@@ -469,12 +468,10 @@ internal fun OnlineComicHorizontalSearchCard(
         }
     }
 
-    val cardInteraction = remember(comic.sourceKey, comic.id) { MutableInteractionSource() }
-    val isCardPressed by cardInteraction.collectIsPressedAsState()
-    val cardPressScale by animateFloatAsState(
-        targetValue = if (isCardPressed) 0.968f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-        label = "comicSearchCardPressScale",
+    val cardInteraction = rememberLazyPressScaleInteractionSource(
+        comic.sourceKey,
+        comic.id,
+        targetScale = 0.968f,
     )
 
     Column(
@@ -484,27 +481,35 @@ internal fun OnlineComicHorizontalSearchCard(
                 interactionSource = cardInteraction,
                 indication = null,
             ) {
-                onSelect(coverBoundsRef[0], coverBitmap)
+                val clickBounds = coverCoordsRef[0]
+                    ?.takeIf { it.isAttached }
+                    ?.unclippedVisibleBoundsInRoot()
+                    ?.takeUnless { it.isEmpty }
+                    ?: Rect.Zero
+                onSelect(clickBounds, coverBitmap)
             },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(coverHeight)
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) {
+                .onPlaced { coords ->
+                    coverCoordsRef[0] = coords
+                    if (flipHostForSearchCoords != null) {
+                        flipHostForSearchCoords.liveOnlineCoverCoords[comicKey] = rectToken to coords
+                    } else if (liveCoverRects != null && coords.isAttached) {
                         val b = coords.unclippedVisibleBoundsInRoot()
-                        coverBoundsRef[0] = b
                         if (b != Rect.Zero) {
-                            liveCoverRects?.put(comicKey, rectToken to b)
-                        } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
+                            liveCoverRects[comicKey] = rectToken to b
+                        } else if (liveCoverRects[comicKey]?.first === rectToken) {
                             liveCoverRects.remove(comicKey)
                         }
                     }
                 }
                 .graphicsLayer {
-                    scaleX = cardPressScale
-                    scaleY = cardPressScale
+                    val s = cardInteraction.scaleState.floatValue
+                    scaleX = s
+                    scaleY = s
                 }
                 .drawBehind {
                     val gAlpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
@@ -522,6 +527,7 @@ internal fun OnlineComicHorizontalSearchCard(
                     }
                 },
         ) {
+            val showSearchPlaceholder = comic.cover.isBlank() || coverLoadFailed
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -530,10 +536,9 @@ internal fun OnlineComicHorizontalSearchCard(
                         drawContent()
                     }
                     .clip(coverShape)
-                    .background(placeholderBg)
-                    .border(0.65.dp, rimColor, coverShape),
+                    .then(if (showSearchPlaceholder) Modifier.background(placeholderBg) else Modifier),
             ) {
-                if (comic.cover.isBlank() || coverLoadFailed) {
+                if (showSearchPlaceholder) {
                     OnlineTypographicPlaceholderCover(
                         title = comic.title,
                         author = comic.subtitle,
@@ -643,7 +648,7 @@ internal fun LiquidGlassEmptyStateCard(
             ) {
                 Text(
                     text = ctaLabel,
-                    color = Color.White,
+                    color = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )

@@ -12,7 +12,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +73,7 @@ internal fun FullUncroppedPinchCanvas(
     units: List<PosterWallBookUnit>,
     unitById: Map<String, PosterWallBookUnit>,
     granularity: StatsGranularity,
+    periodOffset: Int = 0,
     groupBySeries: Boolean,
     isInsideSeriesDrillDown: Boolean,
     seriesSubUnitsBySeriesId: Map<String, List<PosterWallBookUnit>>,
@@ -96,6 +96,7 @@ internal fun FullUncroppedPinchCanvas(
     onZoneLuminanceEvaluated: (topLum: Float, miniDockLum: Float, mainDockLum: Float) -> Unit,
     isTopBarHidden: Boolean = false,
     ambientLibraryBooks: List<BookEntry> = emptyList(),
+    isVisibleState: androidx.compose.runtime.State<Boolean>? = null,
     onWallTransitionRunningChanged: (Boolean) -> Unit = {},
     onFocusTransitionActiveChanged: (Boolean) -> Unit = {},
 ) {
@@ -154,11 +155,19 @@ internal fun FullUncroppedPinchCanvas(
             result
         }
     }
-    LaunchedEffect(ambientEchoBooks) {
+    val isWallVisibleNow = isVisibleState?.value ?: true
+    LaunchedEffect(ambientEchoBooks, isWallVisibleNow) {
         if (ambientEchoBooks.isNotEmpty()) {
             val missing = ambientEchoBooks.filter { CoverAssetCache.getThumb(it.id) == null }
             if (missing.isNotEmpty()) {
-                kotlinx.coroutines.delay(520L)
+                if (isWallVisibleNow) {
+                    kotlinx.coroutines.delay(140L)
+                } else {
+                    // Defer off-screen echo cover disk decodes past cold-start first interactions
+                    // so Tab 2 coldSplashPrebake never sparks 40ms decodeFileDescriptor bursts!
+                    kotlinx.coroutines.delay(2_600L)
+                    com.squartor.reader.AppInteractionQuietGate.awaitQuiet()
+                }
                 val stillMissing = missing.filter { CoverAssetCache.getThumb(it.id) == null }
                 if (stillMissing.isNotEmpty()) {
                     CoverAssetCache.preloadBooks(
@@ -226,11 +235,11 @@ internal fun FullUncroppedPinchCanvas(
     // 无封面与 TXT 书籍走缓存直读 + 后台 Dispatchers.Default 异步批量光栅化，彻底杜绝主线程
     // 420×592 StaticLayout 合成卡顿；真实封面与排版封面未就绪帧均走零开销哑光底色占位。
     val t2sEnabled = com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified
-    var typoCoverTick by remember { mutableIntStateOf(0) }
+    val typoCoverTick = StatsTypographicCoverCache.versionTick
     val thumbsByUnitId = remember(wallUnitById, coverTick, typoCoverTick, palette.primary, t2sEnabled) {
         HashMap<String, ImageBitmap?>(wallUnitById.size).apply {
             for ((uid, u) in wallUnitById) {
-                val hasRealCover = u.leadBook.format != BookFormat.txt && !u.leadBook.coverPath.isNullOrBlank()
+                val hasRealCover = !StatsTypographicCoverCache.isCoverlessForStatsPoster(u.leadBook)
                 if (hasRealCover) {
                     put(uid, CoverAssetCache.getThumb(u.leadBook.id))
                 } else {
@@ -250,7 +259,7 @@ internal fun FullUncroppedPinchCanvas(
         val missingTypoBooks = buildList {
             val seen = HashSet<String>(16)
             for (u in wallUnitById.values) {
-                val hasRealCover = u.leadBook.format != BookFormat.txt && !u.leadBook.coverPath.isNullOrBlank()
+                val hasRealCover = !StatsTypographicCoverCache.isCoverlessForStatsPoster(u.leadBook)
                 if (!hasRealCover && seen.add(u.leadBook.id)) {
                     if (StatsTypographicCoverCache.getCached(u.leadBook, palette, t2sEnabled) == null) {
                         add(u.leadBook)
@@ -267,27 +276,38 @@ internal fun FullUncroppedPinchCanvas(
                 )
             }
             if (added) {
-                typoCoverTick++
+                StatsTypographicCoverCache.notifyCacheUpdated()
             }
         }
     }
-    LaunchedEffect(thumbsByUnitId, ambientPoolIds, echoFilterSpec.isMangaInkStyle) {
+    LaunchedEffect(thumbsByUnitId, ambientPoolIds, echoFilterSpec.isMangaInkStyle, isWallVisibleNow) {
         if (echoFilterSpec.isMangaInkStyle && thumbsByUnitId.isNotEmpty()) {
+            if (!isWallVisibleNow) {
+                // Never fire 24-book halftone baking during cold-start off-screen Tab 2 prebake;
+                // wait until idle & quiet (and prefer disk software decode -> 0 RenderThread readbacks!).
+                kotlinx.coroutines.delay(2_800L)
+                com.squartor.reader.AppInteractionQuietGate.awaitQuiet()
+            }
             // Prioritize visible outer echo pool covers first so switching tiers immediately hits cache!
-            val prioritized = buildList<ImageBitmap?>(thumbsByUnitId.size) {
+            val prioritized = buildList<Pair<ImageBitmap, String?>>(thumbsByUnitId.size) {
                 val seen = HashSet<String>(ambientPoolIds.size)
                 for (id in ambientPoolIds) {
                     if (seen.add(id)) {
-                        thumbsByUnitId[id]?.let { add(it) }
+                        thumbsByUnitId[id]?.let { bmp ->
+                            add(bmp to wallUnitById[id]?.leadBook?.coverPath)
+                        }
                     }
                 }
                 for ((id, bmp) in thumbsByUnitId) {
                     if (bmp != null && seen.add(id)) {
-                        add(bmp)
+                        add(bmp to wallUnitById[id]?.leadBook?.coverPath)
                     }
                 }
             }
-            StatsMangaHalftoneCache.prewarm(prioritized)
+            StatsMangaHalftoneCache.prewarmWithPaths(
+                entries = prioritized,
+                urgent = isWallVisibleNow,
+            )
         }
     }
 
@@ -388,6 +408,10 @@ internal fun FullUncroppedPinchCanvas(
             )
         }
 
+        val wallStructuralViewKey = remember(granularity, posterLayoutMode, groupBySeries, isInsideSeriesDrillDown, periodOffset) {
+            "${granularity.ordinal}:${posterLayoutMode.ordinal}:${if (groupBySeries) 'S' else 'B'}:${if (isInsideSeriesDrillDown) 'D' else 'T'}:$periodOffset"
+        }
+
         val physics = remember {
             StatsPosterWallPhysicsState(
                 initialLayout = canvasLayout,
@@ -395,6 +419,7 @@ internal fun FullUncroppedPinchCanvas(
                 initialThumbs = thumbsByUnitId,
                 initialLabels = tileLabelsBySourceId,
                 initialContextKey = layoutContextKey,
+                initialStructuralViewKey = wallStructuralViewKey,
             )
         }
 
@@ -557,11 +582,15 @@ internal fun FullUncroppedPinchCanvas(
         }
 
         // Frame-0 synchronous fit-width camera & zero-flash transition latches (run BEFORE Canvas draws!)
+        val hasNewPendingTransition = pendingTransitionRequest != null &&
+            pendingTransitionRequest.nonce != physics.handledTransitionNonce
         physics.syncFrame0CameraIfNeeded(
             screenW = screenW,
             screenH = screenH,
             layoutContextKey = effectiveLayoutContextKey,
             restingCamera = effectiveRestingCamera,
+            structuralViewKey = wallStructuralViewKey,
+            hasPendingTransition = hasNewPendingTransition,
         )
         physics.latchTransitionIfNeeded(
             pendingTransitionRequest = pendingTransitionRequest,
@@ -571,6 +600,7 @@ internal fun FullUncroppedPinchCanvas(
             incomingUnitMap = effectiveWallUnitById,
             incomingThumbs = effectiveThumbsByUnitId,
             incomingLabels = effectiveTileLabels,
+            structuralViewKey = wallStructuralViewKey,
         )
 
         LaunchedEffect(physics.handledTransitionNonce) {
@@ -634,12 +664,13 @@ internal fun FullUncroppedPinchCanvas(
         }
 
         // Re-calibrate camera to exact 100% screen-width fit on context change or untouched layout refinement
-        LaunchedEffect(effectiveLayoutContextKey, effectiveRestingCamera) {
+        LaunchedEffect(effectiveLayoutContextKey, effectiveRestingCamera, wallStructuralViewKey) {
             physics.recalibrateRestingCamera(
                 scope = this,
                 layoutContextKey = effectiveLayoutContextKey,
                 restingCamera = effectiveRestingCamera,
                 onCameraFocusedChanged = latestOnCameraFocusedChangedState.value,
+                structuralViewKey = wallStructuralViewKey,
             )
         }
 
@@ -715,6 +746,7 @@ internal fun FullUncroppedPinchCanvas(
                         foc = foc,
                         focT = focT,
                         edgeBlurRadiusPx = edgeBlurRadiusPx,
+                        palettePrimary = palette.primary,
                     )
                 }
             }
@@ -927,6 +959,7 @@ internal fun FullUncroppedPinchCanvas(
                     val (curPX, curPY, curZ) = physics.currentCameraTransform()
                     val foc = physics.activeFocus
                     val focT = if (foc != null) physics.focusProgressAnim.value.coerceIn(0f, 1f) else 0f
+                    val allowBakeNow = isVisibleState?.value ?: true
                     drawLayerVisiblePosterTiles(
                         layerLayout = effectiveCanvasLayout,
                         layerUnitMap = effectiveWallUnitById,
@@ -944,6 +977,7 @@ internal fun FullUncroppedPinchCanvas(
                         echoFilterSpec = echoFilterSpec,
                         palette = palette,
                         metrics = drawMetrics,
+                        allowHalftoneBake = allowBakeNow,
                     )
                 }
             }

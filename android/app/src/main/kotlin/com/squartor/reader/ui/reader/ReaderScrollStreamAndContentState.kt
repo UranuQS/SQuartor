@@ -69,18 +69,20 @@ internal data class ReaderScrollFooterFadeSpec(
     val midStopAlpha: Float,
     val bottomStopAlpha: Float,
     val useLegibleTextShadow: Boolean,
+    val useCornerPills: Boolean = false,
 )
 
 /**
  * Pure JVM-testable bottom footer atmospheric fade spec:
  * - Novel scroll mode keeps its original opaque paper fade (`12.dp`, `0.88f -> 1.0f`) untouched.
- * - Manga scroll mode uses a whisper-thin edge feather (`6.dp`, peak `<= 0.26f` Light / `<= 0.36f`
- *   Dark) paired with `glassLegibleTextShadow` so manga faces/panels stay vivid down to the edge.
+ * - Manga scroll mode removes the full-width bottom scrim completely (`hasBackdrop = false`) and
+ *   uses twin compact translucent corner micro-pills (`useCornerPills = true`) so manga pages stay
+ *   100% unobstructed edge-to-edge while clock/chapter ink stays crisp on white, dark, and halftone art.
  */
 internal fun resolveReaderScrollFooterFadeSpec(
     isScrollMode: Boolean,
     isMangaMode: Boolean,
-    isPaperDark: Boolean,
+    @Suppress("UNUSED_PARAMETER") isPaperDark: Boolean,
 ): ReaderScrollFooterFadeSpec {
     if (!isScrollMode) {
         return ReaderScrollFooterFadeSpec(
@@ -89,6 +91,7 @@ internal fun resolveReaderScrollFooterFadeSpec(
             midStopAlpha = 0f,
             bottomStopAlpha = 0f,
             useLegibleTextShadow = false,
+            useCornerPills = false,
         )
     }
     if (!isMangaMode) {
@@ -98,14 +101,16 @@ internal fun resolveReaderScrollFooterFadeSpec(
             midStopAlpha = 0.88f,
             bottomStopAlpha = 1.0f,
             useLegibleTextShadow = false,
+            useCornerPills = false,
         )
     }
     return ReaderScrollFooterFadeSpec(
-        hasBackdrop = true,
-        topFadePaddingDp = 6f,
-        midStopAlpha = if (isPaperDark) 0.18f else 0.12f,
-        bottomStopAlpha = if (isPaperDark) 0.36f else 0.26f,
-        useLegibleTextShadow = true,
+        hasBackdrop = false,
+        topFadePaddingDp = 0f,
+        midStopAlpha = 0f,
+        bottomStopAlpha = 0f,
+        useLegibleTextShadow = false,
+        useCornerPills = true,
     )
 }
 

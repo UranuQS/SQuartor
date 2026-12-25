@@ -166,23 +166,39 @@ fun RootModalOverlayHost(
     hostState: RootModalHostState,
     modifier: Modifier = Modifier,
 ) {
+    val modalPopoverHost = rememberVitroPopoverHostState()
     val entries = hostState.entries
-    if (entries.isEmpty()) return
+    if (entries.isEmpty()) {
+        LaunchedEffect(modalPopoverHost) {
+            modalPopoverHost.dismissAndEvictAll()
+        }
+        return
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
-        for (entry in entries) {
-            key(entry.token) {
-                CompositionLocalProvider(
-                    LocalReadingStyle provides entry.readingStyle,
-                    LocalGlassDarkTheme provides entry.glassDarkTheme,
-                    LocalPreBlurredVitroBackdrops provides entry.preBlurredBackdrops,
-                    LocalPreBlurredVitroLayers provides entry.preBlurredLayers,
-                ) {
-                    Box(modifier = Modifier.fillMaxSize().zIndex(entry.zIndex)) {
-                        entry.content()
+        CompositionLocalProvider(
+            LocalVitroPopoverHost provides modalPopoverHost,
+        ) {
+            for (entry in entries) {
+                key(entry.token) {
+                    CompositionLocalProvider(
+                        LocalReadingStyle provides entry.readingStyle,
+                        LocalGlassDarkTheme provides entry.glassDarkTheme,
+                        LocalPreBlurredVitroBackdrops provides entry.preBlurredBackdrops,
+                        LocalPreBlurredVitroLayers provides entry.preBlurredLayers,
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize().zIndex(entry.zIndex)) {
+                            entry.content()
+                        }
                     }
                 }
             }
+        }
+        // Host popovers opened inside lifted modals/sheets (e.g. S3 preset picker inside
+        // CloudSyncConfigBottomSheet at z=85f) strictly above all modal entries so they are
+        // never obscured behind the sheet by the lower z=69f global popover host.
+        Box(modifier = Modifier.fillMaxSize().zIndex(1000f)) {
+            VitroPopoverOverlayHost(hostState = modalPopoverHost)
         }
     }
 }

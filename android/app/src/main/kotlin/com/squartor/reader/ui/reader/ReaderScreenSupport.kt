@@ -251,6 +251,7 @@ internal data class ReaderGlassColors(
             val targetPanelAlpha = computeReaderOverlayTargetOpacity(op, isDark)
             val basePanelColor = resolveReaderSheetGlassBaseColor(op, isDark)
             val unifiedSolidAccent = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(appPalette, isDark)
+            val unifiedSolidOnInk = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(unifiedSolidAccent)
             return if (isDark) {
                 ReaderGlassColors(
                     dark = true,
@@ -271,8 +272,8 @@ internal data class ReaderGlassColors(
                     solidTrack = Color(0x3D767680),
                     solidActiveThumb = Color(0xFF636366),
                     solidSelectedFill = unifiedSolidAccent,
-                    solidSelectedInk = Color.White,
-                    solidSelectedMutedInk = Color.White.copy(alpha = 0.78f),
+                    solidSelectedInk = unifiedSolidOnInk,
+                    solidSelectedMutedInk = unifiedSolidOnInk.copy(alpha = 0.78f),
                 )
             } else {
                 ReaderGlassColors(
@@ -296,8 +297,8 @@ internal data class ReaderGlassColors(
                     solidTrack = Color(0x1F767680),
                     solidActiveThumb = Color.White,
                     solidSelectedFill = unifiedSolidAccent,
-                    solidSelectedInk = Color.White,
-                    solidSelectedMutedInk = Color.White.copy(alpha = 0.78f),
+                    solidSelectedInk = unifiedSolidOnInk,
+                    solidSelectedMutedInk = unifiedSolidOnInk.copy(alpha = 0.78f),
                 )
             }
         }

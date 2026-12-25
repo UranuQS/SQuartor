@@ -3,13 +3,10 @@ package com.squartor.reader.ui.screens
 import com.squartor.reader.ui.icons.SquartorIcons
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +39,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -59,7 +56,6 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.displayAppZh
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -168,6 +164,7 @@ internal fun ComicUpdateListRow(
     dividerColor: Color,
     palette: AppPalette,
     accentText: Color,
+    onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onOpen: (Rect, Bitmap?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -175,12 +172,11 @@ internal fun ComicUpdateListRow(
     val isDark = !palette.isLight
     val isLight = palette.isLight
     val coverCorner = 8.dp
-    val coverShape = remember { RoundedCornerShape(coverCorner) }
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.085f)
+    val coverShape = SHELF_LIST_COVER_SHAPE
     val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
     val heroSlotAlphaProvider = LocalHeroBookSlotAlpha.current
 
-    val coverRectRef = remember(book.id) { arrayOf(Rect.Zero) }
+    val coverCoordsRef = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val coverTick = CoverAssetCache.observeBookVersion(book.id)
     val thumb = remember(book.id, book.coverPath, coverTick) {
         CoverAssetCache.getThumb(book.id)
@@ -242,29 +238,10 @@ internal fun ComicUpdateListRow(
         }.joinToString(" · ")
     }
 
-    val rowInteraction = remember(book.id) { MutableInteractionSource() }
-    val coverPressScaleAnim = remember(book.id) { Animatable(1f) }
-    LaunchedEffect(rowInteraction) {
-        var pressCount = 0
-        rowInteraction.interactions.collect { interaction ->
-            val wasPressed = pressCount > 0
-            when (interaction) {
-                is androidx.compose.foundation.interaction.PressInteraction.Press -> pressCount++
-                is androidx.compose.foundation.interaction.PressInteraction.Release,
-                is androidx.compose.foundation.interaction.PressInteraction.Cancel,
-                -> pressCount = (pressCount - 1).coerceAtLeast(0)
-            }
-            val nowPressed = pressCount > 0
-            if (nowPressed != wasPressed) {
-                launch {
-                    coverPressScaleAnim.animateTo(
-                        targetValue = if (nowPressed) 0.968f else 1f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                    )
-                }
-            }
-        }
-    }
+    val rowInteraction = rememberLazyPressScaleInteractionSource(
+        book.id,
+        targetScale = 0.968f,
+    )
 
     Column(modifier = modifier.fillMaxWidth()) {
         // 1:1 OnlineComicListRow / RecentReadingListRow: ZERO card box, ZERO gray press rectangle!
@@ -282,20 +259,24 @@ internal fun ComicUpdateListRow(
                             CoverBitmapCache.get(it)?.asAndroidBitmap()?.takeIf { b -> !b.isRecycled }
                         }
                         ?: rawBmp?.takeIf { !it.isRecycled }
-                    onOpen(coverRectRef[0], launchBmp)
+                    val resolvedRect = coverCoordsRef[0]
+                        ?.takeIf { it.isAttached }
+                        ?.unclippedVisibleBoundsInRoot()
+                        ?.takeUnless { it.isEmpty }
+                        ?: Rect.Zero
+                    onOpen(resolvedRect, launchBmp)
                 }
                 .padding(vertical = 10.dp),
         ) {
             Box(
                 modifier = Modifier
                     .size(width = 58.dp, height = 78.dp)
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
-                            coverRectRef[0] = coords.unclippedVisibleBoundsInRoot().takeUnless { it.isEmpty } ?: Rect.Zero
-                        }
+                    .onPlaced { coords ->
+                        coverCoordsRef[0] = coords
+                        onCoverPlaced?.invoke(coords)
                     }
                     .graphicsLayer {
-                        val s = coverPressScaleAnim.value
+                        val s = rowInteraction.scaleState.floatValue
                         scaleX = s
                         scaleY = s
                     }
@@ -315,20 +296,21 @@ internal fun ComicUpdateListRow(
                         }
                     },
             ) {
+                val hasLoadedCover = thumb != null || rawImageBmp != null
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f) }
                         .clip(coverShape)
-                        .background(placeholderBg)
-                        .border(0.6.dp, rimColor, coverShape),
+                        .then(if (hasLoadedCover) Modifier else Modifier.background(placeholderBg)),
                 ) {
                     if (thumb != null) {
                         Image(
                             bitmap = thumb,
                             contentDescription = book.title,
                             contentScale = ContentScale.Crop,
+                            filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else if (rawImageBmp != null) {
@@ -336,6 +318,7 @@ internal fun ComicUpdateListRow(
                             bitmap = rawImageBmp,
                             contentDescription = book.title,
                             contentScale = ContentScale.Crop,
+                            filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -406,17 +389,18 @@ internal fun ComicUpdateListRow(
             Spacer(modifier = Modifier.width(10.dp))
 
             if (delta > 0) {
+                val deltaBadgeFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark)
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .height(26.dp)
                         .clip(CircleShape)
-                        .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark))
+                        .background(deltaBadgeFill)
                         .padding(horizontal = 11.dp),
                 ) {
                     Text(
                         text = "+$delta $unit",
-                        color = Color.White,
+                        color = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(deltaBadgeFill),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         style = TextStyle(

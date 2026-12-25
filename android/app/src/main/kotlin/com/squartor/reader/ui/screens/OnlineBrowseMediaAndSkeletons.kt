@@ -99,19 +99,30 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
- * Shelf-unified vertical `tanh` damped rubber-band overscroll (`maxPullDp = 100.dp`, initial 0.5x
- * resistance matching Shelf's `0.18 * tanh(x / 0.36)`, smooth spring snapback) replacing Android's stretch effect.
+ * Shared damped `tanh` vertical overscroll state (`initial 0.54x` resistance, smooth spring snapback)
+ * replacing Android 12+ stretch overscroll. Reading [pullPxState] / [clampedPullPx] inside
+ * `graphicsLayer` or `drawBehind` blocks keeps all coupled layers in 1:1 lockstep at 0 recompositions.
  */
+@Stable
+internal class TanhVerticalOverscrollState(
+    val pullPxState: State<Float>,
+    val maxPullPx: Float,
+    val nestedScrollConnection: NestedScrollConnection,
+) {
+    fun clampedPullPx(): Float = pullPxState.value.coerceIn(-maxPullPx * 1.15f, maxPullPx * 1.15f)
+}
+
 @Composable
-internal fun Modifier.shelfTanhVerticalOverscroll(
+internal fun rememberTanhVerticalOverscrollState(
     maxPullDp: Dp = 116.dp,
-): Modifier {
+    resetKey: Any? = Unit,
+): TanhVerticalOverscrollState {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val maxPullPx = with(density) { maxPullDp.toPx().coerceAtLeast(1f) }
-    val rawOverscrollRef = remember { floatArrayOf(0f) }
-    val displayPullAnim = remember { Animatable(0f) }
-    val reboundJobRef = remember { arrayOfNulls<Job>(1) }
+    val rawOverscrollRef = remember(resetKey) { floatArrayOf(0f) }
+    val displayPullAnim = remember(resetKey) { Animatable(0f) }
+    val reboundJobRef = remember(resetKey) { arrayOfNulls<Job>(1) }
 
     fun launchSpringRebound(initialVelocityPx: Float = 0f, stiffness: Float = 320f, damping: Float = 0.78f) {
         rawOverscrollRef[0] = 0f
@@ -126,7 +137,7 @@ internal fun Modifier.shelfTanhVerticalOverscroll(
         }
     }
 
-    val connection = remember(maxPullPx) {
+    val connection = remember(maxPullPx, resetKey) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
@@ -226,19 +237,42 @@ internal fun Modifier.shelfTanhVerticalOverscroll(
         }
     }
 
-    return this
-        .nestedScroll(connection)
-        .graphicsLayer {
-            val pull = displayPullAnim.value.coerceIn(-maxPullPx * 1.15f, maxPullPx * 1.15f)
-            translationY = pull
-            val stretchFrac = (abs(pull) / maxPullPx).coerceIn(0f, 1.15f)
-            if (stretchFrac > 0.002f) {
-                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, if (pull >= 0f) 0f else 1f)
-                scaleY = 1f + 0.022f * stretchFrac
-            } else {
-                scaleY = 1f
-            }
+    return remember(displayPullAnim, maxPullPx, connection) {
+        TanhVerticalOverscrollState(
+            pullPxState = displayPullAnim.asState(),
+            maxPullPx = maxPullPx,
+            nestedScrollConnection = connection,
+        )
+    }
+}
+
+/**
+ * Shelf-unified vertical `tanh` damped rubber-band overscroll (`maxPullDp = 100.dp`, initial 0.5x
+ * resistance matching Shelf's `0.18 * tanh(x / 0.36)`, smooth spring snapback) replacing Android's stretch effect.
+ */
+@Composable
+internal fun Modifier.applyTanhVerticalOverscroll(
+    overscroll: TanhVerticalOverscrollState,
+): Modifier = this
+    .nestedScroll(overscroll.nestedScrollConnection)
+    .graphicsLayer {
+        val pull = overscroll.clampedPullPx()
+        translationY = pull
+        val stretchFrac = (abs(pull) / overscroll.maxPullPx).coerceIn(0f, 1.15f)
+        if (stretchFrac > 0.002f) {
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, if (pull >= 0f) 0f else 1f)
+            scaleY = 1f + 0.022f * stretchFrac
+        } else {
+            scaleY = 1f
         }
+    }
+
+@Composable
+internal fun Modifier.shelfTanhVerticalOverscroll(
+    maxPullDp: Dp = 116.dp,
+): Modifier {
+    val overscroll = rememberTanhVerticalOverscrollState(maxPullDp = maxPullDp)
+    return applyTanhVerticalOverscroll(overscroll)
 }
 
 /**
@@ -326,6 +360,78 @@ internal fun OnlineComicCoverImage(
  * `Box.drawBehind`, eliminating 12 per-card `rememberInfiniteTransition`s, `Image` LayoutNode
  * insertions, and post-fade `showShimmer` recompositions on uncached pages!
  */
+/**
+ * Zero-coroutine, zero-SharedFlow press-scale [MutableInteractionSource] for high-volume
+ * scrollable Grid3 / List cards: allocates ZERO `MutableSharedFlow`, ZERO `Animatable`, and
+ * ZERO `LaunchedEffect` coroutines while scrolling past untouched cards, lazily spinning up the
+ * exact tactile spring only when a card is actually pressed!
+ */
+@Stable
+internal class LazyPressScaleInteractionSource(
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val targetScale: Float,
+    private val dampingRatio: Float = 0.72f,
+    private val stiffness: Float = 540f,
+) : MutableInteractionSource {
+    override val interactions: kotlinx.coroutines.flow.Flow<androidx.compose.foundation.interaction.Interaction> =
+        kotlinx.coroutines.flow.emptyFlow()
+
+    val scaleState = mutableFloatStateOf(1f)
+    private var pressCount = 0
+    private var anim: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
+    private var activeJob: Job? = null
+
+    override suspend fun emit(interaction: androidx.compose.foundation.interaction.Interaction) {
+        handle(interaction)
+    }
+
+    override fun tryEmit(interaction: androidx.compose.foundation.interaction.Interaction): Boolean {
+        handle(interaction)
+        return true
+    }
+
+    private fun handle(interaction: androidx.compose.foundation.interaction.Interaction) {
+        val wasPressed = pressCount > 0
+        when (interaction) {
+            is androidx.compose.foundation.interaction.PressInteraction.Press -> pressCount++
+            is androidx.compose.foundation.interaction.PressInteraction.Release,
+            is androidx.compose.foundation.interaction.PressInteraction.Cancel,
+            -> pressCount = (pressCount - 1).coerceAtLeast(0)
+            else -> return
+        }
+        val nowPressed = pressCount > 0
+        if (nowPressed == wasPressed) return
+        val a = anim ?: Animatable(scaleState.floatValue).also { anim = it }
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            a.animateTo(
+                targetValue = if (nowPressed) targetScale else 1f,
+                animationSpec = spring(dampingRatio = dampingRatio, stiffness = stiffness),
+            ) {
+                scaleState.floatValue = value
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberLazyPressScaleInteractionSource(
+    vararg keys: Any?,
+    targetScale: Float = 0.968f,
+    dampingRatio: Float = 0.72f,
+    stiffness: Float = 540f,
+): LazyPressScaleInteractionSource {
+    val scope = rememberCoroutineScope()
+    return remember(*keys, targetScale, dampingRatio, stiffness) {
+        LazyPressScaleInteractionSource(
+            scope = scope,
+            targetScale = targetScale,
+            dampingRatio = dampingRatio,
+            stiffness = stiffness,
+        )
+    }
+}
+
 @Composable
 internal fun OnlineComicCoverImage(
     bitmapState: State<Bitmap?>,
@@ -335,6 +441,63 @@ internal fun OnlineComicCoverImage(
     palette: AppPalette,
     modifier: Modifier = Modifier,
 ) {
+    // Zero-coroutine, zero-Animatable fast path for already-cached covers (95%+ of Grid3 scrolls):
+    // skips Animatable, snapshotFlow, LaunchedEffect, DisposableEffect, and shimmer Brush allocations!
+    // Key on `bitmapState.value` (not the `State` wrapper) so Detail cover auto-sync swaps immediately.
+    val liveBmp = bitmapState.value
+    val syncCachedImg = remember(initiallyCached, imageBitmapState, liveBmp) {
+        if (initiallyCached) {
+            imageBitmapState?.value
+                ?: liveBmp?.takeIf { !it.isRecycled }?.asImageBitmap()
+        } else {
+            null
+        }
+    }
+    if (syncCachedImg != null) {
+        Box(
+            modifier = modifier
+                .semantics {
+                    this.contentDescription = contentDescription
+                    this.role = Role.Image
+                }
+                .drawBehind {
+                    val img = imageBitmapState?.value ?: syncCachedImg
+                    val imgW = img.width
+                    val imgH = img.height
+                    val dstW = size.width.roundToInt().coerceAtLeast(1)
+                    val dstH = size.height.roundToInt().coerceAtLeast(1)
+                    if (imgW > 0 && imgH > 0) {
+                        val imgAspect = imgW.toFloat() / imgH.toFloat()
+                        val dstAspect = size.width / size.height.coerceAtLeast(1f)
+                        val srcX: Int
+                        val srcY: Int
+                        val srcW: Int
+                        val srcH: Int
+                        if (imgAspect > dstAspect) {
+                            srcH = imgH
+                            srcW = (imgH * dstAspect).roundToInt().coerceIn(1, imgW)
+                            srcX = ((imgW - srcW) / 2).coerceAtLeast(0)
+                            srcY = 0
+                        } else {
+                            srcW = imgW
+                            srcH = (imgW / dstAspect).roundToInt().coerceIn(1, imgH)
+                            srcX = 0
+                            srcY = ((imgH - srcH) / 2).coerceAtLeast(0)
+                        }
+                        drawImage(
+                            image = img,
+                            srcOffset = IntOffset(srcX, srcY),
+                            srcSize = IntSize(srcW, srcH),
+                            dstOffset = IntOffset.Zero,
+                            dstSize = IntSize(dstW, dstH),
+                            alpha = 1f,
+                            filterQuality = FilterQuality.Low,
+                        )
+                    }
+                },
+        )
+        return
+    }
     val isDark = !palette.isLight
     val isRobolectric = remember { isRobolectricRuntime() }
     val sharedClock = LocalOnlineComicShimmerClock.current

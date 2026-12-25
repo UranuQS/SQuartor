@@ -92,13 +92,15 @@ internal fun shouldHideMiniDockForShelfUpwardTakeover(
     !isTabTransitioning &&
     (shelfHandoffHidden || (shelfFlightEpoch > consumedShelfFlightEpoch && !shelfFlightToBottom))
 
-internal val SHELF_MINI_LABELS = listOf("在读", "未读", "全部")
+internal val SHELF_MINI_LABELS = listOf("在读", "未读", "全部", "搁置")
 
 internal val POSTER_MINI_LABELS = listOf("周", "月", "年", "全部")
 
 internal val ANNOT_MINI_LABELS = listOf("书签", "划线", "想法")
 
 internal val MINI_DOCK_MAX_WIDTH = 260.dp
+
+internal val MINI_DOCK_SHELF_MAX_WIDTH = 304.dp
 
 internal val MINI_DOCK_NEXT_ORB_SIZE = 44.dp
 

@@ -443,7 +443,7 @@ class StyleModelsTest {
     @Test
     fun p2MangaAndChineseScriptSettings_defaultNormalizeAndRoundTrip() {
         val defaults = ReadingStyle()
-        assertEquals("standard", defaults.mangaEnhancePreset)
+        assertEquals("performance", defaults.mangaEnhancePreset)
         assertTrue(defaults.mangaLoupeEnabled)
         assertFalse(defaults.mangaRtlEnabled)
         assertTrue(defaults.mangaDoublePageLandscape)
@@ -451,13 +451,13 @@ class StyleModelsTest {
 
         // Legacy JSON missing all 5 keys restores exact backward-compatible defaults
         val legacy = ReadingStyle.fromJson(JSONObject("{}"))
-        assertEquals("standard", legacy.mangaEnhancePreset)
+        assertEquals("performance", legacy.mangaEnhancePreset)
         assertTrue(legacy.mangaLoupeEnabled)
         assertFalse(legacy.mangaRtlEnabled)
         assertTrue(legacy.mangaDoublePageLandscape)
         assertEquals("original", legacy.chineseScriptMode)
 
-        // Unknown / messy values normalize safely
+        // Unknown / messy / legacy preset values normalize safely to 3-tier ArtCNN presets
         val normalized = ReadingStyle.fromJson(
             JSONObject(
                 mapOf(
@@ -466,19 +466,21 @@ class StyleModelsTest {
                 ),
             ),
         )
-        assertEquals("standard", normalized.mangaEnhancePreset)
+        assertEquals("performance", normalized.mangaEnhancePreset)
         assertEquals("traditional", normalized.chineseScriptMode)
+        assertEquals("performance", ReadingStyle.fromJson(JSONObject(mapOf("mangaEnhancePreset" to "standard"))).mangaEnhancePreset)
+        assertEquals("quality", ReadingStyle.fromJson(JSONObject(mapOf("mangaEnhancePreset" to "crisp"))).mangaEnhancePreset)
 
         // Custom values round-trip cleanly
         val custom = ReadingStyle(
-            mangaEnhancePreset = "crisp",
+            mangaEnhancePreset = "quality",
             mangaLoupeEnabled = false,
             mangaRtlEnabled = true,
             mangaDoublePageLandscape = false,
             chineseScriptMode = "simplified",
         )
         val restored = ReadingStyle.fromJson(custom.toJson())
-        assertEquals("crisp", restored.mangaEnhancePreset)
+        assertEquals("quality", restored.mangaEnhancePreset)
         assertFalse(restored.mangaLoupeEnabled)
         assertTrue(restored.mangaRtlEnabled)
         assertFalse(restored.mangaDoublePageLandscape)

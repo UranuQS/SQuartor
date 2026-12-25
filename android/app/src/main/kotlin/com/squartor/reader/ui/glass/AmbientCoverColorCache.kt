@@ -736,6 +736,38 @@ object CoverAssetCache {
         val mW = DoubleArray(totalPixels)
         var mCount = 0
 
+        // Pre-detect dark-stage or border-only yellow title spines (e.g. dark-stage covers with
+        // bright yellow outer lettering) so we surgically suppress border neon lettering WITHOUT
+        // penalizing genuine sunlit yellow covers whose yellow backdrop/subject enters the core.
+        var darkBackdropPixels = 0
+        var corePixels = 0
+        var coreCleanYellowPixels = 0
+        var validPixels = 0
+        for (idx in pixels.indices) {
+            val pixel = pixels[idx]
+            if (((pixel ushr 24) and 0xFF) < 128) continue
+            validPixels++
+            val rInt = (pixel ushr 16) and 0xFF
+            val gInt = (pixel ushr 8) and 0xFF
+            val bInt = pixel and 0xFF
+            val maxC = maxOf(rInt, gInt, bInt)
+            val minC = minOf(rInt, gInt, bInt)
+            if (maxC <= 58 && (maxC - minC) <= 24) {
+                darkBackdropPixels++
+            }
+            val normX = (idx % sampleW).toDouble() / (sampleW - 1).coerceAtLeast(1)
+            val normY = (idx / sampleW).toDouble() / (sampleH - 1).coerceAtLeast(1)
+            if (normX in 0.20..0.80 && normY in 0.12..0.78) {
+                corePixels++
+                if (rInt >= 180 && gInt >= 145 && bInt <= 135 && (rInt - bInt) >= 75 && (gInt - bInt) >= 45) {
+                    coreCleanYellowPixels++
+                }
+            }
+        }
+        val darkBackdropRatio = if (validPixels > 0) darkBackdropPixels.toDouble() / validPixels else 0.0
+        val coreYellowRatio = if (corePixels > 0) coreCleanYellowPixels.toDouble() / corePixels else 0.0
+        val suppressBorderYellowSpine = coreYellowRatio < 0.015 || (darkBackdropRatio >= 0.32 && coreYellowRatio < 0.05)
+
         for (idx in pixels.indices) {
             val pixel = pixels[idx]
             val alpha = (pixel ushr 24) and 0xFF
@@ -757,16 +789,19 @@ object CoverAssetCache {
             val palePaperPenalty = if (lab.l > 0.90 && chroma < 0.065) 0.55 else 1.0
 
             // Spatial subject focus + surgical suppression of border neon-yellow title spines
-            // (e.g. dark-stage covers with bright yellow outer lettering) & murky olive-khaki tones,
-            // leaving clean sky-blue/cyan/purple cover margins completely untouched!
+            // (dark-stage/border-only covers) & murky dark-olive/khaki tones, while preserving
+            // genuine bright sunlit yellow covers (`H in 70..114, L >= 0.70, C >= 0.085`).
             val normX = (idx % sampleW).toDouble() / (sampleW - 1).coerceAtLeast(1)
             val normY = (idx / sampleW).toDouble() / (sampleH - 1).coerceAtLeast(1)
             val inEdge = normX < 0.18 || normX > 0.86 || normY < 0.10 || normY > 0.88
             val inCore = normX in 0.20..0.80 && normY in 0.12..0.78
             var spatialWeight = if (inCore) 1.18 else 0.92
-            if (inEdge && hueDeg in 74.0..122.0 && lab.l >= 0.68) {
+            if (suppressBorderYellowSpine && inEdge && hueDeg in 74.0..122.0 && lab.l >= 0.68) {
                 spatialWeight *= 0.22
-            } else if (hueDeg in 72.0..122.0 && (lab.l < 0.74 || chroma < 0.095)) {
+            } else if (
+                hueDeg in 46.0..122.0 &&
+                (lab.l < 0.66 || (hueDeg >= 72.0 && (lab.l < 0.70 || chroma < 0.085 || hueDeg >= 114.0)))
+            ) {
                 spatialWeight *= 0.28
             }
 
@@ -898,10 +933,17 @@ object CoverAssetCache {
             val lightFocus = 1.0 - min(0.45, abs(cL[k] - 0.65) * 0.85)
             val base = clW[k].pow(0.82) * (0.55 + 1.15 * c) * lightFocus
             clScore[k] = base
-            // Prefer clean chromatic subject hues (pink/red/cyan/blue/purple/green) over the
-            // muddy brown/wood/yellow-olive band (`42°..122°`) when both exist on the cover;
-            // genuine all-yellow/sepia covers still win cleanly and secondary accents keep base score.
-            clPrimaryScore[k] = if (clusterHue in 42.0..122.0) base * 0.38 else base
+            // Prefer clean chromatic subject hues (including clean sunlit yellow/gold and vivid
+            // sunset orange) while penalizing murky dark brown/wood/olive clusters (`42°..122°`
+            // with low lightness or dull/greenish chroma) when clean subject hues also exist.
+            val isCleanSunlitYellowCluster = clusterHue in 70.0..112.0 && cL[k] >= 0.68 && c >= 0.080
+            val isCleanOrangeCluster = clusterHue in 42.0..70.0 && cL[k] >= 0.66 && c >= 0.115
+            clPrimaryScore[k] = when {
+                isCleanSunlitYellowCluster -> base * 0.94
+                isCleanOrangeCluster -> base * 0.94
+                clusterHue in 42.0..122.0 -> base * 0.38
+                else -> base
+            }
         }
 
         val primaryIdx = (0 until activeK).maxByOrNull { clPrimaryScore[it] } ?: 0
@@ -921,15 +963,18 @@ object CoverAssetCache {
             val raw = OklabSpace.oklabToColor(cL[idx], cA[idx], cB[idx])
             val outHsv = FloatArray(3)
             android.graphics.Color.colorToHSV(raw.toArgb(), outHsv)
-            // Keep red/magenta/rose covers soft & airy rather than garish neon or dark wine
+            // Keep red/magenta/rose covers soft & airy rather than garish neon or dark wine,
+            // while allowing clean sunlit yellow covers to retain crisp golden saturation.
             val isRedMagenta = outHsv[0] >= 312f || outHsv[0] <= 24f
+            val isCleanYellow = useVibrant && outHsv[0] in 36f..66f && outHsv[2] >= 0.72f && outHsv[1] >= 0.36f
             val maxSat = when {
                 !useVibrant -> 0.34f
                 isRedMagenta -> 0.42f
+                isCleanYellow -> 0.78f
                 else -> 0.48f
             }
             if (outHsv[1] > maxSat) outHsv[1] = maxSat
-            outHsv[2] = outHsv[2].coerceIn(0.50f, 0.92f)
+            outHsv[2] = outHsv[2].coerceIn(0.50f, if (isCleanYellow) 0.96f else 0.92f)
             return Color(android.graphics.Color.HSVToColor(outHsv))
         }
 

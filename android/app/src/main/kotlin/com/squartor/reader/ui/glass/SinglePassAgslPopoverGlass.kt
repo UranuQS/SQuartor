@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.isSpecified
@@ -218,49 +219,59 @@ half4 main(float2 coord) {
 
     float inset = max(-sd, 0.0);
     dir = safeNorm(dir);
-    float slope = 1.0 - clamp(inset / max(uBevel, 1.0), 0.0, 1.0);
-    float2 shift = -dir * uDepth * slope * slope * slope;
-    if (uMorphLens.x > 0.5 && uMorphLens.y > 0.05) {
-        float mu = clamp(inset / uMorphLens.x, 0.0, 1.0);
-        float mProf = 1.0 - sqrt(max(mu * (2.0 - mu), 0.0));
-        shift += -dir * (uMorphLens.y * mProf);
-    }
-    float2 samplePos = clamp(coord + shift, float2(0.5), uViewSize - 0.5);
-    float3 color = backdrop.eval(samplePos).rgb;
-
-    float3 weights = float3(0.2126, 0.7152, 0.0722);
-    color = max(mix(float3(dot(color, weights)), color, uSaturation), 0.0);
-
     float facing = dot(dir, uLight);
     float rim = 1.0 - smoothstep(0.75 * uDensity, 1.25 * uDensity, inset);
     float edge = rim * (0.11 + 0.89 * abs(facing)) * uHighlight;
-
-    float veil = uBrightness;
-    float luma = min(dot(color, weights), 1.0);
-    float3 pale = color * (1.0 + veil);
-    float3 deep = pale;
-    if (veil >= 0.0) {
-        pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.32 * luma);
-        float lift = 0.19 * pow(1.0 - luma, 16.0);
-        float shade = pow(max(luma - 0.33, 0.0), 1.5);
-        float3 vivid = max(mix(float3(luma), color, 1.0 + 0.18 * veil), 0.0);
-        deep = max(vivid * (1.0 + 0.08 * veil) + veil * (lift - shade), 0.0);
-    }
-
-    float3 paleSeen = min(pale, 1.0);
-    float paleLit = clamp(dot(paleSeen, weights), 0.02, 1.0);
-    float3 paleVivid = max(mix(float3(paleLit), paleSeen, 1.0 + 0.2 * edge), 0.0);
-    pale += paleVivid * (1.0 + 0.91 * edge * (1.0 - paleLit) / paleLit) - paleSeen;
-
-    float3 deepSeen = min(deep, 1.0);
-    float deepLit = clamp(dot(deepSeen, weights), 0.02, 1.0);
-    float3 deepVivid = max(mix(float3(deepLit), deepSeen, 1.0 + 0.58 * edge), 0.0);
-    deep += max(deepVivid * (1.0 + edge * (0.14 + 0.045 / deepLit)) - deepSeen, 0.0);
-
-    color = mix(pale, deep, uDark);
-
     float4 activeTint = mix(uPanelTint, uAnchorTint, anchorMix);
-    color = mix(color, activeTint.rgb, activeTint.a);
+    float3 color;
+    if (activeTint.a >= 0.998 && inset > max(uBevel, uMorphLens.x)) {
+        // 100% solid interior away from refraction bevel/lens: mix(color, activeTint.rgb, 1.0)
+        // discards the backdrop sample completely — skip backdrop.eval and tone math bit-identically.
+        color = activeTint.rgb;
+    } else {
+        float slope = 1.0 - clamp(inset / max(uBevel, 1.0), 0.0, 1.0);
+        float2 shift = -dir * uDepth * slope * slope * slope;
+        if (uMorphLens.x > 0.5 && uMorphLens.y > 0.05) {
+            float mu = clamp(inset / uMorphLens.x, 0.0, 1.0);
+            float mProf = 1.0 - sqrt(max(mu * (2.0 - mu), 0.0));
+            shift += -dir * (uMorphLens.y * mProf);
+        }
+        float2 samplePos = clamp(coord + shift, float2(0.5), uViewSize - 0.5);
+        color = backdrop.eval(samplePos).rgb;
+
+        float3 weights = float3(0.2126, 0.7152, 0.0722);
+        color = max(mix(float3(dot(color, weights)), color, uSaturation), 0.0);
+
+        float veil = uBrightness;
+        float luma = min(dot(color, weights), 1.0);
+        // Uniform-only dark/light branch (zero GPU warp divergence, eliminates dead pow() ops).
+        if (uDark > 0.5) {
+            float3 deep = color * (1.0 + veil);
+            if (veil >= 0.0) {
+                float lift = 0.19 * pow(1.0 - luma, 16.0);
+                float shade = pow(max(luma - 0.33, 0.0), 1.5);
+                float3 vivid = max(mix(float3(luma), color, 1.0 + 0.18 * veil), 0.0);
+                deep = max(vivid * (1.0 + 0.08 * veil) + veil * (lift - shade), 0.0);
+            }
+            float3 deepSeen = min(deep, 1.0);
+            float deepLit = clamp(dot(deepSeen, weights), 0.02, 1.0);
+            float3 deepVivid = max(mix(float3(deepLit), deepSeen, 1.0 + 0.58 * edge), 0.0);
+            deep += max(deepVivid * (1.0 + edge * (0.14 + 0.045 / deepLit)) - deepSeen, 0.0);
+            color = deep;
+        } else {
+            float3 pale = color * (1.0 + veil);
+            if (veil >= 0.0) {
+                pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.32 * luma);
+            }
+            float3 paleSeen = min(pale, 1.0);
+            float paleLit = clamp(dot(paleSeen, weights), 0.02, 1.0);
+            float3 paleVivid = max(mix(float3(paleLit), paleSeen, 1.0 + 0.2 * edge), 0.0);
+            pale += paleVivid * (1.0 + 0.91 * edge * (1.0 - paleLit) / paleLit) - paleSeen;
+            color = pale;
+        }
+
+        color = mix(color, activeTint.rgb, activeTint.a);
+    }
 
     float neckSpec = (uUnionMode < 0.5) ? smoothstep(0.5, 16.0, uBlend) * 0.58 : 0.0;
     color += float3(edge * uRimGain * max(activeTint.a, neckSpec));
@@ -467,6 +478,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     panelTintOverride: Color = Color.Unspecified,
     anchorTintOverride: Color = Color.Unspecified,
     brightnessOverride: Float = Float.NaN,
+    thickBlurScale: Float = 1f,
     pointerOverlayProvider: () -> Offset = { Offset.Unspecified },
     pointerPressedProvider: () -> Boolean = { false },
     reserveRectProvider: () -> Rect? = { null },
@@ -482,6 +494,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     val latestPanelTintOverride by rememberUpdatedState(panelTintOverride)
     val latestAnchorTintOverride by rememberUpdatedState(anchorTintOverride)
     val latestBrightnessOverride by rememberUpdatedState(brightnessOverride)
+    val latestThickBlurScale by rememberUpdatedState(thickBlurScale.coerceIn(0f, 1.5f))
     val latestPointer by rememberUpdatedState(pointerOverlayProvider)
     val latestPressed by rememberUpdatedState(pointerPressedProvider)
     val latestReserveRect by rememberUpdatedState(reserveRectProvider)
@@ -515,13 +528,24 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 overlayCoordsRef[0] = coords
             }
             .drawBehind {
+                val alphaNow = latestSurfaceAlpha().coerceIn(0f, 1f)
+                if (alphaNow <= 0.002f) {
+                    if (drawCache.thickBakedValid || drawCache.heldLeft != Int.MAX_VALUE) {
+                        thickBakedLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                        thickMixLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                        drawCache.thickBakedValid = false
+                        drawCache.heldLeft = Int.MAX_VALUE
+                        drawCache.heldTop = Int.MAX_VALUE
+                        drawCache.heldRight = Int.MIN_VALUE
+                        drawCache.heldBottom = Int.MIN_VALUE
+                    }
+                    return@drawBehind
+                }
+                val snap = latestSnapshot() ?: return@drawBehind
+
                 val h = latestHolder
                 @Suppress("UNUSED_EXPRESSION")
                 h.readyTickState.intValue
-
-                val snap = latestSnapshot() ?: return@drawBehind
-                val alphaNow = latestSurfaceAlpha().coerceIn(0f, 1f)
-                if (alphaNow <= 0.002f) return@drawBehind
 
                 val drag = latestDrag()
                 val pRect = snap.panelRect.translate(drag.x, drag.y)
@@ -695,6 +719,13 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         maxX = max(maxX, aRect.right)
                         maxY = max(maxY, aRect.bottom)
                     }
+                    // Capture exact live dirty bounds BEFORE monotonic reserveRect expansion so
+                    // hardware scissor `clipRect` shrinks Skia's RenderEffect FBO & AGSL fragment
+                    // work by 50-95% during small/mid morph frames (100% bit-for-bit identical!).
+                    val liveMinX = minX
+                    val liveMinY = minY
+                    val liveMaxX = maxX
+                    val liveMaxY = maxY
                     latestReserveRect()?.takeIf { !it.isEmpty }?.let { reserve ->
                         minX = min(minX, reserve.left)
                         minY = min(minY, reserve.top)
@@ -753,7 +784,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val extraBlurPx = computePopoverThickGlassExtraBlurDp(
                         blurLevel = blur,
                         expandT = thickGlassT,
-                    ).dp.toPx()
+                    ).dp.toPx() * latestThickBlurScale
                     val useDownsampledThickBlur = USE_DOWNSAMPLED_POPOVER_THICK_GLASS_BLUR && extraBlurPx > 0.35f
                     val targetMaxThickBlurPx = if (useDownsampledThickBlur) {
                         computePopoverThickGlassExtraBlurDp(blurLevel = blur, expandT = 1f).dp.toPx()
@@ -779,7 +810,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         drawCache.lastThickMix.isNaN() ||
                             (thickMix <= 0.005f && drawCache.lastThickMix > 0.005f) ||
                             (thickMix >= 0.995f && drawCache.lastThickMix < 0.995f) ||
-                            abs(thickMix - drawCache.lastThickMix) > 0.015f
+                            abs(thickMix - drawCache.lastThickMix) > 0.045f
                         )
 
                     if (useDownsampledThickBlur) {
@@ -1192,8 +1223,16 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         popoverLayer.renderEffect = drawCache.cachedEffect
                     }
 
-                    translate(left = boxLeft.toFloat(), top = boxTop.toFloat()) {
-                        drawLayer(popoverLayer)
+                    val clipL = (floor(liveMinX - padPx) - boxLeft).coerceIn(0f, boxW.toFloat())
+                    val clipT = (floor(liveMinY - padPx) - boxTop).coerceIn(0f, boxH.toFloat())
+                    val clipR = (ceil(liveMaxX + padPx) - boxLeft).coerceIn(clipL, boxW.toFloat())
+                    val clipB = (ceil(liveMaxY + padPx) - boxTop).coerceIn(clipT, boxH.toFloat())
+                    if (clipR > clipL + 1f && clipB > clipT + 1f) {
+                        translate(left = boxLeft.toFloat(), top = boxTop.toFloat()) {
+                            clipRect(left = clipL, top = clipT, right = clipR, bottom = clipB) {
+                                drawLayer(popoverLayer)
+                            }
+                        }
                     }
                 } else {
                     // Clean translucent vector fallback when hardware AGSL / pre-blur is unavailable

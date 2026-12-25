@@ -727,9 +727,11 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
             auroraOrb3 = Color(0xFF8BB2D2),
         )
     }
-    val isBrownYellow = h0 in 46.0..118.0
+    val isSunlitYellow = isCleanSunlitYellowOklch(l0, c0, h0)
+    val isBrownYellow = h0 in 46.0..118.0 && !isSunlitYellow
     val refinedHue = when {
-        isBrownYellow -> 56.0 // Refined editorial warm champagne-linen / mocha-taupe (0 poop-brown!)
+        isSunlitYellow -> h0.coerceIn(74.0, 84.0) // Warm sunlit lemon-honey wash (0 olive/muddy brown!)
+        isBrownYellow -> 56.0 // Refined editorial warm champagne-linen / mocha-taupe
         h0 in 118.0..132.0 && l0 >= 0.80 -> (h0 + 12.0).coerceAtLeast(134.0)
         l0 >= 0.76 && h0 in 315.0..352.0 -> 352.0
         else -> h0
@@ -741,11 +743,19 @@ fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
     val rawHueDiff = kotlin.math.abs(refinedHue - 348.0) % 360.0
     val redMagentaDist = minOf(rawHueDiff, 360.0 - rawHueDiff)
     val redMagentaWeight = (1.0 - redMagentaDist / 48.0).coerceIn(0.0, 1.0)
-    // Strictly restrain chroma inside the brown/yellow danger zone (`46°..118°`) into luxury warm
-    // champagne-linen (`0.42x`), leaving blue/cyan/purple/pink/red/green 100.0% untouched!
-    val brownChromaScale = if (isBrownYellow) 0.42 else 1.0
+    // Preserve warm sunlit golden wash for clean yellow covers while keeping murky brown/olive
+    // strictly restrained into warm champagne-linen (`0.42x`).
+    val brownChromaScale = when {
+        isSunlitYellow -> 0.86
+        isBrownYellow -> 0.42
+        else -> 1.0
+    }
     val clearCScale = (1.0 - 0.12 * redMagentaWeight) * brownChromaScale
-    val yellowWarmLift = if (isBrownYellow) 0.035 else 0.0
+    val yellowWarmLift = when {
+        isSunlitYellow -> 0.045
+        isBrownYellow -> 0.035
+        else -> 0.0
+    }
     val clearLLift = 0.025 * redMagentaWeight + yellowWarmLift
 
     val warmHighHue = if (refinedHue in 15.0..85.0) 58.0 else 72.0
@@ -950,6 +960,24 @@ fun computeWaterfallColorWashPalette(seedColor: Color, isLight: Boolean): LightC
     if (isLight) computeLightColorWashPalette(seedColor) else computeDarkColorWashPalette(seedColor)
 
 val LocalHeroBookSlotAlpha = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Float> { { 1f } }
+
+@androidx.compose.runtime.Stable
+class CloudBookActions(
+    val isConfigured: () -> Boolean = { false },
+    val onUploadBooks: (Set<String>) -> Unit = {},
+    val onUploadAllPending: () -> Unit = {},
+    val onDownloadBooks: (Set<String>) -> Unit = {},
+    val onEvictLocalCopies: (Set<String>) -> Unit = {},
+)
+
+val LocalCloudBookTransferProgressState =
+    androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Map<String, com.squartor.reader.data.CloudBookTransferState>>?> { null }
+
+val LocalCloudBookBatchStatusState =
+    androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<com.squartor.reader.data.CloudBookBatchStatus?>?> { null }
+
+val LocalCloudBookActions =
+    androidx.compose.runtime.staticCompositionLocalOf<CloudBookActions?> { null }
 
 @Composable
 fun Modifier.ios27GlassSurface(

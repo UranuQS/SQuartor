@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.squartor.reader.LocalHomeShelfMorphState
+import com.squartor.reader.IdleGpuPromoteGate
 import com.squartor.reader.toPreUploadedHardwareOrSelf
 import com.squartor.reader.model.AmbientGlowSource
 import com.squartor.reader.model.AppPalette
@@ -171,11 +172,15 @@ fun ReadingNowScreen(
     onVisualStateChanged: () -> Unit = {},
     isBooksLoading: Boolean = false,
     bookStats: Map<String, Map<String, Int>> = emptyMap(),
+    recentHiddenBookIds: Set<String> = emptySet(),
+    recentHiddenBeforeMillis: Long = 0L,
 ) {
     val homeDataCache = remember {
         object {
             var lastBooks: List<BookEntry>? = null
             var lastTransientBooks: List<BookEntry>? = null
+            var lastRecentHiddenIds: Set<String>? = null
+            var lastRecentHiddenBefore: Long = Long.MIN_VALUE
             var lastHideR18InWaterfall: Boolean? = null
             var recentBooks: List<BookEntry> = emptyList()
             var readingBooks: List<BookEntry> = emptyList()
@@ -185,7 +190,18 @@ fun ReadingNowScreen(
             var waterfallBookIds: List<String> = emptyList()
         }
     }
-    val transientRecentForHome = LocalHomeSearchFlipHost.current?.recentTransientBooksState?.value.orEmpty()
+    val homeFlipHost = LocalHomeSearchFlipHost.current
+    val transientRecentForHome = homeFlipHost?.recentTransientBooksState?.value.orEmpty()
+    val effectiveRecentHiddenIds = if (recentHiddenBookIds.isNotEmpty()) {
+        recentHiddenBookIds
+    } else {
+        homeFlipHost?.recentHiddenBookIdsState?.value.orEmpty()
+    }
+    val effectiveRecentHiddenBefore = if (recentHiddenBeforeMillis > 0L) {
+        recentHiddenBeforeMillis
+    } else {
+        homeFlipHost?.recentHiddenBeforeMillisState?.longValue ?: 0L
+    }
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
         isVisibleState ?: latestIsVisibleParam
@@ -197,12 +213,19 @@ fun ReadingNowScreen(
     val hideR18Waterfall = LocalReadingStyle.current.hideR18InWaterfall
     if (homeDataCache.lastBooks !== books ||
         homeDataCache.lastTransientBooks !== transientRecentForHome ||
+        homeDataCache.lastRecentHiddenIds != effectiveRecentHiddenIds ||
+        homeDataCache.lastRecentHiddenBefore != effectiveRecentHiddenBefore ||
         homeDataCache.lastHideR18InWaterfall != hideR18Waterfall
     ) {
         val shelfBookIds = books.mapTo(HashSet()) { it.id }
+        val visibleRecentShelfBooks = com.squartor.reader.ui.state.AppViewModel.filterVisibleRecentBooks(
+            books = books,
+            hiddenBookIds = effectiveRecentHiddenIds,
+            hiddenBeforeMillis = effectiveRecentHiddenBefore,
+        )
         val nonShelfRecent = transientRecentForHome.filter { it.id !in shelfBookIds }
-        val mergedForRecent = if (nonShelfRecent.isEmpty()) books else (books + nonShelfRecent)
-        val sortedShelf = books.sortedWith { a, b ->
+        val mergedForRecent = if (nonShelfRecent.isEmpty()) visibleRecentShelfBooks else (visibleRecentShelfBooks + nonShelfRecent)
+        val sortedShelf = visibleRecentShelfBooks.sortedWith { a, b ->
             val aHasActivity = a.lastReadAtMillis != null || a.progress > 0.0
             val bHasActivity = b.lastReadAtMillis != null || b.progress > 0.0
             if (aHasActivity != bHasActivity) {
@@ -224,15 +247,15 @@ fun ReadingNowScreen(
             val cmp = bTime.compareTo(aTime)
             if (cmp != 0) cmp else b.progress.compareTo(a.progress)
         }
-        val nextReading = sortedShelf.filter { it.progress > 0.0 || it.lastReadAtMillis != null }
-        // 只有真正翻过（有阅读记录或进度大于 0）的书才配当「在读」主卡，
-        // 否则留空回到引导页，避免刚导入的书被想当然地当成在读。
-        val nextHero = sortedRecent.firstOrNull { it.lastReadAtMillis != null }
-            ?: sortedRecent.firstOrNull { it.progress > 0.0 }
+        val nextReading = sortedShelf.filter { !it.isShelved && (it.progress > 0.0 || it.lastReadAtMillis != null) }
+        // 只有真正翻过（有阅读记录或进度大于 0）且未被手动搁置的书才配当「在读」主卡，
+        // 否则留空回到引导页，避免刚导入的书或搁置书被想当然地当成在读。
+        val nextHero = sortedRecent.firstOrNull { !it.isShelved && it.lastReadAtMillis != null }
+            ?: sortedRecent.firstOrNull { !it.isShelved && it.progress > 0.0 }
         val nextGallery = if (nextHero == null) {
             emptyList()
         } else {
-            val candidates = sortedRecent.filter { it.id != nextHero.id }
+            val candidates = sortedRecent.filter { it.id != nextHero.id && !it.isShelved }
             val picked = ArrayList<BookEntry>(3)
             // 只收真正读过/打开过的书（含未加入书架的在线漫画）；若仅有主卡这一本已读书，最近阅读留空展示引导文案，不重复显示同一本书。
             for (book in candidates) {
@@ -246,6 +269,8 @@ fun ReadingNowScreen(
         val nextWaterfallIds = selectWaterfallBookIds(books, maxCount = 48, hideR18 = hideR18Waterfall)
         homeDataCache.lastBooks = books
         homeDataCache.lastTransientBooks = transientRecentForHome
+        homeDataCache.lastRecentHiddenIds = effectiveRecentHiddenIds
+        homeDataCache.lastRecentHiddenBefore = effectiveRecentHiddenBefore
         homeDataCache.lastHideR18InWaterfall = hideR18Waterfall
         homeDataCache.recentBooks = sortedRecent
         homeDataCache.readingBooks = nextReading
@@ -618,14 +643,15 @@ fun ReadingNowScreen(
                     },
             )
         }
-        // Isolate `isSearchFaceState` / `snapNextFlipToSearchFaceState` / `pendingOpenDetailTokenState`
-        // reads inside a lightweight driver composable so toggling faces NEVER recomposes the 1300-line
-        // `ReadingNowScreen` BoxWithConstraints body on Frame 0!
+        // Isolate `isSearchFaceState` / `snapNextFlipToSearchFaceState` reads inside a lightweight
+        // driver composable so toggling faces NEVER recomposes the 1300-line `ReadingNowScreen`
+        // BoxWithConstraints body on Frame 0!
         HomeFlipAnimationDriver(
             homeSearchFlipHost = homeSearchFlipHost,
             homeFlipProgressState = homeFlipProgressState,
             resolvedIsActiveState = resolvedIsActiveState,
             anyOnlineExtEnabled = anyOnlineExtEnabled,
+            isBackFaceMountedProvider = { hasEverMountedSearchBackFace },
             onEnsureBackFaceMounted = {
                 if (!hasEverMountedSearchBackFace) {
                     hasEverMountedSearchBackFace = true
@@ -643,6 +669,31 @@ fun ReadingNowScreen(
         // and stagger past the 1.0s-1.6s cold-launch/first-tap window so pre-mount incurs 0ms jank!
         val homeAppContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
         val detailPrewarmFilterMode = LocalReadingStyle.current.activeWaterfallFilter(isLightTheme)
+        // Cheaply pre-parse Detail AGSL RuntimeShader objects once on early idle (~1.5ms CPU, 0 GPU flush)
+        // and hydrate Venera/Legado singletons & browse prefs on Dispatchers.IO BEFORE any early tap
+        // so tapping Explore or an online comic right after cold launch incurs 0ms main-thread disk I/O!
+        LaunchedEffect(anyOnlineExtEnabled, homeAppContext, isLightTheme, detailPrewarmFilterMode) {
+            if (!anyOnlineExtEnabled) return@LaunchedEffect
+            kotlinx.coroutines.delay(140L)
+            val warmComic = homeSearchFlipHost.onlineComicEnabledState.value
+            val warmNovel = homeSearchFlipHost.onlineNovelEnabledState.value
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { homeSearchFlipHost.hydrateSavedPrefsFromDisk() }
+                runCatching { loadSavedComicSourceKey(homeAppContext) }
+                runCatching { loadOnlineSearchHistory(homeAppContext) }
+                if (warmComic) {
+                    runCatching { com.squartor.reader.comic.VeneraSourceRepository.getInstance(homeAppContext) }
+                }
+                if (warmNovel) {
+                    runCatching { com.squartor.reader.novel.LegadoSourceRepository.getInstance(homeAppContext) }
+                }
+            }
+            com.squartor.reader.AppInteractionQuietGate.awaitQuiet()
+            com.squartor.reader.ui.glass.WaterfallCoverAgslShaderPool.prewarmForStyle(
+                isLight = isLightTheme,
+                filterMode = detailPrewarmFilterMode,
+            )
+        }
         LaunchedEffect(anyOnlineExtEnabled, homeAppContext, resolvedIsActiveState) {
             if (!anyOnlineExtEnabled) {
                 if (homeFlipProgressState.floatValue <= DUAL_FACE_FLIP_REST_LOW) {
@@ -663,18 +714,23 @@ fun ReadingNowScreen(
                         runCatching { com.squartor.reader.novel.LegadoSourceRepository.getInstance(homeAppContext) }
                     }
                 }
-                if (!resolvedIsActiveState.value) {
-                    snapshotFlow { resolvedIsActiveState.value }.first { it }
+                fun canMountBackFaceQuietly(): Boolean =
+                    resolvedIsActiveState.value &&
+                        !com.squartor.reader.AppInteractionQuietGate.isInteractionBusy() &&
+                        homeFlipProgressState.floatValue <= DUAL_FACE_FLIP_REST_LOW &&
+                        homeSearchFlipHost.detailPageOverlayContentState.value == null &&
+                        homeSearchFlipHost.standaloneDetailLaunchState.value == null &&
+                        !homeSearchFlipHost.showRecentReadingPageState.value &&
+                        !homeSearchFlipHost.showComicUpdatesPageState.value &&
+                        homeSearchFlipHost.isTabPagerTransitioningProvider?.invoke() != true
+                if (!canMountBackFaceQuietly()) {
+                    snapshotFlow { canMountBackFaceQuietly() }.first { it }
                     kotlinx.coroutines.delay(320L)
                 }
-                if (!hasEverMountedSearchBackFace) {
+                com.squartor.reader.AppInteractionQuietGate.awaitQuiet(extraReady = ::canMountBackFaceQuietly)
+                if (!hasEverMountedSearchBackFace && canMountBackFaceQuietly()) {
                     hasEverMountedSearchBackFace = true
                 }
-                // Pre-compile Detail page AGSL shaders once on idle before any comic card is tapped.
-                com.squartor.reader.ui.glass.WaterfallCoverAgslShaderPool.prewarmForStyle(
-                    isLight = isLightTheme,
-                    filterMode = detailPrewarmFilterMode,
-                )
             }
         }
         val flipDensityVal = density.density
@@ -738,7 +794,17 @@ fun ReadingNowScreen(
                     ) {
                         return@collect
                     }
-                    val captured = runCatching { frontSlot.layer.toImageBitmap() }.getOrNull() ?: return@collect
+                    val captured = IdleGpuPromoteGate.withLockYieldingFrame(
+                        stillIdle = {
+                            homeFlipProgressState.floatValue >= DUAL_FACE_FLIP_REST_HIGH &&
+                                frontSlot.recorded &&
+                                !frontSlot.dirty &&
+                                frontSlot.size == capSize &&
+                                frontSlot.signature == capSig
+                        },
+                    ) {
+                        runCatching { frontSlot.layer.toImageBitmap() }.getOrNull()
+                    } ?: return@collect
                     val hwBitmap = captured.toPreUploadedHardwareOrSelf()
                     if (homeFlipProgressState.floatValue >= DUAL_FACE_FLIP_REST_HIGH &&
                         frontSlot.recorded &&
@@ -1490,7 +1556,7 @@ fun ReadingNowScreen(
                                             flowTimeProvider = { flowSecondsState.floatValue },
                                             surfaceBgColor = upperStageColor,
                                             logicalHeightPx = maxHeightPx,
-                                            pauseFlowProvider = { false },
+                                            pauseFlowProvider = { pagerTransitioningState?.value == true },
                                         )
                                         StatusBarEdgeVeil(
                                             topInset = topInset,

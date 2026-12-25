@@ -501,11 +501,6 @@ fun GlobalAudiobookMiniBar(
                     // Concentric 26x36dp cover thumbnail matching ReaderDockBar's ReaderDockMiniCover
                     // (clears CircleShape left arc by ~7dp with zero corner pinching).
                     val coverShape = RoundedCornerShape(6.dp)
-                    val coverRimColor = if (isLight) {
-                        Color.Black.copy(alpha = 0.11f)
-                    } else {
-                        Color.White.copy(alpha = 0.20f)
-                    }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -522,8 +517,7 @@ fun GlobalAudiobookMiniBar(
                             .clip(coverShape)
                             .background(
                                 if (isLight) Color(0xFFE7E8EF) else Color(0xFF282B36),
-                            )
-                            .border(0.5.dp, coverRimColor, coverShape),
+                            ),
                     ) {
                         if (thumb != null && book?.format != BookFormat.txt) {
                             Image(

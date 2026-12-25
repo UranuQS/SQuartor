@@ -516,4 +516,85 @@ class EpubStreamEngineTest {
         assertTrue(injected.contains("var pw=1441,ph=1757;"))
         assertTrue(injected.contains("<![CDATA["))
     }
+
+    @Test
+    fun fixedLayoutDiskCacheAndSynthetic12PageArtbook_workEndToEnd() {
+        val tempRoot = Files.createTempDirectory("epub-fxl-artbook-e2e").toFile()
+        try {
+            // 1. Verify persistent disk page cache keying determinism and isolation
+            val cacheDir = File(tempRoot, "cache")
+            val f1 = com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.diskPageFile(cacheDir, "/books/a.epub", 1080, 0)
+            val f1Again = com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.diskPageFile(cacheDir, "/books/a.epub", 1080, 0)
+            val f2 = com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.diskPageFile(cacheDir, "/books/a.epub", 1080, 1)
+            val fOtherW = com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.diskPageFile(cacheDir, "/books/a.epub", 720, 0)
+            val fOtherBook = com.squartor.reader.ui.reader.FixedLayoutPageBitmapCache.diskPageFile(cacheDir, "/books/b.epub", 1080, 0)
+            assertEquals(f1.absolutePath, f1Again.absolutePath)
+            assertTrue(f1.absolutePath.contains("fxl_pages"))
+            assertTrue(f1.absolutePath != f2.absolutePath)
+            assertTrue(f1.absolutePath != fOtherW.absolutePath)
+            assertTrue(f1.absolutePath != fOtherBook.absolutePath)
+
+            // 2. Verify CurlPageGeometry computes valid 2D curl points for FXL/PDF viewport
+            val curlPts = com.squartor.reader.ui.reader.CurlPageGeometry.compute(
+                width = 1080f,
+                height = 2400f,
+                touchX = 640f,
+                touchY = 1800f,
+                cornerY = 2400f,
+                spineReleaseFraction = 0f,
+            )
+            assertTrue("Expected valid CurlPageGeometry for mid-turn drag", curlPts != null)
+
+            // 3. Build a 12-page synthetic FXL EPUB (pure-image cover + 11 XHTML/CSS spreads)
+            val epubFile = File(tempRoot, "artbook_12p.epub")
+            val manifestSb = StringBuilder()
+            val spineSb = StringBuilder()
+            for (i in 0..11) {
+                manifestSb.append("""<item id="p$i" href="pages/page_$i.xhtml" media-type="application/xhtml+xml"/>""")
+                spineSb.append("""<itemref idref="p$i"/>""")
+            }
+            ZipOutputStream(epubFile.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("META-INF/container.xml"))
+                zos.write(
+                    """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
+                        .toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("OEBPS/content.opf"))
+                zos.write(
+                    """<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata><meta property="rendition:layout">pre-paginated</meta></metadata><manifest>$manifestSb</manifest><spine>$spineSb</spine></package>"""
+                        .toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                // Page 0: pure-image cover
+                zos.putNextEntry(ZipEntry("OEBPS/pages/page_0.xhtml"))
+                zos.write(
+                    """<html xmlns="http://www.w3.org/1999/xhtml"><head><meta name="viewport" content="width=1080, height=1520"/></head><body><img src="../images/cover.jpg"/></body></html>"""
+                        .toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                // Pages 1..11: graphic XHTML spreads with multi-column typography
+                for (i in 1..11) {
+                    zos.putNextEntry(ZipEntry("OEBPS/pages/page_$i.xhtml"))
+                    zos.write(
+                        """<html xmlns="http://www.w3.org/1999/xhtml"><head><meta name="viewport" content="width=1080, height=1520"/></head><body><h1>Plate $i</h1><p>Fixed layout studio artbook spread number $i verifying viewport detection and disk caching.</p></body></html>"""
+                            .toByteArray(Charsets.UTF_8),
+                    )
+                    zos.closeEntry()
+                }
+            }
+
+            EpubStreamEngine.clearCache()
+            val meta = EpubStreamEngine.inspectFixedLayout(epubFile.absolutePath)
+            assertTrue("Expected 12-page artbook to detect as fixed-layout", meta?.isFixedLayout == true)
+            assertEquals(12, meta?.spineEntryHrefs?.size)
+            assertEquals(1080, meta?.defaultViewportWidth)
+            assertEquals(1520, meta?.defaultViewportHeight)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

@@ -874,23 +874,11 @@ class BugfixAndPerformanceRegressionPart2Test {
             reportedChapters.isNotEmpty() && reportedChapters.all { it == 1 },
         )
 
-        // 2. Recap card displays both header and recent annotation quote
-        composeRule.onNodeWithText("星光落在旧书页的边缘").assertIsDisplayed()
-
-        // 3. Dismiss recap card and verify annotation text stays mounted mid-fade (60ms into 260ms exit animation)
-        composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithContentDescription("关闭提示").performClick()
-        composeRule.mainClock.advanceTimeBy(60L)
+        // 2. Returning after >= 3 days must NEVER display the removed "days away" recap popup
         assertTrue(
-            "Recent annotation must stay intact during the 260ms exit fade-out rather than snap-vanishing on Frame 0",
-            composeRule.onAllNodesWithText("星光落在旧书页的边缘").fetchSemanticsNodes().isNotEmpty(),
-        )
-        composeRule.mainClock.advanceTimeBy(400L)
-        composeRule.mainClock.autoAdvance = true
-        composeRule.waitForIdle()
-        assertTrue(
-            "Recap card should finish exiting after fade-out completes",
-            composeRule.onAllNodesWithText("星光落在旧书页的边缘").fetchSemanticsNodes().isEmpty(),
+            "3-day recap popup must be completely removed and never shown on entry",
+            composeRule.onAllNodesWithText("前情提要", substring = true).fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("距上次阅读已过", substring = true).fetchSemanticsNodes().isEmpty(),
         )
     }
 

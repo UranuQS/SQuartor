@@ -406,11 +406,6 @@ internal fun ReaderDockMiniCover(
 
     val audiobookHost = LocalAudiobookHost.current
     val coverShape = RoundedCornerShape(6.dp)
-    val rimColor = if (isLight) {
-        Color.Black.copy(alpha = 0.11f)
-    } else {
-        Color.White.copy(alpha = 0.20f)
-    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -424,8 +419,7 @@ internal fun ReaderDockMiniCover(
                 }
             }
             .clip(coverShape)
-            .background(if (isLight) Color(0xFFE7E8EF) else Color(0xFF282B36))
-            .border(width = 0.5.dp, color = rimColor, shape = coverShape),
+            .background(if (isLight) Color(0xFFE7E8EF) else Color(0xFF282B36)),
     ) {
         if (thumb != null) {
             Image(

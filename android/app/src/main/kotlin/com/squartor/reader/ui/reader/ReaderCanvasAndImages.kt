@@ -35,6 +35,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 internal val LocalReaderMangaMode = staticCompositionLocalOf { false }
+internal val LocalReaderFixedPageMode = staticCompositionLocalOf { false }
 
 internal fun resolveReaderImageCornerRadiusDp(isMangaMode: Boolean): Dp =
     if (isMangaMode) 0.dp else 10.dp

@@ -1,5 +1,7 @@
 package com.squartor.reader.ui.reader
 
+import com.squartor.reader.IdleGpuPromoteGate
+import com.squartor.reader.toPreUploadedHardwareOrSelf
 import android.app.Activity
 import android.content.Intent
 import android.view.HapticFeedbackConstants
@@ -29,12 +31,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -79,6 +84,8 @@ import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -126,9 +133,7 @@ fun ReaderScreen(
     onUpdateColorSemantic: (Int, String) -> Unit = { _, _ -> },
     onExportAnnotationsMarkdown: (() -> String)? = null,
     onRestartReading: (() -> Unit)? = null,
-    onMarkBookFinished: (() -> Unit)? = null,
     initialAnchorCharOffset: Int = -1,
-    suppressRecapCard: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -179,6 +184,12 @@ fun ReaderScreen(
 
     val globalStyle = style
     val bookOverride = book.readingOverride
+    val isStaticMangaMedia = remember(book.id, book.format, book.chapters, book.pureTextCharCount) {
+        book.format == com.squartor.reader.model.BookFormat.pdf ||
+            com.squartor.reader.data.BookMangaDetector.isMangaBook(book)
+    }
+    var runtimeMangaMedia by remember(book.id) { mutableStateOf(isStaticMangaMedia) }
+    val effectiveIsMangaMedia = isStaticMangaMedia || runtimeMangaMedia
     // Option A (Session Global Baseline Rollback): capture global default when opening this book
     // so tweaking layout (e.g. Scroll mode) BEFORE enabling「独立版式」saves the tweaked settings
     // as this book's override and restores global default cleanly to its pre-session value.
@@ -188,13 +199,39 @@ fun ReaderScreen(
             sessionGlobalBaseline = globalStyle
         }
     }
-    val baseEffectiveStyle = remember(globalStyle, bookOverride) {
-        globalStyle.applyOverride(bookOverride)
+    val baseEffectiveStyle = remember(globalStyle, bookOverride, effectiveIsMangaMedia) {
+        globalStyle.effectiveStyleForMedia(isManga = effectiveIsMangaMedia, override = bookOverride)
     }
     val interaction = rememberReaderInteractionState(book.id)
     val typographyDragStates = rememberReaderTypographyDragStates(book.id)
     // Local effective style (global + per-book override + temporary 「按住对比原样」 baseline preview)
     val style = interaction.lensPreviewBaselineStyle ?: baseEffectiveStyle
+
+    // Abort any queued/running ArtCNN GPU work immediately on reader exit or preset switch,
+    // and hold a quiet window on entry / overlay transitions / preset switches so Liquid Glass
+    // HUD capsules, Aa sheets, and segmented pills animate at uncontested 144Hz.
+    DisposableEffect(book.id) {
+        MangaHardwareEnhancer.extendQuietWindowMs(900L)
+        onDispose {
+            MangaHardwareEnhancer.cancelAllPending()
+        }
+    }
+    LaunchedEffect(book.id, immersiveReady) {
+        if (immersiveReady) {
+            MangaHardwareEnhancer.extendQuietWindowMs(850L)
+        }
+    }
+    LaunchedEffect(isClosing) {
+        if (isClosing) {
+            MangaHardwareEnhancer.cancelAllPending()
+        }
+    }
+    LaunchedEffect(globalStyle.mangaEnhancePreset) {
+        MangaHardwareEnhancer.cancelAllPending(quietWindowMs = 600L)
+    }
+    LaunchedEffect(interaction.overlayState) {
+        MangaHardwareEnhancer.extendQuietWindowMs(480L)
+    }
 
     // Respect globalStyle.keepScreenOn while actively reading (cleared automatically on close/dispose)
     DisposableEffect(view, globalStyle.keepScreenOn, isClosing) {
@@ -251,7 +288,13 @@ fun ReaderScreen(
     )
     val readerPaper = paperWipeState.displayedPaper
     val isPaperDark = remember(readerPaper) { readerPaper.background.luminance() < 0.5f }
-    val pageAccentPalette = remember(palette, style, isPaperDark) {
+    val pageAccentPalette = remember(
+        palette,
+        style.appTheme,
+        style.themeColorSource,
+        style.customThemeColorValue,
+        isPaperDark,
+    ) {
         if (palette.isLight == !isPaperDark) palette else style.resolvePalette(isLight = !isPaperDark)
     }
     // Unified root-level wipe: both the page AND the floating Liquid Glass Aa sheet / Dock flip
@@ -356,6 +399,11 @@ fun ReaderScreen(
         null
     }
     val isMangaUiMode = detectedImageBook || isPdfBook
+    LaunchedEffect(book.id, isMangaUiMode) {
+        if (runtimeMangaMedia != isMangaUiMode) {
+            runtimeMangaMedia = isMangaUiMode
+        }
+    }
     val fixedLayoutState = if (activeFixedLayoutMeta != null) {
         rememberFixedLayoutReaderState(
             book = book,
@@ -367,20 +415,6 @@ fun ReaderScreen(
     } else {
         null
     }
-
-    // "Previously On" 3-day Recap Card state
-    val initialLastReadAtMillis = remember(book.id) { book.lastReadAtMillis ?: 0L }
-    val daysSinceLastRead = remember(book.id, initialLastReadAtMillis) {
-        if (initialLastReadAtMillis <= 0L) {
-            0
-        } else {
-            ((System.currentTimeMillis() - initialLastReadAtMillis).coerceAtLeast(0L) / 86_400_000L).toInt()
-        }
-    }
-    val showRecapCard = !suppressRecapCard &&
-        !interaction.recapDismissed &&
-        daysSinceLastRead >= 3 &&
-        (book.currentChapterIndex > 0 || book.currentPage > 0 || book.progress > 0.01 || interaction.bookAnnotations.isNotEmpty() || book.bookmarks.isNotEmpty())
 
     // App-wide Audiobook player bridge (falls back cleanly to local ReaderTtsController in standalone tests)
     val audiobookHost = LocalAudiobookHost.current
@@ -486,6 +520,15 @@ fun ReaderScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .pointerInput(book.id) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val anyDown = event.changes.any { it.pressed }
+                        MangaHardwareEnhancer.notifyUserTouchState(anyDown)
+                    }
+                }
+            }
             .readerPaperWipeStage(paperWipeState)
             .background(readerPaper.background)
             .onSizeChanged { sz ->
@@ -597,6 +640,45 @@ fun ReaderScreen(
             loadColorSemantics = loadColorSemantics,
             onCacheBookExtendedMeta = onCacheBookExtendedMeta,
         )
+
+        // Yield 100% of Adreno GPU to 144Hz HWUI while scrolling/flinging, showing HUD overlays
+        // (including `Aa` Settings unless the user actively toggles `mangaEnhancePreset` inside it
+        // for a live preview), or closing; resume cleanly after settle.
+        var settingsEntryEnhancePreset by remember(book.id) { mutableStateOf<String?>(null) }
+        var settingsEnhancePreviewArmed by remember(book.id) { mutableStateOf(false) }
+        LaunchedEffect(book.id, interaction.overlayState, style.mangaEnhancePreset) {
+            if (interaction.overlayState == ReaderOverlayState.Settings) {
+                if (settingsEntryEnhancePreset == null) {
+                    settingsEntryEnhancePreset = style.mangaEnhancePreset
+                    settingsEnhancePreviewArmed = false
+                } else if (style.mangaEnhancePreset != settingsEntryEnhancePreset) {
+                    settingsEnhancePreviewArmed = true
+                }
+            } else {
+                settingsEntryEnhancePreset = null
+                settingsEnhancePreviewArmed = false
+            }
+        }
+        LaunchedEffect(book.id, pdfReaderState, fixedLayoutState, isClosing, immersiveReady) {
+            snapshotFlow {
+                val mainBusy = pagination.scrollListState.isScrollInProgress ||
+                    (!pagination.useCurlStage && pagination.pagerState.isScrollInProgress)
+                val pdfBusy = pdfReaderState != null &&
+                    (pdfReaderState.scrollListState.isScrollInProgress || pdfReaderState.pagerState.isScrollInProgress)
+                val fxlBusy = fixedLayoutState != null &&
+                    (fixedLayoutState.scrollListState.isScrollInProgress || fixedLayoutState.pagerState.isScrollInProgress)
+                val overlayBusy = interaction.overlayState != ReaderOverlayState.None &&
+                    !(interaction.overlayState == ReaderOverlayState.Settings && settingsEnhancePreviewArmed)
+                mainBusy || pdfBusy || fxlBusy || overlayBusy || isClosing || !immersiveReady
+            }.distinctUntilChanged().collectLatest { busy ->
+                if (busy) {
+                    MangaHardwareEnhancer.setInteractionPaused(true)
+                } else {
+                    delay(320L)
+                    MangaHardwareEnhancer.setInteractionPaused(false)
+                }
+            }
+        }
 
         // Hero cover target reporting for shared-bounds book open/close transitions
         val latestOnHeroCoverTargetChanged by rememberUpdatedState(onHeroCoverTargetChanged)
@@ -1094,7 +1176,6 @@ fun ReaderScreen(
             interaction.characterPopoverNote == null &&
             !ttsState.active &&
             !audiobookMorphing &&
-            !showRecapCard &&
             interaction.activeQuoteCardText == null
         val hasMiddleReaderGlassOverlay = interaction.overlayState != ReaderOverlayState.None ||
             interaction.activeFootnote != null ||
@@ -1103,10 +1184,43 @@ fun ReaderScreen(
             interaction.characterPopoverNote != null ||
             ttsState.active ||
             audiobookMorphing ||
-            showRecapCard ||
             interaction.activeQuoteCardText != null
+        val mangaScrollOverlayState = remember(book.id) { ReaderMangaScrollOverlayState() }
+        val hasMangaScrollCornerGlass = !isCustomPageBook &&
+            contentState.detectedImageBook &&
+            !style.readingFlow.isPaged &&
+            interaction.overlayState == ReaderOverlayState.None &&
+            !isClosing
+        val hasChapterPullGlass by remember(
+            mangaScrollOverlayState,
+            isCustomPageBook,
+            book.format,
+            style.readingFlow.isPaged,
+            isClosing,
+        ) {
+            derivedStateOf {
+                !isCustomPageBook &&
+                    !isClosing &&
+                    book.format == com.squartor.reader.model.BookFormat.webComic &&
+                    !style.readingFlow.isPaged &&
+                    kotlin.math.abs(mangaScrollOverlayState.elasticPullPxState.floatValue) > 2f
+            }
+        }
+        var flowCrossfadeActive by remember(book.id) { mutableStateOf(false) }
+        val flowInitRef = remember(book.id) { booleanArrayOf(false) }
+        LaunchedEffect(style.readingFlow) {
+            if (!flowInitRef[0]) {
+                flowInitRef[0] = true
+            } else {
+                flowCrossfadeActive = true
+                delay(340L)
+                flowCrossfadeActive = false
+            }
+        }
         val hasActiveReaderGlassOverlay = (hasMiddleReaderGlassOverlay ||
-            interaction.chromeVisualVisible) && !pauseReaderBackdropForAaDrag
+            interaction.chromeVisualVisible ||
+            hasMangaScrollCornerGlass ||
+            hasChapterPullGlass) && !pauseReaderBackdropForAaDrag
         // Keep .glassBackdrop(readerBackdrop) permanently mounted after first HUD/overlay activation
         // while realtime backdrop is enabled; hiding HUD only switches compositingStrategy back to Auto
         // to release FBO VRAM, eliminating Vitro coordinate/shader desync on 2nd/Nth HUD re-open.
@@ -1175,6 +1289,63 @@ fun ReaderScreen(
                 emptyList()
             }
         }
+        val readerComposeDensity = androidx.compose.ui.platform.LocalDensity.current
+        val readerLayoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+        // Strictly idle-only HardwareBitmap promotion for static-page Reader pre-blur backdrop:
+        // once Chrome/Sheets settle over a static page, sever Android 16 HWUI's per-frame BlurEffect
+        // cascade so TOC/Aa morphing sheets & HUD run with 0 background Gaussian blur flushes!
+        LaunchedEffect(
+            useReaderSharedPreBlur,
+            hasActiveReaderGlassOverlay,
+            readerPreBlur.bakedLayerBakeTickState.intValue,
+            immersiveReady,
+            isClosing,
+            flowCrossfadeActive,
+        ) {
+            if (!useReaderSharedPreBlur ||
+                !hasActiveReaderGlassOverlay ||
+                !immersiveReady ||
+                isClosing ||
+                flowCrossfadeActive ||
+                readerPreBlur.bakedLayerHardwarePromoted
+            ) {
+                return@LaunchedEffect
+            }
+            delay(100L)
+            fun stillIdleForReaderPreBlurPromote(): Boolean {
+                val pageStatic = if (pdfReaderState != null) {
+                    !pdfReaderState.pagerState.isScrollInProgress &&
+                        !pdfReaderState.scrollListState.isScrollInProgress &&
+                        !pdfReaderState.curlController.isCurling &&
+                        pdfReaderState.zoomScale <= 1.02f
+                } else if (fixedLayoutState != null) {
+                    !fixedLayoutState.pagerState.isScrollInProgress &&
+                        !fixedLayoutState.scrollListState.isScrollInProgress &&
+                        !fixedLayoutState.curlController.isCurling
+                } else {
+                    !pagination.pagerState.isScrollInProgress &&
+                        !pagination.scrollListState.isScrollInProgress &&
+                        kotlin.math.abs(mangaScrollOverlayState.elasticPullPxState.floatValue) <= 2f
+                }
+                return hasActiveReaderGlassOverlay &&
+                    immersiveReady &&
+                    !isClosing &&
+                    !flowCrossfadeActive &&
+                    pageStatic &&
+                    !readerPreBlur.bakedLayerHardwarePromoted
+            }
+            if (!stillIdleForReaderPreBlurPromote()) return@LaunchedEffect
+            IdleGpuPromoteGate.withLockYieldingFrame(
+                stillIdle = ::stillIdleForReaderPreBlurPromote,
+            ) {
+                readerPreBlur.promoteBakedLayerToHardwareBitmap(
+                    density = readerComposeDensity,
+                    layoutDirection = readerLayoutDirection,
+                ) { captured ->
+                    captured.toPreUploadedHardwareOrSelf()
+                }
+            }
+        }
         LaunchedEffect(hasActiveReaderGlassOverlay, useReaderSharedPreBlur) {
             if (!useReaderSharedPreBlur) {
                 readerPreBlur.releaseOffscreen()
@@ -1229,7 +1400,7 @@ fun ReaderScreen(
         )
 
         // 仅纳入真正会改变阅读底图画面的排版字段；排除 readerOverlayOpacity / tapToTurnPage / volumeKeyTurnPage /
-        // mangaRtlEnabled 等浮层与交互设置，拖动「浮层背景不透明度」滑块时实现 0 次全屏高斯重烘焙！
+        // mangaRtlEnabled / mangaEnhancePreset 等设置（28dp 磨砂背板下 1×/2× 线稿超分不可分辨），切换超分与拖动滑块均 0 次全屏高斯重烘焙！
         val readerPageVisualStyleSig = run {
             var h = style.fontSize.toBits().toLong()
             h = h * 31L + style.fontWeightValue.toLong()
@@ -1237,7 +1408,6 @@ fun ReaderScreen(
             h = h * 31L + style.fontName.hashCode().toLong()
             h = h * 31L + (style.fontPath?.hashCode()?.toLong() ?: 0L)
             h = h * 31L + style.readingFlow.ordinal.toLong()
-            h = h * 31L + style.mangaEnhancePreset.hashCode().toLong()
             h = h * 31L + style.pageMargin.toBits().toLong()
             h = h * 31L + style.verticalMargin.toBits().toLong()
             h = h * 31L + style.chineseScriptMode.hashCode().toLong()
@@ -1246,6 +1416,7 @@ fun ReaderScreen(
             h = h * 31L + style.letterSpacing.toBits().toLong()
             h
         }
+        val readerGlassReadingStyle = remember(style) { style.toChromeGlassStyle() }
         val readerStaticPageSig = (((((book.id.hashCode().toLong() * 31L +
             (pdfReaderState?.currentPageIndex ?: fixedLayoutState?.displayChapterIndex ?: pagination.displayChapterIndex).toLong()) * 31L +
             (pdfReaderState?.currentPageIndex ?: fixedLayoutState?.currentSpineIndex ?: pagination.currentPageIndex).toLong()) * 31L +
@@ -1262,8 +1433,9 @@ fun ReaderScreen(
             com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides readerPreBlurredHolders,
             LocalKyantBackdrop provides null,
             com.squartor.reader.ui.glass.LocalReaderPageKyantBackdrop provides readerPageKyantBackdrop,
-            LocalReadingStyle provides style,
+            LocalReadingStyle provides readerGlassReadingStyle,
             LocalReaderMangaMode provides isMangaUiMode,
+            LocalReaderFixedPageMode provides isFixedLayoutBook,
             LocalSuspendMangaEnhanceShader provides (!immersiveReady || isClosing),
             LocalLiveReaderOverlayOpacityState provides liveOverlayOpacityState,
         ) {
@@ -1297,17 +1469,18 @@ fun ReaderScreen(
                             with(scope) {
                                 val readerPageStatic = !pdfReaderState.pagerState.isScrollInProgress &&
                                     !pdfReaderState.scrollListState.isScrollInProgress &&
+                                    !pdfReaderState.curlController.isCurling &&
                                     pdfReaderState.zoomScale <= 1.02f &&
                                     immersiveReady &&
                                     !isClosing
-                                if (hasMiddleReaderGlassOverlay) {
+                                if (hasMiddleReaderGlassOverlay || interaction.chromeVisualVisible) {
                                     readerPreBlur.bakeFrom(
                                         drawScope = this,
                                         sourceBackdrop = persistentReaderBackdrop,
                                         fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
                                         downsampleScale = readerPreBlurScale,
                                         sourceCoords = readerRootCoordsHolder[0],
-                                        minBakeIntervalMs = 60_000L,
+                                        minBakeIntervalMs = if (readerPageStatic) 60_000L else 28L,
                                         contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                     )
                                 } else {
@@ -1357,15 +1530,16 @@ fun ReaderScreen(
                         { scope ->
                             with(scope) {
                                 val readerPageStatic = !fixedLayoutState.pagerState.isScrollInProgress &&
-                                    !fixedLayoutState.scrollListState.isScrollInProgress
-                                if (hasMiddleReaderGlassOverlay) {
+                                    !fixedLayoutState.scrollListState.isScrollInProgress &&
+                                    !fixedLayoutState.curlController.isCurling
+                                if (hasMiddleReaderGlassOverlay || interaction.chromeVisualVisible) {
                                     readerPreBlur.bakeFrom(
                                         drawScope = this,
                                         sourceBackdrop = persistentReaderBackdrop,
                                         fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
                                         downsampleScale = readerPreBlurScale,
                                         sourceCoords = readerRootCoordsHolder[0],
-                                        minBakeIntervalMs = 60_000L,
+                                        minBakeIntervalMs = if (readerPageStatic) 60_000L else 28L,
                                         contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                     )
                                 } else {
@@ -1399,7 +1573,6 @@ fun ReaderScreen(
                     paperWipeState = null,
                     immersiveReady = immersiveReady,
                     isClosing = isClosing,
-                    showRecapCard = showRecapCard,
                     clockText = clockText,
                     screenWidthPx = screenWidthPx,
                     screenHeightPx = screenHeightPx,
@@ -1425,31 +1598,44 @@ fun ReaderScreen(
                     readerRootCoordsHolder = readerRootCoordsHolder,
                     view = view,
                     loadImageBytes = loadImageBytes,
+                    mangaScrollOverlayState = mangaScrollOverlayState,
                     onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
                         { scope ->
                             with(scope) {
+                                val pullActiveNow = kotlin.math.abs(mangaScrollOverlayState.elasticPullPxState.floatValue) > 2f
                                 val readerPageStatic = !pagination.pagerState.isScrollInProgress &&
-                                    !pagination.scrollListState.isScrollInProgress
-                                if (hasMiddleReaderGlassOverlay) {
+                                    !pagination.scrollListState.isScrollInProgress &&
+                                    !pullActiveNow &&
+                                    !flowCrossfadeActive
+                                if (hasMiddleReaderGlassOverlay || interaction.chromeVisualVisible) {
                                     readerPreBlur.bakeFrom(
                                         drawScope = this,
                                         sourceBackdrop = persistentReaderBackdrop,
                                         fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
                                         downsampleScale = readerPreBlurScale,
                                         sourceCoords = readerRootCoordsHolder[0],
-                                        minBakeIntervalMs = 60_000L,
+                                        minBakeIntervalMs = if (flowCrossfadeActive) 16L else if (readerPageStatic) 60_000L else 16L,
                                         contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                     )
                                 } else {
+                                    val isFooterOnlyGlass = !interaction.chromeVisualVisible
                                     readerPreBlur.bakeDualBands(
                                         drawScope = this,
                                         sourceBackdrop = persistentReaderBackdrop,
                                         fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
                                         downsampleScale = readerPreBlurScale,
-                                        topBandPx = 148.dp.toPx(),
-                                        bottomBandPx = 196.dp.toPx(),
+                                        topBandPx = if (isFooterOnlyGlass) {
+                                            if (pullActiveNow) 196.dp.toPx() else 8.dp.toPx()
+                                        } else {
+                                            148.dp.toPx()
+                                        },
+                                        bottomBandPx = if (isFooterOnlyGlass) {
+                                            if (pullActiveNow) 176.dp.toPx() else 56.dp.toPx()
+                                        } else {
+                                            196.dp.toPx()
+                                        },
                                         sourceCoords = readerRootCoordsHolder[0],
-                                        minBakeIntervalMs = if (readerPageStatic) 60_000L else 28L,
+                                        minBakeIntervalMs = if (readerPageStatic) 60_000L else 16L,
                                         heroPatchSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                     )
                                 }
@@ -1529,7 +1715,10 @@ fun ReaderScreen(
                 },
                 onPromoteBookOverrideToGlobal = onPromoteBookOverrideToGlobal?.let { cb ->
                     {
-                        sessionGlobalBaseline = baseEffectiveStyle
+                        sessionGlobalBaseline = globalStyle.applyOverrideForMedia(
+                            override = bookOverride,
+                            isManga = isMangaUiMode,
+                        )
                         cb()
                     }
                 },
@@ -1551,7 +1740,7 @@ fun ReaderScreen(
                 pdfReaderState = pdfReaderState,
             )
 
-            // Layers 7.5 & 7.8: "Previously On" 3-day Recap Card + Text Selection / Highlights / Offline Dictionary
+            // Layer 7.8: Text Selection / Highlights / Offline Dictionary
             ReaderRecapAndSelectionOverlays(
                 book = book,
                 context = context,
@@ -1561,9 +1750,6 @@ fun ReaderScreen(
                 effectiveGlassPalette = effectiveGlassPalette,
                 glass = glass,
                 activeReaderBackdrop = activeReaderBackdrop,
-                immersiveReady = immersiveReady,
-                showRecapCard = showRecapCard,
-                daysSinceLastRead = daysSinceLastRead,
                 detectedImageBook = detectedImageBook,
                 safeTop = safeTop,
                 safeBottom = safeBottom,
@@ -1617,16 +1803,6 @@ fun ReaderScreen(
                 onSave = { id, title, author, coverFile ->
                     onUpdateBookMeta?.invoke(id, title, author, coverFile)
                     showEditBookMetaSheet = false
-                },
-                onRestartReading = if (onRestartReading != null) {
-                    { _ -> onRestartReading() }
-                } else {
-                    null
-                },
-                onMarkBookFinished = if (onMarkBookFinished != null) {
-                    { _ -> onMarkBookFinished() }
-                } else {
-                    null
                 },
             )
         }

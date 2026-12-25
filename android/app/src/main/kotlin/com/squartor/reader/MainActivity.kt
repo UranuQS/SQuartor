@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -54,6 +56,7 @@ import com.squartor.reader.ui.state.AppViewModel
 import com.squartor.reader.ui.state.FolderScanCandidate
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
 
@@ -287,17 +290,34 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
         }
         val directDir = resolveRealDirectoryFromTreeUri(treeUri)
-        val rootDoc = DocumentFile.fromTreeUri(this, treeUri)
-        val folderName = (directDir?.name ?: rootDoc?.name ?: displayNameForUri(treeUri) ?: "所选文件夹")
+        val canDirectRead = directDir != null && directDir.isDirectory && directDir.canRead()
+        val initialFolderName = (
+            directDir?.name
+                ?: treeUri.lastPathSegment
+                ?: "所选文件夹"
+            )
             .substringAfterLast(':')
             .substringAfterLast('/')
             .ifBlank { "所选文件夹" }
 
-        // 回到应用瞬间立刻展开居中形变选书列表，并在后台轻量收集元数据（不直接静默全量导入）
-        viewModel.openFolderScanPreview(folderName)
+        // Avoid blocking UI thread with synchronous DocumentFile Binder IPC or flashing a 320dp
+        // spinner that snaps to 610dp 14ms mid-open: scan off-thread first and show the spinner
+        // fallback ONLY if scanning exceeds 60ms (local folders finish in ~5-15ms -> Frame 0 opens
+        // directly at final height with all candidates ready!).
+        val scanFinished = AtomicBoolean(false)
+        val spinnerShown = AtomicBoolean(false)
+        val mainHandler = Handler(Looper.getMainLooper())
+        val showSpinnerRunnable = Runnable {
+            if (!scanFinished.get() && !isFinishing && !isDestroyed) {
+                spinnerShown.set(true)
+                viewModel.openFolderScanPreview(initialFolderName)
+            }
+        }
+        mainHandler.postDelayed(showSpinnerRunnable, 60L)
+
         Thread {
             val found = mutableListOf<FolderScanCandidate>()
-            if (directDir != null && directDir.isDirectory && directDir.canRead()) {
+            if (canDirectRead) {
                 directDir.walkTopDown().maxDepth(6).forEach { file ->
                     if (file.isFile && isImportableBookName(file.name) && file.length() > 0L) {
                         val rel = runCatching {
@@ -321,22 +341,44 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            var rootDoc: DocumentFile? = null
             // Android 11+ 分区存储下直接 File 遍历不可见非媒体文件时，回退 SAF 单次游标批量扫描
             if (found.isEmpty()) {
                 val rootTreeId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
                 if (!rootTreeId.isNullOrBlank()) {
                     querySafTreeCandidates(treeUri, rootTreeId, "", found, 0)
                 }
-                if (found.isEmpty() && rootDoc != null) {
-                    scanDocumentFileTreeCandidates(rootDoc, "", found, 0)
+                if (found.isEmpty()) {
+                    rootDoc = DocumentFile.fromTreeUri(this, treeUri)
+                    if (rootDoc != null) {
+                        scanDocumentFileTreeCandidates(rootDoc, "", found, 0)
+                    }
                 }
+            }
+            val resolvedFolderName = if (canDirectRead) {
+                initialFolderName
+            } else {
+                val docName = rootDoc?.name ?: runCatching {
+                    DocumentFile.fromTreeUri(this, treeUri)?.name
+                }.getOrNull()
+                (directDir?.name ?: docName ?: displayNameForUri(treeUri) ?: initialFolderName)
+                    .substringAfterLast(':')
+                    .substringAfterLast('/')
+                    .ifBlank { "所选文件夹" }
             }
             val sorted = found.sortedWith(
                 compareBy<FolderScanCandidate> { it.relativePath.lowercase() }
                     .thenBy { it.fileName.lowercase() },
             )
+            scanFinished.set(true)
+            mainHandler.removeCallbacks(showSpinnerRunnable)
             runOnUiThread {
-                viewModel.updateFolderScanCandidates(folderName, sorted)
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!spinnerShown.get()) {
+                    viewModel.openFolderScanPreviewReady(resolvedFolderName, sorted)
+                } else {
+                    viewModel.updateFolderScanCandidates(resolvedFolderName, sorted)
+                }
             }
         }.start()
     }
@@ -399,6 +441,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         AppContentResolverHolder.init(applicationContext)
+        MangaHardwareEnhancer.initAssets(applicationContext)
         // Eagerly trigger ViewModel + SharedPreferences async load and CoverAssetCache static state init
         // in the global snapshot before Compose enters its first composition snapshot.
         viewModel.books.value
@@ -516,6 +559,11 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
+        AppInteractionQuietGate.notifyTouchEvent(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
         viewModel.notifyReaderUserActivity()
@@ -563,6 +611,7 @@ class MainActivity : ComponentActivity() {
         StatsMangaHalftoneCache.trimMemory(level)
         FolderScanCoverCache.trimMemory(level)
         OnlineComicBlurredHeaderCache.trimMemory(level)
+        com.squartor.reader.ui.glass.DetailWaterfallGpuBakeCache.trimMemory(level)
         VeneraSourceRepository.trimMemoryIfInitialized(level)
         LegadoSourceRepository.trimMemoryIfInitialized(level)
         if (level >= TRIM_MEMORY_BACKGROUND) {
@@ -773,7 +822,16 @@ class MainActivity : ComponentActivity() {
         if (!previewDirPath.isNullOrBlank()) {
             val dir = File(previewDirPath)
             val folderTitle = dir.name.ifBlank { "所选文件夹" }
-            viewModel.openFolderScanPreview(folderTitle)
+            val scanFinished = AtomicBoolean(false)
+            val spinnerShown = AtomicBoolean(false)
+            val mainHandler = Handler(Looper.getMainLooper())
+            val showSpinnerRunnable = Runnable {
+                if (!scanFinished.get() && !isFinishing && !isDestroyed) {
+                    spinnerShown.set(true)
+                    viewModel.openFolderScanPreview(folderTitle)
+                }
+            }
+            mainHandler.postDelayed(showSpinnerRunnable, 60L)
             Thread {
                 val candidates = if (dir.exists() && dir.isDirectory) {
                     dir.walkTopDown().maxDepth(4)
@@ -796,8 +854,15 @@ class MainActivity : ComponentActivity() {
                 } else {
                     emptyList()
                 }
+                scanFinished.set(true)
+                mainHandler.removeCallbacks(showSpinnerRunnable)
                 runOnUiThread {
-                    viewModel.updateFolderScanCandidates(folderTitle, candidates)
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (!spinnerShown.get()) {
+                        viewModel.openFolderScanPreviewReady(folderTitle, candidates)
+                    } else {
+                        viewModel.updateFolderScanCandidates(folderTitle, candidates)
+                    }
                 }
             }.start()
             return
@@ -976,12 +1041,14 @@ class MainActivity : ComponentActivity() {
         viewModel.dismissFolderScanPreview()
         if (selected.isEmpty()) return
         viewModel.notifyPreparingImport("正在读取所选书籍…")
+        val importStartSeq = viewModel.currentImportSessionSeq()
         Thread {
             val resolvedPaths = mutableListOf<String>()
             val sourceUrisByPath = HashMap<String, String>()
             val displayNamesByPath = HashMap<String, String>()
             val forceManagedCopyPaths = HashSet<String>()
             for (cand in selected) {
+                if (viewModel.currentImportSessionSeq() != importStartSeq) return@Thread
                 val direct = cand.localPath
                 if (direct != null && File(direct).let { it.exists() && it.length() > 0L }) {
                     resolvedPaths.add(direct)
@@ -1019,6 +1086,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             runOnUiThread {
+                if (viewModel.currentImportSessionSeq() != importStartSeq) return@runOnUiThread
                 if (resolvedPaths.isNotEmpty()) {
                     viewModel.importFiles(
                         paths = resolvedPaths,

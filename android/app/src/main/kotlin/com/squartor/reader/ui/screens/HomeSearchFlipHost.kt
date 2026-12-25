@@ -23,7 +23,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Density
 import com.squartor.reader.comic.VeneraCategoryOptionGroup
 import com.squartor.reader.comic.VeneraComicDetails
 import com.squartor.reader.comic.VeneraComicSummary
@@ -105,6 +107,28 @@ class HomeSearchFlipHost(
         feedBrowseFlowState.value = flow
     }
 
+    /** Hot-reloads persisted online browse preferences after a cloud sync import without restart. */
+    suspend fun reloadSavedPrefsFromDisk() {
+        val ctx = appContext ?: return
+        val (mode, viewMode, flow) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            Triple(
+                loadSavedOnlineBrowseMode(ctx),
+                loadSavedOnlineViewMode(ctx),
+                loadSavedOnlineFeedBrowseFlow(ctx),
+            )
+        }
+        diskPrefsHydrated = true
+        if (browseModeState.value != mode) {
+            browseModeState.value = mode
+        }
+        if (viewModeState.value != viewMode) {
+            viewModeState.value = viewMode
+        }
+        if (feedBrowseFlowState.value != flow) {
+            feedBrowseFlowState.value = flow
+        }
+    }
+
     /** Shelf-style expandable search bar state toggled from top-right Slot 1 (`🔍` / `×`). */
     val searchExpandedState = mutableStateOf(false)
     val searchQueryState = mutableStateOf("")
@@ -156,6 +180,10 @@ class HomeSearchFlipHost(
 
     /** Recently-read non-shelf online comics synced from AppViewModel for Tab 0 `最近阅读`. */
     val recentTransientBooksState = mutableStateOf<List<BookEntry>>(emptyList())
+    /** Shelf book IDs hidden from「最近阅读」via deletion (Scheme A: hides from Recent & ReadingNow while preserving stats/finished/progress). */
+    val recentHiddenBookIdsState = mutableStateOf<Set<String>>(emptySet())
+    /** Timestamp watermark from「全部清除」for shelf books in「最近阅读」/ ReadingNow. */
+    val recentHiddenBeforeMillisState = androidx.compose.runtime.mutableLongStateOf(0L)
 
     /** Full-screen「最近阅读」page visibility (no bottom dock, pushed from Tab 0 `[ • 最近阅读 › ]` pill). */
     val showRecentReadingPageState = mutableStateOf(false)
@@ -196,8 +224,43 @@ class HomeSearchFlipHost(
     /** Optional snapshot of Stats focused card chrome for smooth border/vignette/HUD crossfade. */
     internal val pendingOpenDetailStatsChromeSnapshotState = mutableStateOf<StatsFocusedCardChromeSnapshot?>(null)
     val pendingOpenDetailTokenState = mutableIntStateOf(0)
+    /** Toggles a blocked online tag in ReadingStyle and returns true if now blocked. */
+    var onToggleBlockedTag: ((String) -> Boolean)? = null
     /** Live Tab-1 Shelf resting slot alpha resolver (`0.70f` for peeking Row 4, `1f` otherwise). */
     internal var shelfSlotRestingAlphaResolver: ((String) -> Float)? = null
+    /** Live Tab-1 Shelf cover bounds resolver so closing Detail tracks Shelf scrolls pixel-exact. */
+    internal var shelfBookBoundsResolver: ((String) -> Rect?)? = null
+    /** Live「最近阅读」cover bounds resolver so closing Hero/Detail tracks fast scrolls pixel-exact. */
+    internal var recentReadingBookBoundsResolver: ((String) -> Rect?)? = null
+    /** Live「追更更新」cover bounds resolver so closing Hero/Detail tracks fast scrolls pixel-exact. */
+    internal var updatesBookBoundsResolver: ((String) -> Rect?)? = null
+    /** Live Tab-1 Shelf clip viewport resolver (Series modal / scrollable list clipping). */
+    internal var shelfClipBoundsResolver: ((String) -> Rect?)? = null
+
+    internal fun isScrollableBookListActive(selectedTab: Int): Boolean =
+        showRecentReadingPageState.value ||
+            showComicUpdatesPageState.value ||
+            selectedTab == 1
+
+    internal fun resolveActiveBookBounds(
+        bookId: String,
+        selectedTab: Int,
+        fallbackShelfResolver: ((String) -> Rect?)? = shelfBookBoundsResolver,
+    ): Rect? {
+        if (showRecentReadingPageState.value) {
+            return recentReadingBookBoundsResolver?.invoke(bookId)
+                ?.takeIf { it.width >= 8f && it.height >= 8f }
+        }
+        if (showComicUpdatesPageState.value) {
+            return updatesBookBoundsResolver?.invoke(bookId)
+                ?.takeIf { it.width >= 8f && it.height >= 8f }
+        }
+        if (selectedTab == 1) {
+            return fallbackShelfResolver?.invoke(bookId)
+                ?.takeIf { it.width >= 8f && it.height >= 8f }
+        }
+        return null
+    }
 
     /**
      * Active Detail Hero source slot. Shared with LocalHeroBookSlotAlpha so every library card hides exactly once.
@@ -213,6 +276,8 @@ class HomeSearchFlipHost(
     internal var readerOnlyHeroSlotAlphaProvider: ((String) -> Float)? = null
     /** Monotonic launch ID of the currently active Online Comic Detail flight (prevents cross-book freeze reuse). */
     val activeDetailLaunchIdState = androidx.compose.runtime.mutableLongStateOf(0L)
+    /** Canonical `sourceKey::id` of the active Online Comic/Novel Detail book (prevents reusing Book A's hidden-slot freeze for Book B). */
+    val activeDetailSummaryKeyState = mutableStateOf<String?>(null)
     /**
      * Synchronous draw-phase flag toggled ONLY while `MainHeroUnifiedBlurFreezeContainer` records
      * `heroUnifiedSharpLayer`: keeps retiring book/detail resting slots visible (`alpha = 1f`) so
@@ -229,6 +294,8 @@ class HomeSearchFlipHost(
         mutableStateOf<com.squartor.reader.ui.glass.HeroBackdropCoverPatch?>(null)
     /** Zero-recomposition live cover rect resolver for visible online comic feed cards (grid/list/search). */
     internal var liveComicCoverRectResolver: ((String) -> androidx.compose.ui.geometry.Rect?)? = null
+    /** Zero-recomposition live LayoutCoordinates map for online Grid3 cards (avoids 15x/frame matrix walks during scroll). */
+    internal val liveOnlineCoverCoords = java.util.HashMap<String, Pair<Any, androidx.compose.ui.layout.LayoutCoordinates>>()
     /** Zero-recomposition check for whether the underlying online comic feed is currently scrolling. */
     internal var isUnderlyingComicFeedScrolling: (() -> Boolean)? = null
     internal var activeTabIndexProvider: (() -> Int)? = null
@@ -281,12 +348,18 @@ class HomeSearchFlipHost(
 
     /** Full-screen Comic Detail Page mounted above MainHeroUnifiedBlurFreezeContainer and below MainReaderHeroOverlayHost! */
     val detailPageOverlayContentState = mutableStateOf<(@Composable () -> Unit)?>(null)
+    /** Root-owned active online Detail launch so Home/Shelf/Recent/Stats/Updates open Detail directly at z=65f without mounting Tab 0's Explore back face. */
+    internal val activeRootDetailLaunchState = mutableStateOf<ActiveOnlineComicLaunch?>(null)
+    /** Draw-phase airborne cover key shared between Root Detail host and Explore grid/list cells (0 recomposition on launch/close). */
+    internal val heroAirborneOnlineComicKeyState = mutableStateOf<String?>(null)
     /** Close request published by the live Detail content for the root slot's system-back guard. */
     val detailPageDismissRequestState = mutableStateOf<(() -> Unit)?>(null)
     /** True while the active Detail page is open (false during retiring close flight so edge-back isn't swallowed). */
     val detailPageBackEnabledState = mutableStateOf(true)
     /** Live 0..1 Hero backdrop depth driven by OnlineComicDetailPage so underlying screens blur & sink-scale 1:1 with local books. */
     val detailHeroBackdropDepthState = mutableFloatStateOf(0f)
+    /** Monotonic tick bumped when Detail clean-fade closes after restoring the hidden origin slot so MainHeroUnifiedBlurFreezeContainer re-records a zero-white-hole Shelf backdrop before fading. */
+    val detailBackdropFreezeInvalidationTickState = mutableIntStateOf(0)
     /** Synchronous draw-phase Hero progress reader (0-frame lag vs snapshotFlow) for physical Bottom Dock glide. */
     internal var activeDetailHeroProgressProvider: (() -> Float)? = null
     /** Latest full-res Back face GPU layer (`flipCache.back.layer`) so external T1 transit top bar runs live AGSL Liquid Glass with 0 cycle. */
@@ -414,6 +487,8 @@ class HomeSearchFlipHost(
     /** Syncs freshly fetched online chapters/metadata back to any tracked library or transient BookEntry. */
     var onSyncLoadedNovelDetails: (suspend (com.squartor.reader.novel.OnlineNovelDetails) -> Unit)? = null
     var onSyncLoadedComicDetails: (suspend (com.squartor.reader.comic.VeneraComicDetails) -> Unit)? = null
+    /** Dismisses any covering subpage/modal (Recent Reading, Updates, Series, Stats, Settings) and switches to Tab 0 before Tag Search opens. */
+    var onPrepareNavigateToTagSearch: (() -> Unit)? = null
     /** Live active transient online comic (even before it is promoted to recentTransientBooks). */
     val activeTransientOnlineBookState = mutableStateOf<BookEntry?>(null)
     /** Instant-snap Tab 0 to Search Back Face without running 3D flip behind an opaque Detail overlay (e.g. Tag Search). */
@@ -576,6 +651,87 @@ class HomeSearchFlipHost(
         showMoreMenuState.value = !showMoreMenuState.value
     }
 
+    internal fun launchRootOnlineDetail(
+        rawLaunch: ActiveOnlineComicLaunch,
+        scope: kotlinx.coroutines.CoroutineScope,
+        density: Density,
+    ): ActiveOnlineComicLaunch {
+        val nextKey = "${rawLaunch.summary.sourceKey}::${rawLaunch.summary.id}"
+        val prevLaunch = activeRootDetailLaunchState.value
+        val prevKey = prevLaunch?.let { "${it.summary.sourceKey}::${it.summary.id}" }
+        if (prevLaunch != null && prevKey != nextKey) {
+            val snap = activeDetailFlightSnapshotProvider?.invoke()
+            if (snap != null && snap.summaryKey == prevKey) {
+                spawnRetiringDetailFlight(snap, scope)
+            }
+        }
+        val reclaimed = reclaimRetiringDetailFlight(nextKey)
+        val effectiveLaunch = if (reclaimed != null && !rawLaunch.skipOpenHeroAnimation) {
+            rawLaunch.copy(
+                initialProgress = reclaimed.first,
+                initialVelocity = maxOf(reclaimed.second, com.squartor.reader.HeroMotionSpec.OPEN_X_INITIAL_VELOCITY),
+            )
+        } else {
+            rawLaunch
+        }
+        if (reclaimed != null && !effectiveLaunch.isCoverlessRowLaunch) {
+            heroAirborneOnlineComicKeyState.value = nextKey
+            detailHeroBookIdState.value = effectiveLaunch.sourceBookId
+        } else if (prevLaunch != null && prevKey != nextKey) {
+            heroAirborneOnlineComicKeyState.value = null
+            detailHeroBookIdState.value = null
+        }
+        if (prevLaunch != null && prevKey != nextKey) {
+            detailHeroBackdropDepthState.floatValue =
+                if (effectiveLaunch.skipOpenHeroAnimation) 1f else effectiveLaunch.initialProgress.coerceIn(0f, 1f)
+        }
+        activeDetailLaunchIdState.longValue = effectiveLaunch.launchId
+        activeDetailSummaryKeyState.value = nextKey
+        val patchBmp = effectiveLaunch.initialCoverBitmap?.takeIf { !it.isRecycled }
+        val patchRect = effectiveLaunch.originRect
+        activeDetailBackdropCoverPatchState.value =
+            if (!effectiveLaunch.skipOpenHeroAnimation &&
+                !effectiveLaunch.isCoverlessRowLaunch &&
+                patchBmp != null &&
+                patchRect.width >= 8f &&
+                patchRect.height >= 8f
+            ) {
+                val cornerPx = com.squartor.reader.HeroMotionSpec.resolveHeroStartCornerPx(
+                    slotKind = effectiveLaunch.sourceSlotKind,
+                    srcRect = patchRect,
+                    density = density,
+                )
+                com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                    key = nextKey,
+                    launchId = effectiveLaunch.launchId,
+                    rectInRoot = patchRect,
+                    imageBitmap = patchBmp.asImageBitmap(),
+                    cornerRadiusPx = cornerPx,
+                    restingAlpha = effectiveLaunch.restingSlotAlpha.coerceIn(0.4f, 1f),
+                    isOnlineCard = effectiveLaunch.sourceBookId == null,
+                )
+            } else {
+                null
+            }
+        activeRootDetailLaunchState.value = effectiveLaunch
+        if (detailPageOverlayContentState.value !== ROOT_DETAIL_ACTIVE_SENTINEL) {
+            detailPageOverlayContentState.value = ROOT_DETAIL_ACTIVE_SENTINEL
+        }
+        return effectiveLaunch
+    }
+
+    internal fun dismissActiveRootDetail() {
+        activeRootDetailLaunchState.value = null
+        if (detailPageOverlayContentState.value === ROOT_DETAIL_ACTIVE_SENTINEL) {
+            detailPageOverlayContentState.value = null
+        }
+        heroAirborneOnlineComicKeyState.value = null
+        detailHeroBookIdState.value = null
+        activeDetailSummaryKeyState.value = null
+        detailHeroBackdropDepthState.floatValue = 0f
+        activeDetailBackdropCoverPatchState.value = null
+    }
+
     fun triggerTagSearch(
         tag: String,
         sourceKey: String? = null,
@@ -585,6 +741,9 @@ class HomeSearchFlipHost(
         val clean = tag.trim()
         if (clean.isEmpty()) return
         dismissPopovers()
+        showRecentReadingPageState.value = false
+        showComicUpdatesPageState.value = false
+        onPrepareNavigateToTagSearch?.invoke()
         if (!isSearchFaceState.value) {
             snapNextFlipToSearchFaceState.value = true
         }
@@ -598,6 +757,8 @@ class HomeSearchFlipHost(
     }
 }
 
+internal val ROOT_DETAIL_ACTIVE_SENTINEL: @Composable () -> Unit = {}
+
 val LocalHomeSearchFlipHost = compositionLocalOf<HomeSearchFlipHost?> { null }
 
 private const val ONLINE_SEARCH_HISTORY_PREFS = "squartor_online_search_history"
@@ -608,6 +769,61 @@ private const val ONLINE_VIEW_MODE_KEY = "view_mode"
 private const val ONLINE_FEED_BROWSE_FLOW_KEY = "feed_browse_flow"
 private const val ONLINE_COMIC_SOURCE_KEY = "selected_comic_source_key"
 private const val ONLINE_NOVEL_SOURCE_KEY = "selected_novel_source_url"
+
+private const val ONLINE_BROWSE_MODE_TS_KEY = "ts_browse_mode"
+private const val ONLINE_VIEW_MODE_TS_KEY = "ts_view_mode"
+private const val ONLINE_FEED_BROWSE_FLOW_TS_KEY = "ts_feed_browse_flow"
+private const val ONLINE_COMIC_SOURCE_TS_KEY = "ts_comic_source_key"
+private const val ONLINE_NOVEL_SOURCE_TS_KEY = "ts_novel_source_url"
+private const val ONLINE_SEARCH_HISTORY_TS_KEY = "ts_search_history"
+
+internal object OnlineBrowsePrefsSyncBus {
+    val version = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    @Volatile
+    var onLocalPrefChanged: (() -> Unit)? = null
+
+    fun notifySyncedFromCloud() {
+        version.value = version.value + 1L
+    }
+
+    fun notifyLocalChanged() {
+        onLocalPrefChanged?.invoke()
+    }
+}
+
+internal fun loadOnlineBrowsePrefTimestamps(context: Context?): Map<String, Long> {
+    if (context == null) return emptyMap()
+    return runCatching {
+        val prefs = context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE)
+        buildMap {
+            prefs.getLong(ONLINE_BROWSE_MODE_TS_KEY, 0L).takeIf { it > 0L }?.let { put("browseMode", it) }
+            prefs.getLong(ONLINE_VIEW_MODE_TS_KEY, 0L).takeIf { it > 0L }?.let { put("viewMode", it) }
+            prefs.getLong(ONLINE_FEED_BROWSE_FLOW_TS_KEY, 0L).takeIf { it > 0L }?.let { put("browseFlow", it) }
+            prefs.getLong(ONLINE_COMIC_SOURCE_TS_KEY, 0L).takeIf { it > 0L }?.let { put("comicSourceKey", it) }
+            prefs.getLong(ONLINE_NOVEL_SOURCE_TS_KEY, 0L).takeIf { it > 0L }?.let { put("novelSourceUrl", it) }
+            prefs.getLong(ONLINE_SEARCH_HISTORY_TS_KEY, 0L).takeIf { it > 0L }?.let { put("searchHistory", it) }
+        }
+    }.getOrDefault(emptyMap())
+}
+
+internal fun loadMaxOnlineBrowsePrefTimestamp(context: Context?): Long =
+    loadOnlineBrowsePrefTimestamps(context).values.maxOrNull() ?: 0L
+
+internal fun hasSavedOnlineBrowsePrefValue(context: Context?, fieldKey: String): Boolean {
+    if (context == null) return false
+    val prefKey = when (fieldKey) {
+        "browseMode" -> ONLINE_BROWSE_MODE_KEY
+        "viewMode" -> ONLINE_VIEW_MODE_KEY
+        "browseFlow" -> ONLINE_FEED_BROWSE_FLOW_KEY
+        "comicSourceKey" -> ONLINE_COMIC_SOURCE_KEY
+        "novelSourceUrl" -> ONLINE_NOVEL_SOURCE_KEY
+        else -> return false
+    }
+    return runCatching {
+        context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE).contains(prefKey)
+    }.getOrDefault(false)
+}
 
 internal fun loadSavedOnlineViewMode(context: Context?): OnlineComicViewMode {
     if (context == null) return OnlineComicViewMode.Grid3
@@ -622,14 +838,21 @@ internal fun loadSavedOnlineViewMode(context: Context?): OnlineComicViewMode {
     }
 }
 
-internal fun saveOnlineViewMode(context: Context?, mode: OnlineComicViewMode) {
+internal fun saveOnlineViewMode(
+    context: Context?,
+    mode: OnlineComicViewMode,
+    updatedAtMillis: Long = System.currentTimeMillis(),
+    fromCloudSync: Boolean = false,
+) {
     if (context == null) return
     runCatching {
         context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(ONLINE_VIEW_MODE_KEY, mode.name)
+            .putLong(ONLINE_VIEW_MODE_TS_KEY, updatedAtMillis.coerceAtLeast(1L))
             .apply()
     }
+    if (!fromCloudSync) OnlineBrowsePrefsSyncBus.notifyLocalChanged()
 }
 
 internal fun loadSavedComicSourceKey(context: Context?): String? {
@@ -641,14 +864,21 @@ internal fun loadSavedComicSourceKey(context: Context?): String? {
     }.getOrNull()
 }
 
-internal fun saveComicSourceKey(context: Context?, sourceKey: String) {
+internal fun saveComicSourceKey(
+    context: Context?,
+    sourceKey: String,
+    updatedAtMillis: Long = System.currentTimeMillis(),
+    fromCloudSync: Boolean = false,
+) {
     if (context == null || sourceKey.isBlank()) return
     runCatching {
         context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(ONLINE_COMIC_SOURCE_KEY, sourceKey)
+            .putLong(ONLINE_COMIC_SOURCE_TS_KEY, updatedAtMillis.coerceAtLeast(1L))
             .apply()
     }
+    if (!fromCloudSync) OnlineBrowsePrefsSyncBus.notifyLocalChanged()
 }
 
 internal fun loadSavedOnlineFeedBrowseFlow(context: Context?): OnlineFeedBrowseFlow {
@@ -664,14 +894,21 @@ internal fun loadSavedOnlineFeedBrowseFlow(context: Context?): OnlineFeedBrowseF
     }
 }
 
-internal fun saveOnlineFeedBrowseFlow(context: Context?, flow: OnlineFeedBrowseFlow) {
+internal fun saveOnlineFeedBrowseFlow(
+    context: Context?,
+    flow: OnlineFeedBrowseFlow,
+    updatedAtMillis: Long = System.currentTimeMillis(),
+    fromCloudSync: Boolean = false,
+) {
     if (context == null) return
     runCatching {
         context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(ONLINE_FEED_BROWSE_FLOW_KEY, flow.name)
+            .putLong(ONLINE_FEED_BROWSE_FLOW_TS_KEY, updatedAtMillis.coerceAtLeast(1L))
             .apply()
     }
+    if (!fromCloudSync) OnlineBrowsePrefsSyncBus.notifyLocalChanged()
 }
 
 internal fun loadSavedOnlineBrowseMode(context: Context?): OnlineBrowseMode {
@@ -683,14 +920,21 @@ internal fun loadSavedOnlineBrowseMode(context: Context?): OnlineBrowseMode {
     return if (raw == OnlineBrowseMode.LightNovel.name) OnlineBrowseMode.LightNovel else OnlineBrowseMode.Comic
 }
 
-internal fun saveOnlineBrowseMode(context: Context?, mode: OnlineBrowseMode) {
+internal fun saveOnlineBrowseMode(
+    context: Context?,
+    mode: OnlineBrowseMode,
+    updatedAtMillis: Long = System.currentTimeMillis(),
+    fromCloudSync: Boolean = false,
+) {
     if (context == null) return
     runCatching {
         context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(ONLINE_BROWSE_MODE_KEY, mode.name)
+            .putLong(ONLINE_BROWSE_MODE_TS_KEY, updatedAtMillis.coerceAtLeast(1L))
             .apply()
     }
+    if (!fromCloudSync) OnlineBrowsePrefsSyncBus.notifyLocalChanged()
 }
 
 internal fun loadSavedNovelSourceUrl(context: Context?): String? {
@@ -702,14 +946,21 @@ internal fun loadSavedNovelSourceUrl(context: Context?): String? {
     }.getOrNull()
 }
 
-internal fun saveNovelSourceUrl(context: Context?, sourceUrl: String) {
+internal fun saveNovelSourceUrl(
+    context: Context?,
+    sourceUrl: String,
+    updatedAtMillis: Long = System.currentTimeMillis(),
+    fromCloudSync: Boolean = false,
+) {
     if (context == null || sourceUrl.isBlank()) return
     runCatching {
         context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(ONLINE_NOVEL_SOURCE_KEY, sourceUrl)
+            .putLong(ONLINE_NOVEL_SOURCE_TS_KEY, updatedAtMillis.coerceAtLeast(1L))
             .apply()
     }
+    if (!fromCloudSync) OnlineBrowsePrefsSyncBus.notifyLocalChanged()
 }
 
 internal fun loadOnlineSearchHistory(context: Context): List<String> = runCatching {
@@ -724,13 +975,23 @@ internal fun loadOnlineSearchHistory(context: Context): List<String> = runCatchi
     }
 }.getOrDefault(emptyList())
 
-internal fun saveOnlineSearchHistory(context: Context, list: List<String>) {
+internal fun saveOnlineSearchHistory(
+    context: Context,
+    list: List<String>,
+    updatedAtMillis: Long = System.currentTimeMillis(),
+    fromCloudSync: Boolean = false,
+) {
     runCatching {
         context.getSharedPreferences(ONLINE_SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(ONLINE_SEARCH_HISTORY_KEY, JSONArray(list.take(12)).toString())
             .apply()
+        context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(ONLINE_SEARCH_HISTORY_TS_KEY, updatedAtMillis.coerceAtLeast(1L))
+            .apply()
     }
+    if (!fromCloudSync) OnlineBrowsePrefsSyncBus.notifyLocalChanged()
 }
 
 internal data class OnlineSearchSourceSection(

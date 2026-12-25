@@ -216,6 +216,8 @@ uniform float4 uAdaptiveVeil;
 uniform float3 uShadow;
 uniform float4 uGlowPosRad;
 uniform float4 uGlowParams;
+uniform float4 uOrbLiquid;
+uniform float4 uOrbLiquidColor;
 
 float sdCapsule(float2 p, float2 halfSize, float r) {
     float rr = min(r, min(halfSize.x, halfSize.y));
@@ -309,6 +311,7 @@ half4 main(float2 coord) {
     deep += max(deepVivid * (1.0 + edge * (0.14 + 0.045 / deepLit)) - deepSeen, 0.0);
 
     color = mix(pale, deep, uDark);
+    float3 preTintColor = color;
     color = mix(color, uTint.rgb, uTint.a);
     // Match crisp iOS 26 grazing optical specular rim in both Light & Dark Mode
     // (gives the lifted water droplet a real high-contrast physical rim to refract & disperse).
@@ -319,6 +322,68 @@ half4 main(float2 coord) {
     if (uAdaptiveVeil.a > 0.002) {
         color = mix(color, uAdaptiveVeil.rgb, uAdaptiveVeil.a);
         color += float3(edge * rimGain * uAdaptiveVeil.a);
+    }
+    // Apple iOS 26 `.glassProminent` chromatic jewel liquid progress fill inside the Dock orb
+    // (calibrated 1:1 with LiquidGlassContactGroup's prominent tinted orb optics):
+    // - Upper unfilled half keeps 100% intact resting Liquid Glass (zero darkening/black-hole);
+    // - Lower rising wave renders exact `.glassProminent` jewel luster, 6.5dp color-tinted inner bevel
+    //   meniscus, recessed grazing rim, and soft 3D outer lip so 100% fill matches the prominent Check orb 1:1.
+    if (uOrbLiquid.z > 0.002) {
+        float2 orbCenter = uOrbLiquid.w > 0.5 ? uFrame0.xy : uFrame1.xy;
+        float orbRad = max(uOrbLiquid.w > 0.5 ? uRadius0 : uRadius1, 1.0);
+        float orbSd = uOrbLiquid.w > 0.5 ? d0 : d1;
+        float orbMask = smoothstep(1.5, -1.0, orbSd);
+        float liqActive = uOrbLiquid.z * orbMask;
+        if (liqActive > 0.002) {
+            float2 liqP = (coord - orbCenter) / orbRad;
+            float prog = clamp(uOrbLiquid.x, 0.0, 1.0);
+            float ph = uOrbLiquid.y;
+            float sEnv = clamp(sin(prog * 3.14159265), 0.0, 1.0);
+            float liqEnv = sEnv > 0.0001 ? pow(sEnv, 0.72) : 0.0;
+            float baseY = 1.06 - 2.12 * prog;
+            float amp = 0.076 * liqEnv;
+            float liqWaveY = baseY + amp * (
+                sin(liqP.x * 2.85 + ph) + 0.22 * sin(liqP.x * 5.4 - ph * 1.30)
+            );
+            float liqLaa = max(1.35 / orbRad, 0.015);
+            float liqBelow = smoothstep(liqWaveY - liqLaa, liqWaveY + liqLaa, liqP.y);
+            if (liqBelow > 0.001) {
+                float bgLuma = clamp(dot(preTintColor, weights), 0.0, 1.0);
+                float tintLuma = dot(uOrbLiquidColor.rgb, weights);
+                float3 coreTint = clamp(mix(float3(tintLuma), uOrbLiquidColor.rgb, 1.24), 0.0, 1.0);
+                float domeCaustic = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+                float radialDepth = mix(1.0, 0.94, smoothstep(2.0 * uDensity, 10.0 * uDensity, inset));
+                float transMod = (0.85 + 0.22 * bgLuma) * mix(0.94, 1.06, domeCaustic) * radialDepth;
+                float3 jewelColor = clamp(coreTint * transMod, 0.0, 1.0);
+
+                float bevelW = max(6.5 * uDensity, uBevel * 0.55);
+                float bevelT = 1.0 - clamp(inset / bevelW, 0.0, 1.0);
+                jewelColor = mix(jewelColor, preTintColor, 0.07 * bevelT * bevelT);
+
+                float3 bevelGlowColor = mix(coreTint, float3(1.0), 0.42);
+                float meniscus = bevelT * bevelT;
+                float meniscusStrength = clamp(meniscus * (0.24 + 0.16 * domeCaustic + 0.10 * abs(dir.x)), 0.0, 0.62);
+                jewelColor = mix(jewelColor, bevelGlowColor, meniscusStrength);
+
+                float rimDist = (inset - 0.95 * uDensity) / max(1.05 * uDensity, 1.0);
+                float softRim = exp(-rimDist * rimDist);
+                float grazing = 0.16 + 0.84 * pow(max(abs(dot(dir, float2(0.86, 0.51))), 0.0001), 1.5);
+                float3 rimSpecColor = mix(coreTint, float3(1.0), 0.58);
+                jewelColor = mix(jewelColor, rimSpecColor, clamp(softRim * grazing * 0.44, 0.0, 0.62));
+
+                float outerLip = 1.0 - smoothstep(0.0, 1.05 * uDensity, inset);
+                jewelColor *= 1.0 - 0.12 * outerLip;
+
+                // Soft color-tinted wave crest luster matching the exact inner bevel gloss family
+                if (liqEnv > 0.01) {
+                    float surfBand = exp(-max(liqP.y - liqWaveY, 0.0) / 0.12) * liqEnv;
+                    float edgeFeather = sqrt(max(1.0 - liqP.x * liqP.x, 0.0));
+                    jewelColor = mix(jewelColor, bevelGlowColor, surfBand * edgeFeather * 0.28);
+                }
+
+                color = mix(color, jewelColor, liqBelow * liqActive);
+            }
+        }
     }
     if (uGlowParams.x > 0.001 || uGlowParams.y > 0.001) {
         float colLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
@@ -357,7 +422,6 @@ half4 main(float2 coord) {
 
 internal object SharedAgslRuntimeShaderPool {
     private var singleShader: RuntimeShader? = null
-    private var fusedDualShader: RuntimeShader? = null
 
     fun single(): RuntimeShader? {
         return singleShader ?: runCatching { RuntimeShader(TRUE_REFRACTION_SINGLE_AGSL) }
@@ -365,11 +429,12 @@ internal object SharedAgslRuntimeShaderPool {
             ?.also { singleShader = it }
     }
 
-    fun fusedDual(): RuntimeShader? {
-        return fusedDualShader ?: runCatching { RuntimeShader(TRUE_REFRACTION_FUSED_DUAL_AGSL) }
-            .getOrNull()
-            ?.also { fusedDualShader = it }
-    }
+    /**
+     * Allocates a dedicated `RuntimeShader` per fused-dock caller (only Main Dock + Mini-Dock exist)
+     * so HWUI/Skia never aliases uniform buffers across docks when theme polarity flips.
+     */
+    fun fusedDual(): RuntimeShader? =
+        runCatching { RuntimeShader(TRUE_REFRACTION_FUSED_DUAL_AGSL) }.getOrNull()
 }
 
 internal fun computeLightDirection(angleDegrees: Float): Pair<Float, Float> {
@@ -945,19 +1010,14 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 }
                 drawCache.lastBakeVersion = curBakeVersion
 
-                // Keep a post-AGSL Offscreen texture cache inside 3D dual-face flip hosts
-                // (`flipCoordCtx != null` — ReadingNow cards, TopBar capsules & secondary bar):
-                // 1) During 3D rotationY, blits the exact flat-baked curved-refraction GPU texture
-                //    with 0 bevel, shadow, or brightness flash on takeoff and landing;
-                // 2) At settled Home idle (`geoUniformStableFrames >= 2 && !liveSlideActive`),
-                //    reuses the cached post-AGSL GPU texture on the 2/3 of waterfall ticks where
-                //    `waterfallPreBlur.bakeVersion` did not advance (100% pixel-identical, skips
-                //    ~1.6M px of scratch FBO + AGSL shader per non-bake idle frame!).
-                // Releases immediately to Auto during horizontal tab slides, resizes, or press glow.
+                // Keep a post-AGSL Offscreen texture cache strictly during 3D dual-face rotationY
+                // (`flipCoordCtx != null && isRotatedNow`): Android 16 HWUI clips RenderEffect
+                // inputs under 3D perspective transforms, whereas in flat 2D wrapping a RenderEffect
+                // RenderNode inside an Offscreen GraphicsLayer executes BOTH layers every frame!
                 val canBakeNow = flipCoordCtx != null &&
                     !glowActive &&
                     !liveSlideActive &&
-                    (isRotatedNow || (drawCache.geoUniformStableFrames >= 2 && h != null))
+                    isRotatedNow
                 val activeBakedPost = if (canBakeNow) candidateBakedLayer else null
                 if (activeRefractLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
                     activeRefractLayer.compositingStrategy = LayerCompositingStrategy.Auto

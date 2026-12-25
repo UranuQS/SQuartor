@@ -431,8 +431,6 @@ internal fun ReaderChapterPageWheelPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(glass.solidOrb)
                     .glassPressable(
                         onClick = onReturnToPreviousPosition,
                         shape = CircleShape,
@@ -441,6 +439,8 @@ internal fun ReaderChapterPageWheelPanel(
                         haptic = HapticFeedbackType.TextHandleMove,
                         isDarkSurface = glass.dark,
                     )
+                    .clip(CircleShape)
+                    .background(glass.solidOrb)
                     .padding(horizontal = 11.dp, vertical = 4.dp),
             ) {
                 Icon(

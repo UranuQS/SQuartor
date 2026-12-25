@@ -599,8 +599,6 @@ internal fun OnlineComicCategoryMorphPanelContent(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(46.dp)
-                                            .clip(launchShape)
-                                            .background(colors.cardBg, launchShape)
                                             .glassPressable(
                                                 onClick = {
                                                     onSelectRankingWithOptions(
@@ -612,7 +610,9 @@ internal fun OnlineComicCategoryMorphPanelContent(
                                                 shape = launchShape,
                                                 tier = GlassPressTier.CapsuleItem,
                                                 isDarkSurface = colors.isDark,
-                                            ),
+                                            )
+                                            .clip(launchShape)
+                                            .background(colors.cardBg, launchShape),
                                     ) {
                                         Icon(
                                             imageVector = SquartorIcons.LocalFireDepartment,

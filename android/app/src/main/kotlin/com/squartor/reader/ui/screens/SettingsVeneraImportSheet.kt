@@ -107,7 +107,7 @@ internal fun VeneraImportSheet(
     )
     val headerActionTextColor by animateColorAsState(
         targetValue = when {
-            result != null || canStart -> Color.White
+            result != null || canStart -> com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill)
             importing -> danger
             else -> palette.text.copy(alpha = SquartorSurfaces.DisabledAlpha)
         },

@@ -215,40 +215,45 @@ internal fun OnlineComicDetailFullScreenHost(
             val activeRepo = bridge.repo
             if (activeLaunch != null && activePalette != null && activeRepo != null) {
                 val activeKey = "${activeLaunch.summary.sourceKey}::${activeLaunch.summary.id}"
-                OnlineComicDetailFullScreenContent(
-                    launch = activeLaunch,
-                    isReaderOpen = bridge.isReaderOpenState.value,
-                    flipHost = bridge.flipHost,
-                    initialDetails = bridge.cachedDetails,
-                    initialNovelDetails = bridge.cachedNovelDetails,
-                    initialCover = bridge.cachedCover,
-                    initialReverseChapters = bridge.cachedReverseChapters,
-                    initialSelectedGroupIndex = bridge.cachedSelectedGroupIndex,
-                    initialSelectedRangeIndex = bridge.cachedSelectedRangeIndex,
-                    onDetailsUpdated = {
-                        bridge.cachedDetails = it
-                        OnlineComicDetailsMemoryCache.put(activeKey, it)
-                    },
-                    onNovelDetailsUpdated = { bridge.cachedNovelDetails = it },
-                    onCoverUpdated = { bridge.cachedCover = it },
-                    onReverseChaptersUpdated = { bridge.cachedReverseChapters = it },
-                    onSelectedGroupIndexUpdated = { bridge.cachedSelectedGroupIndex = it },
-                    onSelectedRangeIndexUpdated = { bridge.cachedSelectedRangeIndex = it },
-                    repo = activeRepo,
-                    novelRepo = bridge.novelRepo,
-                    palette = activePalette,
-                    libraryBooks = bridge.libraryBooksState.value,
-                    pendingChapterIndexByBookId = bridge.pendingChapterIndexByBookIdState.value,
-                    availableShelves = bridge.availableShelvesState.value,
-                    onHeroSlotStateChanged = { k, g -> bridge.onHeroSlotStateChanged(k, g) },
-                    onOpenChapterInReader = { d, idx, rect -> bridge.onOpenChapterInReader(d, idx, rect) },
-                    onOpenNovelChapterInReader = { nd, idx, rect -> bridge.onOpenNovelChapterInReader?.invoke(nd, idx, rect) },
-                    onSaveShelves = { d, inc, custom -> bridge.onSaveShelves(d, inc, custom) },
-                    onSaveNovelShelves = { nd, inc, custom -> bridge.onSaveNovelShelves?.invoke(nd, inc, custom) },
-                    onCreateShelf = { name -> bridge.onCreateShelf(name) },
-                    onSearchByTag = { src, ns, tag -> bridge.onSearchByTag?.invoke(src, ns, tag) },
-                    onDismissFinished = { bridge.onDismissFinished() },
-                )
+                // Key strictly by canonical `activeKey`: re-tapping the SAME book mid-close keeps
+                // the live instance for C¹ mid-air spring reversal, while switching Book A -> Book B
+                // mounts cleanly without cross-book `animateColorAsState` or synopsis `expandVertically` storms.
+                androidx.compose.runtime.key(activeKey) {
+                    OnlineComicDetailFullScreenContent(
+                        launch = activeLaunch,
+                        isReaderOpen = bridge.isReaderOpenState.value,
+                        flipHost = bridge.flipHost,
+                        initialDetails = bridge.cachedDetails,
+                        initialNovelDetails = bridge.cachedNovelDetails,
+                        initialCover = bridge.cachedCover,
+                        initialReverseChapters = bridge.cachedReverseChapters,
+                        initialSelectedGroupIndex = bridge.cachedSelectedGroupIndex,
+                        initialSelectedRangeIndex = bridge.cachedSelectedRangeIndex,
+                        onDetailsUpdated = {
+                            bridge.cachedDetails = it
+                            OnlineComicDetailsMemoryCache.put(activeKey, it)
+                        },
+                        onNovelDetailsUpdated = { bridge.cachedNovelDetails = it },
+                        onCoverUpdated = { bridge.cachedCover = it },
+                        onReverseChaptersUpdated = { bridge.cachedReverseChapters = it },
+                        onSelectedGroupIndexUpdated = { bridge.cachedSelectedGroupIndex = it },
+                        onSelectedRangeIndexUpdated = { bridge.cachedSelectedRangeIndex = it },
+                        repo = activeRepo,
+                        novelRepo = bridge.novelRepo,
+                        palette = activePalette,
+                        libraryBooks = bridge.libraryBooksState.value,
+                        pendingChapterIndexByBookId = bridge.pendingChapterIndexByBookIdState.value,
+                        availableShelves = bridge.availableShelvesState.value,
+                        onHeroSlotStateChanged = { k, g -> bridge.onHeroSlotStateChanged(k, g) },
+                        onOpenChapterInReader = { d, idx, rect -> bridge.onOpenChapterInReader(d, idx, rect) },
+                        onOpenNovelChapterInReader = { nd, idx, rect -> bridge.onOpenNovelChapterInReader?.invoke(nd, idx, rect) },
+                        onSaveShelves = { d, inc, custom -> bridge.onSaveShelves(d, inc, custom) },
+                        onSaveNovelShelves = { nd, inc, custom -> bridge.onSaveNovelShelves?.invoke(nd, inc, custom) },
+                        onCreateShelf = { name -> bridge.onCreateShelf(name) },
+                        onSearchByTag = { src, ns, tag -> bridge.onSearchByTag?.invoke(src, ns, tag) },
+                        onDismissFinished = { bridge.onDismissFinished() },
+                    )
+                }
             }
         }
     }
@@ -310,7 +315,8 @@ internal fun OnlineComicDetailFullScreenHost(
 internal fun OnlineComicDetailCloseFreezeStage(
     originContainer: Rect?,
     suppressCloseHeroFlight: Boolean,
-    isClosing: Boolean,
+    isClosingState: State<Boolean>,
+    canvasBg: androidx.compose.ui.graphics.Color,
     isPredictiveBackActive: Boolean = false,
     isOrbContainerMorph: Boolean,
     isCoverlessRowContainerMorph: Boolean,
@@ -337,13 +343,13 @@ internal fun OnlineComicDetailCloseFreezeStage(
     // interactive subtree) is parked offscreen via outer matrix translation — because the
     // translation lives OUTSIDE the freeze recording source, `detailTransitionFreezeLayer`'s
     // local coordinates always stay at (0, 0) and can NEVER turn black!
-    if (originContainer != null && !suppressCloseHeroFlight) {
+    if (originContainer != null || suppressCloseHeroFlight) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val pNow = heroProgress.value.coerceIn(0f, 1f)
-                    val active = isClosing && closeFreezeReadyState.value
+                    val active = isClosingState.value && closeFreezeReadyState.value
                     if (!active) {
                         alpha = 0f
                         return@graphicsLayer
@@ -351,7 +357,14 @@ internal fun OnlineComicDetailCloseFreezeStage(
                     val fullyExpanded = pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                     alpha = 1f
                     compositingStrategy = CompositingStrategy.Auto
-                    if (!fullyExpanded && size.width > 1f && size.height > 1f) {
+                    if (suppressCloseHeroFlight) {
+                        val s = lerp(0.94f, 1f, pNow)
+                        transformOrigin = TransformOrigin.Center
+                        translationX = 0f
+                        translationY = 0f
+                        scaleX = s
+                        scaleY = s
+                    } else if (!fullyExpanded && size.width > 1f && size.height > 1f) {
                         resolveCoverBoxState(layer2Scratch)
                         transformOrigin = TransformOrigin(0f, 0f)
                         if (isOrbContainerMorph) {
@@ -388,11 +401,13 @@ internal fun OnlineComicDetailCloseFreezeStage(
                     }
                 }
                 .drawBehind {
-                    if (!isClosing || !closeFreezeReadyState.value || !detailTransitionFreezeState.recorded) {
+                    if (!isClosingState.value || !closeFreezeReadyState.value || !detailTransitionFreezeState.recorded) {
                         return@drawBehind
                     }
                     val pNow = heroProgress.value.coerceIn(0f, 1f)
-                    val closeAlpha = if (isOrbContainerMorph) {
+                    val closeAlpha = if (suppressCloseHeroFlight) {
+                        pNow
+                    } else if (isOrbContainerMorph) {
                         heroFlightSmoothstep01(((pNow - 0.48f) / 0.44f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
                     } else if (isCoverlessRowContainerMorph) {
                         computeCoverlessDetailContentAlpha(
@@ -446,7 +461,8 @@ internal fun OnlineComicDetailCloseFreezeStage(
             .fillMaxSize()
             .graphicsLayer {
                 val pNow = heroProgress.value.coerceIn(0f, 1f)
-                if (isClosing && originContainer != null && !suppressCloseHeroFlight && closeFreezeReadyState.value) {
+                val closingNow = isClosingState.value
+                if (closingNow && (originContainer != null || suppressCloseHeroFlight) && closeFreezeReadyState.value) {
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = -100_000f
                     translationY = 0f
@@ -486,7 +502,7 @@ internal fun OnlineComicDetailCloseFreezeStage(
                         scaleY = widthScale
                     }
                     val resolvedAlpha = if (isOrbContainerMorph) {
-                        if (!isClosing) {
+                        if (!closingNow) {
                             heroFlightSmoothstep01(((pNow - 0.14f) / 0.34f).coerceIn(0f, 1f))
                         } else {
                             heroFlightSmoothstep01(((pNow - 0.48f) / 0.44f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
@@ -494,13 +510,13 @@ internal fun OnlineComicDetailCloseFreezeStage(
                     } else if (isCoverlessRowContainerMorph) {
                         computeCoverlessDetailContentAlpha(
                             p = pNow,
-                            closing = isClosing,
+                            closing = closingNow,
                             closeEntryReveal = closeEntryReveal,
                         )
                     } else {
                         computeOnlineComicDetailAlpha(
                             p = pNow,
-                            closing = isClosing,
+                            closing = closingNow,
                             closeEntryReveal = closeEntryReveal,
                         )
                     }
@@ -511,13 +527,18 @@ internal fun OnlineComicDetailCloseFreezeStage(
                         CompositingStrategy.Auto
                     }
                 } else if (suppressCloseHeroFlight) {
-                    val s = lerp(0.95f, 1f, pNow)
+                    val s = lerp(0.94f, 1f, pNow)
                     transformOrigin = TransformOrigin.Center
                     translationX = 0f
                     translationY = 0f
                     scaleX = s
                     scaleY = s
                     alpha = pNow
+                    compositingStrategy = if (pNow in 0.004f..0.996f) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
                 } else {
                     transformOrigin = TransformOrigin.Center
                     translationX = 0f
@@ -528,17 +549,17 @@ internal fun OnlineComicDetailCloseFreezeStage(
                         if (isCoverlessRowContainerMorph) {
                             computeCoverlessDetailContentAlpha(
                                 p = pNow,
-                                closing = isClosing,
+                                closing = closingNow,
                                 closeEntryReveal = closeEntryReveal,
                             )
                         } else {
                             computeOnlineComicDetailAlpha(
                                 p = pNow,
-                                closing = isClosing,
+                                closing = closingNow,
                                 closeEntryReveal = closeEntryReveal,
                             )
                         }
-                    } else if (!isClosing) {
+                    } else if (!closingNow) {
                         (pNow / 0.16f).coerceIn(0f, 1f)
                     } else {
                         computeOnlineComicDetailAlpha(
@@ -555,7 +576,8 @@ internal fun OnlineComicDetailCloseFreezeStage(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithContent {
-                    val pNow = heroProgress.value.coerceIn(0f, 1f)
+                    // The parent handles the motion. Observing every spring tick here would
+                    // re-record the entire live page even when no freeze was requested.
                     val warmReq = warmFreezeRequestTick.intValue
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
@@ -575,6 +597,7 @@ internal fun OnlineComicDetailCloseFreezeStage(
                         detailTransitionFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                         detailTransitionFreezeLayer.alpha = 1f
                         detailTransitionFreezeLayer.record(size = recSize) {
+                            drawRect(color = canvasBg)
                             scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
                                 this@drawWithContent.drawContent()
                             }
@@ -612,11 +635,12 @@ internal fun OnlineComicDetailCloseFreezeStage(
                         }
                     }
 
+                    val closingNow = isClosingState.value
                     if (!isPredictiveBackActive && detailPredictiveFreezeRecorded[0]) {
                         detailPredictiveFreezeRecorded[0] = false
                         detailPredictiveFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     }
-                    if (isClosing && originContainer != null && !suppressCloseHeroFlight) {
+                    if (closingNow && (originContainer != null || suppressCloseHeroFlight)) {
                         if (closeFreezeReadyState.value) {
                             // Sibling A is already displaying the frozen layer; skip live draw completely.
                             return@drawWithContent
@@ -629,7 +653,10 @@ internal fun OnlineComicDetailCloseFreezeStage(
                             if (!hasWarmBaked) {
                                 recordHalfResFreeze()
                             }
-                            val closeAlpha = if (isOrbContainerMorph) {
+                            val pNow = heroProgress.value.coerceIn(0f, 1f)
+                            val closeAlpha = if (suppressCloseHeroFlight) {
+                                pNow
+                            } else if (isOrbContainerMorph) {
                                 heroFlightSmoothstep01(((pNow - 0.48f) / 0.44f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
                             } else if (isCoverlessRowContainerMorph) {
                                 computeCoverlessDetailContentAlpha(
@@ -644,18 +671,22 @@ internal fun OnlineComicDetailCloseFreezeStage(
                                     closeEntryReveal = closeEntryReveal,
                                 )
                             }
+                            // NEVER mutate `closeFreezeReadyState.value = true` inside drawWithContent:
+                            // doing so invalidates Sibling B's outer graphicsLayer (`alpha = 0f`,
+                            // `translationX = -100_000f`) on this exact same frame while Sibling A was
+                            // already drawn with `alpha = 0f`, making the entire Detail page vanish for 1 frame!
+                            // `triggerClose()` promotes `closeFreezeReadyState.value = true` after 1 VSync.
                             drawFrozenFullSize(alphaOverride = closeAlpha)
-                            closeFreezeReadyState.value = true
                             return@drawWithContent
                         }
                     } else if (
-                        !isClosing &&
+                        !closingNow &&
                         originContainer != null &&
                         !suppressCloseHeroFlight &&
-                        pNow >= 0.995f &&
                         wPx > 1 &&
                         hPx > 1 &&
-                        warmReq != detailTransitionFreezeState.lastHandledWarmTick
+                        warmReq != detailTransitionFreezeState.lastHandledWarmTick &&
+                        heroProgress.value >= 0.995f
                     ) {
                         detailTransitionFreezeState.lastHandledWarmTick = warmReq
                         val alreadyBaked = detailTransitionFreezeState.recorded &&
@@ -670,18 +701,19 @@ internal fun OnlineComicDetailCloseFreezeStage(
                             drawContent()
                             return@drawWithContent
                         }
-                    } else if (!isClosing && isPredictiveBackActive && originContainer != null && !suppressCloseHeroFlight && wPx > 1 && hPx > 1) {
+                    } else if (!closingNow && isPredictiveBackActive && originContainer != null && !suppressCloseHeroFlight && wPx > 1 && hPx > 1) {
                         if (!detailPredictiveFreezeRecorded[0]) {
                             detailPredictiveFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                             detailPredictiveFreezeLayer.alpha = 1f
                             detailPredictiveFreezeLayer.record(size = freezeSize) {
+                                drawRect(color = canvasBg)
                                 this@drawWithContent.drawContent()
                             }
                             detailPredictiveFreezeRecorded[0] = true
                         }
                         drawLayer(detailPredictiveFreezeLayer)
                         return@drawWithContent
-                    } else if (!isClosing && closeFreezeReadyState.value) {
+                    } else if (!closingNow && closeFreezeReadyState.value) {
                         closeFreezeReadyState.value = false
                     }
                     if (!isPredictiveBackActive && detailPredictiveFreezeRecorded[0]) {

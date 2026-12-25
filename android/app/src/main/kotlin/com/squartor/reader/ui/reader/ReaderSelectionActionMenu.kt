@@ -201,8 +201,6 @@ internal fun HighlightStyleAndColorPanel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(30.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidOrb)
                     .glassPressable(
                         onClick = onBackToCompact,
                         shape = CircleShape,
@@ -210,7 +208,9 @@ internal fun HighlightStyleAndColorPanel(
                         haptic = HapticFeedbackType.TextHandleMove,
                         isDarkSurface = glass.dark,
                         contentDescription = "返回快捷栏",
-                    ),
+                    )
+                    .clip(CircleShape)
+                    .background(glass.solidOrb),
             ) {
                 Icon(
                     imageVector = SquartorIcons.ChevronLeft,
@@ -226,10 +226,6 @@ internal fun HighlightStyleAndColorPanel(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .height(30.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (active) glass.solidSelectedFill else glass.solidCard,
-                        )
                         .glassPressable(
                             onClick = { onSelectStyle(st) },
                             shape = CircleShape,
@@ -237,6 +233,10 @@ internal fun HighlightStyleAndColorPanel(
                             haptic = null,
                             isDarkSurface = glass.dark,
                             contentDescription = st.label,
+                        )
+                        .clip(CircleShape)
+                        .background(
+                            if (active) glass.solidSelectedFill else glass.solidCard,
                         )
                         .padding(horizontal = 14.dp),
                 ) {
@@ -285,8 +285,6 @@ internal fun HighlightStyleAndColorPanel(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(CircleShape)
-                        .background(glass.solidOrb)
                         .glassPressable(
                             onClick = onDelete,
                             shape = CircleShape,
@@ -294,7 +292,9 @@ internal fun HighlightStyleAndColorPanel(
                             haptic = HapticFeedbackType.LongPress,
                             isDarkSurface = glass.dark,
                             contentDescription = "删除划线",
-                        ),
+                        )
+                        .clip(CircleShape)
+                        .background(glass.solidOrb),
                 ) {
                     Icon(
                         imageVector = SquartorIcons.DeleteOutline,
@@ -321,16 +321,16 @@ internal fun HighlightStyleAndColorPanel(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(32.dp)
-                        .clip(CircleShape)
-                        .background(beadColor)
-                        .semantics { contentDescription = swatch.defaultLabel }
                         .glassPressable(
                             onClick = { onSelectColor(swatch.argb) },
                             shape = CircleShape,
                             tier = GlassPressTier.Orb,
                             isDarkSurface = glass.dark,
                             contentDescription = swatch.defaultLabel,
-                        ),
+                        )
+                        .clip(CircleShape)
+                        .background(beadColor)
+                        .semantics { contentDescription = swatch.defaultLabel },
                 ) {
                     if (selected) {
                         Icon(
@@ -544,8 +544,6 @@ internal fun NoteEditorPanel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .height(30.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidSelectedFill)
                     .glassPressable(
                         onClick = onSave,
                         shape = CircleShape,
@@ -553,6 +551,8 @@ internal fun NoteEditorPanel(
                         haptic = HapticFeedbackType.TextHandleMove,
                         isDarkSurface = glass.dark,
                     )
+                    .clip(CircleShape)
+                    .background(glass.solidSelectedFill)
                     .padding(horizontal = 14.dp),
             ) {
                 Text(
@@ -632,8 +632,6 @@ private fun MoreActionPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
-            .clip(CircleShape)
-            .background(glass.solidCard)
             .glassPressable(
                 onClick = onClick,
                 shape = CircleShape,
@@ -641,6 +639,8 @@ private fun MoreActionPill(
                 haptic = HapticFeedbackType.TextHandleMove,
                 isDarkSurface = glass.dark,
             )
+            .clip(CircleShape)
+            .background(glass.solidCard)
             .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
         Icon(

@@ -48,6 +48,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -117,6 +118,7 @@ import kotlinx.coroutines.withContext
 
 /** Process-level one-shot guard so cold app launch runs at most one silent background update check. */
 private val hasAutoCheckedUpdatesThisProcess = AtomicBoolean(false)
+private val hasAutoCheckedAppReleaseThisProcess = AtomicBoolean(false)
 
 internal const val ANNOT_ZOOM_DOCK_RETREAT_OPEN_STIFFNESS =
     com.squartor.reader.ui.theme.SquartorMotion.DockRetreatOpenStiffness
@@ -412,10 +414,10 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     }
                 },
                 onRemoveTransientRecent = { bookId ->
-                    viewModel.removeRecentTransientBook(bookId)
+                    viewModel.removeRecentTransientBook(bookId, recordTombstone = true)
                 },
                 onClearTransientRecent = {
-                    viewModel.clearRecentTransientBooks()
+                    viewModel.clearRecentTransientBooks(recordTombstones = true)
                 },
                 onRemoveRecentBooks = { bookIds ->
                     viewModel.removeRecentReadingBooks(bookIds)
@@ -452,18 +454,30 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             recentFlipHost,
             comicExtensionEnabledForUpdates,
             novelExtensionEnabledForUpdates,
+            showComicUpdatesPage,
         ) {
             if (recentFlipHost != null) {
                 if (!anyOnlineExtensionEnabledForUpdates) {
                     recentFlipHost.comicUpdatesCountState.intValue = 0
-                } else {
-                    recentFlipHost.comicUpdatesCountState.intValue =
-                        com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
+                } else if (showComicUpdatesPage) {
+                    recentFlipHost.comicUpdatesCountState.intValue = 0
+                    withContext(Dispatchers.IO) {
+                        com.squartor.reader.ui.screens.OnlineComicUpdateStore.markUpdatesSeen(
                             context = updatesContext,
                             shelfBooks = displayTabBooks,
                             comicEnabled = comicExtensionEnabledForUpdates,
                             novelEnabled = novelExtensionEnabledForUpdates,
                         )
+                    }
+                } else {
+                    recentFlipHost.comicUpdatesCountState.intValue = withContext(Dispatchers.IO) {
+                        com.squartor.reader.ui.screens.OnlineComicUpdateStore.countUnseenPendingUpdates(
+                            context = updatesContext,
+                            shelfBooks = displayTabBooks,
+                            comicEnabled = comicExtensionEnabledForUpdates,
+                            novelEnabled = novelExtensionEnabledForUpdates,
+                        )
+                    }
                 }
             }
         }
@@ -522,25 +536,49 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     onComicDetailsFetched = recentFlipHost.onSyncLoadedComicDetails,
                     onNovelDetailsFetched = recentFlipHost.onSyncLoadedNovelDetails,
                     onProgress = { _, _, _ ->
-                        val count = com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
-                            context = updatesContext,
-                            shelfBooks = latestDisplayBooksForAutoCheck,
-                            comicEnabled = latestComicEnabledForAutoCheck,
-                            novelEnabled = latestNovelEnabledForAutoCheck,
-                        )
+                        val viewingUpdates = recentFlipHost.showComicUpdatesPageState.value
+                        val count = if (viewingUpdates) {
+                            com.squartor.reader.ui.screens.OnlineComicUpdateStore.markUpdatesSeen(
+                                context = updatesContext,
+                                shelfBooks = latestDisplayBooksForAutoCheck,
+                                comicEnabled = latestComicEnabledForAutoCheck,
+                                novelEnabled = latestNovelEnabledForAutoCheck,
+                            )
+                            0
+                        } else {
+                            com.squartor.reader.ui.screens.OnlineComicUpdateStore.countUnseenPendingUpdates(
+                                context = updatesContext,
+                                shelfBooks = latestDisplayBooksForAutoCheck,
+                                comicEnabled = latestComicEnabledForAutoCheck,
+                                novelEnabled = latestNovelEnabledForAutoCheck,
+                            )
+                        }
                         withContext(Dispatchers.Main.immediate) {
                             recentFlipHost.comicUpdatesCountState.intValue = count
                         }
                     },
                 )
             }
-            recentFlipHost.comicUpdatesCountState.intValue =
-                com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
-                    context = updatesContext,
-                    shelfBooks = latestDisplayBooksForAutoCheck,
-                    comicEnabled = latestComicEnabledForAutoCheck,
-                    novelEnabled = latestNovelEnabledForAutoCheck,
-                )
+            recentFlipHost.comicUpdatesCountState.intValue = if (recentFlipHost.showComicUpdatesPageState.value) {
+                withContext(Dispatchers.IO) {
+                    com.squartor.reader.ui.screens.OnlineComicUpdateStore.markUpdatesSeen(
+                        context = updatesContext,
+                        shelfBooks = latestDisplayBooksForAutoCheck,
+                        comicEnabled = latestComicEnabledForAutoCheck,
+                        novelEnabled = latestNovelEnabledForAutoCheck,
+                    )
+                }
+                0
+            } else {
+                withContext(Dispatchers.IO) {
+                    com.squartor.reader.ui.screens.OnlineComicUpdateStore.countUnseenPendingUpdates(
+                        context = updatesContext,
+                        shelfBooks = latestDisplayBooksForAutoCheck,
+                        comicEnabled = latestComicEnabledForAutoCheck,
+                        novelEnabled = latestNovelEnabledForAutoCheck,
+                    )
+                }
+            }
         }
         PredictiveBackSubpageHost(
             visible = showComicUpdatesPage,
@@ -600,6 +638,11 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     createShelfDockVisibleState.targetState = showCreateShelfFromDockState.value
     val createShelfDockRendered = createShelfDockVisibleState.currentState || createShelfDockVisibleState.targetState
     val folderImportOrbVisibilityState = remember { mutableFloatStateOf(1f) }
+    val folderImportLiveOrbRevealProviderState = remember { mutableStateOf<(() -> Float)?>(null) }
+    val folderImportOrbLandingTickState = remember { mutableIntStateOf(0) }
+    val folderImportOrbLandingMotionHost = remember {
+        com.squartor.reader.ui.glass.DockOrbLandingMotionHost()
+    }
     // 将 VitroGlassPopoverMenu 的原始回调与 Dock 实际隐藏状态解耦：
     // VSync N 的 SideEffect 仅写入 raw 状态并向 popoverHostState 注册条目；
     // LaunchedEffect(addMenuTargetVisible) 在 VSync N 绘制完成后、VSync N+1 重组前原子提交给 Dock，
@@ -667,6 +710,57 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 }
             }
     }
+    // Full-app unified physical spring for bottom Dock retreat (down) & rise (up) — 1:1 parity across
+    // Reader Hero (all tabs/subpages), Online Detail, Tab 2 Annotations Zoom, Tab 1 Series Modal,
+    // and Folder Import Selection Modal. Declared BEFORE dockContextualAction so onAnchorBoundsChanged
+    // strictly freezes the resting `+` orb rect and NEVER eats retreating / off-screen `(-10000)` coords!
+    val latestFolderScanOpen by rememberUpdatedState(folderScanPreview != null)
+    val unifiedDockShouldRetreat by remember(
+        sharedTopChromeHost,
+        shelfSeriesSheetOpenState,
+        shelfSeriesSheetRenderedState,
+        heroDockRetreatDepthProvider,
+        heroOverlayOpenTargetProvider,
+    ) {
+        derivedStateOf {
+            val heroDepth = heroDockRetreatDepthProvider?.invoke() ?: 0f
+            val heroOpen = heroOverlayOpenTargetProvider?.invoke() ?: false
+            heroOpen ||
+                heroDepth > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD ||
+                sharedTopChromeHost.tab2AnnotationsZoomOpenState.value ||
+                (
+                    sharedTopChromeHost.tab2AnnotationsZoomModalActive &&
+                        sharedTopChromeHost.tab2AnnotationsZoomDepthState.floatValue > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD
+                    ) ||
+                shelfSeriesSheetOpenState.value ||
+                (
+                    shelfSeriesSheetRenderedState.value &&
+                        sharedTopChromeHost.tab1SeriesModalDepthState.floatValue > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD
+                    ) ||
+                latestFolderScanOpen
+        }
+    }
+    val unifiedDockRetreatAnim = remember {
+        Animatable(if (unifiedDockShouldRetreat) 1f else 0f)
+    }
+    LaunchedEffect(unifiedDockShouldRetreat) {
+        val target = if (unifiedDockShouldRetreat) 1f else 0f
+        if (kotlin.math.abs(unifiedDockRetreatAnim.value - target) <=
+            com.squartor.reader.ui.theme.SquartorMotion.DockRetreatVisibilityThreshold
+        ) {
+            unifiedDockRetreatAnim.snapTo(target)
+        } else {
+            unifiedDockRetreatAnim.animateTo(
+                targetValue = target,
+                animationSpec = if (unifiedDockShouldRetreat) {
+                    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatDown
+                } else {
+                    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatUp
+                },
+            )
+        }
+    }
+
     val dockContextualAction = remember {
         DockContextualAction(
             icon = SquartorIcons.Add,
@@ -678,29 +772,50 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     showAddBookMenuState.value = !showAddBookMenuState.value
                 }
             },
-            onAnchorBoundsChanged = { rect -> addDockOrbBoundsState.value = rect },
+            onAnchorBoundsChanged = { rect ->
+                if (unifiedDockRetreatAnim.value <= 0.004f &&
+                    !folderImportPresentingState.value &&
+                    rect.left >= 0f &&
+                    rect.top >= 0f &&
+                    rect.width > 12f &&
+                    rect.height > 12f
+                ) {
+                    addDockOrbBoundsState.value = rect
+                }
+            },
             hideOrb = false,
             hideOrbProvider = {
                 if (selectedTabState.intValue == 0 || selectedTabState.intValue == 2) {
                     false
                 } else {
+                    val folderReveal = if (folderImportPresentingState.value) {
+                        folderImportLiveOrbRevealProviderState.value?.invoke() ?: folderImportOrbVisibilityState.floatValue
+                    } else {
+                        1f
+                    }
                     (addPopoverPresentingState.value && addOrbVisibilityState.floatValue < 0.99f) ||
-                        (folderImportPresentingState.value && folderImportOrbVisibilityState.floatValue < 0.99f)
+                        folderReveal < 0.99f
                 }
             },
             orbVisibilityProvider = {
                 if (selectedTabState.intValue == 0 || selectedTabState.intValue == 2) {
                     1f
                 } else {
-                    // Keep underlying Dock `+` orb strictly hidden (0f) while the `+` popover glass pane
-                    // is still rendering/closing so dockCaptureLayer NEVER captures a white `+` icon into
-                    // addMenuCompositeBackdrop (whose 26dp bevel refraction would otherwise project 4 white
-                    // dots onto the top/bottom/left/right border of the closing `+` orb!).
+                    // Keep underlying Dock `+` orb hidden while the `+` popover or FolderImport modal
+                    // owns the anchor, reading FolderImport's live reveal synchronously on the exact same
+                    // frame so there is ZERO coroutine lag and ZERO blank ghost frame on handoff.
                     val addVis = if (addPopoverPresentingState.value && addOrbVisibilityState.floatValue < 0.99f) 0f else 1f
-                    val folderVis = if (folderImportPresentingState.value && folderImportOrbVisibilityState.floatValue < 0.99f) 0f else 1f
+                    val folderReveal = if (folderImportPresentingState.value) {
+                        folderImportLiveOrbRevealProviderState.value?.invoke() ?: folderImportOrbVisibilityState.floatValue
+                    } else {
+                        1f
+                    }
+                    val folderVis = if (folderReveal < 0.99f) 0f else 1f
                     minOf(addVis, folderVis)
                 }
             },
+            orbLandingTickProvider = { folderImportOrbLandingTickState.intValue },
+            orbLandingMotionHost = folderImportOrbLandingMotionHost,
         )
     }
     val onDockTabSelected = remember {
@@ -759,53 +874,6 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         !isAnyBatchDockActive &&
         !shelfSeriesSheetOpenState.value
 
-    // Full-app unified physical spring for bottom Dock retreat (down) & rise (up) — 1:1 parity across
-    // Reader Hero (all tabs/subpages), Online Detail, Tab 2 Annotations Zoom, and Tab 1 Series Modal.
-    val unifiedDockShouldRetreat by remember(
-        sharedTopChromeHost,
-        shelfSeriesSheetOpenState,
-        shelfSeriesSheetRenderedState,
-        heroDockRetreatDepthProvider,
-        heroOverlayOpenTargetProvider,
-    ) {
-        derivedStateOf {
-            val heroDepth = heroDockRetreatDepthProvider?.invoke() ?: 0f
-            val heroOpen = heroOverlayOpenTargetProvider?.invoke() ?: false
-            heroOpen ||
-                heroDepth > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD ||
-                sharedTopChromeHost.tab2AnnotationsZoomOpenState.value ||
-                (
-                    sharedTopChromeHost.tab2AnnotationsZoomModalActive &&
-                        sharedTopChromeHost.tab2AnnotationsZoomDepthState.floatValue > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD
-                    ) ||
-                shelfSeriesSheetOpenState.value ||
-                (
-                    shelfSeriesSheetRenderedState.value &&
-                        sharedTopChromeHost.tab1SeriesModalDepthState.floatValue > ANNOT_ZOOM_DOCK_RISE_DEPTH_THRESHOLD
-                    )
-        }
-    }
-    val unifiedDockRetreatAnim = remember {
-        Animatable(if (unifiedDockShouldRetreat) 1f else 0f)
-    }
-    LaunchedEffect(unifiedDockShouldRetreat) {
-        val target = if (unifiedDockShouldRetreat) 1f else 0f
-        if (kotlin.math.abs(unifiedDockRetreatAnim.value - target) <=
-            com.squartor.reader.ui.theme.SquartorMotion.DockRetreatVisibilityThreshold
-        ) {
-            unifiedDockRetreatAnim.snapTo(target)
-        } else {
-            unifiedDockRetreatAnim.animateTo(
-                targetValue = target,
-                animationSpec = if (unifiedDockShouldRetreat) {
-                    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatDown
-                } else {
-                    com.squartor.reader.ui.theme.SquartorMotion.DockRetreatUp
-                },
-            )
-        }
-    }
-
     val docksRetreatedOffscreenState = remember(unifiedDockRetreatAnim) {
         derivedStateOf {
             unifiedDockRetreatAnim.value >= 0.995f
@@ -846,6 +914,14 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                         translationY =
                             com.squartor.reader.ui.theme.SquartorMotion.DockRetreatTravelDp.toPx() * slideT
                         alpha = computeUnifiedBottomDockRetreatAlpha(slideT)
+                    }
+                    .drawWithContent {
+                        // Once fully offscreen (alpha == 0f), skip drawing dockLayer so HWUI does
+                        // not keep pulling rootPreBlur -> rootBackdrop -> all Home RenderEffect
+                        // layers into `flush layers` while Detail/Reader is settled or opening!
+                        if (unifiedDockRetreatAnim.value < 0.995f) {
+                            drawContent()
+                        }
                     },
             ) {
     val sharedChevronHost = com.squartor.reader.ui.screens.LocalSharedPagerChevronHost.current
@@ -913,6 +989,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         importInProgress = importInProgress,
         importProgress = importProgress,
         importJustCompleted = importJustCompleted,
+        onCancelImport = { viewModel.cancelActiveImport() },
         readerFullyOpaque = readerFullyOpaque,
         dockCenterIconCenterXPxState = dockCenterIconCenterXPxState,
         dockBottom = dockBottom,
@@ -1051,7 +1128,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         items = addMenuPopoverItems,
     )
 
-    // 文件夹扫描导入：返回应用瞬间由 `+` 按钮形变展开的屏幕居中大号液态玻璃选书列表 (#3)
+    // 文件夹扫描导入：3 弹簧从静止 `+` 球一镜到底跳出/精准缩回原位 + 纯实心书箱 + Dock 行单「全选」球
     FolderImportSelectionModal(
         previewState = folderScanPreview,
         existingBooks = displayTabBooks,
@@ -1061,6 +1138,11 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         backdrop = activeDockBackdrop ?: if (needRootBackdrop) rootBackdrop else null,
         onPresentingChanged = { folderImportPresentingState.value = it },
         onOrbVisibilityChanged = { folderImportOrbVisibilityState.floatValue = it },
+        onBindLiveOrbRevealProvider = { folderImportLiveOrbRevealProviderState.value = it },
+        onOrbLandingImpact = { folderImportOrbLandingTickState.intValue += 1 },
+        orbLandingMotionHost = folderImportOrbLandingMotionHost,
+        dockRetreatSlideProvider = liveDockRetreatSlideProvider,
+        dockShouldRetreatProvider = { unifiedDockShouldRetreat },
         onDismiss = { viewModel.dismissFolderScanPreview() },
         onConfirmImport = onConfirmFolderImport,
     )
@@ -1231,7 +1313,11 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                             ) {
                                 Text(
                                     text = "创建",
-                                    color = if (canConfirmCreate) Color.White else palette.text.copy(alpha = 0.36f),
+                                    color = if (canConfirmCreate) {
+                                        com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill)
+                                    } else {
+                                        palette.text.copy(alpha = 0.36f)
+                                    },
                                     style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
                                     maxLines = 1,
                                 )
@@ -1356,11 +1442,12 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                                     maxLines = 1,
                                 )
                             }
+                            val goEnableFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight)
                             Box(
                                 modifier = Modifier
                                     .height(40.dp)
                                     .clip(CircleShape)
-                                    .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight))
+                                    .background(goEnableFill)
                                     .clickable {
                                         viewModel.dismissAllFilesOnboardingPrompt(openSettings = true)
                                     }
@@ -1369,7 +1456,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                             ) {
                                 Text(
                                     text = "去开启",
-                                    color = Color.White,
+                                    color = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(goEnableFill),
                                     style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
                                     maxLines = 1,
                                 )
@@ -1380,6 +1467,47 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             }
         }
     }
+
+    // 冷启动静默检查 GitHub Release 应用新版本（受 `autoCheckUpdatesOnStartup` 开关控制，100% 应用内下载安装，绝不跳转浏览器）
+    val appUpdateContext = androidx.compose.ui.platform.LocalContext.current
+    val currentAppVersionName = remember(appUpdateContext) { resolveAppVersionName(appUpdateContext) }
+    var appUpdateSheetResult by remember {
+        mutableStateOf<com.squartor.reader.ui.screens.AboutUpdateCheckResult?>(null)
+    }
+    val appUpdateDownloadController = com.squartor.reader.ui.screens.rememberAppUpdateDownloadController(
+        context = appUpdateContext,
+        currentVersionName = currentAppVersionName,
+    )
+    LaunchedEffect(style.autoCheckUpdatesOnStartup, isLoadingApp, allFilesPromptVisible) {
+        if (!style.autoCheckUpdatesOnStartup || isLoadingApp || allFilesPromptVisible) return@LaunchedEffect
+        if (hasAutoCheckedAppReleaseThisProcess.get()) return@LaunchedEffect
+        delay(3_500L)
+        if (!hasAutoCheckedAppReleaseThisProcess.compareAndSet(false, true)) return@LaunchedEffect
+        val result = withContext(Dispatchers.IO) {
+            com.squartor.reader.ui.screens.fetchLatestGithubRelease(currentAppVersionName)
+        }
+        if (result.errorMessage == null && result.hasUpdate && !result.apkDownloadUrl.isNullOrBlank()) {
+            appUpdateSheetResult = result
+        }
+    }
+    BackHandler(enabled = appUpdateSheetResult != null) {
+        appUpdateDownloadController.reset()
+        appUpdateSheetResult = null
+    }
+    com.squartor.reader.ui.screens.AppUpdateReleaseSheet(
+        updateResult = appUpdateSheetResult,
+        currentVersionName = currentAppVersionName,
+        palette = palette,
+        backdrop = activeDockBackdrop ?: if (needRootBackdrop) rootBackdrop else null,
+        downloadState = appUpdateDownloadController.state,
+        onDismiss = {
+            appUpdateDownloadController.reset()
+            appUpdateSheetResult = null
+        },
+        onCancelDownload = { appUpdateDownloadController.cancel() },
+        onStartDownload = { res -> appUpdateDownloadController.startDownload(res) },
+        onLaunchInstall = { ready -> appUpdateDownloadController.launchInstall(ready) },
+    )
 
     // 错误提示横幅
     errorMessage?.let { msg ->

@@ -93,6 +93,7 @@ internal fun rememberMainFrozenTabSnapshot(
     dailyTotals: Map<String, Int>,
     shouldFreezeBackgroundTabs: Boolean,
     shouldFreezeBackgroundTabsState: State<Boolean>? = null,
+    deferRemovalWhileFrozenState: State<Boolean>? = null,
 ): MainFrozenTabSnapshot {
     val frozenTabHolder = remember {
         object {
@@ -112,12 +113,20 @@ internal fun rememberMainFrozenTabSnapshot(
     } else {
         shouldFreezeBackgroundTabsState?.value ?: shouldFreezeBackgroundTabs
     }
+    val deferRemovalNow = if (freezeNow && books.size < snapBooks.size) {
+        deferRemovalWhileFrozenState?.value == true
+    } else {
+        false
+    }
     // Order-independent structural/meta check while frozen so `lastReadAtMillis` re-sorting when opening
     // another book (or flushing pending patches) NEVER unfreezes `displayTabBooks` or jumps Hero mid-flight.
+    // When removing a book from inside Online Detail over Shelf (`deferRemovalNow`), keep the old
+    // Shelf order frozen until Detail finishes its clean fade & unfreezes so the removed book visibly
+    // fades out in place and neighbors spring-glide left to fill the gap (zero flash!).
     val structuralOrMetaChanged = if (books === snapBooks) {
         false
     } else if (books.size != snapBooks.size) {
-        true
+        !deferRemovalNow
     } else if (!freezeNow) {
         books.indices.any { idx ->
             val a = books[idx]
@@ -376,10 +385,14 @@ internal fun rememberMainStartupPreload(
                 // to ANY active tab slide, Detail open, Reader open, or Home flip!
                 var decodedAny = false
                 for (chunk in missingThumbs.chunked(4)) {
-                    if (isTabPagerTransitioningState?.value == true || isAnyInteractionBusyState?.value == true) {
+                    if (isTabPagerTransitioningState?.value == true ||
+                        isAnyInteractionBusyState?.value == true ||
+                        AppInteractionQuietGate.isInteractionBusy()
+                    ) {
                         snapshotFlow {
                             isTabPagerTransitioningState?.value != true && isAnyInteractionBusyState?.value != true
                         }.first { it }
+                        AppInteractionQuietGate.awaitQuiet()
                         delay(260L)
                     }
                     CoverAssetCache.preloadBooks(
@@ -392,10 +405,14 @@ internal fun rememberMainStartupPreload(
                     delay(260L)
                 }
                 if (decodedAny) {
-                    if (isTabPagerTransitioningState?.value == true || isAnyInteractionBusyState?.value == true) {
+                    if (isTabPagerTransitioningState?.value == true ||
+                        isAnyInteractionBusyState?.value == true ||
+                        AppInteractionQuietGate.isInteractionBusy()
+                    ) {
                         snapshotFlow {
                             isTabPagerTransitioningState?.value != true && isAnyInteractionBusyState?.value != true
                         }.first { it }
+                        AppInteractionQuietGate.awaitQuiet()
                         delay(220L)
                     }
                     shelfCoverBurstGen++

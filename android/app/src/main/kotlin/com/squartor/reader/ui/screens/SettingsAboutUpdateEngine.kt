@@ -184,6 +184,13 @@ internal val OpenSourceLibraries = listOf(
         description = "iOS 风格原生光学线宽矢量图标体系",
         url = "https://framework7.io/icons/",
     ),
+    AboutOpenSourceLib(
+        name = "ArtCNN",
+        version = "C4F16 / C4F32 DS",
+        license = "MIT",
+        description = "轻量级 2× 动漫/漫画卷积神经网络超分辨率模型权重",
+        url = "https://github.com/Artoriuz/ArtCNN",
+    ),
 )
 
 internal fun compareSemanticVersion(remote: String, local: String): Int {
@@ -384,7 +391,10 @@ internal fun launchApkInstaller(context: Context, apkFile: File): ApkInstallLaun
     }.getOrDefault(ApkInstallLaunchResult.Failed)
 }
 
-internal fun fetchLatestGithubRelease(currentVersion: String): AboutUpdateCheckResult {
+internal fun fetchLatestGithubRelease(
+    currentVersion: String,
+    forceShowLatestAsUpdate: Boolean = false,
+): AboutUpdateCheckResult {
     return runCatching {
         val conn = (URL(SQUARTOR_GITHUB_API_LATEST_RELEASE).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -411,7 +421,7 @@ internal fun fetchLatestGithubRelease(currentVersion: String): AboutUpdateCheckR
                     publishedDate = "",
                     releaseNotes = "",
                     releaseUrl = SQUARTOR_GITHUB_RELEASES_URL,
-                    errorMessage = "GitHub 接口返回状态码 $code，请稍后重试或直接在浏览器查看。",
+                    errorMessage = "GitHub 接口返回状态码 $code，请稍后重试。",
                 )
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -421,7 +431,8 @@ internal fun fetchLatestGithubRelease(currentVersion: String): AboutUpdateCheckR
             val published = json.optString("published_at").take(10)
             val htmlUrl = json.optString("html_url").ifBlank { SQUARTOR_GITHUB_RELEASES_URL }
             val apkAsset = selectReleaseApkAsset(json.optJSONArray("assets"))
-            val hasNew = tag.isNotBlank() && compareSemanticVersion(tag, currentVersion) > 0
+            val hasNew = (tag.isNotBlank() && compareSemanticVersion(tag, currentVersion) > 0) ||
+                (forceShowLatestAsUpdate && apkAsset != null)
             AboutUpdateCheckResult(
                 latestVersion = tag.ifBlank { "v$currentVersion" },
                 hasUpdate = hasNew,

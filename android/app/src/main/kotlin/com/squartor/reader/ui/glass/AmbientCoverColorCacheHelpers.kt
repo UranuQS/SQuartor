@@ -123,24 +123,39 @@ internal object OklabSpace {
 }
 
 /**
+ * Shared OKLCH discriminator separating clean sunlit yellow/gold (`H in 72°..114°`, high lightness
+ * `L >= 0.68`, clean chroma `C >= 0.075`) from murky dark olive, khaki, or brown wood tones.
+ * Clean sunlit yellow stays luminous honey-gold (`#F7C23A` / `#F4BA2B`) paired with adaptive
+ * deep charcoal foreground ink (`#141416`, WCAG > 10:1) rather than being crushed into muddy brown.
+ */
+internal fun isCleanSunlitYellowOklch(l: Double, c: Double, h: Double): Boolean =
+    h in 72.0..114.0 && l >= 0.68 && c >= 0.075
+
+/**
  * Single source of truth for OKLCH cover-seed hue/chroma refinement shared by
  * `MainThemeAndAppearanceHost` (global `AppPalette` for Dock/top-bar dots/Settings) and
  * `ReadingNowHeroCardComponents` (`继续阅读` CTA capsule & reading bar chart):
+ * - Clean sunlit yellow/gold (`isCleanSunlitYellowOklch`) stays bright honey-gold (`L = 0.84, H = 80°..92°`)
+ *   under the A1 adaptive-ink policy instead of collapsing into dark olive/brown;
+ * - Murky brown/ochre/dark-olive hues (`46°..118°` excluding clean sunlit yellow) restrain to
+ *   refined warm mocha-espresso (`C = 0.048, H = 56°`);
  * - Pastel sakura pink (`L >= 0.76, H in 315..360 or 0..20`) refines to camellia rose (`352°`)
  *   instead of collapsing into muddy cool purple when darkened;
- * - Bright yellow-lime (`H in 82..118`) refines to honey gold (`72°`);
  * - Pale lime-green (`H in 118..132`) refines to crisp celadon mint (`>= 134°`).
  */
 internal fun refineCoverOklchSeed(rawColor: Color): Triple<Double, Double, Double> {
     val (l0, c0, h0) = OklabSpace.colorToOklch(rawColor)
-    // Brown/wood/ochre/yellow hues (`46°..118°`) turn into harsh poop-brown when darkened at high
-    // chroma for CTA contrast; restrain strictly to refined warm mocha-espresso (`C = 0.048, H = 56°`)
-    // while leaving all blue/cyan/purple/pink/red/green hues 100% untouched.
-    val isBrownYellow = h0 in 46.0..118.0
+    val isSunlitYellow = isCleanSunlitYellowOklch(l0, c0, h0)
+    val isMuddyBrownOlive = h0 in 46.0..118.0 && !isSunlitYellow
     val isPaleLimeGreen = h0 in 118.0..132.0 && l0 >= 0.82
     val isPastelPink = l0 >= 0.76 && (h0 >= 315.0 || h0 <= 20.0)
     return when {
-        isBrownYellow -> Triple(0.52, 0.048, 56.0)
+        isSunlitYellow -> Triple(
+            0.84,
+            (c0 * 1.12).coerceIn(0.140, 0.162),
+            h0.coerceIn(80.0, 92.0),
+        )
+        isMuddyBrownOlive -> Triple(0.52, 0.048, 56.0)
         isPaleLimeGreen -> Triple(
             0.54,
             (c0 * 1.15).coerceIn(0.115, 0.145),
@@ -474,9 +489,19 @@ internal suspend fun CoverAssetCache.loadWaterfallTileOnly(book: BookEntry): Boo
                 bmp.gainmap = null
             }
             var retainedAsThumb = false
+            val cKey = colorCacheKey(book)
             try {
                 cachedCoverPathByBookId[book.id] = path
                 bakeWaterfallSharpTile(book.id, bmp)
+                // Also extract cover vibrant colors while `bmp` is already decoded in software RAM so
+                // tapping any Shelf/Waterfall book opens Detail with its exact cover accent on Frame 0
+                // (zero 400ms global-yellow -> true-cover-color snap!).
+                if (!colorCache.containsKey(cKey) || !secondaryColorCache.containsKey(cKey)) {
+                    extractVibrantColorPair(bmp)?.let { pair ->
+                        colorCache[cKey] = pair.first
+                        secondaryColorCache[cKey] = pair.second
+                    }
+                }
                 // Keep the already-decoded rectangular RGB_565 cover in thumbCache if absent so
                 // Stats surrounding echo covers & Shelf tiles hit 100% RAM cache on Frame 0 with
                 // zero extra disk I/O and zero rounded-corner artifacts!
@@ -571,7 +596,8 @@ internal suspend fun CoverAssetCache.loadInternal(
     val existingThumb = thumbCache.get(book.id)
     val hasThumb = cachedCoverPathByBookId[book.id] == path && existingThumb != null
     val needsTileNow = bakeWaterfallTile && waterfallSharpTileCache.get(book.id) == null
-    if (!includeExtendedAssets && hasThumb && !needsTileNow) {
+    val needsColorNow = !colorCache.containsKey(cKey)
+    if (!includeExtendedAssets && hasThumb && !needsTileNow && !needsColorNow) {
         return false
     }
     val hasSharpThumb = hasThumb && isThumbSharp(book.id, existingThumb)

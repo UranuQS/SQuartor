@@ -37,6 +37,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -129,13 +131,11 @@ internal fun LiquidDockActionOrb(
     rimStrokeWidthPx: Float,
     orbRingAlphaAnim: Animatable<Float, AnimationVector1D>,
     orbRingProgressAnim: Animatable<Float, AnimationVector1D>,
-    progressRingStrokePx: Float,
-    cachedProgressArcStroke: Stroke,
-    cachedProgressGlowStroke: Stroke,
     showImportCompletedCheck: Boolean,
     importSpinScale: Float,
     importSpinActive: Boolean,
     importSpinAngle: Animatable<Float, AnimationVector1D>,
+    onCancelImport: (() -> Unit)? = null,
     lastReportedOrbBoundsState: MutableState<Rect?>,
     performConfirmHaptic: () -> Unit,
     onBatchExit: () -> Unit,
@@ -152,9 +152,11 @@ internal fun LiquidDockActionOrb(
     onHomeToggleSearchFace: (() -> Unit)? = null,
     shelfScrollToTopModeState: State<Boolean>? = null,
     onShelfScrollToTop: (() -> Unit)? = null,
+    accentPaletteProvider: (() -> AppPalette)? = null,
     zeroLayoutMode: Boolean = false,
 ) {
     val latestImportSpinActive = rememberUpdatedState(importSpinActive)
+    val latestOnCancelImport = rememberUpdatedState(onCancelImport)
     val currentBatchMode by rememberUpdatedState(batchMode)
     val currentBatchExit by rememberUpdatedState(onBatchExit)
     val latestOnOrbPressDown by rememberUpdatedState(onOrbPressDown)
@@ -348,6 +350,7 @@ internal fun LiquidDockActionOrb(
     val latestActionOnClick by rememberUpdatedState(activeAction?.onClick)
     val latestOrbVisibilityProvider by rememberUpdatedState(activeAction?.orbVisibilityProvider)
     val latestHideOrbProvider by rememberUpdatedState(activeAction?.hideOrbProvider)
+    val latestOrbLandingTickProvider by rememberUpdatedState(activeAction?.orbLandingTickProvider)
     val staticHideOrb = activeAction?.hideOrb == true
     val popoverHidingOrbState = remember(staticHideOrb) {
         derivedStateOf {
@@ -405,21 +408,54 @@ internal fun LiquidDockActionOrb(
         active = useLiveVitroOrb && actionGlassAttachedState.value && !orbGlassHiddenState.value,
     )
     val orbLandScale = remember { Animatable(1f) }
+    val orbLandOffsetY = remember { Animatable(0f) }
+    val liquidWavePhaseState = remember { mutableFloatStateOf(0f) }
     val actionPressScaleAnim = remember { Animatable(1f) }
     var orbPressDownMs by remember { mutableLongStateOf(0L) }
     val orbPressScaleJobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     val actionPressScaleState = actionPressScaleAnim.asState()
+    val prominentLiquidColor = remember(palette, appIsLight) {
+        resolveAppleSolidAccentFill(palette, !appIsLight)
+    }
+    val latestProminentLiquidColor by rememberUpdatedState(prominentLiquidColor)
+    val orbLandingMotionHost = activeAction?.orbLandingMotionHost
+    if (orbLandingMotionHost != null) {
+        SideEffect {
+            orbLandingMotionHost.offsetYPxProvider = { orbLandOffsetY.value }
+            orbLandingMotionHost.scaleProvider = { orbLandScale.value }
+        }
+        DisposableEffect(orbLandingMotionHost) {
+            onDispose {
+                orbLandingMotionHost.offsetYPxProvider = { 0f }
+                orbLandingMotionHost.scaleProvider = { 1f }
+            }
+        }
+    }
     if (dockFusionGeo != null) {
         SideEffect {
             dockFusionGeo.orbScaleProvider = {
                 (orbLandScale.value * actionPressScaleState.value).coerceIn(0.6f, 1.35f)
             }
+            dockFusionGeo.orbLandOffsetYPxProvider = { orbLandOffsetY.value }
             dockFusionGeo.orbVisibleProvider = {
                 actionGlassAttachedState.value &&
                     actionGlassVisibleState.value &&
                     !orbGlassHiddenState.value &&
                     effectiveOrbPresenceState.value > 0.02f
             }
+            dockFusionGeo.orbLiquidProgressProvider = { orbRingProgressAnim.value.coerceIn(0f, 1f) }
+            dockFusionGeo.orbLiquidPhaseProvider = { liquidWavePhaseState.floatValue }
+            dockFusionGeo.orbLiquidAlphaProvider = {
+                if (!currentBatchMode &&
+                    !orbGlassHiddenState.value &&
+                    effectiveOrbPresenceState.value > 0.02f
+                ) {
+                    orbRingAlphaAnim.value.coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+            }
+            dockFusionGeo.orbLiquidColorProvider = { latestProminentLiquidColor }
         }
         DisposableEffect(dockFusionGeo) {
             onDispose {
@@ -431,7 +467,7 @@ internal fun LiquidDockActionOrb(
         derivedStateOf { abs(orbDragX.value) >= 1.5f || abs(orbDragY.value) >= 1.5f }
     }
     val isOrbLandBouncing by remember {
-        derivedStateOf { kotlin.math.abs(orbLandScale.value - 1f) > 0.002f }
+        derivedStateOf { kotlin.math.abs(orbLandScale.value - 1f) > 0.002f || abs(orbLandOffsetY.value) > 0.25f }
     }
     val popoverOrbHidden by remember(batchMode, staticHideOrb) {
         derivedStateOf {
@@ -448,6 +484,7 @@ internal fun LiquidDockActionOrb(
         if (!orbSlotActiveState.value) {
             popoverOrbArmed = false
             orbLandScale.snapTo(1f)
+            orbLandOffsetY.snapTo(0f)
         } else if (popoverOrbLanded) {
             if (popoverOrbArmed && orbLandScale.value != 1f) {
                 orbLandScale.snapTo(1f)
@@ -456,6 +493,70 @@ internal fun LiquidDockActionOrb(
         } else {
             popoverOrbArmed = true
         }
+    }
+
+    val landImpactDensity = LocalDensity.current
+    val liquidWaveClockActive by remember(batchMode, importSpinActive, showImportCompletedCheck) {
+        derivedStateOf {
+            !batchMode &&
+                !orbGlassHiddenState.value &&
+                effectiveOrbPresenceState.value > 0.02f &&
+                (importSpinActive || showImportCompletedCheck || orbRingAlphaAnim.value > 0.005f)
+        }
+    }
+    LaunchedEffect(liquidWaveClockActive) {
+        if (!liquidWaveClockActive) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((frameNanos - lastNanos) * 1e-9f).coerceIn(0f, 0.05f)
+                    val next = liquidWavePhaseState.floatValue + dt * 2.5f
+                    liquidWavePhaseState.floatValue = if (next >= (kotlin.math.PI * 200.0).toFloat()) {
+                        next % (kotlin.math.PI * 2.0).toFloat()
+                    } else {
+                        next
+                    }
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+    val dryImportInk = remember(appIsLight) {
+        if (!appIsLight) Color(0xFFF5F5F7) else Color(0xFF1D1D1F)
+    }
+    val submergedImportInk = remember(prominentLiquidColor) {
+        resolveAppleSolidAccentOnInk(prominentLiquidColor)
+    }
+    LaunchedEffect(Unit) {
+        var lastTick = Snapshot.withoutReadObservation { latestOrbLandingTickProvider?.invoke() ?: 0 }
+        snapshotFlow { latestOrbLandingTickProvider?.invoke() ?: 0 }
+            .collect { tick ->
+                if (tick != lastTick) {
+                    lastTick = tick
+                    val dipVelPxPerSec = with(landImpactDensity) { 105.dp.toPx() }
+                    launch {
+                        orbLandScale.stop()
+                        // Velocity-matched C1 compression & settle from exact 1.0f (ZERO snapTo!):
+                        // runs in 0.000px lockstep with the melting modal proxy circle, smoothly
+                        // cushioning 1.0 -> ~0.945 -> 1.0 with zero pause and zero ghosting.
+                        orbLandScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.58f, stiffness = 340f),
+                            initialVelocity = -2.2f,
+                        )
+                    }
+                    launch {
+                        orbLandOffsetY.stop()
+                        // Velocity-matched C1 downward cushion from exact 0dp (~+3.0dp -> 0dp).
+                        orbLandOffsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.60f, stiffness = 310f),
+                            initialVelocity = dipVelPxPerSec,
+                        )
+                    }
+                }
+            }
     }
 
     LaunchedEffect(actionEnabledState) {
@@ -618,6 +719,8 @@ internal fun LiquidDockActionOrb(
                                         performConfirmHaptic()
                                         if (currentBatchMode) {
                                             currentBatchExit()
+                                        } else if (latestImportSpinActive.value && latestOnCancelImport.value != null) {
+                                            latestOnCancelImport.value?.invoke()
                                         } else if (latestStatsDualWallActive.value && latestStatsToggleWallFace.value != null) {
                                             latestStatsToggleWallFace.value?.invoke()
                                         } else if (latestHomeSearchModeActive.value && latestHomeToggleSearchFace.value != null) {
@@ -704,6 +807,7 @@ internal fun LiquidDockActionOrb(
                         // arrange() -> clear(pane) via Glass.Identity instead of skipping draw() and
                         // leaving a frozen orb/plus pixel ghost in the backdrop.
                         alpha = if (orbGlassHiddenState.value && vitroBackdrop != null) 1f else effectiveOrbPresenceState.value
+                        translationY = orbLandOffsetY.value
                     }
                     .drawBehind {
                         val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
@@ -807,8 +911,13 @@ internal fun LiquidDockActionOrb(
                         intensity = 1.15f,
                     ),
             ) {
+                val showFallbackImportFill = !useFusedAgslOrb &&
+                    !batchMode &&
+                    !orbGlassHiddenState.value &&
+                    effectiveOrbPresenceState.value > 0.02f &&
+                    orbRingAlphaAnim.value > 0.005f
                 if ((!useFusedAgslOrb && actionGlassAttachedState.value && !orbGlassHiddenState.value && vitroBackdrop != null) ||
-                    (!batchMode && orbRingAlphaAnim.value > 0.005f)
+                    showFallbackImportFill
                 ) {
                     Canvas(modifier = Modifier.matchParentSize()) {
                         val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
@@ -875,54 +984,29 @@ internal fun LiquidDockActionOrb(
                                 }
                             }
                         }
-                        val ringAlpha = orbRingAlphaAnim.value.coerceIn(0f, 1f)
-                        if (!batchMode && ringAlpha > 0.005f && size.minDimension > 8f) {
-                            val ringInset = 2.4.dp.toPx() + progressRingStrokePx * 0.5f
-                            val ringDiameter = (size.minDimension - ringInset * 2f).coerceAtLeast(1f)
-                            val arcTopLeft = Offset(
-                                (size.width - ringDiameter) * 0.5f,
-                                (size.height - ringDiameter) * 0.5f,
+                        val fillAlpha = orbRingAlphaAnim.value.coerceIn(0f, 1f)
+                        if (!useFusedAgslOrb &&
+                            !batchMode &&
+                            !orbGlassHiddenState.value &&
+                            effectiveOrbPresenceState.value > 0.02f &&
+                            fillAlpha > 0.005f &&
+                            size.minDimension > 8f
+                        ) {
+                            val p = orbRingProgressAnim.value.coerceIn(0f, 1f)
+                            val radius = (size.minDimension * 0.5f - 1.5.dp.toPx()).coerceAtLeast(1f)
+                            val orbPrimary = (accentPaletteProvider?.invoke() ?: palette).primary
+                            drawCircle(
+                                color = orbPrimary.copy(alpha = (0.22f * p * fillAlpha).coerceIn(0f, 0.35f)),
+                                radius = radius,
+                                center = Offset(size.width * 0.5f, size.height * 0.5f),
                             )
-                            val arcSize = Size(ringDiameter, ringDiameter)
-                            val sweepAngle = orbRingProgressAnim.value.coerceIn(0f, 1f) * 360f
-                            val trackAlpha = (0.16f + (0.22f - 0.16f) * darkFrac) * ringAlpha
-                            drawArc(
-                                color = palette.primary.copy(alpha = trackAlpha),
-                                startAngle = 0f,
-                                sweepAngle = 360f,
-                                useCenter = false,
-                                topLeft = arcTopLeft,
-                                size = arcSize,
-                                style = cachedProgressArcStroke,
-                            )
-                            if (sweepAngle > 1f) {
-                                drawArc(
-                                    color = palette.primary.copy(alpha = 0.24f * ringAlpha),
-                                    startAngle = -90f,
-                                    sweepAngle = sweepAngle,
-                                    useCenter = false,
-                                    topLeft = arcTopLeft,
-                                    size = arcSize,
-                                    style = cachedProgressGlowStroke,
-                                )
-                            }
-                            if (sweepAngle > 0.5f) {
-                                drawArc(
-                                    color = palette.primary.copy(alpha = 0.94f * ringAlpha),
-                                    startAngle = -90f,
-                                    sweepAngle = sweepAngle,
-                                    useCenter = false,
-                                    topLeft = arcTopLeft,
-                                    size = arcSize,
-                                    style = cachedProgressArcStroke,
-                                )
-                            }
                         }
                     }
                 }
                 if (useFusedAgslOrb || showOrbIconState.value) {
                     val orbIconMode = when {
                         !batchMode && showImportCompletedCheck -> DockOrbIconMode.IMPORT_COMPLETE
+                        !batchMode && importSpinActive -> DockOrbIconMode.IMPORT_CANCEL
                         else -> DockOrbIconMode.ACTION
                     }
                     AnimatedContent(
@@ -941,22 +1025,34 @@ internal fun LiquidDockActionOrb(
                                 scaleY = activeScale
                             },
                         transitionSpec = {
-                            if (targetState == DockOrbIconMode.IMPORT_COMPLETE) {
-                                (fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)) + scaleIn(
-                                    initialScale = 0.62f,
-                                    animationSpec = spring(dampingRatio = 0.64f, stiffness = 440f),
-                                )) togetherWith (fadeOut(tween(durationMillis = 150)) + scaleOut(
-                                    targetScale = 0.70f,
-                                    animationSpec = tween(durationMillis = 150),
-                                ))
-                            } else {
-                                (fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) + scaleIn(
-                                    initialScale = 0.72f,
-                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-                                )) togetherWith (fadeOut(tween(durationMillis = 160)) + scaleOut(
-                                    targetScale = 0.72f,
-                                    animationSpec = tween(durationMillis = 160),
-                                ))
+                            when (targetState) {
+                                DockOrbIconMode.IMPORT_COMPLETE -> {
+                                    (fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)) + scaleIn(
+                                        initialScale = 0.56f,
+                                        animationSpec = spring(dampingRatio = 0.60f, stiffness = 440f),
+                                    )) togetherWith (fadeOut(tween(durationMillis = 140)) + scaleOut(
+                                        targetScale = 0.64f,
+                                        animationSpec = tween(durationMillis = 140),
+                                    ))
+                                }
+                                DockOrbIconMode.IMPORT_CANCEL -> {
+                                    (fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) + scaleIn(
+                                        initialScale = 0.72f,
+                                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+                                    )) togetherWith (fadeOut(tween(durationMillis = 140)) + scaleOut(
+                                        targetScale = 0.72f,
+                                        animationSpec = tween(durationMillis = 140),
+                                    ))
+                                }
+                                else -> {
+                                    (fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) + scaleIn(
+                                        initialScale = 0.72f,
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                                    )) togetherWith (fadeOut(tween(durationMillis = 160)) + scaleOut(
+                                        targetScale = 0.72f,
+                                        animationSpec = tween(durationMillis = 160),
+                                    ))
+                                }
                             }
                         },
                         label = "dockOrbIconMorph",
@@ -975,11 +1071,27 @@ internal fun LiquidDockActionOrb(
                                     modifier = Modifier.size(23.dp),
                                 )
                             }
+                            DockOrbIconMode.IMPORT_CANCEL -> {
+                                LiquidDockVectorTintIcon(
+                                    imageVector = SquartorIcons.Close,
+                                    contentDescription = "取消导入",
+                                    tintProvider = {
+                                        val submergeT = dockSmoothstep01(0.40f, 0.58f, orbRingProgressAnim.value) *
+                                            orbRingAlphaAnim.value.coerceIn(0f, 1f)
+                                        lerpColor(dryImportInk, submergedImportInk, submergeT)
+                                    },
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                             DockOrbIconMode.IMPORT_COMPLETE -> {
-                                Icon(
+                                LiquidDockVectorTintIcon(
                                     imageVector = SquartorIcons.Check,
                                     contentDescription = "导入完成",
-                                    tint = palette.primary,
+                                    tintProvider = {
+                                        val submergeT = dockSmoothstep01(0.40f, 0.58f, orbRingProgressAnim.value) *
+                                            orbRingAlphaAnim.value.coerceIn(0f, 1f)
+                                        lerpColor(dryImportInk, submergedImportInk, submergeT)
+                                    },
                                     modifier = Modifier.size(23.dp),
                                 )
                             }
@@ -1001,7 +1113,7 @@ internal fun LiquidDockActionOrb(
                                                 contentDescription = if (isStatsDualWallActive || isHomeSearchModeActive || isShelfScrollToTopActive || batchMode) null else displayAction.contentDescription,
                                                 tintProvider = {
                                                     if (latestImportSpinActive.value) {
-                                                        palette.primary
+                                                        (accentPaletteProvider?.invoke() ?: palette).primary
                                                     } else {
                                                         val df = resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value)
                                                         if (appIsLight) {
@@ -1041,9 +1153,10 @@ internal fun LiquidDockActionOrb(
                                                 contentDescription = if (isShelfScrollToTopActive) "回到顶部" else null,
                                                 tintProvider = {
                                                     val df = resolveAdaptiveInkDarkFrac(darkSurfaceFracState.value)
+                                                    val effPalette = accentPaletteProvider?.invoke() ?: palette
                                                     lerpColor(
-                                                        resolveAppleCrispAccentInk(palette, false),
-                                                        resolveAppleCrispAccentInk(palette, true),
+                                                        resolveAppleCrispAccentInk(effPalette, false),
+                                                        resolveAppleCrispAccentInk(effPalette, true),
                                                         df,
                                                     )
                                                 },

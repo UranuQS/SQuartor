@@ -20,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -92,6 +91,7 @@ internal class ReaderInteractionState {
     var tocShowsBookmarks by mutableStateOf(false)
     var bookmarkPulseSeq by mutableIntStateOf(0)
     var activeImageViewer by mutableStateOf<ReaderImageViewerState?>(null)
+    var activeImageViewerCurrentSrc by mutableStateOf<String?>(null)
     var isImageViewerClosing by mutableStateOf(false)
     var activeFootnote by mutableStateOf<ReaderFootnoteState?>(null)
     var footnoteMorphPresenting by mutableStateOf(false)
@@ -132,7 +132,6 @@ internal class ReaderInteractionState {
     var dictionaryResult by mutableStateOf<DictionaryLookupResult?>(null)
     var isLoadingDictionary by mutableStateOf(false)
     var activeQuoteCardText by mutableStateOf<String?>(null)
-    var recapDismissed by mutableStateOf(false)
 
     val isSideOverlayOpen: Boolean
         get() = overlayState == ReaderOverlayState.Toc ||
@@ -171,12 +170,14 @@ internal class ReaderInteractionState {
             overlayState = ReaderOverlayState.None
         }
         isImageViewerClosing = false
+        activeImageViewerCurrentSrc = src
         activeImageViewer = ReaderImageViewerState(src = src, sourceBounds = sourceBounds)
     }
 
     fun openGalleryImageViewer(item: BookImageItem, index: Int, sourceBounds: Rect?) {
         activeFootnote = null
         isImageViewerClosing = false
+        activeImageViewerCurrentSrc = item.imageSrc
         activeImageViewer = ReaderImageViewerState(
             src = item.imageSrc,
             sourceBounds = sourceBounds,
@@ -307,8 +308,11 @@ internal fun ReaderBookDataEffects(
     }
 
     LaunchedEffect(book.id, interaction.overlayState, detectedImageBook) {
-        val needsGalleryScan = interaction.overlayState == ReaderOverlayState.ImagesGallery ||
-            (interaction.overlayState == ReaderOverlayState.Toc && detectedImageBook)
+        val isWebComicBook = book.format == com.squartor.reader.model.BookFormat.webComic
+        val needsGalleryScan = !isWebComicBook && (
+            interaction.overlayState == ReaderOverlayState.ImagesGallery ||
+                (interaction.overlayState == ReaderOverlayState.Toc && detectedImageBook)
+            )
         if (needsGalleryScan && interaction.bookImages == null && !interaction.isLoadingBookImages) {
             interaction.isLoadingBookImages = true
             try {
@@ -332,14 +336,8 @@ internal fun ReaderBookDataEffects(
         }
     }
 
-    // Auto-dissolve 3-day Recap Card and dismiss selection/character popover on any page/chapter change or overlay open
-    val initialRecapPageKey = remember(book.id) { displayChapterIndex to currentPageIndex }
+    // Dismiss selection/character popover on any chapter change or overlay open
     LaunchedEffect(displayChapterIndex, currentPageIndex, interaction.overlayState) {
-        if ((displayChapterIndex to currentPageIndex) != initialRecapPageKey ||
-            interaction.overlayState != ReaderOverlayState.None
-        ) {
-            interaction.recapDismissed = true
-        }
         if (interaction.activeSelectionRange != null &&
             (interaction.activeSelectionChapterIndex != displayChapterIndex ||
                 interaction.overlayState != ReaderOverlayState.None)
@@ -822,6 +820,9 @@ internal fun BoxScope.ReaderChromeMountHost(
         onStepSearchHit = stableChromeOnStepSearchHit,
         bookImages = stableBookImages,
         isLoadingBookImages = interaction.isLoadingBookImages,
+        hiddenGalleryImageSrc = interaction.activeImageViewer?.let {
+            interaction.activeImageViewerCurrentSrc ?: it.src
+        },
         isMangaMode = detectedImageBook || pdfReaderState != null,
         resolveChapterThumbSrc = stableChromeResolveChapterThumbSrc,
         onOpenGalleryImage = stableChromeOnOpenGalleryImage,
@@ -883,9 +884,6 @@ internal fun BoxScope.ReaderRecapAndSelectionOverlays(
     effectiveGlassPalette: AppPalette,
     glass: ReaderGlassColors,
     activeReaderBackdrop: GlassSceneBackdrop?,
-    immersiveReady: Boolean,
-    showRecapCard: Boolean,
-    daysSinceLastRead: Int,
     detectedImageBook: Boolean,
     safeTop: Dp,
     safeBottom: Dp,
@@ -904,48 +902,6 @@ internal fun BoxScope.ReaderRecapAndSelectionOverlays(
 ) {
     val scope = rememberCoroutineScope()
     val currentActivePageObj = pagination.currentActivePageObj
-
-    // 7.5 "Previously On" 3-Day Recap Floating Card (dissolves cleanly on any page turn or tap)
-    // Retain both snippet and annotations in non-state holders so fade-out never blinks/shrinks
-    // AND normal reading never pays text extraction/sorting or mutates MutableState in composition.
-    val cachedRecapSnippetRef = remember(book.id) { arrayOf("") }
-    val recapLastSnippet = if (showRecapCard) {
-        remember(book.id, book.bookmarks, currentActivePageObj) {
-            (book.bookmarks.maxByOrNull { it.createdAtMillis }?.snippet?.takeIf { it.isNotBlank() }
-                ?: BookSearchAndGalleryEngine.extractCleanBookmarkSentence(extractPagePlainText(currentActivePageObj)))
-                .also { cachedRecapSnippetRef[0] = it }
-        }
-    } else {
-        cachedRecapSnippetRef[0]
-    }
-    val cachedRecapAnnotationsRef = remember(book.id) { arrayOf<List<ReaderAnnotation>>(emptyList()) }
-    val recentRecapAnnotations = if (showRecapCard) {
-        remember(book.id, interaction.bookAnnotations) {
-            interaction.bookAnnotations.sortedByDescending { it.updatedAtMillis }.take(3)
-                .also { cachedRecapAnnotationsRef[0] = it }
-        }
-    } else {
-        cachedRecapAnnotationsRef[0]
-    }
-    ReaderRecapFloatingCard(
-        visible = showRecapCard &&
-            immersiveReady &&
-            interaction.overlayState == ReaderOverlayState.None &&
-            interaction.activeSelectionRange == null &&
-            interaction.characterPopoverNote == null &&
-            interaction.activeImageViewer == null &&
-            interaction.activeQuoteCardText == null,
-        daysAway = daysSinceLastRead,
-        lastPassageSnippet = recapLastSnippet,
-        recentAnnotations = recentRecapAnnotations,
-        palette = effectiveGlassPalette,
-        style = style,
-        glass = glass,
-        backdrop = activeReaderBackdrop,
-        safeTop = safeTop,
-        onDismiss = { interaction.recapDismissed = true },
-        modifier = Modifier.align(Alignment.TopCenter),
-    )
 
     // 7.8 Organic Liquid-Glass Droplet-Neck Text Selection & Offline Dictionary Overlay
     val activeSelRange = interaction.activeSelectionRange
@@ -1201,6 +1157,7 @@ internal fun BoxScope.ReaderModalPreviewOverlays(
             onRequestClose = { interaction.isImageViewerClosing = true },
             onDismissed = {
                 interaction.activeImageViewer = null
+                interaction.activeImageViewerCurrentSrc = null
                 interaction.isImageViewerClosing = false
             },
             galleryImages = viewerState.galleryImages,
@@ -1209,6 +1166,9 @@ internal fun BoxScope.ReaderModalPreviewOverlays(
                 { onLocateImageInText(it) }
             } else {
                 null
+            },
+            onActiveImageSrcChanged = { src ->
+                interaction.activeImageViewerCurrentSrc = src
             },
         )
     }

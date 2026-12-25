@@ -61,6 +61,7 @@ data class CloudSyncMergeResult(
     val style: ReadingStyle? = null,
     val styleChanged: Boolean = false,
     val styleUpdatedAtMillis: Long = 0L,
+    val styleFieldTimestamps: Map<String, Long> = emptyMap(),
     val ttsSettings: TtsSettings? = null,
     val ttsSettingsChanged: Boolean = false,
     val ttsSettingsUpdatedAtMillis: Long = 0L,
@@ -68,10 +69,22 @@ data class CloudSyncMergeResult(
     val recentTransientBooksChanged: Boolean = false,
     val onlineBrowsePrefs: JSONObject? = null,
     val shouldApplyOnlineBrowsePrefs: Boolean = true,
+    val remotePayloadUpdatedAtMillis: Long = 0L,
+    val comicUpdatesSeenWatermarks: JSONObject? = null,
+    val renderPerfLabPrefs: JSONObject? = null,
     val veneraSourcesSnapshot: JSONObject? = null,
     val legadoSourcesSnapshot: JSONObject? = null,
     val unmatchedRemoteLocalBooks: List<JSONObject> = emptyList(),
     val addedOnlineBookIds: Set<String> = emptySet(),
+    val addedCloudOnlyBookIds: Set<String> = emptySet(),
+    val deletedBookTombstones: Map<String, Long> = emptyMap(),
+    val deletedBookTombstonesChanged: Boolean = false,
+    val recentRemovedTombstones: Map<String, Long> = emptyMap(),
+    val recentRemovedTombstonesChanged: Boolean = false,
+    val recentHiddenBookIds: Set<String>? = null,
+    val recentHiddenBookIdsChanged: Boolean = false,
+    val recentHiddenBeforeMillis: Long = 0L,
+    val recentHiddenBeforeMillisChanged: Boolean = false,
 )
 
 data class CloudBackfillResult(
@@ -136,7 +149,8 @@ class BookRepository(internal val context: Context) {
         style: ReadingStyle,
         updatedAtMillis: Long = System.currentTimeMillis(),
         touchTimestamp: Boolean = true,
-    ) = BookRepositoryPersistence.saveStyle(this, style, updatedAtMillis, touchTimestamp)
+        fieldTimestampsOverride: Map<String, Long>? = null,
+    ) = BookRepositoryPersistence.saveStyle(this, style, updatedAtMillis, touchTimestamp, fieldTimestampsOverride)
 
     fun hasSavedStyle(): Boolean =
         BookRepositoryPersistence.hasSavedStyle(this)
@@ -146,6 +160,12 @@ class BookRepository(internal val context: Context) {
 
     fun saveStyleUpdatedAtMillis(timestampMillis: Long) =
         BookRepositoryPersistence.saveStyleUpdatedAtMillis(this, timestampMillis)
+
+    fun loadStyleFieldTimestamps(): Map<String, Long> =
+        BookRepositoryPersistence.loadStyleFieldTimestamps(this)
+
+    fun saveStyleFieldTimestamps(timestamps: Map<String, Long>) =
+        BookRepositoryPersistence.saveStyleFieldTimestamps(this, timestamps)
 
     fun loadFonts(snapshot: Map<String, *>? = null): List<ImportedFont> =
         BookRepositoryPersistence.loadFonts(this, snapshot)
@@ -256,6 +276,9 @@ class BookRepository(internal val context: Context) {
 
     fun deleteFontFile(font: ImportedFont) =
         BookRepositoryImportAndStorage.deleteFontFile(font)
+
+    fun evictLocalBookFilesKeepingCover(book: BookEntry): Boolean =
+        BookRepositoryImportAndStorage.evictLocalBookFilesKeepingCover(this, book)
 
     fun deleteBookFiles(book: BookEntry) =
         BookRepositoryImportAndStorage.deleteBookFiles(this, book)
@@ -444,13 +467,20 @@ class BookRepository(internal val context: Context) {
         style: ReadingStyle? = null,
         ttsSettings: TtsSettings? = null,
         styleUpdatedAtMillis: Long = 0L,
+        styleFieldTimestamps: Map<String, Long> = emptyMap(),
         ttsSettingsUpdatedAtMillis: Long = 0L,
         recentTransientBooks: List<BookEntry> = emptyList(),
         onlineBrowsePrefs: JSONObject? = null,
+        comicUpdatesSeenWatermarks: JSONObject? = null,
+        renderPerfLabPrefs: JSONObject? = null,
         veneraSourcesSnapshot: JSONObject? = null,
         legadoSourcesSnapshot: JSONObject? = null,
         pendingRemoteLocalBooks: List<JSONObject> = emptyList(),
-    ) {
+        deletedBookTombstones: Map<String, Long> = emptyMap(),
+        recentRemovedTombstones: Map<String, Long> = emptyMap(),
+        recentHiddenBeforeMillis: Long = 0L,
+        ifMatchEtag: String? = null,
+    ): String? {
         val payload = buildCloudSyncPayload(
             books = books,
             shelves = shelves,
@@ -458,14 +488,20 @@ class BookRepository(internal val context: Context) {
             style = style,
             ttsSettings = ttsSettings,
             styleUpdatedAtMillis = styleUpdatedAtMillis,
+            styleFieldTimestamps = styleFieldTimestamps,
             ttsSettingsUpdatedAtMillis = ttsSettingsUpdatedAtMillis,
             recentTransientBooks = recentTransientBooks,
             onlineBrowsePrefs = onlineBrowsePrefs,
+            comicUpdatesSeenWatermarks = comicUpdatesSeenWatermarks,
+            renderPerfLabPrefs = renderPerfLabPrefs,
             veneraSourcesSnapshot = veneraSourcesSnapshot,
             legadoSourcesSnapshot = legadoSourcesSnapshot,
             pendingRemoteLocalBooks = pendingRemoteLocalBooks,
+            deletedBookTombstones = deletedBookTombstones,
+            recentRemovedTombstones = recentRemovedTombstones,
+            recentHiddenBeforeMillis = recentHiddenBeforeMillis,
         )
-        uploadCloudSync(settings, payload)
+        return uploadCloudSync(settings, payload, ifMatchEtag = ifMatchEtag)
     }
 
     fun uploadCloudSync(settings: CloudSyncSettings = loadCloudSyncSettings()) {
@@ -480,10 +516,17 @@ class BookRepository(internal val context: Context) {
     fun uploadCloudSync(
         settings: CloudSyncSettings,
         payload: JSONObject,
-    ) = BookRepositoryPersistence.uploadCloudSync(settings, payload)
+        ifMatchEtag: String? = null,
+    ): String? = BookRepositoryPersistence.uploadCloudSync(settings, payload, ifMatchEtag = ifMatchEtag)
+
+    fun downloadCloudSyncWithEtag(settings: CloudSyncSettings = loadCloudSyncSettings()): CloudSyncDownloadResult =
+        BookRepositoryPersistence.downloadCloudSyncWithEtag(settings)
 
     fun downloadCloudSync(settings: CloudSyncSettings = loadCloudSyncSettings()): JSONObject =
         BookRepositoryPersistence.downloadCloudSync(settings)
+
+    fun testCloudSyncConnection(settings: CloudSyncSettings = loadCloudSyncSettings()): CloudConnectionTestResult =
+        BookRepositoryPersistence.testCloudSyncConnection(settings)
 
     fun buildCloudSyncPayload(
         books: List<BookEntry>,
@@ -493,12 +536,18 @@ class BookRepository(internal val context: Context) {
         style: ReadingStyle? = null,
         ttsSettings: TtsSettings? = null,
         styleUpdatedAtMillis: Long = 0L,
+        styleFieldTimestamps: Map<String, Long> = emptyMap(),
         ttsSettingsUpdatedAtMillis: Long = 0L,
         recentTransientBooks: List<BookEntry> = emptyList(),
         onlineBrowsePrefs: JSONObject? = null,
+        comicUpdatesSeenWatermarks: JSONObject? = null,
+        renderPerfLabPrefs: JSONObject? = null,
         veneraSourcesSnapshot: JSONObject? = null,
         legadoSourcesSnapshot: JSONObject? = null,
         pendingRemoteLocalBooks: List<JSONObject> = emptyList(),
+        deletedBookTombstones: Map<String, Long> = emptyMap(),
+        recentRemovedTombstones: Map<String, Long> = emptyMap(),
+        recentHiddenBeforeMillis: Long = 0L,
     ): JSONObject = BookRepositoryPersistence.buildCloudSyncPayload(
         books = books,
         shelves = shelves,
@@ -507,12 +556,18 @@ class BookRepository(internal val context: Context) {
         style = style,
         ttsSettings = ttsSettings,
         styleUpdatedAtMillis = styleUpdatedAtMillis,
+        styleFieldTimestamps = styleFieldTimestamps,
         ttsSettingsUpdatedAtMillis = ttsSettingsUpdatedAtMillis,
         recentTransientBooks = recentTransientBooks,
         onlineBrowsePrefs = onlineBrowsePrefs,
+        comicUpdatesSeenWatermarks = comicUpdatesSeenWatermarks,
+        renderPerfLabPrefs = renderPerfLabPrefs,
         veneraSourcesSnapshot = veneraSourcesSnapshot,
         legadoSourcesSnapshot = legadoSourcesSnapshot,
         pendingRemoteLocalBooks = pendingRemoteLocalBooks,
+        deletedBookTombstones = deletedBookTombstones,
+        recentRemovedTombstones = recentRemovedTombstones,
+        recentHiddenBeforeMillis = recentHiddenBeforeMillis,
     )
 
     fun mergeCloudSyncPayload(
@@ -525,8 +580,13 @@ class BookRepository(internal val context: Context) {
         localRecentTransientBooks: List<BookEntry> = emptyList(),
         booksRootDirForOnline: File? = runCatching { File(context.filesDir, "books") }.getOrNull(),
         localStyleUpdatedAtMillis: Long = 0L,
+        localStyleFieldTimestamps: Map<String, Long> = emptyMap(),
         localTtsUpdatedAtMillis: Long = 0L,
         preferRemoteSettings: Boolean = false,
+        localDeletedBookTombstones: Map<String, Long> = emptyMap(),
+        localRecentRemovedTombstones: Map<String, Long> = emptyMap(),
+        localRecentHiddenBookIds: Set<String> = emptySet(),
+        localRecentHiddenBeforeMillis: Long = 0L,
     ): CloudSyncMergeResult = BookRepositoryPersistence.mergeCloudSyncPayload(
         payload = payload,
         localBooks = localBooks,
@@ -537,9 +597,50 @@ class BookRepository(internal val context: Context) {
         localRecentTransientBooks = localRecentTransientBooks,
         booksRootDirForOnline = booksRootDirForOnline,
         localStyleUpdatedAtMillis = localStyleUpdatedAtMillis,
+        localStyleFieldTimestamps = localStyleFieldTimestamps,
         localTtsUpdatedAtMillis = localTtsUpdatedAtMillis,
         preferRemoteSettings = preferRemoteSettings,
+        localDeletedBookTombstones = localDeletedBookTombstones,
+        localRecentRemovedTombstones = localRecentRemovedTombstones,
+        localRecentHiddenBookIds = localRecentHiddenBookIds,
+        localRecentHiddenBeforeMillis = localRecentHiddenBeforeMillis,
     )
+
+    fun loadDeletedBookTombstones(): Map<String, Long> =
+        BookRepositoryPersistence.loadDeletedBookTombstones(this)
+
+    fun saveDeletedBookTombstones(tombstones: Map<String, Long>) =
+        BookRepositoryPersistence.saveDeletedBookTombstones(this, tombstones)
+
+    fun recordDeletedBookTombstones(
+        deletedBooks: List<BookEntry>,
+        deletedAtMillis: Long = System.currentTimeMillis(),
+    ): Map<String, Long> = BookRepositoryPersistence.recordDeletedBookTombstones(
+        repo = this,
+        deletedBooks = deletedBooks,
+        deletedAtMillis = deletedAtMillis,
+    )
+
+    fun clearDeletedBookTombstones(restoredBooks: List<BookEntry>) =
+        BookRepositoryPersistence.clearDeletedBookTombstones(this, restoredBooks)
+
+    fun loadRecentRemovedTombstones(): Map<String, Long> =
+        BookRepositoryPersistence.loadRecentRemovedTombstones(this)
+
+    fun saveRecentRemovedTombstones(tombstones: Map<String, Long>) =
+        BookRepositoryPersistence.saveRecentRemovedTombstones(this, tombstones)
+
+    fun recordRecentRemovedTombstones(
+        removedBooks: List<BookEntry>,
+        removedAtMillis: Long = System.currentTimeMillis(),
+    ): Map<String, Long> = BookRepositoryPersistence.recordRecentRemovedTombstones(
+        repo = this,
+        removedBooks = removedBooks,
+        removedAtMillis = removedAtMillis,
+    )
+
+    fun clearRecentRemovedTombstones(restoredBooks: List<BookEntry>) =
+        BookRepositoryPersistence.clearRecentRemovedTombstones(this, restoredBooks)
 
     fun loadPendingCloudBooks(): List<JSONObject> =
         BookRepositoryPersistence.loadPendingCloudBooks(this)
@@ -618,6 +719,7 @@ class BookRepository(internal val context: Context) {
         const val KEY_BOOKS = "flutter.books.v1"
         const val KEY_STYLE = "flutter.style.v1"
         internal const val KEY_STYLE_UPDATED_AT = "squartor.style_updated_at.v1"
+        internal const val KEY_STYLE_FIELD_TIMESTAMPS = "squartor.style_field_timestamps.v1"
         const val KEY_FONTS = "flutter.fonts.v1"
         const val KEY_READING_STATS = "flutter.reading_stats.v1"
         const val KEY_TTS_SETTINGS = "squartor.tts_settings.v1"
@@ -639,6 +741,8 @@ class BookRepository(internal val context: Context) {
         const val SYNC_FOLDER_NAME = "SQuartor"
         const val SYNC_FILE_NAME = "squartor-sync-v1.json"
         internal const val PENDING_CLOUD_BOOKS_FILE_NAME = "pending_cloud_books_v2.json"
+        internal const val DELETED_CLOUD_BOOKS_FILE_NAME = "deleted_cloud_books_v1.json"
+        internal const val RECENT_REMOVED_CLOUD_BOOKS_FILE_NAME = "recent_removed_cloud_books_v1.json"
 
         internal const val ANNOTATIONS_FILE_NAME = "annotations.json"
         internal const val CHARACTERS_FILE_NAME = "characters.json"

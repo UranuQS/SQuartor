@@ -17,7 +17,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -193,6 +192,8 @@ internal fun ShelfManagementDialogsAndSheets(
     onShowMoveShelfSheetChange: (Boolean) -> Unit,
     showGroupSeriesDialog: Boolean,
     onShowGroupSeriesDialogChange: (Boolean) -> Unit,
+    showReadingStatusSheet: Boolean = false,
+    onShowReadingStatusSheetChange: (Boolean) -> Unit = {},
     selectedTab: String,
     onSelectedTabChange: (String) -> Unit,
     selectedBookIds: Set<String>,
@@ -210,8 +211,9 @@ internal fun ShelfManagementDialogsAndSheets(
     onMoveBooksToShelves: ((Set<String>, Set<String>) -> Unit)? = null,
     onGroupSeries: (Set<String>, String) -> Unit,
     onDeleteBooks: (Set<String>) -> Unit,
-    onRestartReading: ((String) -> Unit)? = null,
-    onMarkBookFinished: ((String) -> Unit)? = null,
+    onRestartReadingBooks: ((Set<String>) -> Unit)? = null,
+    onMarkBooksFinished: ((Set<String>) -> Unit)? = null,
+    onSetBooksShelved: ((Set<String>, Boolean) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
@@ -230,26 +232,6 @@ internal fun ShelfManagementDialogsAndSheets(
             if (selectedBookIds.size == 1 && id in selectedBookIds) {
                 onClearSelection()
             }
-        },
-        onRestartReading = if (onRestartReading != null) {
-            { id ->
-                onRestartReading(id)
-                if (selectedBookIds.size == 1 && id in selectedBookIds) {
-                    onClearSelection()
-                }
-            }
-        } else {
-            null
-        },
-        onMarkBookFinished = if (onMarkBookFinished != null) {
-            { id ->
-                onMarkBookFinished(id)
-                if (selectedBookIds.size == 1 && id in selectedBookIds) {
-                    onClearSelection()
-                }
-            }
-        } else {
-            null
         },
     )
 
@@ -436,7 +418,7 @@ internal fun ShelfManagementDialogsAndSheets(
                     ) {
                         Text(
                             text = "保存",
-                            color = Color.White,
+                            color = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(primarySolidBg),
                             style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
                             maxLines = 1,
                         )
@@ -655,7 +637,11 @@ internal fun ShelfManagementDialogsAndSheets(
                                 label = "moveCreateShelfBg",
                             )
                             val moveCreateBtnInk by animateColorAsState(
-                                targetValue = if (canCreate) Color.White else palette.muted,
+                                targetValue = if (canCreate) {
+                                    com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(primarySolidBg)
+                                } else {
+                                    palette.muted
+                                },
                                 animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                                 label = "moveCreateShelfInk",
                             )
@@ -827,16 +813,18 @@ internal fun ShelfManagementDialogsAndSheets(
                 ) {
                     Text(
                         text = "合并",
-                        color = if (canGroup) Color.White else palette.text.copy(alpha = 0.36f),
+                        color = if (canGroup) {
+                            com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(palette.primary)
+                        } else {
+                            palette.text.copy(alpha = 0.36f)
+                        },
                         style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
                         maxLines = 1,
                     )
                 }
             }
 
-            // Upright Overlapped Card Deck Preview (Apple Photos-style gathered upright covers,
-            // centered when fitting cleanly and glass-safe horizontally scrollable for large selections;
-            // multi-volume series display 1 representative cover with twin top spine backing plates).
+            // Upright Overlapped Card Deck Preview (shared borderless SelectedBooksCoverDeck)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -845,139 +833,10 @@ internal fun ShelfManagementDialogsAndSheets(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (activePreviewItems.isNotEmpty()) {
-                    val cardWidthDp = 44.dp
-                    val cardHeightDp = 62.dp
-                    val cardOverlapDp = 16.dp
-                    val cardStepDp = cardWidthDp - cardOverlapDp
-                    val coverCornerDp = 7.dp
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(76.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val stripWidthDp = cardWidthDp + cardStepDp * (activePreviewItems.size - 1).coerceAtLeast(0)
-                        val needsHorizontalScroll = stripWidthDp + 12.dp > maxWidth
-                        LazyRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(76.dp)
-                                .glassSafeHorizontalEdgeFade(
-                                    fadeWidth = 18.dp,
-                                    enabled = needsHorizontalScroll,
-                                ),
-                            contentPadding = PaddingValues(horizontal = if (needsHorizontalScroll) 16.dp else 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(
-                                space = -cardOverlapDp,
-                                alignment = if (needsHorizontalScroll) Alignment.Start else Alignment.CenterHorizontally,
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            userScrollEnabled = needsHorizontalScroll,
-                        ) {
-                            itemsIndexed(
-                                items = activePreviewItems,
-                                key = { _, item -> item.key },
-                            ) { idx, item ->
-                                val rawCoverColor = remember(item.leadBook.id, item.leadBook.coverPath) {
-                                    CoverAssetCache.getExtractedCoverColor(item.leadBook)
-                                }
-                                val stackAccent = remember(rawCoverColor, isLight) {
-                                    rawCoverColor ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
-                                }
-                                val stackBackFill = remember(stackAccent, isLight) {
-                                    if (isLight) {
-                                        lerpColor(Color(0xFFE9EDF5), stackAccent, 0.24f)
-                                    } else {
-                                        lerpColor(Color(0xFF262B38), stackAccent, 0.34f)
-                                    }
-                                }
-                                val stackMidFill = remember(stackAccent, isLight) {
-                                    if (isLight) {
-                                        lerpColor(Color(0xFFF3F6FC), stackAccent, 0.14f)
-                                    } else {
-                                        lerpColor(Color(0xFF343B4D), stackAccent, 0.40f)
-                                    }
-                                }
-                                val stackRimColor = remember(stackAccent, isLight) {
-                                    if (isLight) {
-                                        lerpColor(Color(0xFF334155), stackAccent, 0.35f).copy(alpha = 0.38f)
-                                    } else {
-                                        lerpColor(Color.White, stackAccent, 0.32f).copy(alpha = 0.56f)
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .zIndex(idx.toFloat())
-                                        .padding(top = 8.dp, bottom = 6.dp)
-                                        .width(cardWidthDp)
-                                        .height(cardHeightDp)
-                                        .drawBehind {
-                                            if (!item.isSeries) return@drawBehind
-                                            val strokePx = 0.8.dp.toPx()
-                                            val rBack = 4.dp.toPx()
-                                            val rMid = 4.5.dp.toPx()
-                                            val hStrip = 10.dp.toPx()
-                                            val insetBack = 6.dp.toPx()
-                                            val dyBack = (-5.2).dp.toPx()
-                                            drawRoundRect(
-                                                color = stackBackFill.copy(alpha = 0.86f),
-                                                topLeft = Offset(insetBack, dyBack),
-                                                size = Size((size.width - insetBack * 2f).coerceAtLeast(1f), hStrip),
-                                                cornerRadius = CornerRadius(rBack, rBack),
-                                            )
-                                            drawRoundRect(
-                                                color = stackRimColor.copy(alpha = stackRimColor.alpha * 0.78f),
-                                                topLeft = Offset(insetBack, dyBack),
-                                                size = Size((size.width - insetBack * 2f).coerceAtLeast(1f), hStrip),
-                                                cornerRadius = CornerRadius(rBack, rBack),
-                                                style = Stroke(width = strokePx),
-                                            )
-                                            val insetMid = 3.dp.toPx()
-                                            val dyMid = (-2.6).dp.toPx()
-                                            drawRoundRect(
-                                                color = stackMidFill.copy(alpha = 0.96f),
-                                                topLeft = Offset(insetMid, dyMid),
-                                                size = Size((size.width - insetMid * 2f).coerceAtLeast(1f), hStrip),
-                                                cornerRadius = CornerRadius(rMid, rMid),
-                                            )
-                                            drawRoundRect(
-                                                color = stackRimColor,
-                                                topLeft = Offset(insetMid, dyMid),
-                                                size = Size((size.width - insetMid * 2f).coerceAtLeast(1f), hStrip),
-                                                cornerRadius = CornerRadius(rMid, rMid),
-                                                style = Stroke(width = strokePx),
-                                            )
-                                        },
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .graphicsLayer {
-                                                shadowElevation = 5.dp.toPx()
-                                                shape = RoundedCornerShape(coverCornerDp)
-                                                clip = false
-                                            }
-                                            .border(
-                                                width = 0.85.dp,
-                                                color = if (isLight) {
-                                                    Color.White.copy(alpha = 0.90f)
-                                                } else {
-                                                    Color.White.copy(alpha = 0.24f)
-                                                },
-                                                shape = RoundedCornerShape(coverCornerDp),
-                                            ),
-                                    ) {
-                                        BookCover(
-                                            book = item.leadBook,
-                                            palette = palette,
-                                            width = cardWidthDp,
-                                            height = cardHeightDp,
-                                            cornerRadius = coverCornerDp,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    SelectedBooksCoverDeck(
+                        items = activePreviewItems,
+                        palette = palette,
+                    )
                 } else {
                     Box(
                         modifier = Modifier
@@ -1076,6 +935,35 @@ internal fun ShelfManagementDialogsAndSheets(
             }
             Spacer(modifier = Modifier.height(2.dp))
         }
+
+        // Batch Reading Status Bottom Sheet (`重读` / `已读完` + `加入搁置/移出搁置`)
+        val selectedBooksForStatus = remember(books, selectedBookIds) {
+            if (selectedBookIds.isEmpty()) emptyList() else books.filter { it.id in selectedBookIds }
+        }
+        BatchReadingStatusBottomSheet(
+            visible = showReadingStatusSheet && selectedBooksForStatus.isNotEmpty(),
+            selectedBooks = selectedBooksForStatus,
+            previewItems = activePreviewItems,
+            palette = palette,
+            backdrop = effectiveBackdrop,
+            zIndex = 62f,
+            onDismiss = { onShowReadingStatusSheetChange(false) },
+            onRestartReading = { ids ->
+                onRestartReadingBooks?.invoke(ids)
+                onClearSelection()
+                onShowReadingStatusSheetChange(false)
+            },
+            onMarkFinished = { ids ->
+                onMarkBooksFinished?.invoke(ids)
+                onClearSelection()
+                onShowReadingStatusSheetChange(false)
+            },
+            onSetShelved = { ids, shelved ->
+                onSetBooksShelved?.invoke(ids, shelved)
+                onClearSelection()
+                onShowReadingStatusSheetChange(false)
+            },
+        )
 }
 
 @Composable

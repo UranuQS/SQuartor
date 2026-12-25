@@ -42,6 +42,8 @@ cd android
 ./gradlew :app:assembleRelease
 ```
 
+录屏压测、复现快速双返回卡死与新旧包对比见 [真机压测操作手册](docs/PERFORMANCE.md)。仅在用户当轮明确授权后操作手机。
+
 ### WSL2 与无线真机调试小抄
 
 - **开发环境**：仓库位于 WSL2 Ubuntu（`/home/Uranu_QS/workspace/squartor`，Windows 访问路径 `\\wsl.localhost\Ubuntu\home\Uranu_QS\workspace\squartor`）；Android 工程根在 `android/`，直接在 WSL 内执行 `git`/`./gradlew` 避免 `dubious ownership` 与 CRLF 问题。

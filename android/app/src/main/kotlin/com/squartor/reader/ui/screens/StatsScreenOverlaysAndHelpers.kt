@@ -411,8 +411,6 @@ fun StatsDetailScreen(
                 .align(Alignment.TopStart)
                 .padding(start = 18.dp, top = topInset + 10.dp)
                 .size(44.dp)
-                .clip(CircleShape)
-                .background(if (palette.isLight) Color.White.copy(alpha = 0.88f) else Color(0xFF22242D).copy(alpha = 0.88f))
                 .glassPressable(
                     onClick = onBack,
                     shape = CircleShape,
@@ -420,7 +418,9 @@ fun StatsDetailScreen(
                     haptic = HapticFeedbackType.TextHandleMove,
                     isDarkSurface = !palette.isLight,
                     contentDescription = "返回",
-                ),
+                )
+                .clip(CircleShape)
+                .background(if (palette.isLight) Color.White.copy(alpha = 0.88f) else Color(0xFF22242D).copy(alpha = 0.88f)),
         ) {
             Icon(
                 imageVector = SquartorIcons.ChevronLeft,

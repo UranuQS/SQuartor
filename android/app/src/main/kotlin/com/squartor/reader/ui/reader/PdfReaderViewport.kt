@@ -2,12 +2,18 @@ package com.squartor.reader.ui.reader
 
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -27,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
@@ -80,6 +87,7 @@ import com.squartor.reader.data.PdfStreamEngine
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReaderPalette
+import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
@@ -88,10 +96,12 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -103,6 +113,7 @@ internal class PdfReaderState(
     val sourceUri: String?,
     val pagerState: PagerState,
     val scrollListState: LazyListState,
+    val curlController: ReaderCurlController,
     private val scope: CoroutineScope,
     initialPageIndex: Int,
     initialTotalPages: Int,
@@ -115,21 +126,45 @@ internal class PdfReaderState(
     var sessionFailed by mutableStateOf(false)
     var zoomScale by mutableFloatStateOf(1f)
     var isPagedMode by mutableStateOf(true)
+    var isCurlMode by mutableStateOf(false)
     var programmaticMoveCount by mutableIntStateOf(0)
+    private var activeTurnJob: Job? = null
+    private var activeTurnTargetPage: Int = -1
 
     val displayPageTitle: String get() = "第 ${currentPageIndex + 1} / $totalPages 页"
     val overallProgress: Double
         get() = ((currentPageIndex + 1).toDouble() / totalPages.coerceAtLeast(1).toDouble()).coerceIn(0.0, 1.0)
 
-    fun jumpToPage(targetIndex: Int, animated: Boolean = false) {
+    fun jumpToPage(targetIndex: Int, animated: Boolean = false, tapYRatio: Float = 0.78f) {
         val safe = targetIndex.coerceIn(0, totalPages - 1)
+        if (isCurlMode) {
+            if (animated && abs(curlController.currentSlot - safe) == 1) {
+                curlController.animateTurn(forward = safe > curlController.currentSlot, tapYRatio = tapYRatio)
+                return
+            }
+            activeTurnJob?.cancel()
+            activeTurnJob = null
+            activeTurnTargetPage = -1
+            currentPageIndex = safe
+            curlController.cancelImmediate()
+            curlController.snapToSlot(safe)
+            return
+        }
+        programmaticMoveCount++
+        activeTurnTargetPage = safe
         currentPageIndex = safe
-        scope.launch {
-            programmaticMoveCount++
+        activeTurnJob?.cancel()
+        activeTurnJob = scope.launch {
             try {
                 if (isPagedMode) {
                     if (animated && abs(pagerState.currentPage - safe) <= 2) {
-                        pagerState.animateScrollToPage(safe)
+                        pagerState.animateScrollToPage(
+                            page = safe,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 460f,
+                            ),
+                        )
                     } else {
                         pagerState.scrollToPage(safe)
                     }
@@ -138,19 +173,44 @@ internal class PdfReaderState(
                 }
             } finally {
                 programmaticMoveCount = (programmaticMoveCount - 1).coerceAtLeast(0)
+                if (programmaticMoveCount == 0) {
+                    activeTurnTargetPage = -1
+                }
             }
         }
     }
 
-    fun goToNextPage() {
-        if (currentPageIndex < totalPages - 1) {
-            jumpToPage(currentPageIndex + 1, animated = true)
+    fun goToNextPage(tapYRatio: Float = 0.78f) {
+        if (isCurlMode) {
+            curlController.animateTurn(forward = true, tapYRatio = tapYRatio)
+            return
+        }
+        val base = if (programmaticMoveCount > 0 && activeTurnTargetPage >= 0) {
+            activeTurnTargetPage
+        } else if (isPagedMode) {
+            pagerState.currentPage
+        } else {
+            currentPageIndex
+        }
+        if (base < totalPages - 1) {
+            jumpToPage(base + 1, animated = true, tapYRatio = tapYRatio)
         }
     }
 
-    fun goToPreviousPage() {
-        if (currentPageIndex > 0) {
-            jumpToPage(currentPageIndex - 1, animated = true)
+    fun goToPreviousPage(tapYRatio: Float = 0.78f) {
+        if (isCurlMode) {
+            curlController.animateTurn(forward = false, tapYRatio = tapYRatio)
+            return
+        }
+        val base = if (programmaticMoveCount > 0 && activeTurnTargetPage >= 0) {
+            activeTurnTargetPage
+        } else if (isPagedMode) {
+            pagerState.currentPage
+        } else {
+            currentPageIndex
+        }
+        if (base > 0) {
+            jumpToPage(base - 1, animated = true, tapYRatio = tapYRatio)
         }
     }
 }
@@ -183,6 +243,7 @@ internal fun rememberPdfReaderState(
         )
     }
     val scrollListState = rememberLazyListState(initialFirstVisibleItemIndex = initialPage)
+    val curlController = rememberReaderCurlController(bookId = book.id, pagerState = pagerState)
     val state = remember(book.id, book.sourcePath) {
         PdfReaderState(
             bookId = book.id,
@@ -191,6 +252,7 @@ internal fun rememberPdfReaderState(
             sourceUri = book.sourceUri,
             pagerState = pagerState,
             scrollListState = scrollListState,
+            curlController = curlController,
             scope = scope,
             initialPageIndex = initialPage,
             initialTotalPages = initialTotal,
@@ -212,6 +274,10 @@ internal fun rememberPdfReaderState(
             state.totalPages = opened.pageCount.coerceAtLeast(1)
             state.defaultAspectRatio = opened.defaultAspectRatio
             state.currentPageIndex = state.currentPageIndex.coerceIn(0, state.totalPages - 1)
+            curlController.totalSlots = state.totalPages
+            if (state.isCurlMode) {
+                curlController.snapToSlot(state.currentPageIndex)
+            }
             state.session = opened
             state.sessionFailed = false
         } else {
@@ -231,16 +297,33 @@ internal fun rememberPdfReaderState(
     }
 
     val isPaged = style.readingFlow.isPaged
-    LaunchedEffect(isPaged) {
-        val prev = state.isPagedMode
+    val isCurl = style.readingFlow == ReadingFlowMode.curl
+    LaunchedEffect(isPaged, isCurl) {
+        val prevPaged = state.isPagedMode
+        val prevCurl = state.isCurlMode
         state.isPagedMode = isPaged
-        if (prev != isPaged) {
+        state.isCurlMode = isCurl
+        if (prevCurl && !isCurl) {
+            curlController.cancelImmediate()
+        }
+        if (isCurl) {
+            curlController.totalSlots = state.totalPages
+            curlController.snapToSlot(state.currentPageIndex)
+        }
+        if (prevPaged != isPaged || prevCurl != isCurl) {
             state.jumpToPage(state.currentPageIndex, animated = false)
         }
     }
 
-    LaunchedEffect(state, isPaged) {
-        if (isPaged) {
+    LaunchedEffect(state, isPaged, isCurl) {
+        if (isCurl) {
+            snapshotFlow { curlController.currentSlot }.distinctUntilChanged().collect { idx ->
+                val clamped = idx.coerceIn(0, state.totalPages - 1)
+                if (state.currentPageIndex != clamped) {
+                    state.currentPageIndex = clamped
+                }
+            }
+        } else if (isPaged) {
             snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { idx ->
                 val clamped = idx.coerceIn(0, state.totalPages - 1)
                 if (state.currentPageIndex != clamped) {
@@ -278,8 +361,25 @@ internal fun rememberPdfReaderState(
     LaunchedEffect(state.currentPageIndex, state.totalPages) {
         val key = state.currentPageIndex to state.totalPages
         if (lastReportedPdfKey == key) return@LaunchedEffect
-        lastReportedPdfKey = key
+        snapshotFlow {
+            !pagerState.isScrollInProgress &&
+                !scrollListState.isScrollInProgress &&
+                !curlController.isCurling &&
+                state.programmaticMoveCount == 0
+        }.first { it }
+        val settledKey = state.currentPageIndex to state.totalPages
+        if (lastReportedPdfKey == settledKey) return@LaunchedEffect
+        lastReportedPdfKey = settledKey
         latestOnProgressChanged(state.currentPageIndex, 0, 1, state.overallProgress)
+    }
+    DisposableEffect(book.id, state) {
+        onDispose {
+            val finalKey = state.currentPageIndex to state.totalPages
+            if (lastReportedPdfKey != finalKey) {
+                lastReportedPdfKey = finalKey
+                latestOnProgressChanged(state.currentPageIndex, 0, 1, state.overallProgress)
+            }
+        }
     }
 
     return state
@@ -466,10 +566,12 @@ internal fun BoxScope.PdfReaderStageLayer(
         }
     }
 
-    // Auto-dismiss Chrome bar once user manually swipes or scrolls
-    LaunchedEffect(style.readingFlow.isPaged, pdfState) {
+    // Auto-dismiss Chrome bar once user manually swipes, curls, or scrolls
+    LaunchedEffect(style.readingFlow, pdfState) {
         snapshotFlow {
-            val moving = if (style.readingFlow.isPaged) {
+            val moving = if (style.readingFlow == ReadingFlowMode.curl) {
+                pdfState.curlController.isCurling
+            } else if (style.readingFlow.isPaged) {
                 pdfState.pagerState.isScrollInProgress && pdfState.programmaticMoveCount == 0
             } else {
                 pdfState.scrollListState.isScrollInProgress && pdfState.programmaticMoveCount == 0
@@ -493,7 +595,7 @@ internal fun BoxScope.PdfReaderStageLayer(
     val pageCoordsMap = remember(book.id) { HashMap<Int, LayoutCoordinates>() }
     val stageCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
-    fun handleTapLocalX(localX: Float) {
+    fun handleTapLocal(localX: Float, localY: Float) {
         if (!immersiveReady || isClosing) return
         if (interaction.overlayState != ReaderOverlayState.None &&
             interaction.overlayState != ReaderOverlayState.Chrome
@@ -503,6 +605,7 @@ internal fun BoxScope.PdfReaderStageLayer(
         }
         val chromeWasOpen = interaction.overlayState == ReaderOverlayState.Chrome
         val ratio = (localX / screenWidthPx.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val tapYRatio = (localY / screenHeightPx.toFloat().coerceAtLeast(1f)).coerceIn(0.08f, 0.92f)
         when (
             resolveReaderTapAction(
                 tapXRatio = ratio,
@@ -513,11 +616,11 @@ internal fun BoxScope.PdfReaderStageLayer(
         ) {
             ReaderTapAction.PreviousPage -> {
                 if (chromeWasOpen) interaction.overlayState = ReaderOverlayState.None
-                pdfState.goToPreviousPage()
+                pdfState.goToPreviousPage(tapYRatio = tapYRatio)
             }
             ReaderTapAction.NextPage -> {
                 if (chromeWasOpen) interaction.overlayState = ReaderOverlayState.None
-                pdfState.goToNextPage()
+                pdfState.goToNextPage(tapYRatio = tapYRatio)
             }
             ReaderTapAction.ToggleChrome -> {
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -609,10 +712,12 @@ internal fun BoxScope.PdfReaderStageLayer(
             .then(
                 if (!isClosing) {
                     Modifier
-                        .pointerInput(style.readingFlow.isPaged, pdfState) {
+                        .pointerInput(style.readingFlow, pdfState) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                wasScrollingOnDown = if (style.readingFlow.isPaged) {
+                                wasScrollingOnDown = if (style.readingFlow == ReadingFlowMode.curl) {
+                                    pdfState.curlController.isCurling
+                                } else if (style.readingFlow.isPaged) {
                                     pdfState.pagerState.isScrollInProgress && pdfState.programmaticMoveCount == 0
                                 } else {
                                     pdfState.scrollListState.isScrollInProgress && pdfState.programmaticMoveCount == 0
@@ -715,7 +820,7 @@ internal fun BoxScope.PdfReaderStageLayer(
                                     if (wasScrollingOnDown) {
                                         wasScrollingOnDown = false
                                     } else {
-                                        handleTapLocalX(upPos.x)
+                                        handleTapLocal(upPos.x, upPos.y)
                                     }
                                     return@awaitEachGesture
                                 }
@@ -817,27 +922,21 @@ internal fun BoxScope.PdfReaderStageLayer(
                     textAlign = TextAlign.Center,
                 )
             }
-        } else if (style.readingFlow.isPaged) {
+        } else {
             val isZoomed by remember { derivedStateOf { zoomScaleAnim.value > 1.02f } }
             val densityLocal = LocalDensity.current
             val availWPx = (screenWidthPx - horizPadPx * 2f).coerceAtLeast(1f)
             val availHPx = (screenHeightPx - topPadPx - bottomPadPx).coerceAtLeast(1f)
             val availAspect = availWPx / availHPx
-            HorizontalPager(
-                state = pdfState.pagerState,
-                beyondViewportPageCount = if (immersiveReady || isClosing) 1 else 0,
-                reverseLayout = style.mangaRtlEnabled,
-                userScrollEnabled = allowsViewportScroll && !isZoomed,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val s = zoomScaleAnim.value
-                        scaleX = s
-                        scaleY = s
-                        translationX = panOffset.x
-                        translationY = panOffset.y
-                    },
-            ) { pageIndex ->
+            val (coverShadowBrush, coverShadowBrushRtl) = rememberCustomCoverShadowBrushes()
+            val pdfModeKey = when {
+                !style.readingFlow.isPaged -> 2
+                style.readingFlow == ReadingFlowMode.curl -> 1
+                else -> 0
+            }
+
+            @Composable
+            fun RenderPdfPagedCard(pageIndex: Int) {
                 val pageBmp = remember(book.id, renderWidthPx, pageIndex, bitmapTick) {
                     PdfPageBitmapCache.getPage(book.id, renderWidthPx, pageIndex)
                 }
@@ -889,11 +988,6 @@ internal fun BoxScope.PdfReaderStageLayer(
                             )
                             .clip(RoundedCornerShape(3.dp))
                             .background(pageBackingColor)
-                            .border(
-                                width = 0.5.dp,
-                                color = if (isPaperDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
-                                shape = RoundedCornerShape(3.dp),
-                            )
                             .onGloballyPositioned { coords ->
                                 pageCoordsMap[pageIndex] = coords
                             },
@@ -910,66 +1004,152 @@ internal fun BoxScope.PdfReaderStageLayer(
                     }
                 }
             }
-        } else {
-            val densityLocal = LocalDensity.current
-            LazyColumn(
-                state = pdfState.scrollListState,
-                userScrollEnabled = allowsViewportScroll,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(
-                    top = safeTop + 12.dp,
-                    bottom = safeBottom + 44.dp,
-                ),
+
+            AnimatedContent(
+                targetState = pdfModeKey,
+                transitionSpec = {
+                    fadeIn(
+                        animationSpec = tween(durationMillis = 240, delayMillis = 50, easing = FastOutSlowInEasing),
+                    ) togetherWith fadeOut(
+                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                    )
+                },
+                label = "pdfFlowModeCrossfade",
                 modifier = Modifier.fillMaxSize(),
-            ) {
-                items(
-                    count = pdfState.totalPages,
-                    key = { idx -> "pdf-scroll-$idx" },
-                ) { pageIndex ->
-                    val pageBmp = remember(book.id, renderWidthPx, pageIndex, bitmapTick) {
-                        PdfPageBitmapCache.getPage(book.id, renderWidthPx, pageIndex)
+            ) { modeKey ->
+                when (modeKey) {
+                    1 -> {
+                        CustomBitmapCurlPageStage(
+                            curlController = pdfState.curlController,
+                            totalPages = pdfState.totalPages,
+                            overlayActive = !allowsViewportScroll || isZoomed,
+                            isRtl = style.mangaRtlEnabled,
+                            readerPaper = readerPaper,
+                            contentVersion = bitmapTick + aspectTick,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val s = zoomScaleAnim.value
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                },
+                        ) { pageIndex ->
+                            RenderPdfPagedCard(pageIndex)
+                        }
                     }
-                    val displayBmp = pageBmp ?: if (pageIndex == 0) coverFallbackThumb else null
-                    val pageAspect = remember(pdfState.session, pageIndex, aspectTick, defaultAspect) {
-                        (pdfState.session?.getCachedAspectRatio(pageIndex) ?: defaultAspect).coerceIn(0.35f, 2.4f)
-                    }
-                    val itemHeightDp = with(densityLocal) {
-                        (screenWidthPx.toFloat() / pageAspect).coerceAtLeast(180f).toDp()
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(itemHeightDp)
-                            .background(pageBackingColor)
-                            .onGloballyPositioned { coords ->
-                                pageCoordsMap[pageIndex] = coords
-                            },
-                    ) {
-                        PdfBitmapSlot(
-                            bookId = book.id,
-                            bitmap = displayBmp,
-                            pageIndex = pageIndex,
-                            colorFilter = pageColorFilter,
-                            enhanceEnabled = pdfEnhanceEnabled,
-                            enhancePreset = activeEnhancePreset,
-                            mutedColor = readerPaper.muted,
+                    0 -> {
+                        val pdfPagerFlingBehavior = PagerDefaults.flingBehavior(
+                            state = pdfState.pagerState,
+                            snapAnimationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 460f,
+                            ),
                         )
+                        HorizontalPager(
+                            state = pdfState.pagerState,
+                            flingBehavior = pdfPagerFlingBehavior,
+                            beyondViewportPageCount = if (immersiveReady || isClosing) 1 else 0,
+                            reverseLayout = style.mangaRtlEnabled,
+                            userScrollEnabled = allowsViewportScroll && !isZoomed,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val s = zoomScaleAnim.value
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                },
+                        ) { pageIndex ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .customPagedCoverPageTurn(
+                                        readingFlow = style.readingFlow,
+                                        pagerState = pdfState.pagerState,
+                                        pageIndex = pageIndex,
+                                        isRtl = style.mangaRtlEnabled,
+                                        backgroundColor = readerPaper.background,
+                                    )
+                                    .customPagedCoverOverlay(
+                                        readingFlow = style.readingFlow,
+                                        pagerState = pdfState.pagerState,
+                                        pageIndex = pageIndex,
+                                        isRtl = style.mangaRtlEnabled,
+                                        density = densityLocal.density,
+                                        edgeTextColor = readerPaper.text,
+                                        coverShadowBrush = coverShadowBrush,
+                                        coverShadowBrushRtl = coverShadowBrushRtl,
+                                    ),
+                            ) {
+                                RenderPdfPagedCard(pageIndex)
+                            }
+                        }
                     }
-                }
-                item(key = "pdf-book-end") {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                    ) {
-                        Text(
-                            text = "— 全文完 —",
-                            color = readerPaper.muted.copy(alpha = 0.65f),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                    else -> {
+                        LazyColumn(
+                            state = pdfState.scrollListState,
+                            userScrollEnabled = allowsViewportScroll,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(
+                                top = safeTop + 12.dp,
+                                bottom = safeBottom + 44.dp,
+                            ),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(
+                                count = pdfState.totalPages,
+                                key = { idx -> "pdf-scroll-$idx" },
+                            ) { pageIndex ->
+                                val pageBmp = remember(book.id, renderWidthPx, pageIndex, bitmapTick) {
+                                    PdfPageBitmapCache.getPage(book.id, renderWidthPx, pageIndex)
+                                }
+                                val displayBmp = pageBmp ?: if (pageIndex == 0) coverFallbackThumb else null
+                                val pageAspect = remember(pdfState.session, pageIndex, aspectTick, defaultAspect) {
+                                    (pdfState.session?.getCachedAspectRatio(pageIndex) ?: defaultAspect).coerceIn(0.35f, 2.4f)
+                                }
+                                val itemHeightDp = with(densityLocal) {
+                                    (screenWidthPx.toFloat() / pageAspect).coerceAtLeast(180f).toDp()
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(itemHeightDp)
+                                        .background(pageBackingColor)
+                                        .onGloballyPositioned { coords ->
+                                            pageCoordsMap[pageIndex] = coords
+                                        },
+                                ) {
+                                    PdfBitmapSlot(
+                                        bookId = book.id,
+                                        bitmap = displayBmp,
+                                        pageIndex = pageIndex,
+                                        colorFilter = pageColorFilter,
+                                        enhanceEnabled = pdfEnhanceEnabled,
+                                        enhancePreset = activeEnhancePreset,
+                                        mutedColor = readerPaper.muted,
+                                    )
+                                }
+                            }
+                            item(key = "pdf-book-end") {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp),
+                                ) {
+                                    Text(
+                                        text = "— 全文完 —",
+                                        color = readerPaper.muted.copy(alpha = 0.65f),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

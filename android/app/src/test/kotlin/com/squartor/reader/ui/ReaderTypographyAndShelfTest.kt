@@ -981,11 +981,14 @@ class ReaderTypographyAndShelfTest {
         // Image block stays untouched
         assertSame(originalBlocks[1], simplified[1])
 
-        // Preset storage key lookup
+        // Preset storage key lookup (3 tiers: Off / Performance / Quality + legacy key migration)
         assertEquals(MangaEnhancePreset.Off, MangaEnhancePreset.fromStorageKey("off"))
-        assertEquals(MangaEnhancePreset.Subtle, MangaEnhancePreset.fromStorageKey("subtle"))
-        assertEquals(MangaEnhancePreset.Standard, MangaEnhancePreset.fromStorageKey("unknown"))
-        assertEquals(MangaEnhancePreset.Crisp, MangaEnhancePreset.fromStorageKey("CRISP"))
+        assertEquals(MangaEnhancePreset.Performance, MangaEnhancePreset.fromStorageKey("performance"))
+        assertEquals(MangaEnhancePreset.Performance, MangaEnhancePreset.fromStorageKey("subtle"))
+        assertEquals(MangaEnhancePreset.Performance, MangaEnhancePreset.fromStorageKey("standard"))
+        assertEquals(MangaEnhancePreset.Performance, MangaEnhancePreset.fromStorageKey("unknown"))
+        assertEquals(MangaEnhancePreset.Quality, MangaEnhancePreset.fromStorageKey("quality"))
+        assertEquals(MangaEnhancePreset.Quality, MangaEnhancePreset.fromStorageKey("CRISP"))
     }
 
     @Test
@@ -1060,26 +1063,28 @@ class ReaderTypographyAndShelfTest {
         assertEquals(0.88f, novelLight.midStopAlpha, 0.001f)
         assertEquals(1.0f, novelLight.bottomStopAlpha, 0.001f)
         assertFalse(novelLight.useLegibleTextShadow)
+        assertFalse(novelLight.useCornerPills)
 
-        // Manga scroll mode uses whisper-thin low-alpha edge feather + legible text shadow
+        // Manga scroll mode drops the full-width bottom scrim completely and uses twin compact corner micro-pills
         val mangaLight = resolveReaderScrollFooterFadeSpec(isScrollMode = true, isMangaMode = true, isPaperDark = false)
-        assertTrue(mangaLight.hasBackdrop)
-        assertTrue(mangaLight.topFadePaddingDp <= 8f)
-        assertTrue(mangaLight.bottomStopAlpha <= 0.30f)
-        assertTrue(mangaLight.midStopAlpha < mangaLight.bottomStopAlpha)
-        assertTrue(mangaLight.useLegibleTextShadow)
+        assertFalse(mangaLight.hasBackdrop)
+        assertEquals(0f, mangaLight.topFadePaddingDp, 0.001f)
+        assertEquals(0f, mangaLight.bottomStopAlpha, 0.001f)
+        assertFalse(mangaLight.useLegibleTextShadow)
+        assertTrue(mangaLight.useCornerPills)
 
         val mangaDark = resolveReaderScrollFooterFadeSpec(isScrollMode = true, isMangaMode = true, isPaperDark = true)
-        assertTrue(mangaDark.hasBackdrop)
-        assertTrue(mangaDark.topFadePaddingDp <= 8f)
-        assertTrue(mangaDark.bottomStopAlpha <= 0.40f)
-        assertTrue(mangaDark.midStopAlpha < mangaDark.bottomStopAlpha)
-        assertTrue(mangaDark.useLegibleTextShadow)
+        assertFalse(mangaDark.hasBackdrop)
+        assertEquals(0f, mangaDark.topFadePaddingDp, 0.001f)
+        assertEquals(0f, mangaDark.bottomStopAlpha, 0.001f)
+        assertFalse(mangaDark.useLegibleTextShadow)
+        assertTrue(mangaDark.useCornerPills)
 
-        // Paged mode disables scroll footer fade completely
+        // Paged mode disables scroll footer fade and corner pills completely
         val pagedManga = resolveReaderScrollFooterFadeSpec(isScrollMode = false, isMangaMode = true, isPaperDark = true)
         assertFalse(pagedManga.hasBackdrop)
         assertFalse(pagedManga.useLegibleTextShadow)
+        assertFalse(pagedManga.useCornerPills)
     }
 
     @Test

@@ -576,6 +576,7 @@ internal object PrebakedOuterShadow {
         tint: Color,
         alpha: Float,
         cornerRadiusPx: Float = -1f,
+        skipInnerClip: Boolean = false,
     ) {
         val drawAlpha = (tint.alpha * alpha).coerceIn(0f, 1f)
         if (drawAlpha <= 0.003f || spreadPx <= 0.5f || width <= 1f || height <= 1f) return
@@ -695,7 +696,7 @@ internal object PrebakedOuterShadow {
             }
         }
 
-        if (clampedCornerPx >= 0f) {
+        if (clampedCornerPx >= 0f && !skipInnerClip) {
             val clip = clipPathLocal.get() ?: Path().also { clipPathLocal.set(it) }
             clip.rewind()
             clip.addRoundRect(

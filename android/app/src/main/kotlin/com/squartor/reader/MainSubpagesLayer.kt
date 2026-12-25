@@ -179,6 +179,7 @@ internal fun BoxScope.MainStatsMiniDockSlot(
         shelfFlightEpoch = sharedTopChromeHost.tab1MiniDockFlightEpoch,
         shelfFlightToBottom = sharedTopChromeHost.tab1MiniDockFlightToBottom,
         onShelfFlightActiveChanged = { active -> sharedTopChromeHost.tab1MiniDockFlightActive = active },
+        shelfAccentPaletteProvider = { sharedTopChromeHost.resolvedTab1AccentPalette },
         posterCameraFocused = sharedTopChromeHost.tab2CameraFocused,
         posterGranularity = sharedTopChromeHost.tab2Granularity,
         onPosterSelectGranularity = { next -> sharedTopChromeHost.tab2OnSelectGranularity?.invoke(next) },
@@ -211,6 +212,7 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
     importInProgress: Boolean,
     importProgress: Float,
     importJustCompleted: Boolean,
+    onCancelImport: (() -> Unit)? = null,
     readerFullyOpaque: Boolean,
     dockCenterIconCenterXPxState: MutableFloatState,
     dockBottom: androidx.compose.ui.unit.Dp,
@@ -291,6 +293,7 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
         selectedIndexState = selectedTabState,
         palette = palette,
         settingsAccentPalette = null,
+        shelfAccentPaletteProvider = { sharedTopChromeHostForDock?.resolvedTab1AccentPalette },
         hideContextualActionOnSettingsTab = hideContextualActionOnSettingsTab,
         adaptivePhotoOverlayMode = false,
         adaptiveSurfaceIsLightOverride = null,
@@ -336,6 +339,7 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
             }
         },
         onBatchMoveToShelf = { shelfBatchActionsState.value?.onMoveToShelf?.invoke() },
+        onBatchReadingStatus = { shelfBatchActionsState.value?.onOpenReadingStatus?.invoke() },
         onBatchEditSingleBook = { shelfBatchActionsState.value?.onEditSingleBook?.invoke() },
         onBatchMergeSeries = { shelfBatchActionsState.value?.onMergeSeries?.invoke() },
         onBatchEditAnnotation = { sharedTopChromeHostForDock?.tab2AnnotOnBatchEdit?.invoke() },
@@ -356,6 +360,7 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
         importInProgress = importInProgress,
         importProgress = importProgress,
         importJustCompleted = importJustCompleted,
+        onCancelImport = onCancelImport,
         unmountWhenOffscreen = false,
         // Keep Liquid Glass live throughout Dock hide/show slide transitions (UI_DESIGN_SPEC redline #1);
         // offscreen-settled draw skipping is already handled synchronously by `suppressOffscreenDraw`
@@ -374,37 +379,130 @@ internal fun BoxScope.MainBottomNavigationDockSlot(
     )
 }
 
+// The reader returns above its own detail. A newer detail covers that flight while
+// remaining below the dock (66). Neither cover's geometry or animation is interrupted.
+internal fun detailOverlayZIndex(readerClosing: Boolean, parentLaunchId: Long, launchId: Long): Float =
+    if (readerClosing && launchId != 0L && launchId != parentLaunchId) 65.75f else 65f
+
 @Composable
 internal fun MainOnlineComicDetailSlot(
     homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost,
+    heroState: MainReaderHeroState,
     palette: AppPalette,
     libraryBooks: List<BookEntry>,
     availableShelves: List<String>,
     selectedTabState: MutableIntState,
+    readerFullyOpaqueState: State<Boolean>? = null,
     iosPushParallaxProgressProvider: () -> Float = { 0f },
 ) {
-    val content = homeSearchFlipHost.detailPageOverlayContentState.value
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val slotScope = androidx.compose.runtime.rememberCoroutineScope()
+    // Consume legacy token-based Detail launch requests (e.g. Updates subpage) directly at root
+    // without ever mounting Tab 0's Explore back face!
+    val pendingOpenDetailToken = homeSearchFlipHost.pendingOpenDetailTokenState.intValue
+    LaunchedEffect(pendingOpenDetailToken) {
+        val targetSummary = homeSearchFlipHost.pendingOpenDetailSummaryState.value
+        val targetNovelSummary = homeSearchFlipHost.pendingOpenDetailNovelSummaryState.value
+        val originRect = homeSearchFlipHost.pendingOpenDetailOriginRectState.value ?: androidx.compose.ui.geometry.Rect.Zero
+        val sourceBookId = homeSearchFlipHost.pendingOpenDetailSourceBookIdState.value
+        val sourceSlotKind = homeSearchFlipHost.pendingOpenDetailSlotKindState.value
+        val sourceCover = homeSearchFlipHost.pendingOpenDetailInitialCoverState.value
+        val instant = homeSearchFlipHost.pendingOpenDetailInstantState.value
+        val landingBottomFadeActive = homeSearchFlipHost.pendingOpenDetailLandingBottomFadeActiveState.value
+        val landingBottomFadeShelfSpec = homeSearchFlipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value
+        val landingBottomFadeMiniDockOnly = homeSearchFlipHost.pendingOpenDetailLandingBottomFadeMiniDockOnlyState.value
+        val restingSlotAlpha = homeSearchFlipHost.pendingOpenDetailRestingSlotAlphaState.floatValue.coerceIn(0.4f, 1f)
+        val statsChromeSnapshot = homeSearchFlipHost.pendingOpenDetailStatsChromeSnapshotState.value
+        if (pendingOpenDetailToken > 0 && targetSummary != null) {
+            homeSearchFlipHost.pendingOpenDetailSummaryState.value = null
+            homeSearchFlipHost.pendingOpenDetailNovelSummaryState.value = null
+            homeSearchFlipHost.pendingOpenDetailOriginRectState.value = null
+            homeSearchFlipHost.pendingOpenDetailSourceBookIdState.value = null
+            homeSearchFlipHost.pendingOpenDetailSlotKindState.value = com.squartor.reader.ui.glass.HeroLandingSlotKind.Other
+            homeSearchFlipHost.pendingOpenDetailInitialCoverState.value = null
+            homeSearchFlipHost.pendingOpenDetailInstantState.value = false
+            homeSearchFlipHost.pendingOpenDetailLandingBottomFadeActiveState.value = false
+            homeSearchFlipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = false
+            homeSearchFlipHost.pendingOpenDetailLandingBottomFadeMiniDockOnlyState.value = false
+            homeSearchFlipHost.pendingOpenDetailRestingSlotAlphaState.floatValue = 1f
+            homeSearchFlipHost.pendingOpenDetailStatsChromeSnapshotState.value = null
+            val cachedCover = sourceCover ?: if (sourceBookId != null) {
+                null
+            } else if (targetNovelSummary != null) {
+                com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
+                    .getCachedCoverBitmap(targetNovelSummary.sourceUrl, targetNovelSummary.coverUrl)
+            } else {
+                com.squartor.reader.comic.VeneraSourceRepository.getInstance(context)
+                    .getCachedCoverBitmap(targetSummary.sourceKey, targetSummary.cover)
+            }
+            homeSearchFlipHost.launchRootOnlineDetail(
+                rawLaunch = com.squartor.reader.ui.screens.ActiveOnlineComicLaunch(
+                    summary = targetSummary,
+                    originRect = originRect,
+                    initialCoverBitmap = cachedCover,
+                    skipOpenHeroAnimation = instant,
+                    sourceBookId = sourceBookId,
+                    sourceSlotKind = sourceSlotKind,
+                    novelSummary = targetNovelSummary,
+                    landingBottomFadeActive = landingBottomFadeActive,
+                    landingBottomFadeUseShelfSpec = landingBottomFadeShelfSpec,
+                    landingBottomFadeMiniDockOnly = landingBottomFadeMiniDockOnly,
+                    landingMainDockVisible = landingBottomFadeActive && !landingBottomFadeMiniDockOnly,
+                    restingSlotAlpha = restingSlotAlpha,
+                    statsChromeSnapshot = if (sourceSlotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.StatsPosterTile) {
+                        statsChromeSnapshot
+                    } else {
+                        null
+                    },
+                ),
+                scope = slotScope,
+                density = density,
+            )
+        }
+    }
+
+    val rootLaunch = homeSearchFlipHost.activeRootDetailLaunchState.value
+    val rawContent = homeSearchFlipHost.detailPageOverlayContentState.value
+    val externalContent = rawContent?.takeIf { it !== com.squartor.reader.ui.screens.ROOT_DETAIL_ACTIVE_SENTINEL }
+    val hasDetail = rootLaunch != null || externalContent != null
     // Root-level guard for system edge-back. The Detail content publishes its animated close
     // request here; keeping this handler in the always-mounted slot prevents the Activity from
     // finishing when the overlay content is hosted through a stored composable lambda.
     // Disabled while closing so edge-back is never swallowed during the retiring flight.
-    BackHandler(enabled = content != null && homeSearchFlipHost.detailPageBackEnabledState.value) {
+    BackHandler(enabled = hasDetail && homeSearchFlipHost.detailPageBackEnabledState.value) {
         homeSearchFlipHost.detailPageDismissRequestState.value?.invoke()
     }
     // Parallel retiring online comic flights render strictly below the active Detail page
     // (1:1 mirror of RetiringHeroFlightOverlayLayer below MainReaderHeroOverlay).
     com.squartor.reader.ui.screens.RetiringOnlineComicDetailOverlayLayer(
         retiringFlights = homeSearchFlipHost.retiringDetailFlights,
-        liveRectResolver = { key -> homeSearchFlipHost.liveComicCoverRectResolver?.invoke(key) },
+        liveRectResolver = { key, sourceBookId ->
+            when {
+                sourceBookId != null && homeSearchFlipHost.showRecentReadingPageState.value ->
+                    homeSearchFlipHost.recentReadingBookBoundsResolver?.invoke(sourceBookId)
+                sourceBookId != null && homeSearchFlipHost.showComicUpdatesPageState.value ->
+                    homeSearchFlipHost.updatesBookBoundsResolver?.invoke(sourceBookId)
+                sourceBookId != null && selectedTabState.intValue == 1 ->
+                    homeSearchFlipHost.shelfBookBoundsResolver?.invoke(sourceBookId)
+                sourceBookId == null && selectedTabState.intValue == 0 ->
+                    homeSearchFlipHost.liveComicCoverRectResolver?.invoke(key)
+                else -> null
+            }
+        },
     )
-    if (content != null) {
-        // Rendered in tree order directly above MainHeroUnifiedBlurFreezeContainer and strictly
-        // below MainReaderHeroOverlayHost (which uses default zIndex 0f), so opening a local book
-        // Reader Hero always covers a closing online comic detail card cleanly.
+    if (hasDetail) {
+        val detailZ = detailOverlayZIndex(
+            readerClosing = heroState.activeReaderBookIdState.value == null &&
+                (heroState.retainedReaderBookIdState.value != null || heroState.retiringHeroFlights.isNotEmpty()),
+            parentLaunchId = heroState.parentDetailLaunchId.longValue,
+            launchId = homeSearchFlipHost.activeDetailLaunchIdState.longValue,
+        )
         val pushDimMaxAlpha = if (palette.isLight) 0.16f else 0.24f
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .zIndex(detailZ)
                 .graphicsLayer {
                     val pushP = iosPushParallaxProgressProvider().coerceIn(0f, 1f)
                     translationX = com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX(
@@ -413,6 +511,12 @@ internal fun MainOnlineComicDetailSlot(
                     )
                 }
                 .drawWithContent {
+                    if (readerFullyOpaqueState?.value == true) {
+                        // Reader is 100% opaque on top (`z >= 65.5f > detailZ = 65f`): skip
+                        // drawing the completely occluded Detail waterfall, pre-blur, Back orb,
+                        // and chapter list underneath (flips false synchronously on Frame 0 of Back).
+                        return@drawWithContent
+                    }
                     drawContent()
                     val pushP = iosPushParallaxProgressProvider().coerceIn(0f, 1f)
                     if (pushP > 0.003f) {
@@ -420,7 +524,92 @@ internal fun MainOnlineComicDetailSlot(
                     }
                 },
         ) {
-            content()
+            if (rootLaunch != null) {
+                val repo = remember(context) {
+                    com.squartor.reader.comic.VeneraSourceRepository.getInstance(context)
+                }
+                val novelRepo = remember(context) {
+                    com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
+                }
+                com.squartor.reader.ui.screens.OnlineComicDetailFullScreenHost(
+                    launch = rootLaunch,
+                    isReaderOpen = homeSearchFlipHost.isReaderOpenState.value,
+                    flipHost = homeSearchFlipHost,
+                    repo = repo,
+                    novelRepo = novelRepo,
+                    palette = palette,
+                    libraryBooks = libraryBooks,
+                    pendingChapterIndexByBookId = homeSearchFlipHost.pendingChapterIndexByBookIdState.value,
+                    availableShelves = availableShelves,
+                    onHeroSlotStateChanged = { key, _ ->
+                        val effectiveHideKey = if (rootLaunch.isCoverlessRowLaunch) null else key
+                        if (homeSearchFlipHost.heroAirborneOnlineComicKeyState.value != effectiveHideKey) {
+                            homeSearchFlipHost.heroAirborneOnlineComicKeyState.value = effectiveHideKey
+                        }
+                        if (key == null) {
+                            homeSearchFlipHost.detailHeroBookIdState.value = null
+                        } else {
+                            homeSearchFlipHost.detailHeroBookIdState.value = rootLaunch.sourceBookId
+                        }
+                    },
+                    onOpenChapterInReader = { details, chIdx, detailCoverRect ->
+                        val handler = homeSearchFlipHost.onUpsertAndOpenComic
+                        if (handler != null) {
+                            val entry = handler(details, chIdx, true)
+                            homeSearchFlipHost.heroAirborneOnlineComicKeyState.value = null
+                            homeSearchFlipHost.detailHeroBookIdState.value = null
+                            val slotKind = if (entry.format == com.squartor.reader.model.BookFormat.webComic ||
+                                entry.format == com.squartor.reader.model.BookFormat.webNovel
+                            ) {
+                                com.squartor.reader.ui.glass.HeroLandingSlotKind.ComicDetailCover
+                            } else {
+                                com.squartor.reader.ui.glass.HeroLandingSlotKind.Other
+                            }
+                            heroState.stableOpenBookFromTracker(entry, detailCoverRect, slotKind)
+                        }
+                    },
+                    onOpenNovelChapterInReader = { novelDetails, chIdx, detailCoverRect ->
+                        val handler = homeSearchFlipHost.onUpsertAndOpenNovel
+                        if (handler != null) {
+                            val entry = handler(novelDetails, chIdx)
+                            homeSearchFlipHost.heroAirborneOnlineComicKeyState.value = null
+                            homeSearchFlipHost.detailHeroBookIdState.value = null
+                            val slotKind = if (entry.format == com.squartor.reader.model.BookFormat.webComic ||
+                                entry.format == com.squartor.reader.model.BookFormat.webNovel
+                            ) {
+                                com.squartor.reader.ui.glass.HeroLandingSlotKind.ComicDetailCover
+                            } else {
+                                com.squartor.reader.ui.glass.HeroLandingSlotKind.Other
+                            }
+                            heroState.stableOpenBookFromTracker(entry, detailCoverRect, slotKind)
+                        }
+                    },
+                    onSaveShelves = { details, includeDefaultShelf, customShelfNames ->
+                        homeSearchFlipHost.onSaveComicShelves?.invoke(details, includeDefaultShelf, customShelfNames)
+                    },
+                    onSaveNovelShelves = { novelDetails, includeDefaultShelf, customShelfNames ->
+                        homeSearchFlipHost.onSaveNovelShelves?.invoke(novelDetails, includeDefaultShelf, customShelfNames)
+                    },
+                    onCreateShelf = { name ->
+                        homeSearchFlipHost.onCreateShelf?.invoke(name)
+                    },
+                    onSearchByTag = { sourceKey, namespace, tag ->
+                        val isNovelTag = namespace == "__light_novel__"
+                        homeSearchFlipHost.triggerTagSearch(
+                            tag = tag,
+                            sourceKey = sourceKey,
+                            namespace = if (isNovelTag) "" else namespace,
+                            isLightNovel = isNovelTag,
+                        )
+                    },
+                    renderInline = true,
+                    onDismissFinished = {
+                        homeSearchFlipHost.dismissActiveRootDetail()
+                    },
+                )
+            } else {
+                externalContent?.invoke()
+            }
         }
     }
 }

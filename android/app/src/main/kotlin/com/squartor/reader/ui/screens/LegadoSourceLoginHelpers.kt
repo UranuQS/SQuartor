@@ -392,7 +392,11 @@ internal fun LegadoSourceLoginDialog(
             label = "legadoFormHeaderBtnBg",
         )
         val headerBtnTextColor by animateColorAsState(
-            targetValue = if (canSubmitForm) Color.White else palette.text.copy(alpha = 0.36f),
+            targetValue = if (canSubmitForm) {
+                com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill)
+            } else {
+                palette.text.copy(alpha = 0.36f)
+            },
             animationSpec = tween(200, easing = FastOutSlowInEasing),
             label = "legadoFormHeaderBtnInk",
         )
@@ -623,6 +627,21 @@ internal fun LegadoSourceLoginDialog(
         null
     }
 
+    val savedSeedCookieHeader = remember(target.bookSourceUrl, initialWebUrl, hasSavedLogin, showWebOverlay) {
+        if (hasSavedLogin && showWebOverlay) {
+            repo.buildSavedSeedCookieHeader(target.bookSourceUrl, initialWebUrl)
+        } else {
+            ""
+        }
+    }
+    val savedSeedLocalStorage = remember(target.bookSourceUrl, hasSavedLogin, showWebOverlay) {
+        if (hasSavedLogin && showWebOverlay) {
+            repo.findSavedWebLocalStorage(target.bookSourceUrl)
+        } else {
+            emptyMap()
+        }
+    }
+
     SafariImmersiveWebLoginOverlay(
         visible = showWebOverlay,
         sessionKey = "legado::${target.bookSourceUrl}",
@@ -640,6 +659,12 @@ internal fun LegadoSourceLoginDialog(
         onManualCookieInputChange = { manualCookieInput = it },
         onImportManualCookie = { saveManualCookieString() },
         mirrorSyncOrigin = mirrorOriginForBanner,
+        seedCookieHeader = savedSeedCookieHeader,
+        seedLocalStorage = savedSeedLocalStorage,
+        seedUrls = listOfNotNull(
+            target.bookSourceUrl.takeIf { it.isNotBlank() },
+            initialWebUrl.takeIf { it.isNotBlank() },
+        ),
         onApplyMirrorSync = { origin ->
             repo.updateSourceUrl(target.bookSourceUrl, origin)
                 .onSuccess { updated ->

@@ -132,8 +132,8 @@ internal fun computeRestingPosterLabelGeometry(
     val zoomLabelFade = ((minOf(tileWDp0 / 56f, tileHDp0 / 48f) - 0.78f) / 0.34f).coerceIn(0f, 1f)
     if (zoomLabelFade <= 0.01f) return null
 
-    val padH = if (tileWDp0 >= 110f) metrics.padHLargePx else metrics.padHSmallPx
-    val padV = if (tileWDp0 >= 110f) metrics.padVLargePx else metrics.padVSmallPx
+    val padH = if (labels.padHPx > 0f) labels.padHPx else if (tileWDp0 >= 110f) metrics.padHLargePx else metrics.padHSmallPx
+    val padV = if (labels.padVPx > 0f) labels.padVPx else if (tileWDp0 >= 110f) metrics.padVLargePx else metrics.padVSmallPx
     val subLayout = labels.subLayout
     val availW = (w0 - padH * 2f).coerceAtLeast(1f)
     val contentMaxW = maxOf(
@@ -926,45 +926,47 @@ internal fun EmptyPosterWallState(
             }
 
             if (allTimeSeconds > 0 && !isAllGranularity) {
+                val emptyCtaFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark)
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark))
                         .glassPressable(
                             onClick = onSwitchToAll,
                             shape = CircleShape,
                             tier = GlassPressTier.CapsuleItem,
                             haptic = HapticFeedbackType.TextHandleMove,
-                            isDarkSurface = true,
+                            isDarkSurface = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(emptyCtaFill) == Color.White,
                         )
+                        .clip(CircleShape)
+                        .background(emptyCtaFill)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = "查看全部海报墙",
-                        color = Color.White,
+                        color = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(emptyCtaFill),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             } else if (fallbackResumeBook != null) {
                 var btnBounds by remember { mutableStateOf<Rect?>(null) }
+                val resumeCtaFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark)
                 Box(
                     modifier = Modifier
                         .onGloballyPositioned { if (it.isAttached) btnBounds = it.unclippedBoundsInRoot() }
-                        .clip(CircleShape)
-                        .background(com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark))
                         .glassPressable(
                             onClick = { onOpenBookWithBounds(fallbackResumeBook, btnBounds) },
                             shape = CircleShape,
                             tier = GlassPressTier.CapsuleItem,
                             haptic = HapticFeedbackType.TextHandleMove,
-                            isDarkSurface = true,
+                            isDarkSurface = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(resumeCtaFill) == Color.White,
                         )
+                        .clip(CircleShape)
+                        .background(resumeCtaFill)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = "继续阅读《${cleanBookTitle(fallbackResumeBook.title).displayAppZh()}》",
-                        color = Color.White,
+                        color = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(resumeCtaFill),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,

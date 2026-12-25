@@ -1,7 +1,6 @@
 package com.squartor.reader.ui.screens
 
 import com.squartor.reader.ui.icons.SquartorIcons
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -9,10 +8,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
@@ -588,30 +583,6 @@ internal fun StatsAnnotationsSearchBar(
                             .fillMaxWidth()
                             .focusRequester(focusRequester),
                     )
-                }
-                AnimatedVisibility(
-                    visible = query.isNotEmpty(),
-                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.72f),
-                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.72f),
-                ) {
-                    val clearSearchInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = clearSearchInteraction,
-                                indication = null,
-                            ) { onQueryChange("") },
-                    ) {
-                        Icon(
-                            imageVector = SquartorIcons.Close,
-                            contentDescription = "清空搜索",
-                            tint = palette.text.copy(alpha = 0.68f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
                 }
             }
         }

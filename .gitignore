@@ -48,7 +48,11 @@ Thumbs.db
 /frames/
 /review_inbox/
 /design/
+/MiSans/
 /build-log*.txt
 /patch.diff
 *.bak
 
+
+__pycache__/
+*.pyc

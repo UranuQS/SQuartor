@@ -83,6 +83,11 @@ internal class GlasmioLiquidMenuSpring(
         velocity = 0f
     }
 
+    fun shiftBy(delta: Float) {
+        value += delta
+        destination += delta
+    }
+
     fun scaleVelocity(pace: Float) {
         velocity *= pace
     }
@@ -153,6 +158,7 @@ internal class GlasmioLiquidMenuMorphMotion {
     private var density = 1f
     private var opensAbove = false
     private var largeSheetMode = false
+    private var openFromPanelSurface = false
     private var expanded = false
     private var elapsed = 0f
     private var correctionApplied = false
@@ -215,26 +221,66 @@ internal class GlasmioLiquidMenuMorphMotion {
                 target.height / density > 360f &&
                 travelDp > 180f
             )
+        // When opening directly from an already-expanded popover/menu surface (e.g. Shelf dropdown
+        // list -> Create/Rename card), morph the menu rectangle directly into the target card as
+        // one continuous sheet (suppressing any duplicate shrinking sourceLobe or pill portal).
+        this.openFromPanelSurface = !this.largeSheetMode &&
+            min(source.width, source.height) >= 120f * density
         val diameter = initialIncomingDiameter()
         val incomingCenter = initialIncomingCenter()
-        x.reset(incomingCenter.x)
-        y.reset(incomingCenter.y)
-        recoilY.reset(incomingCenter.y)
-        width.reset(target.width)
-        height.reset(target.width)
-        radiusX.reset(target.width / 2f)
-        radiusY.reset(target.width / 2f)
-        incomingScale.reset(diameter / target.width)
-        sourceX.reset(source.center.x)
-        sourceY.reset(source.center.y)
-        sourceWidth.reset(source.width)
-        sourceHeight.reset(source.height)
-        sourceScale.reset(1f)
-        sourcePositionMerge.reset(0f)
-        kick.reset(0f)
-        sourceKick.reset(0f)
-        content.reset(0f)
-        sourceContent.reset(1f)
+        if (openFromPanelSurface) {
+            val sourceCorner = min(24f * density, source.size.minDimension * 0.5f)
+            x.reset(source.center.x)
+            y.reset(source.center.y)
+            recoilY.reset(source.center.y)
+            width.reset(source.width)
+            height.reset(source.height)
+            radiusX.reset(sourceCorner)
+            radiusY.reset(sourceCorner)
+            incomingScale.reset(1f)
+            sourceX.reset(source.center.x)
+            sourceY.reset(source.center.y)
+            sourceWidth.reset(1f)
+            sourceHeight.reset(1f)
+            sourceScale.reset(0.01f)
+            sourcePositionMerge.reset(0f)
+            kick.reset(0f)
+            sourceKick.reset(0f)
+            content.reset(0f)
+            sourceContent.reset(0f)
+        } else {
+            x.reset(incomingCenter.x)
+            y.reset(incomingCenter.y)
+            recoilY.reset(incomingCenter.y)
+            if (isWideCompactPanel) {
+                val shortSide = min(target.width, target.height).coerceAtLeast(1f)
+                val startScale = minOf(
+                    through.width / target.width.coerceAtLeast(1f),
+                    through.height / target.height.coerceAtLeast(1f),
+                ).coerceIn(0.12f, 0.92f)
+                width.reset(target.width)
+                height.reset(target.height)
+                radiusX.reset(shortSide / 2f)
+                radiusY.reset(shortSide / 2f)
+                incomingScale.reset(startScale)
+            } else {
+                width.reset(target.width)
+                height.reset(target.width)
+                radiusX.reset(target.width / 2f)
+                radiusY.reset(target.width / 2f)
+                incomingScale.reset(diameter / target.width)
+            }
+            sourceX.reset(source.center.x)
+            sourceY.reset(source.center.y)
+            sourceWidth.reset(source.width)
+            sourceHeight.reset(source.height)
+            sourceScale.reset(1f)
+            sourcePositionMerge.reset(0f)
+            kick.reset(0f)
+            sourceKick.reset(0f)
+            content.reset(0f)
+            sourceContent.reset(1f)
+        }
         lens.reset(1f)
         portalBlur.reset(0f)
         smoothing.reset(0f)
@@ -311,17 +357,82 @@ internal class GlasmioLiquidMenuMorphMotion {
         frame = calculateFrame()
     }
 
-    /** Follow anchor changes without restarting springs. */
-    fun updateSource(source: Rect, through: Rect = source) {
-        if (!initialized || !source.isFiniteAndPositive() || !through.isFiniteAndPositive()) return
-        if (this.source == source && this.through == through) return
+    /**
+     * Follow anchor changes without restarting springs.
+     * During collapse (`!expanded`), rigidly translates the closing coordinate frame by the
+     * anchor's scroll delta `(dx, dy)` so scrolling a page while a popover is closing/settling
+     * never detaches the returning pill into adjacent rows or postpones settle.
+     * Returns `true` if a compact popover had already visually folded into its anchor and snapped
+     * closed on scroll to hand control immediately back to the native scrolling row.
+     */
+    fun updateSource(
+        source: Rect,
+        through: Rect = source,
+        allowScrollSnap: Boolean = true,
+    ): Boolean {
+        if (!initialized || !source.isFiniteAndPositive() || !through.isFiniteAndPositive()) return false
+        if (this.source == source && this.through == through) return false
+        val prevCenter = this.source.center
+        val dx = source.center.x - prevCenter.x
+        val dy = source.center.y - prevCenter.y
         this.source = source
         this.through = through
-        if (!expanded) configureCollapse()
+        if (!expanded) {
+            val movedPx = hypot(dx, dy)
+            if (movedPx > 0f) {
+                if (allowScrollSnap &&
+                    !largeSheetMode &&
+                    movedPx > 1.5f * density &&
+                    frame.contentProgress < 0.08f &&
+                    frame.sourceOpacity > 0.85f
+                ) {
+                    snapTo(false)
+                    return true
+                }
+                destination = destination.translate(dx, dy)
+                closingPoint = closingPoint?.let { Offset(it.x + dx, it.y + dy) }
+                x.shiftBy(dx)
+                y.shiftBy(dy)
+                recoilY.shiftBy(dy)
+                sourceX.shiftBy(dx)
+                sourceY.shiftBy(dy)
+            }
+            configureCollapse()
+            frame = calculateFrame()
+        }
+        return false
     }
 
     fun setOpeningDirection(opensAbove: Boolean) {
         this.opensAbove = opensAbove
+    }
+
+    /**
+     * Redirects collapse onto a distinct resting anchor (e.g. a Create/Rename card opened from a
+     * dropdown menu closing back into the top-left pill / header orb, or a Sort menu closing into
+     * the narrower `[× ✓]` reorder capsule) WITHOUT treating the anchor swap as a page scroll that
+     * translates [destination] or the live open panel position.
+     */
+    fun retargetCloseSource(closeSource: Rect) {
+        if (!initialized || !closeSource.isFiniteAndPositive()) return
+        this.source = closeSource
+        this.through = closeSource
+        this.openFromPanelSurface = false
+        this.opensAbove = destination.center.y < closeSource.center.y
+        val prevSource = frame.sourceLobe
+        val sourceWasBuried = sourceContent.value < 0.02f || (
+            prevSource != null &&
+                isGlasmioOutgoingBuried(prevSource, frame.bounds, frame.radiusX, frame.radiusY, frame.smoothing)
+            )
+        if (sourceWasBuried) {
+            sourceX.reset(x.value)
+            sourceY.reset(y.value)
+            sourceWidth.reset(closeSource.width)
+            sourceHeight.reset(closeSource.height)
+            sourceScale.reset(0.25f)
+            sourceContent.reset(0f)
+        }
+        frame = calculateFrame()
     }
 
     /** Resize the destination without replaying the eject, blur or lens actions. */
@@ -361,6 +472,7 @@ internal class GlasmioLiquidMenuMorphMotion {
             closingPoint = null
             configureExpansionGeometry()
             if (!largeSheetMode &&
+                !openFromPanelSurface &&
                 source.width > 0f &&
                 source.height > 0f &&
                 sourceScale.value in 0.96f..1.01f &&
@@ -385,7 +497,7 @@ internal class GlasmioLiquidMenuMorphMotion {
             sourceKick.target(0f, KickSpring)
             sourceContent.target(0f, EjectSpring)
             content.target(1f, EjectSpring)
-            smoothing.target(20f * density, CollapseSpring)
+            smoothing.target(if (openFromPanelSurface) 0f else 20f * density, CollapseSpring)
         } else {
             sourcePositionMerge.target(
                 1f,
@@ -417,6 +529,22 @@ internal class GlasmioLiquidMenuMorphMotion {
             kick.target(0f, KickSpring)
             return
         }
+        if (openFromPanelSurface) {
+            sourceX.target(destination.center.x, EjectSpring)
+            sourceY.target(destination.center.y, EjectSpring)
+            sourceWidth.target(1f, CollapseSpring)
+            sourceHeight.target(1f, CollapseSpring)
+            sourceScale.target(0.01f, EjectSpring)
+            x.target(destination.center.x, EjectSpring)
+            y.target(destination.center.y, EjectSpring)
+            recoilY.target(destination.center.y, EjectSpring)
+            width.target(destination.width, EjectSpring)
+            height.target(destination.height, EjectSpring)
+            radiusX.target(destinationRadius, EjectSpring)
+            radiusY.target(destinationRadius, EjectSpring)
+            kick.target(0f, KickSpring)
+            return
+        }
         val pivot = collapsedPivot()
         sourceX.target(pivot.x, EjectSpring)
         sourceY.target(pivot.y, EjectSpring)
@@ -428,9 +556,16 @@ internal class GlasmioLiquidMenuMorphMotion {
         recoilY.target(destination.center.y, EjectSpring)
         width.target(destination.width, EjectSpring)
         height.target(destination.height, EjectSpring)
-        radiusX.target(if (correctionApplied) destinationRadius else destination.width, EjectSpring)
-        radiusY.target(if (correctionApplied) destinationRadius else destination.width, EjectSpring)
-        kick.target(if (correctionApplied) 0f else kickAmount(-80f), KickSpring)
+        if (isWideCompactPanel) {
+            val wideInitialRadius = destination.height * 0.5f
+            radiusX.target(if (correctionApplied) destinationRadius else wideInitialRadius, EjectSpring)
+            radiusY.target(if (correctionApplied) destinationRadius else wideInitialRadius, EjectSpring)
+            kick.target(0f, KickSpring)
+        } else {
+            radiusX.target(if (correctionApplied) destinationRadius else destination.width, EjectSpring)
+            radiusY.target(if (correctionApplied) destinationRadius else destination.width, EjectSpring)
+            kick.target(if (correctionApplied) 0f else kickAmount(-80f), KickSpring)
+        }
     }
 
     /** Advance the exact second-order solutions, splitting at timeline action boundaries. */
@@ -563,14 +698,17 @@ internal class GlasmioLiquidMenuMorphMotion {
         }
         val diameter = if (closingPoint != null) target.width else initialIncomingDiameter()
         val collapseTravel = hypot(destination.center.x - target.center.x, destination.center.y - target.center.y)
-        val isWidePanelToCompactOrb = closingPoint == null &&
-            destination.width > target.width * 3.2f &&
-            collapseTravel > 120f * density
+        val isWidePanelToCompactOrb = closingPoint == null && (
+            isWideCompactPanel || (
+                destination.width > target.width * 3.2f &&
+                    collapseTravel > 120f * density
+                )
+            )
         if (isWidePanelToCompactOrb) {
-            // Wide input/edit morphing panels closing across the screen into an edge-anchored 44dp orb:
-            // synchronize horizontal/vertical travel with incomingScale on AbsorbSpring so the shrinking
-            // panel stays strictly inside the convex hull between open window and resting orb (zero
-            // off-screen horizontal shoot-off and zero violent -80dp kick while keyboard dismisses).
+            // Wide horizontal input/edit morphing panels closing back into a capsule or edge orb:
+            // keep height proportional to the wide card (never inflating into a giant target.width
+            // circle!) and synchronize travel with incomingScale on AbsorbSpring so the shrinking
+            // droplet stays cleanly inside the anchor without dark oval bloat or violent -80dp kick.
             val prevSource = frame.sourceLobe
             val sourceWasBuried = sourceContent.value < 0.02f || (
                 prevSource != null &&
@@ -580,14 +718,24 @@ internal class GlasmioLiquidMenuMorphMotion {
                 sourceX.reset(x.value)
                 sourceY.reset(y.value)
             }
+            val wideCollapseHeight = if (isWideCompactPanel) destination.height else destination.width
+            val wideCollapseRadius = wideCollapseHeight * 0.5f
+            val wideCollapseScale = if (isWideCompactPanel) {
+                minOf(
+                    target.width / destination.width.coerceAtLeast(1f),
+                    target.height / destination.height.coerceAtLeast(1f),
+                ).coerceIn(0.12f, 0.92f)
+            } else {
+                diameter / destination.width
+            }
             x.target(target.center.x, AbsorbSpring)
             y.target(target.center.y, AbsorbSpring)
             recoilY.target(target.center.y, AbsorbSpring)
             width.target(destination.width, AbsorbSpring)
-            height.target(destination.width, AbsorbSpring)
-            incomingScale.target(diameter / destination.width, AbsorbSpring)
-            radiusX.target(destination.width / 2f, AbsorbSpring)
-            radiusY.target(destination.width / 2f, AbsorbSpring)
+            height.target(wideCollapseHeight, AbsorbSpring)
+            incomingScale.target(wideCollapseScale, AbsorbSpring)
+            radiusX.target(wideCollapseRadius, AbsorbSpring)
+            radiusY.target(wideCollapseRadius, AbsorbSpring)
             sourceX.target(target.center.x, AbsorbSpring)
             sourceY.target(target.center.y, AbsorbSpring)
             sourceWidth.target(target.width, AbsorbSpring)
@@ -686,6 +834,12 @@ internal class GlasmioLiquidMenuMorphMotion {
             source.size.minDimension,
         )
     }
+
+    private val isWideCompactPanel: Boolean
+        get() = !largeSheetMode &&
+            destination.width > 1f &&
+            destination.height > 1f &&
+            destination.width > destination.height * 1.25f
 
     private fun initialIncomingDiameter(): Float =
         (destination.width * 0.5f * through.height / maxOf(destination.width, destination.height))

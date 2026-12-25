@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.screens
 
 import com.squartor.reader.ui.icons.SquartorIcons
+import com.squartor.reader.ui.theme.SquartorSurfaces
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -8,12 +9,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -24,9 +26,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -34,7 +37,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,8 +57,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -90,11 +94,14 @@ import kotlinx.coroutines.withContext
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
+import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.glassSafeHorizontalEdgeFade
+import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.resolveChromeAnchorTint
 import com.squartor.reader.ui.glass.LocalReadingStyle
 
@@ -108,6 +115,7 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
     onGroupSeries: (Set<String>, String) -> Unit,
     onRenameSeriesInPlace: ((newKey: String, newTitle: String) -> Unit)? = null,
     anchorBoundsInRoot: Rect? = null,
+    closeAnchorBoundsInRoot: Rect? = null,
     anchorCornerDp: Dp = 22.dp,
     anchorContent: (@Composable () -> Unit)? = null,
     anchorTintOverride: Color = Color.Unspecified,
@@ -170,6 +178,7 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
     VitroGlassMorphingPanel(
         visible = visible && lastRenamingBlock != null,
         anchorBoundsInRoot = anchorBoundsInRoot,
+        closeAnchorBoundsInRoot = closeAnchorBoundsInRoot,
         palette = palette,
         onDismiss = dismissRename,
         backdrop = activeScreenBackdrop,
@@ -284,7 +293,11 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
                     ) {
                         Text(
                             text = "保存",
-                            color = if (canSave) Color.White else palette.text.copy(alpha = 0.36f),
+                            color = if (canSave) {
+                                com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(palette.primary)
+                            } else {
+                                palette.text.copy(alpha = 0.36f)
+                            },
                             style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
                             maxLines = 1,
                         )
@@ -358,107 +371,6 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-/**
- * 悬浮液态玻璃形变「编辑书籍信息」面板：
- * - 用于系列弹窗内从长按菜单列表直接形变为窗口（1:1 复刻重命名书架形变动效）；
- * - 复用与 [BookMetaEditBottomSheet] 完全同源的封面更换、书名/作者编辑与完结/重读表单逻辑。
- */
-@Composable
-internal fun BookMetaEditMorphingPanel(
-    visible: Boolean,
-    book: BookEntry?,
-    palette: AppPalette,
-    backdrop: GlassSceneBackdrop?,
-    anchorBoundsInRoot: Rect?,
-    anchorCornerDp: Dp = 24.dp,
-    anchorContent: (@Composable () -> Unit)? = null,
-    onPresentingChanged: ((Boolean) -> Unit)? = null,
-    onOrbVisibilityChanged: ((Float) -> Unit)? = null,
-    onDismiss: () -> Unit,
-    onSave: (bookId: String, title: String, author: String, coverFile: File?) -> Unit,
-    onRestartReading: ((String) -> Unit)? = null,
-    onMarkBookFinished: ((String) -> Unit)? = null,
-) {
-    val density = LocalDensity.current
-    val readingStyle = LocalReadingStyle.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val isLight = palette.isLight
-    val windowWidthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-    val panelWidthDp = (windowWidthDp - 40.dp).coerceIn(280.dp, 360.dp)
-    val panelTintOverride = remember(isLight, readingStyle.glassBlurLevel) {
-        val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-        if (isLight) {
-            Color(0xFFFDFDFF).copy(alpha = (0.34f + blur * 0.12f).coerceIn(0.32f, 0.46f))
-        } else {
-            Color(0xFF0E0F15).copy(alpha = (0.64f + blur * 0.12f).coerceIn(0.62f, 0.76f))
-        }
-    }
-    val anchorTint = remember(isLight, readingStyle.glassBlurLevel) {
-        resolveChromeAnchorTint(
-            isDark = !isLight,
-            blurLevel = readingStyle.glassBlurLevel,
-        )
-    }
-
-    var lastEditingBook by remember { mutableStateOf<BookEntry?>(null) }
-    if (book != null) {
-        lastEditingBook = book
-    }
-    val state = rememberBookMetaEditFormState(book = lastEditingBook, visible = visible)
-    LaunchedEffect(visible) {
-        if (!visible) {
-            keyboard?.hide()
-        }
-    }
-    val dismissEdit: () -> Unit = {
-        keyboard?.hide()
-        state.discardPickedCover()
-        onDismiss()
-    }
-
-    VitroGlassMorphingPanel(
-        visible = visible && lastEditingBook != null,
-        anchorBoundsInRoot = anchorBoundsInRoot,
-        palette = palette,
-        onDismiss = dismissEdit,
-        backdrop = backdrop,
-        width = panelWidthDp,
-        horizontalMarginDp = 20.dp,
-        anchorCornerDp = anchorCornerDp,
-        panelCornerDp = 28.dp,
-        anchorContent = anchorContent,
-        tintOverride = panelTintOverride,
-        anchorTintOverride = anchorTint,
-        scrimAlpha = if (isLight) 0.16f else 0.36f,
-        onPresentingChanged = onPresentingChanged,
-        onOrbVisibilityChanged = onOrbVisibilityChanged,
-    ) {
-        lastEditingBook?.let { target ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                BookMetaEditFormBody(
-                    target = target,
-                    state = state,
-                    palette = palette,
-                    compactMorph = true,
-                    onDismiss = dismissEdit,
-                    onSave = { id, title, author, cover ->
-                        keyboard?.hide()
-                        onSave(id, title, author, cover)
-                    },
-                    onRestartReading = onRestartReading,
-                    onMarkBookFinished = onMarkBookFinished,
-                )
             }
         }
     }
@@ -567,8 +479,6 @@ internal fun BookMetaEditBottomSheet(
     zIndex: Float = 62f,
     onDismiss: () -> Unit,
     onSave: (bookId: String, title: String, author: String, coverFile: File?) -> Unit,
-    onRestartReading: ((String) -> Unit)? = null,
-    onMarkBookFinished: ((String) -> Unit)? = null,
 ) {
     var lastEditingBook by remember { mutableStateOf<BookEntry?>(null) }
     if (book != null) {
@@ -599,8 +509,6 @@ internal fun BookMetaEditBottomSheet(
                 compactMorph = false,
                 onDismiss = dismissEdit,
                 onSave = onSave,
-                onRestartReading = onRestartReading,
-                onMarkBookFinished = onMarkBookFinished,
             )
         }
     }
@@ -614,8 +522,6 @@ private fun BookMetaEditFormBody(
     compactMorph: Boolean,
     onDismiss: () -> Unit,
     onSave: (bookId: String, title: String, author: String, coverFile: File?) -> Unit,
-    onRestartReading: ((String) -> Unit)? = null,
-    onMarkBookFinished: ((String) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
@@ -717,7 +623,11 @@ private fun BookMetaEditFormBody(
         ) {
             Text(
                 text = "保存",
-                color = if (canSave) Color.White else palette.text.copy(alpha = 0.36f),
+                color = if (canSave) {
+                    com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(palette.primary)
+                } else {
+                    palette.text.copy(alpha = 0.36f)
+                },
                 style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(
                     if (compactMorph) 13.5.sp else 14.sp,
                     FontWeight.SemiBold,
@@ -749,11 +659,6 @@ private fun BookMetaEditFormBody(
                         clip = false
                     }
                     .clip(RoundedCornerShape(9.dp))
-                    .border(
-                        width = 0.7.dp,
-                        color = if (isLight) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(9.dp),
-                    )
                     .glassPressable(
                         onClick = launchCoverPicker,
                         shape = RoundedCornerShape(9.dp),
@@ -787,14 +692,13 @@ private fun BookMetaEditFormBody(
                     .size(24.dp)
                     .clip(CircleShape)
                     .background(palette.primary)
-                    .border(1.5.dp, if (isLight) Color.White else Color(0xFF1E2028), CircleShape)
                     .clickable(onClick = launchCoverPicker),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = SquartorIcons.PhotoCamera,
                     contentDescription = "更换封面",
-                    tint = Color.White,
+                    tint = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(palette.primary),
                     modifier = Modifier.size(13.dp),
                 )
             }
@@ -806,14 +710,14 @@ private fun BookMetaEditFormBody(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(neutralOrbBg)
                     .glassPressable(
                         onClick = launchCoverPicker,
                         shape = CircleShape,
                         tier = GlassPressTier.CapsuleItem,
                         isDarkSurface = !isLight,
                     )
+                    .clip(CircleShape)
+                    .background(neutralOrbBg)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             ) {
                 Text(
@@ -991,93 +895,715 @@ private fun BookMetaEditFormBody(
             }
         }
     }
-    if (target.isFinished && onRestartReading != null) {
-        if (!compactMorph) Spacer(modifier = Modifier.height(4.dp))
-        val restartShape = RoundedCornerShape(fieldCorner)
-        val actionInk = if (isLight) lerpColor(accent, palette.text, 0.32f) else accent
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = fieldMinH)
-                .glassPressable(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        state.discardPickedCover()
-                        onRestartReading(target.id)
-                        onDismiss()
-                    },
-                    shape = restartShape,
-                    tier = GlassPressTier.CapsuleItem,
-                    isDarkSurface = !isLight,
-                )
-                .clip(restartShape)
-                .background(
-                    if (isLight) Color.White else Color(0xFF242428),
-                )
-                .border(
-                    width = 0.8.dp,
-                    color = actionInk.copy(alpha = if (isLight) 0.42f else 0.50f),
-                    shape = restartShape,
-                )
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                imageVector = SquartorIcons.Replay,
-                contentDescription = null,
-                tint = actionInk,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "重新阅读（清空已读完并回到第 1 页）",
-                color = actionInk,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+    val cloudActions = com.squartor.reader.ui.glass.LocalCloudBookActions.current
+    if (cloudActions != null && cloudActions.isConfigured() && target.isLocalFileFormat) {
+        val sizeSuffix = target.fileSizeBytes.takeIf { it > 0L }?.let {
+            " · ${com.squartor.reader.model.StorageStats.formatBytes(it)}"
+        }.orEmpty()
+        val cloudStatusText = when {
+            target.isCloudOnly -> "仅保存在云端$sizeSuffix"
+            !target.cloudBlobKey.isNullOrBlank() -> "已备份至云端$sizeSuffix"
+            else -> "尚未上传至云端$sizeSuffix"
         }
-    } else if (!target.isFinished && onMarkBookFinished != null) {
-        if (!compactMorph) Spacer(modifier = Modifier.height(4.dp))
-        val markFinishedShape = RoundedCornerShape(fieldCorner)
+        val actionLabel = when {
+            target.isCloudOnly -> "下载本地"
+            !target.cloudBlobKey.isNullOrBlank() -> "仅删本地"
+            else -> "上传云端"
+        }
+        val actionIcon = when {
+            target.isCloudOnly -> SquartorIcons.CloudDownload
+            !target.cloudBlobKey.isNullOrBlank() -> SquartorIcons.CloudSync
+            else -> SquartorIcons.CloudUpload
+        }
+        val actionPillBg = if (!target.isCloudOnly && !target.cloudBlobKey.isNullOrBlank()) {
+            accent.copy(alpha = if (isLight) 0.11f else 0.16f)
+        } else {
+            neutralOrbBg
+        }
+        val actionPillInk = if (!target.isCloudOnly && !target.cloudBlobKey.isNullOrBlank()) {
+            accent
+        } else {
+            palette.text.copy(alpha = if (isLight) 0.84f else 0.90f)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = fieldMinH)
-                .glassPressable(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        state.discardPickedCover()
-                        onMarkBookFinished(target.id)
-                        onDismiss()
-                    },
-                    shape = markFinishedShape,
-                    tier = GlassPressTier.CapsuleItem,
-                    isDarkSurface = !isLight,
-                )
-                .clip(markFinishedShape)
-                .background(
-                    palette.primary.copy(alpha = if (isLight) 0.94f else 0.90f),
-                )
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .clip(RoundedCornerShape(fieldCorner))
+                .background(trayBg)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                imageVector = SquartorIcons.Check,
+                imageVector = actionIcon,
                 contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(17.dp),
+                tint = if (!target.cloudBlobKey.isNullOrBlank()) accent else palette.muted,
+                modifier = Modifier.size(18.dp),
             )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "标注为已读完",
-                color = Color.White,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = "云端书籍文件",
+                    color = palette.text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+                Text(
+                    text = cloudStatusText,
+                    color = palette.muted,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .glassPressable(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when {
+                                target.isCloudOnly -> cloudActions.onDownloadBooks(setOf(target.id))
+                                !target.cloudBlobKey.isNullOrBlank() -> cloudActions.onEvictLocalCopies(setOf(target.id))
+                                else -> cloudActions.onUploadBooks(setOf(target.id))
+                            }
+                            onDismiss()
+                        },
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = !isLight,
+                    )
+                    .clip(CircleShape)
+                    .background(actionPillBg)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = actionPillInk,
+                    style = opticalCenteredButtonTextStyle(12.5.sp, FontWeight.SemiBold),
+                    maxLines = 1,
+                )
+            }
         }
     }
     if (!compactMorph) Spacer(modifier = Modifier.height(2.dp))
+}
+
+/**
+ * Shared borderless Apple Photos-style upright overlapped book cover deck used by
+ * [BatchReadingStatusBottomSheet] and Group Series sheet.
+ */
+@Composable
+internal fun SelectedBooksCoverDeck(
+    items: List<MergeSeriesPreviewItem>,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+) {
+    val isLight = palette.isLight
+    val cardWidthDp = 44.dp
+    val cardHeightDp = 62.dp
+    val cardOverlapDp = 16.dp
+    val cardStepDp = cardWidthDp - cardOverlapDp
+    val coverCornerDp = 7.dp
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(76.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val stripWidthDp = cardWidthDp + cardStepDp * (items.size - 1).coerceAtLeast(0)
+        val needsHorizontalScroll = stripWidthDp + 12.dp > maxWidth
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(76.dp)
+                .glassSafeHorizontalEdgeFade(
+                    fadeWidth = 18.dp,
+                    enabled = needsHorizontalScroll,
+                ),
+            contentPadding = PaddingValues(horizontal = if (needsHorizontalScroll) 16.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(
+                space = -cardOverlapDp,
+                alignment = if (needsHorizontalScroll) Alignment.Start else Alignment.CenterHorizontally,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            userScrollEnabled = needsHorizontalScroll,
+        ) {
+            itemsIndexed(
+                items = items,
+                key = { _, item -> item.key },
+            ) { idx, item ->
+                val rawCoverColor = remember(item.leadBook.id, item.leadBook.coverPath) {
+                    CoverAssetCache.getExtractedCoverColor(item.leadBook)
+                }
+                val stackAccent = remember(rawCoverColor, isLight) {
+                    rawCoverColor ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
+                }
+                val stackBackFill = remember(stackAccent, isLight) {
+                    if (isLight) {
+                        lerpColor(Color(0xFFE9EDF5), stackAccent, 0.24f)
+                    } else {
+                        lerpColor(Color(0xFF262B38), stackAccent, 0.34f)
+                    }
+                }
+                val stackMidFill = remember(stackAccent, isLight) {
+                    if (isLight) {
+                        lerpColor(Color(0xFFF3F6FC), stackAccent, 0.14f)
+                    } else {
+                        lerpColor(Color(0xFF343B4D), stackAccent, 0.40f)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .zIndex(idx.toFloat())
+                        .padding(top = 8.dp, bottom = 6.dp)
+                        .width(cardWidthDp)
+                        .height(cardHeightDp)
+                        .drawBehind {
+                            if (!item.isSeries) return@drawBehind
+                            val rBack = 4.dp.toPx()
+                            val rMid = 4.5.dp.toPx()
+                            val hStrip = 10.dp.toPx()
+                            val insetBack = 6.dp.toPx()
+                            val dyBack = (-5.2).dp.toPx()
+                            drawRoundRect(
+                                color = stackBackFill.copy(alpha = 0.88f),
+                                topLeft = Offset(insetBack, dyBack),
+                                size = Size((size.width - insetBack * 2f).coerceAtLeast(1f), hStrip),
+                                cornerRadius = CornerRadius(rBack, rBack),
+                            )
+                            val insetMid = 3.dp.toPx()
+                            val dyMid = (-2.6).dp.toPx()
+                            drawRoundRect(
+                                color = stackMidFill.copy(alpha = 0.96f),
+                                topLeft = Offset(insetMid, dyMid),
+                                size = Size((size.width - insetMid * 2f).coerceAtLeast(1f), hStrip),
+                                cornerRadius = CornerRadius(rMid, rMid),
+                            )
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            shadowElevation = 5.dp.toPx()
+                            shape = RoundedCornerShape(coverCornerDp)
+                            clip = false
+                        },
+                    ) {
+                        BookCover(
+                            book = item.leadBook,
+                            palette = palette,
+                            width = cardWidthDp,
+                            height = cardHeightDp,
+                            cornerRadius = coverCornerDp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Unified Apple iOS 26 batch Reading Status bottom sheet (shared by Shelf multi-select and Series multi-select):
+ * - Header: `[×]` + centered `阅读状态`
+ * - Center: Overlapped upright book covers ([SelectedBooksCoverDeck]) + compact status summary
+ * - Bottom: Strictly borderless solid capsules:
+ *   Row 1: symmetric `[ 重读 ]` | `[ 已读完 ]` (smart disabled states for pure-unread / pure-finished)
+ *   Row 2: `[ 加入搁置 ]` / `[ 移出搁置 ]` (symmetric split when mixed)
+ */
+@Composable
+internal fun BatchReadingStatusBottomSheet(
+    visible: Boolean,
+    selectedBooks: List<BookEntry>,
+    previewItems: List<MergeSeriesPreviewItem>? = null,
+    palette: AppPalette,
+    backdrop: GlassSceneBackdrop?,
+    zIndex: Float = 62f,
+    onDismiss: () -> Unit,
+    onRestartReading: (Set<String>) -> Unit,
+    onMarkFinished: (Set<String>) -> Unit,
+    onSetShelved: (Set<String>, Boolean) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    var retainedBooks by remember { mutableStateOf<List<BookEntry>>(emptyList()) }
+    var retainedPreview by remember { mutableStateOf<List<MergeSeriesPreviewItem>>(emptyList()) }
+    if (selectedBooks.isNotEmpty()) {
+        retainedBooks = selectedBooks
+        retainedPreview = previewItems?.takeIf { it.isNotEmpty() } ?: selectedBooks.map { book ->
+            MergeSeriesPreviewItem(
+                key = "status_book_${book.id}",
+                title = book.title,
+                leadBook = book,
+                selectedVolumeCount = 1,
+                isSeries = false,
+            )
+        }
+    }
+    val activeBooks = if (selectedBooks.isNotEmpty()) selectedBooks else retainedBooks
+    val activePreview = if (selectedBooks.isNotEmpty()) {
+        previewItems?.takeIf { it.isNotEmpty() } ?: selectedBooks.map { book ->
+            MergeSeriesPreviewItem(
+                key = "status_book_${book.id}",
+                title = book.title,
+                leadBook = book,
+                selectedVolumeCount = 1,
+                isSeries = false,
+            )
+        }
+    } else {
+        retainedPreview
+    }
+
+    InWindowVitroBottomSheet(
+        visible = visible && activeBooks.isNotEmpty(),
+        onDismissRequest = onDismiss,
+        palette = palette,
+        backdrop = backdrop,
+        zIndex = zIndex,
+        bottomPadding = 12.dp,
+        showGrabber = true,
+        horizontalPadding = 18.dp,
+        verticalPadding = 14.dp,
+    ) {
+        val isLight = palette.isLight
+        val accent = if (isLight) lerpColor(palette.accentText, Color.Black, 0.14f) else palette.accentText
+        val actionInk = if (isLight) lerpColor(accent, palette.text, 0.32f) else accent
+        val neutralOrbBg = if (isLight) Color.White else Color(0xFF26272E).copy(alpha = 0.88f)
+        val neutralSolidBg = if (isLight) SquartorSurfaces.InsetCardLight else SquartorSurfaces.InsetOrbDark
+        val disabledBg = palette.text.copy(alpha = if (isLight) 0.06f else 0.09f)
+        val disabledInk = palette.text.copy(alpha = 0.34f)
+        val accentSoftBg = actionInk.copy(alpha = if (isLight) 0.11f else 0.16f)
+
+        val totalCount = activeBooks.size
+        val finishedCount = activeBooks.count { it.isFinished }
+        val unreadCount = activeBooks.count { !it.isFinished && it.progress <= 0.0 && it.lastReadAtMillis == null }
+        val readingCount = (totalCount - finishedCount - unreadCount).coerceAtLeast(0)
+        val shelvedCount = activeBooks.count { it.isShelved }
+
+        val canRestart = activeBooks.any { it.isFinished || it.progress > 0.0 || it.lastReadAtMillis != null }
+        val canMarkFinished = activeBooks.any { !it.isFinished }
+        val allShelved = totalCount > 0 && shelvedCount == totalCount
+        val mixedShelved = shelvedCount in 1 until totalCount
+
+        val summaryText = remember(totalCount, finishedCount, readingCount, unreadCount, shelvedCount) {
+            buildList {
+                add("已选 $totalCount 本")
+                if (finishedCount > 0) add("$finishedCount 本已读完")
+                if (readingCount > 0) add("$readingCount 本在读")
+                if (unreadCount > 0) add("$unreadCount 本未读")
+                if (shelvedCount > 0) add("$shelvedCount 本已搁置")
+            }.joinToString(" · ")
+        }
+        val targetIds = remember(activeBooks) { activeBooks.map { it.id }.toSet() }
+
+        // Header: [×]   阅读状态
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(34.dp)
+                    .glassPressable(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = !isLight,
+                    )
+                    .clip(CircleShape)
+                    .background(neutralOrbBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SquartorIcons.Close,
+                    contentDescription = "取消",
+                    tint = palette.text.copy(alpha = 0.78f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            Text(
+                text = "阅读状态",
+                color = palette.text,
+                style = opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        // Overlapped Cover Deck + Compact Summary
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (activePreview.isNotEmpty()) {
+                SelectedBooksCoverDeck(
+                    items = activePreview,
+                    palette = palette,
+                )
+            }
+            Text(
+                text = summaryText,
+                color = palette.text.copy(alpha = if (isLight) 0.56f else 0.64f),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Row 1: Symmetric [ 重读 ] | [ 已读完 ]
+        val pillShape = CircleShape
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .glassPressable(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRestartReading(targetIds)
+                            onDismiss()
+                        },
+                        shape = pillShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        enabled = canRestart,
+                        isDarkSurface = !isLight,
+                    )
+                    .clip(pillShape)
+                    .background(if (canRestart) neutralSolidBg else disabledBg)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = SquartorIcons.Replay,
+                    contentDescription = null,
+                    tint = if (canRestart) palette.text else disabledInk,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "重读",
+                    color = if (canRestart) palette.text else disabledInk,
+                    style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                    maxLines = 1,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .glassPressable(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onMarkFinished(targetIds)
+                            onDismiss()
+                        },
+                        shape = pillShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        enabled = canMarkFinished,
+                        isDarkSurface = !isLight,
+                    )
+                    .clip(pillShape)
+                    .background(
+                        if (canMarkFinished) {
+                            palette.primary.copy(alpha = if (isLight) 0.94f else 0.90f)
+                        } else {
+                            disabledBg
+                        },
+                    )
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = SquartorIcons.Check,
+                    contentDescription = null,
+                    tint = if (canMarkFinished) Color.White else disabledInk,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "已读完",
+                    color = if (canMarkFinished) Color.White else disabledInk,
+                    style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // Row 2: Shelve control (full-width when uniform; symmetric split when mixed)
+        Spacer(modifier = Modifier.height(10.dp))
+        if (mixedShelved) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .glassPressable(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSetShelved(targetIds, false)
+                                onDismiss()
+                            },
+                            shape = pillShape,
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = !isLight,
+                        )
+                        .clip(pillShape)
+                        .background(accentSoftBg)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = SquartorIcons.Unarchive,
+                        contentDescription = null,
+                        tint = actionInk,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "移出搁置",
+                        color = actionInk,
+                        style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                        maxLines = 1,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .glassPressable(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSetShelved(targetIds, true)
+                                onDismiss()
+                            },
+                            shape = pillShape,
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = !isLight,
+                        )
+                        .clip(pillShape)
+                        .background(neutralSolidBg)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = SquartorIcons.Archive,
+                        contentDescription = null,
+                        tint = palette.text,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "加入搁置",
+                        color = palette.text,
+                        style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                        maxLines = 1,
+                    )
+                }
+            }
+        } else {
+            val shelveBg = if (allShelved) accentSoftBg else neutralSolidBg
+            val shelveInk = if (allShelved) actionInk else palette.text
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .glassPressable(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSetShelved(targetIds, !allShelved)
+                            onDismiss()
+                        },
+                        shape = pillShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = !isLight,
+                    )
+                    .clip(pillShape)
+                    .background(shelveBg)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = if (allShelved) SquartorIcons.Unarchive else SquartorIcons.Archive,
+                    contentDescription = null,
+                    tint = shelveInk,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (allShelved) "移出搁置" else "加入搁置",
+                    color = shelveInk,
+                    style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                    maxLines = 1,
+                )
+            }
+        }
+        val cloudActions = com.squartor.reader.ui.glass.LocalCloudBookActions.current
+        if (cloudActions != null && cloudActions.isConfigured()) {
+            val uploadableIds = remember(activeBooks) {
+                activeBooks
+                    .filter { it.isLocalFileFormat && !it.isCloudOnly && it.cloudBlobKey.isNullOrBlank() }
+                    .mapTo(LinkedHashSet()) { it.id }
+            }
+            val downloadableIds = remember(activeBooks) {
+                activeBooks
+                    .filter { it.isCloudOnly && !it.cloudBlobKey.isNullOrBlank() }
+                    .mapTo(LinkedHashSet()) { it.id }
+            }
+            val evictableIds = remember(activeBooks) {
+                activeBooks
+                    .filter { it.isLocalFileFormat && !it.isCloudOnly && !it.cloudBlobKey.isNullOrBlank() }
+                    .mapTo(LinkedHashSet()) { it.id }
+            }
+            if (uploadableIds.isNotEmpty() || downloadableIds.isNotEmpty() || evictableIds.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (uploadableIds.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .glassPressable(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        cloudActions.onUploadBooks(uploadableIds)
+                                        onDismiss()
+                                    },
+                                    shape = pillShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = !isLight,
+                                )
+                                .clip(pillShape)
+                                .background(accentSoftBg)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = SquartorIcons.CloudUpload,
+                                contentDescription = null,
+                                tint = actionInk,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "上传至云端",
+                                color = actionInk,
+                                style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (downloadableIds.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .glassPressable(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        cloudActions.onDownloadBooks(downloadableIds)
+                                        onDismiss()
+                                    },
+                                    shape = pillShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = !isLight,
+                                )
+                                .clip(pillShape)
+                                .background(accentSoftBg)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = SquartorIcons.CloudDownload,
+                                contentDescription = null,
+                                tint = actionInk,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "下载本地",
+                                color = actionInk,
+                                style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (evictableIds.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .glassPressable(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        cloudActions.onEvictLocalCopies(evictableIds)
+                                        onDismiss()
+                                    },
+                                    shape = pillShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = !isLight,
+                                )
+                                .clip(pillShape)
+                                .background(neutralSolidBg)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = SquartorIcons.CloudSync,
+                                contentDescription = null,
+                                tint = palette.text,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (uploadableIds.isEmpty() && downloadableIds.isEmpty()) {
+                                    "仅删本地保留云端"
+                                } else {
+                                    "仅删本地"
+                                },
+                                color = palette.text,
+                                style = opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+    }
 }
 

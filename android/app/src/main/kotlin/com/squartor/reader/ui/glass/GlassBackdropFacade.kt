@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.glass
 
 import android.os.Build
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -378,6 +379,7 @@ fun Modifier.subpageGlassSceneBackdrop(
     bottomBandDp: Dp = 188.dp,
     topOnly: Boolean = false,
     topOnlyFraction: Float = 0.28f,
+    topOnlyMinBakeIntervalMs: Long = 28L,
     useHeroPatchFreeze: Boolean = false,
     recordBackingColor: Color = Color.Unspecified,
     recordAndBakeEnabledProvider: (() -> Boolean)? = null,
@@ -420,9 +422,47 @@ fun Modifier.subpageGlassSceneBackdrop(
                 return@drawWithContent
             }
             val curRefreshTick = bundle.refreshTickState.intValue
-            if (backingRecordLayer != null && singlePassContentLayer != null) {
-                val w = size.width.toInt().coerceAtLeast(1)
-                val h = size.height.toInt().coerceAtLeast(1)
+            val heroFreeze = heroPatchHost != null && heroPatchHost.isFreezeActive()
+            val heroFreezeExited = bundle.wasHeroFrozenRef[0] && !heroFreeze
+            val curHeroPatchSig = if (heroFreeze) heroPatchHost.patchSignature() else 0L
+            val heroPatchDirty = curHeroPatchSig != bundle.preBlur.bakedHeroPatchSignature || heroFreezeExited
+            val refreshRequested = curRefreshTick != bundle.lastRefreshTickRef[0]
+            val fullBlurPx = bundle.preBlurDp.dp.toPx()
+            val fullFrameNow = fullFrameBakeProvider()
+            val modeTransitioned = bundle.lastFullFrameBakeRef[0] != fullFrameNow
+            val forceImmediateBake = modeTransitioned || justEnabledRecord || heroPatchDirty || refreshRequested
+            val w = size.width.roundToInt().coerceAtLeast(1)
+            val h = size.height.roundToInt().coerceAtLeast(1)
+            val skipBackingRecordForThrottle = if (bundle.usePreBlur && !forceImmediateBake) {
+                if (heroFreeze && bundle.preBlur.hasBaked) {
+                    true
+                } else {
+                    val expectedMinMs = when {
+                        fullFrameNow -> 48L
+                        topOnly -> topOnlyMinBakeIntervalMs
+                        else -> 28L
+                    }
+                    val expectedRegionH = when {
+                        fullFrameNow -> h
+                        topOnly -> (h * topOnlyFraction.coerceIn(0.20f, 1f)).roundToInt().coerceIn(4, h)
+                        else -> topBandDp.toPx().roundToInt().coerceIn(8, h) +
+                            bottomBandDp.toPx().roundToInt().coerceIn(8, h)
+                    }
+                    bundle.preBlur.willSkipBakeForThrottle(
+                        widthPx = w,
+                        heightPx = h,
+                        fullResBlurPx = fullBlurPx,
+                        downsampleScale = bundle.preBlurScale,
+                        minBakeIntervalMs = expectedMinMs,
+                        heroPatchSignature = curHeroPatchSig,
+                        expectedRegionHeightPx = expectedRegionH,
+                        requireFullFrame = fullFrameNow,
+                    )
+                }
+            } else {
+                false
+            }
+            if (backingRecordLayer != null && singlePassContentLayer != null && !skipBackingRecordForThrottle) {
                 singlePassContentLayer.record(size = IntSize(w, h)) {
                     this@drawWithContent.drawContent()
                 }
@@ -435,23 +475,14 @@ fun Modifier.subpageGlassSceneBackdrop(
                 this@drawWithContent.drawContent()
             }
             if (bundle.usePreBlur) {
-                val heroFreeze = heroPatchHost != null && heroPatchHost.isFreezeActive()
-                val heroFreezeExited = bundle.wasHeroFrozenRef[0] && !heroFreeze
                 bundle.wasHeroFrozenRef[0] = heroFreeze
-                val curHeroPatchSig = if (heroFreeze) heroPatchHost.patchSignature() else 0L
-                val heroPatchDirty = curHeroPatchSig != bundle.preBlur.bakedHeroPatchSignature || heroFreezeExited
-                val refreshRequested = curRefreshTick != bundle.lastRefreshTickRef[0]
                 if (refreshRequested) {
                     bundle.lastRefreshTickRef[0] = curRefreshTick
                 }
-                val fullBlurPx = bundle.preBlurDp.dp.toPx()
-                val fullFrameNow = fullFrameBakeProvider()
-                val modeTransitioned = bundle.lastFullFrameBakeRef[0] != fullFrameNow
                 if (modeTransitioned || justEnabledRecord) {
                     bundle.lastFullFrameBakeRef[0] = fullFrameNow
                     bundle.preBlur.requestGlassPaneRefresh()
                 }
-                val forceImmediateBake = modeTransitioned || justEnabledRecord || heroPatchDirty || refreshRequested
                 if (!(heroFreeze && bundle.preBlur.hasBaked) || forceImmediateBake) {
                     if (fullFrameNow) {
                         bundle.preBlur.bakeFrom(
@@ -471,7 +502,7 @@ fun Modifier.subpageGlassSceneBackdrop(
                             downsampleScale = bundle.preBlurScale,
                             heightFraction = topOnlyFraction,
                             sourceCoords = bundle.coordsRef[0],
-                            minBakeIntervalMs = if (forceImmediateBake) 0L else 28L,
+                            minBakeIntervalMs = if (forceImmediateBake) 0L else topOnlyMinBakeIntervalMs,
                             heroPatchSignature = curHeroPatchSig,
                         )
                     } else {

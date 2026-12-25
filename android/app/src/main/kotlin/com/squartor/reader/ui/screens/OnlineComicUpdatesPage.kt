@@ -24,7 +24,14 @@ internal data class OnlineComicUpdateRecord(
     val latestChapterTitle: String,
     val checkedAtMillis: Long,
     val syncedChapterCount: Int = 0,
+    val seenRemoteChapterCount: Int = 0,
 )
+
+internal fun OnlineComicUpdateRecord.updateWatermarkCount(): Int =
+    maxOf(remoteChapterCount, syncedChapterCount + newChapters)
+
+internal fun OnlineComicUpdateRecord.hasUnseenUpdate(): Boolean =
+    newChapters > 0 && updateWatermarkCount() > seenRemoteChapterCount
 
 internal enum class ComicFollowBucket {
     HasUpdates,
@@ -125,6 +132,7 @@ internal object OnlineComicUpdateStore {
                     latestChapterTitle = obj.optString("latestTitle", ""),
                     checkedAtMillis = obj.optLong("checkedAt", 0L),
                     syncedChapterCount = obj.optInt("syncedCount", 0).coerceAtLeast(0),
+                    seenRemoteChapterCount = obj.optInt("seenRemoteCount", 0).coerceAtLeast(0),
                 )
             }
         }
@@ -142,6 +150,7 @@ internal object OnlineComicUpdateStore {
             put("latestTitle", rec.latestChapterTitle)
             put("checkedAt", rec.checkedAtMillis)
             put("syncedCount", rec.syncedChapterCount)
+            put("seenRemoteCount", rec.seenRemoteChapterCount)
         }
         synchronized(cacheLock) {
             cachedRecords = (cachedRecords ?: emptyMap()) + (rec.bookId to rec)
@@ -163,8 +172,78 @@ internal object OnlineComicUpdateStore {
                 latestChapterTitle = latestTitle,
                 checkedAtMillis = System.currentTimeMillis(),
                 syncedChapterCount = syncedChapterCount,
+                seenRemoteChapterCount = syncedChapterCount.coerceAtLeast(0),
             ),
         )
+        OnlineBrowsePrefsSyncBus.notifyLocalChanged()
+    }
+
+    fun exportCloudSyncSeenWatermarksJson(context: Context): JSONObject {
+        val records = peekCached() ?: loadAll(context)
+        return JSONObject().apply {
+            for ((bookId, rec) in records) {
+                val seen = rec.seenRemoteChapterCount.coerceAtLeast(0)
+                if (bookId.isNotBlank() && seen > 0) {
+                    put(bookId, seen)
+                }
+            }
+        }
+    }
+
+    fun importCloudSyncSeenWatermarksJson(context: Context, watermarksObj: JSONObject?): Boolean {
+        if (watermarksObj == null || watermarksObj.length() == 0) return false
+        if (peekCached() == null) {
+            loadAll(context)
+        }
+        val updatedEntries = mutableListOf<OnlineComicUpdateRecord>()
+        synchronized(cacheLock) {
+            val current = cachedRecords ?: emptyMap()
+            val next = current.toMutableMap()
+            val keys = watermarksObj.keys()
+            while (keys.hasNext()) {
+                val bookId = keys.next().trim()
+                val remoteSeen = watermarksObj.optInt(bookId, 0).coerceAtLeast(0)
+                if (bookId.isEmpty() || remoteSeen <= 0) continue
+                val existing = next[bookId]
+                val localSeen = existing?.seenRemoteChapterCount ?: 0
+                if (remoteSeen > localSeen) {
+                    val updated = if (existing != null) {
+                        existing.copy(seenRemoteChapterCount = remoteSeen)
+                    } else {
+                        OnlineComicUpdateRecord(
+                            bookId = bookId,
+                            newChapters = 0,
+                            remoteChapterCount = 0,
+                            latestChapterTitle = "",
+                            checkedAtMillis = 0L,
+                            syncedChapterCount = 0,
+                            seenRemoteChapterCount = remoteSeen,
+                        )
+                    }
+                    next[bookId] = updated
+                    updatedEntries.add(updated)
+                }
+            }
+            if (updatedEntries.isEmpty()) return false
+            cachedRecords = next.toMap()
+        }
+        val prefsEditor = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+        for (updated in updatedEntries) {
+            val obj = JSONObject().apply {
+                put("newChapters", updated.newChapters)
+                put("remoteCount", updated.remoteChapterCount)
+                put("latestTitle", updated.latestChapterTitle)
+                put("checkedAt", updated.checkedAtMillis)
+                put("syncedCount", updated.syncedChapterCount)
+                put("seenRemoteCount", updated.seenRemoteChapterCount)
+            }
+            prefsEditor.putString(updated.bookId, obj.toString())
+        }
+        prefsEditor.apply()
+        _recordsVersion.value += 1
+        return true
     }
 
     fun countPendingUpdates(
@@ -176,10 +255,98 @@ internal object OnlineComicUpdateStore {
         if (!comicEnabled && !novelEnabled) return 0
         val records = loadAll(context)
         return shelfBooks.count { book ->
-            val eligible = (comicEnabled && book.format == BookFormat.webComic) ||
-                (novelEnabled && book.format == BookFormat.webNovel)
+            val eligible = !book.isShelved && (
+                (comicEnabled && book.format == BookFormat.webComic) ||
+                    (novelEnabled && book.format == BookFormat.webNovel)
+                )
             eligible && (records[book.id]?.newChapters ?: 0) > 0
         }
+    }
+
+    internal fun countUnseenPendingUpdates(
+        records: Map<String, OnlineComicUpdateRecord>,
+        shelfBooks: List<BookEntry>,
+        comicEnabled: Boolean = true,
+        novelEnabled: Boolean = true,
+    ): Int {
+        if (!comicEnabled && !novelEnabled) return 0
+        return shelfBooks.count { book ->
+            val eligible = !book.isShelved && (
+                (comicEnabled && book.format == BookFormat.webComic) ||
+                    (novelEnabled && book.format == BookFormat.webNovel)
+                )
+            eligible && records[book.id]?.hasUnseenUpdate() == true
+        }
+    }
+
+    fun countUnseenPendingUpdates(
+        context: Context,
+        shelfBooks: List<BookEntry>,
+        comicEnabled: Boolean = true,
+        novelEnabled: Boolean = true,
+    ): Int {
+        if (!comicEnabled && !novelEnabled) return 0
+        val records = peekCached() ?: loadAll(context)
+        return countUnseenPendingUpdates(
+            records = records,
+            shelfBooks = shelfBooks,
+            comicEnabled = comicEnabled,
+            novelEnabled = novelEnabled,
+        )
+    }
+
+    fun markUpdatesSeen(
+        context: Context,
+        shelfBooks: List<BookEntry>,
+        comicEnabled: Boolean = true,
+        novelEnabled: Boolean = true,
+    ): Map<String, OnlineComicUpdateRecord> {
+        if (peekCached() == null) {
+            loadAll(context)
+        }
+        val eligibleIds = shelfBooks.mapNotNullTo(HashSet()) { book ->
+            val eligible = !book.isShelved && (
+                (comicEnabled && book.format == BookFormat.webComic) ||
+                    (novelEnabled && book.format == BookFormat.webNovel)
+                )
+            if (eligible) book.id else null
+        }
+        if (eligibleIds.isEmpty()) return peekCached().orEmpty()
+        val updatedEntries = mutableListOf<OnlineComicUpdateRecord>()
+        val snapshot = synchronized(cacheLock) {
+            val current = cachedRecords ?: emptyMap()
+            if (current.isEmpty()) return current
+            val next = current.toMutableMap()
+            for ((bookId, rec) in current) {
+                if (bookId !in eligibleIds || !rec.hasUnseenUpdate()) continue
+                val ackWatermark = maxOf(rec.seenRemoteChapterCount, rec.updateWatermarkCount())
+                val updated = rec.copy(seenRemoteChapterCount = ackWatermark)
+                next[bookId] = updated
+                updatedEntries.add(updated)
+            }
+            if (updatedEntries.isEmpty()) return current
+            val out = next.toMap()
+            cachedRecords = out
+            out
+        }
+        val prefsEditor = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+        for (updated in updatedEntries) {
+            val obj = JSONObject().apply {
+                put("newChapters", updated.newChapters)
+                put("remoteCount", updated.remoteChapterCount)
+                put("latestTitle", updated.latestChapterTitle)
+                put("checkedAt", updated.checkedAtMillis)
+                put("syncedCount", updated.syncedChapterCount)
+                put("seenRemoteCount", updated.seenRemoteChapterCount)
+            }
+            prefsEditor.putString(updated.bookId, obj.toString())
+        }
+        prefsEditor.apply()
+        _recordsVersion.value += 1
+        OnlineBrowsePrefsSyncBus.notifyLocalChanged()
+        return snapshot
     }
 
     suspend fun refreshCollectedUpdates(
@@ -192,8 +359,10 @@ internal object OnlineComicUpdateStore {
         onProgress: (suspend (checked: Int, total: Int, records: Map<String, OnlineComicUpdateRecord>) -> Unit)? = null,
     ): Map<String, OnlineComicUpdateRecord> {
         val targets = shelfBooks.filter { book ->
-            (comicEnabled && book.format == BookFormat.webComic && book.remoteComicMeta != null) ||
-                (novelEnabled && book.format == BookFormat.webNovel && book.remoteNovelMeta != null)
+            !book.isShelved && (
+                (comicEnabled && book.format == BookFormat.webComic && book.remoteComicMeta != null) ||
+                    (novelEnabled && book.format == BookFormat.webNovel && book.remoteNovelMeta != null)
+                )
         }
         val nextMap = withContext(Dispatchers.IO) { loadAll(context).toMutableMap() }
         if (targets.isEmpty()) return nextMap.toMap()
@@ -223,6 +392,8 @@ internal object OnlineComicUpdateStore {
                         }
                         val delta = (remoteCount - baselineCount).coerceAtLeast(0)
                         val latestTitle = details.chapters.lastOrNull()?.title.orEmpty()
+                        val prevSeen = prevRec?.seenRemoteChapterCount ?: 0
+                        val nextSeen = if (delta > 0) prevSeen else minOf(prevSeen, remoteCount)
                         val rec = OnlineComicUpdateRecord(
                             bookId = book.id,
                             newChapters = delta,
@@ -230,6 +401,7 @@ internal object OnlineComicUpdateStore {
                             latestChapterTitle = latestTitle,
                             checkedAtMillis = System.currentTimeMillis(),
                             syncedChapterCount = if (delta > 0) baselineCount else prevSynced,
+                            seenRemoteChapterCount = nextSeen,
                         )
                         saveRecord(context, rec)
                         nextMap[book.id] = rec
@@ -277,6 +449,8 @@ internal object OnlineComicUpdateStore {
                             val latestTitle = details.chapters.lastOrNull { !it.isVolume }?.title
                                 ?.takeIf { it.isNotBlank() }
                                 ?: details.lastChapter
+                            val prevSeen = prevRec?.seenRemoteChapterCount ?: 0
+                            val nextSeen = if (delta > 0) prevSeen else minOf(prevSeen, remoteCount)
                             val rec = OnlineComicUpdateRecord(
                                 bookId = book.id,
                                 newChapters = delta,
@@ -284,6 +458,7 @@ internal object OnlineComicUpdateStore {
                                 latestChapterTitle = latestTitle,
                                 checkedAtMillis = System.currentTimeMillis(),
                                 syncedChapterCount = if (delta > 0) baselineCount else prevSynced,
+                                seenRemoteChapterCount = nextSeen,
                             )
                             saveRecord(context, rec)
                             nextMap[book.id] = rec

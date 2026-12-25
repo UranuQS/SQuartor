@@ -136,7 +136,11 @@ private fun LegadoSourceUrlEditSheet(
             label = "editSourceUrlSaveBg",
         )
         val saveInk by animateColorAsState(
-            targetValue = if (canSave) Color.White else palette.text.copy(alpha = SquartorSurfaces.DisabledAlpha),
+            targetValue = if (canSave) {
+                com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill)
+            } else {
+                palette.text.copy(alpha = SquartorSurfaces.DisabledAlpha)
+            },
             animationSpec = tween(220, easing = FastOutSlowInEasing),
             label = "editSourceUrlSaveInk",
         )

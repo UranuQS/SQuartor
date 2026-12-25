@@ -16,19 +16,12 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.HapticFeedbackConstants
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -97,7 +90,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.DictionaryLookupResult
 import com.squartor.reader.model.ProcessTextAppOption
-import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
@@ -230,8 +222,6 @@ internal fun OfflineDictionaryPanel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(30.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidOrb)
                     .glassPressable(
                         onClick = onBack,
                         shape = CircleShape,
@@ -239,7 +229,9 @@ internal fun OfflineDictionaryPanel(
                         haptic = HapticFeedbackType.TextHandleMove,
                         isDarkSurface = glass.dark,
                         contentDescription = "返回工具栏",
-                    ),
+                    )
+                    .clip(CircleShape)
+                    .background(glass.solidOrb),
             ) {
                 Icon(
                     imageVector = SquartorIcons.Close,
@@ -381,8 +373,6 @@ internal fun OfflineDictionaryPanel(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(glass.solidOrb)
                                 .glassPressable(
                                     onClick = { onSearchInBook(word) },
                                     shape = CircleShape,
@@ -390,6 +380,8 @@ internal fun OfflineDictionaryPanel(
                                     haptic = HapticFeedbackType.TextHandleMove,
                                     isDarkSurface = glass.dark,
                                 )
+                                .clip(CircleShape)
+                                .background(glass.solidOrb)
                                 .padding(start = 8.dp, top = 3.dp, end = 4.dp, bottom = 3.dp),
                         ) {
                             Text(
@@ -430,8 +422,6 @@ internal fun OfflineDictionaryPanel(
                 extApps.take(4).forEach { app ->
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(glass.solidCard)
                             .glassPressable(
                                 onClick = { onLaunchExternalApp(app) },
                                 shape = CircleShape,
@@ -439,6 +429,8 @@ internal fun OfflineDictionaryPanel(
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = glass.dark,
                             )
+                            .clip(CircleShape)
+                            .background(glass.solidCard)
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
                         Text(
@@ -453,8 +445,6 @@ internal fun OfflineDictionaryPanel(
                 if (charNote == null) {
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(glass.solidCard)
                             .glassPressable(
                                 onClick = onOpenCharacterEditor,
                                 shape = CircleShape,
@@ -462,6 +452,8 @@ internal fun OfflineDictionaryPanel(
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = glass.dark,
                             )
+                            .clip(CircleShape)
+                            .background(glass.solidCard)
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
                         Text(
@@ -474,8 +466,6 @@ internal fun OfflineDictionaryPanel(
                 }
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(glass.solidCard)
                         .glassPressable(
                             onClick = { onWebLookup(word) },
                             shape = CircleShape,
@@ -483,6 +473,8 @@ internal fun OfflineDictionaryPanel(
                             haptic = HapticFeedbackType.TextHandleMove,
                             isDarkSurface = glass.dark,
                         )
+                        .clip(CircleShape)
+                        .background(glass.solidCard)
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
                     Text(
@@ -1017,164 +1009,5 @@ private fun shareQuoteCardBitmapOrText(
         context.startActivity(
             Intent.createChooser(intent, "分享书摘").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
-    }
-}
-
-/**
- * "Previously On" 3-day Recap Floating Card.
- * Appears calmly at the top of the reader when returning to a book after >= 3 days,
- * showing the last passage snippet and up to 3 recent highlights; dissolves naturally on any page turn.
- */
-@Composable
-internal fun ReaderRecapFloatingCard(
-    visible: Boolean,
-    daysAway: Int,
-    lastPassageSnippet: String,
-    recentAnnotations: List<ReaderAnnotation>,
-    palette: AppPalette,
-    style: ReadingStyle,
-    glass: ReaderGlassColors,
-    backdrop: GlassSceneBackdrop?,
-    safeTop: Dp,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val bookFontFamily = remember(context, style.fontPath, style.fontWeightValue) {
-        runCatching {
-            FontFamily(NativeStaticLayoutPager.resolveTypeface(context, style.fontPath, style.fontWeightValue))
-        }.getOrDefault(FontFamily.Default)
-    }
-    val accent = remember(palette.primary, glass.dark) {
-        resolveReaderCrispAccent(palette, glass.dark)
-    }
-    val cardShape = RoundedCornerShape(22.dp)
-    val tint = remember(glass.dark) {
-        if (glass.dark) Color(0xFF1E2028).copy(alpha = 0.72f) else Color(0xFFF7F8FC).copy(alpha = 0.80f)
-    }
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = slideInVertically(
-            initialOffsetY = { -it / 2 },
-            animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
-        ) + fadeIn(tween(240)),
-        exit = slideOutVertically(
-            targetOffsetY = { -it / 3 },
-            animationSpec = tween(260, easing = FastOutSlowInEasing),
-        ) + fadeOut(tween(260)),
-        modifier = modifier
-            .padding(top = safeTop + 14.dp, start = 18.dp, end = 18.dp)
-            .widthIn(max = 348.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .ios27GlassSurface(
-                    shape = cardShape,
-                    palette = palette,
-                    style = style,
-                    variant = Ios27GlassVariant.ReaderSheet,
-                    backdrop = backdrop,
-                    tintOverride = tint,
-                    isInteractive = false,
-                    showContrastBorder = false,
-                    darkPaperOverride = glass.dark,
-                    showFingerHighlight = false,
-                )
-                .clip(cardShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { onDismiss() }
-                .padding(horizontal = 15.dp, vertical = 12.dp),
-        ) {
-            CompositionLocalProvider(
-                LocalVitroBackdrop provides null,
-                LocalKyantBackdrop provides null,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = SquartorIcons.AutoStories,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "距上次阅读已过 $daysAway 天 · 前情提要",
-                            color = accent,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = SquartorIcons.Close,
-                            contentDescription = "关闭提示",
-                            tint = glass.muted,
-                            modifier = Modifier
-                                .size(15.dp)
-                                .clickable { onDismiss() },
-                        )
-                    }
-
-                    if (lastPassageSnippet.isNotBlank()) {
-                        val cleanSnippet = lastPassageSnippet.replace("...", "").replace("…", "")
-                        var snippetOverflow by remember(cleanSnippet) { mutableStateOf(false) }
-                        Text(
-                            text = cleanSnippet,
-                            color = glass.text.copy(alpha = 0.90f),
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp,
-                            fontFamily = bookFontFamily,
-                            maxLines = 2,
-                            overflow = TextOverflow.Clip,
-                            onTextLayout = { snippetOverflow = it.didOverflowWidth || it.hasVisualOverflow },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectionCardRightEdgeFadeMask(enabled = snippetOverflow, fadeWidthDp = 20.dp),
-                        )
-                    }
-
-                    if (recentAnnotations.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            recentAnnotations.take(3).forEach { ann ->
-                                val cleanAnnQuote = ann.quoteText.replace('\n', ' ').trim()
-                                var annOverflow by remember(ann.id, cleanAnnQuote) { mutableStateOf(false) }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(ann.colorArgb)),
-                                    )
-                                    Text(
-                                        text = cleanAnnQuote,
-                                        color = glass.muted,
-                                        fontSize = 11.5.sp,
-                                        fontFamily = bookFontFamily,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Clip,
-                                        onTextLayout = { annOverflow = it.didOverflowWidth || it.hasVisualOverflow },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .selectionCardRightEdgeFadeMask(enabled = annOverflow, fadeWidthDp = 22.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }

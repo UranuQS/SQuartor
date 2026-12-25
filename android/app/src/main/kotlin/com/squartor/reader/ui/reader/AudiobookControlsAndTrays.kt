@@ -608,15 +608,15 @@ internal fun AudiobookFramelessBottomActionButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(52.dp)
-                .clip(squareShape)
-                .background(boxBg)
                 .glassPressable(
                     onClick = onClick,
                     shape = squareShape,
                     tier = GlassPressTier.CapsuleItem,
                     isDarkSurface = !selected,
                     contentDescription = label,
-                ),
+                )
+                .clip(squareShape)
+                .background(boxBg),
         ) {
             Icon(
                 imageVector = icon,

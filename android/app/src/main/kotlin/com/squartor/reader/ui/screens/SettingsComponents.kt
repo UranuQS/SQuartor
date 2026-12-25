@@ -5,9 +5,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -92,10 +94,12 @@ import com.squartor.reader.ui.theme.SquartorZLayer
  * fast tactile depression (`55ms` down + spring rebound) + full-bleed foreground highlight
  * clipped to [clipShape] + zero Material ripple.
  */
+@OptIn(ExperimentalFoundationApi::class)
 internal fun Modifier.settingsSolidRowPressFeedback(
     enabled: Boolean,
     palette: AppPalette,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     interactionSource: MutableInteractionSource? = null,
     scaleOnPress: Boolean = true,
     tintOnPress: Boolean = true,
@@ -160,8 +164,24 @@ internal fun Modifier.settingsSolidRowPressFeedback(
         }
     }
 
-    this
-        .clickable(
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            interactionSource = resolvedInteraction,
+            indication = null,
+            onClick = {
+                if (hapticType != null) {
+                    haptics.performHapticFeedback(hapticType)
+                }
+                onClick()
+            },
+            onLongClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongClick()
+            },
+        )
+    } else {
+        Modifier.clickable(
             enabled = enabled,
             interactionSource = resolvedInteraction,
             indication = null,
@@ -171,6 +191,10 @@ internal fun Modifier.settingsSolidRowPressFeedback(
             }
             onClick()
         }
+    }
+
+    this
+        .then(clickModifier)
         .graphicsLayer {
             val s = if (scaleOnPress && enabled) scaleAnim.value else 1f
             scaleX = s
@@ -362,6 +386,7 @@ internal fun <T> SettingsPickerRow(
     useScrollableModalThreshold: Int = 7,
     openCanvas: Boolean = false,
     optionIconProvider: ((T) -> ImageVector?)? = null,
+    optionSwatchProvider: ((T) -> Color?)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val selectedLabel = valueOverride
@@ -389,8 +414,7 @@ internal fun <T> SettingsPickerRow(
                     modifier = Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(leadingSwatchColor)
-                        .border(SquartorSurfaces.HairlineWidth, Color.White.copy(alpha = 0.28f), CircleShape),
+                        .background(leadingSwatchColor, CircleShape),
                 )
             }
             Text(
@@ -484,7 +508,9 @@ internal fun <T> SettingsPickerRow(
             modifier = Modifier
                 .onGloballyPositioned { coords ->
                     anchorCoordsHolder[0] = coords
-                    anchorBounds = coords.unclippedBoundsInRoot()
+                    if (expanded || anchorVisibility < 0.999f || anchorBounds == null) {
+                        anchorBounds = coords.unclippedBoundsInRoot()
+                    }
                 }
                 .graphicsLayer {
                     alpha = if (options.size <= useScrollableModalThreshold) anchorVisibility else 1f
@@ -497,11 +523,12 @@ internal fun <T> SettingsPickerRow(
     }
 
     if (options.size <= useScrollableModalThreshold) {
-        val menuItems = remember(options, selected, palette, optionIconProvider) {
+        val menuItems = remember(options, selected, palette, optionIconProvider, optionSwatchProvider) {
             options.map { (optValue, optLabel) ->
                 VitroGlassPopoverItem(
                     label = optLabel,
                     icon = optionIconProvider?.invoke(optValue),
+                    leadingSwatchColor = optionSwatchProvider?.invoke(optValue) ?: Color.Unspecified,
                     selected = optValue == selected,
                     tint = if (optValue == selected) palette.accentText else Color.Unspecified,
                     onClick = {
@@ -525,6 +552,12 @@ internal fun <T> SettingsPickerRow(
             anchorContent = anchorPillContent,
             tintOverride = Color.Unspecified,
             onOrbVisibilityChanged = { anchorVisibility = it },
+            liveAnchorBoundsProvider = {
+                anchorCoordsHolder[0]
+                    ?.takeIf { it.isAttached }
+                    ?.unclippedBoundsInRoot()
+                    ?.takeIf { it != Rect.Zero }
+            },
         )
     } else {
         val insetShape = RoundedCornerShape(SquartorRadius.InsetGroup)
@@ -543,68 +576,87 @@ internal fun <T> SettingsPickerRow(
                     palette = palette,
                     onDismiss = { expanded = false },
                 )
-                Column(
+                val pickerScrollState = rememberScrollState()
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
                         .clip(insetShape)
-                        .background(SquartorSurfaces.insetCard(palette.isLight), insetShape)
-                        .scrollEdgeVeil(spec = ScrollEdgeTokens.SheetTop)
-                        .verticalScroll(rememberScrollState()),
+                        .background(SquartorSurfaces.insetCard(palette.isLight), insetShape),
                 ) {
-                    options.forEachIndexed { idx, (optValue, optLabel) ->
-                        if (idx > 0) {
-                            SettingsRowDivider(
-                                palette = palette,
-                                startIndent = if (optionIconProvider != null) 44.dp else SquartorSpacing.Md,
-                                endIndent = SquartorSpacing.Md,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scrollEdgeVeil(
+                                spec = ScrollEdgeTokens.Footnote,
+                                enableTop = pickerScrollState.canScrollBackward,
+                                enableBottom = pickerScrollState.canScrollForward,
                             )
-                        }
-                        val isSel = optValue == selected
-                        val optIcon = optionIconProvider?.invoke(optValue)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = SquartorDimensions.RowCompact)
-                                .settingsSolidRowPressFeedback(
-                                    enabled = true,
+                            .verticalScroll(pickerScrollState),
+                    ) {
+                        options.forEachIndexed { idx, (optValue, optLabel) ->
+                            if (idx > 0) {
+                                SettingsRowDivider(
                                     palette = palette,
-                                    onClick = {
-                                        expanded = false
-                                        if (!isSel) onSelect(optValue)
-                                    },
+                                    startIndent = if (optionIconProvider != null) 44.dp else SquartorSpacing.Md,
+                                    endIndent = SquartorSpacing.Md,
                                 )
-                                .padding(horizontal = SquartorSpacing.Md, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            if (optIcon != null) {
-                                Icon(
-                                    imageVector = optIcon,
-                                    contentDescription = null,
-                                    tint = if (isSel) palette.accentText else palette.text.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(SquartorIconSizes.Menu),
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
                             }
-                            Text(
-                                text = optLabel,
-                                color = if (isSel) palette.accentText else palette.text,
-                                style = SquartorTypography.Body.copy(
-                                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (isSel) {
-                                Spacer(modifier = Modifier.width(SquartorSpacing.Xs))
-                                Icon(
-                                    imageVector = SquartorIcons.Check,
-                                    contentDescription = null,
-                                    tint = palette.primary,
-                                    modifier = Modifier.size(SquartorIconSizes.Menu),
+                            val isSel = optValue == selected
+                            val optIcon = optionIconProvider?.invoke(optValue)
+                            val optSwatch = optionSwatchProvider?.invoke(optValue)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = SquartorDimensions.RowCompact)
+                                    .settingsSolidRowPressFeedback(
+                                        enabled = true,
+                                        palette = palette,
+                                        onClick = {
+                                            expanded = false
+                                            if (!isSel) onSelect(optValue)
+                                        },
+                                    )
+                                    .padding(horizontal = SquartorSpacing.Md, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                if (optIcon != null) {
+                                    Icon(
+                                        imageVector = optIcon,
+                                        contentDescription = null,
+                                        tint = if (isSel) palette.accentText else palette.text.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(SquartorIconSizes.Menu),
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                } else if (optSwatch != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(optSwatch, CircleShape),
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                }
+                                Text(
+                                    text = optLabel,
+                                    color = if (isSel) palette.accentText else palette.text,
+                                    style = SquartorTypography.Body.copy(
+                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (isSel) {
+                                    Spacer(modifier = Modifier.width(SquartorSpacing.Xs))
+                                    Icon(
+                                        imageVector = SquartorIcons.Check,
+                                        contentDescription = null,
+                                        tint = palette.primary,
+                                        modifier = Modifier.size(SquartorIconSizes.Menu),
+                                    )
+                                }
                             }
                         }
                     }
@@ -956,6 +1008,7 @@ internal fun InsetGlassTextFieldRow(
     enabled: Boolean = true,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingContent: (@Composable () -> Unit)? = null,
+    labelWidth: Dp = 64.dp,
 ) {
     val clearBg = if (palette.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
     Row(
@@ -969,7 +1022,9 @@ internal fun InsetGlassTextFieldRow(
             text = label,
             color = palette.text,
             style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
-            modifier = Modifier.width(64.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(labelWidth),
         )
         Spacer(modifier = Modifier.width(SquartorSpacing.Xs))
         BasicTextField(

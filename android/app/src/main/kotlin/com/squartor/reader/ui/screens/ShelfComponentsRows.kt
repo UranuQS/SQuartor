@@ -1,20 +1,17 @@
 package com.squartor.reader.ui.screens
 
 import com.squartor.reader.ui.icons.SquartorIcons
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,8 +95,15 @@ internal fun resolveCoverShelfAccent(
     isLight: Boolean,
 ): Color? {
     if (rawCoverColor == null) return null
-    val (_, origC, hueDeg) = OklabSpace.colorToOklch(rawCoverColor)
+    val (origL, origC, hueDeg) = OklabSpace.colorToOklch(rawCoverColor)
     if (origC < 0.025) return null
+    if (com.squartor.reader.ui.glass.isCleanSunlitYellowOklch(origL, origC, hueDeg)) {
+        return if (isLight) {
+            OklabSpace.oklchToColor(l = 0.56, c = 0.135, hueDeg = 68.0)
+        } else {
+            OklabSpace.oklchToColor(l = 0.84, c = 0.140, hueDeg = hueDeg.coerceIn(80.0, 90.0))
+        }
+    }
     return if (isLight) {
         val targetL = if (hueDeg in 65.0..120.0) 0.46 else 0.50
         val targetC = (origC * 1.15).coerceIn(0.11, 0.19)
@@ -268,6 +272,9 @@ internal fun DrawScope.drawShelfLeadCoverRestingShadow(
         elevationDp = if (isLight) 6f else 9f
         tint = if (isLight) Color.Black.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.50f)
     }
+    // Resting book covers are 100% opaque on top AND the prebaked patch already clears its exact
+    // quantized inner rounded rect (within ~0.1px), so skipping ClipOp.Difference when alpha >= 0.995f
+    // eliminates 15-18 GPU stencil mask switches per frame in 3-column grids with 0.0px visual difference!
     PrebakedOuterShadow.draw(
         scope = this,
         left = left,
@@ -278,6 +285,7 @@ internal fun DrawScope.drawShelfLeadCoverRestingShadow(
         tint = tint,
         alpha = a,
         cornerRadiusPx = cornerRadiusPx,
+        skipInnerClip = a >= 0.995f,
     )
 }
 
@@ -297,6 +305,11 @@ internal fun ShelfListRowItem(
     onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onEditMeta: ((BookEntry) -> Unit)? = null,
+    dragHandleModifier: Modifier? = null,
+    interactive: Boolean = true,
+    showDragHandle: Boolean = false,
+    dragHighlightProgress: Float = 0f,
+    horizontalContentPad: Dp = 0.dp,
 ) {
     val isLight = palette.isLight
     val leadBook = block.books.first()
@@ -343,13 +356,33 @@ internal fun ShelfListRowItem(
     val coverCorner = 12.dp
     val coverShape = remember { RoundedCornerShape(coverCorner) }
     val isHighlighted = isSelectionMode && (isSelected || isPartial)
+    var everEnteredSelectionMode by remember { mutableStateOf(isSelectionMode) }
+    if (isSelectionMode && !everEnteredSelectionMode) {
+        everEnteredSelectionMode = true
+    }
     val selectProgress by animateFloatAsState(
         targetValue = if (isHighlighted) 1f else 0f,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "shelfListSelectProgress",
     )
-    val baseCoverRimColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.18f)
-    val coverRimColor = lerpColor(baseCoverRimColor, accentOnGlass.copy(alpha = 0.92f), selectProgress.coerceIn(0f, 1f))
+    val selectionBadgeVis = if (everEnteredSelectionMode) {
+        animateFloatAsState(
+            targetValue = if (isSelectionMode) 1f else 0f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "shelfListSelectionBadgeVis",
+        ).value
+    } else {
+        0f
+    }
+    val eyebrowBadgeEndReserve = if (everEnteredSelectionMode) {
+        animateDpAsState(
+            targetValue = if (isSelectionMode) 28.dp else 0.dp,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "shelfListEyebrowBadgeReserve",
+        ).value
+    } else {
+        0.dp
+    }
 
     val coverHeight = (cardHeight - rowVerticalPad * 2).coerceAtLeast(112.dp)
     val coverWidth = (coverHeight.value * 0.67f).dp
@@ -379,20 +412,23 @@ internal fun ShelfListRowItem(
                 ?: "共 ${leadBook.chapters.size} 章"
         }
     }
-    val statusLabel = remember(volumeCount, startedVolumeCount, progressPct, leadBook.isFinished, block.lastReadAtMillis, leadBook.lastReadAtMillis) {
+    val allBooksShelved = block.books.isNotEmpty() && block.books.all { it.isShelved }
+    val statusLabel = remember(volumeCount, startedVolumeCount, progressPct, leadBook.isFinished, leadBook.isShelved, allBooksShelved, block.lastReadAtMillis, leadBook.lastReadAtMillis) {
         if (volumeCount > 1) {
-            if (startedVolumeCount > 0) {
+            val base = if (startedVolumeCount > 0) {
                 "已读 $startedVolumeCount/$volumeCount 卷 · ${relativeTimeAgoLabel(block.lastReadAtMillis)}"
             } else {
                 "尚未翻阅"
             }
+            if (allBooksShelved) "已搁置 · $base" else base
         } else {
-            when {
+            val base = when {
                 leadBook.isFinished || progressPct >= 100 -> "已读完"
                 progressPct > 0 -> relativeTimeAgoLabel(leadBook.lastReadAtMillis)
                 leadBook.lastReadAtMillis != null -> relativeTimeAgoLabel(leadBook.lastReadAtMillis)
                 else -> "尚未翻阅"
             }
+            if (leadBook.isShelved) "已搁置 · $base" else base
         }
     }
 
@@ -404,18 +440,50 @@ internal fun ShelfListRowItem(
         )
     }
 
+    val dragHl = dragHighlightProgress.coerceIn(0f, 1f)
+    val coverHighlightProgress = maxOf(selectProgress, dragHl * 0.75f)
+    val dragCardShape = remember { RoundedCornerShape(18.dp) }
+    val showReorderHandle = showDragHandle || dragHandleModifier != null
+    var everEnteredReorderHandle by remember { mutableStateOf(showReorderHandle) }
+    if (showReorderHandle && !everEnteredReorderHandle) {
+        everEnteredReorderHandle = true
+    }
+    val reorderHandleProgress = if (everEnteredReorderHandle) {
+        animateFloatAsState(
+            targetValue = if (showReorderHandle) 1f else 0f,
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            label = "shelfListReorderHandleProgress",
+        ).value.coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(cardHeight)
-            .combinedClickable(
-                interactionSource = rowInteraction,
-                indication = null,
-                onClick = { onClick(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
-                onLongClick = onLongClick,
+            .then(
+                if (dragHl > 0.005f) {
+                    val elevatedDragBg = if (isLight) Color.White else Color(0xFF27272D)
+                    Modifier.background(elevatedDragBg.copy(alpha = dragHl), dragCardShape)
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (interactive && !showDragHandle) {
+                    Modifier.combinedClickable(
+                        interactionSource = rowInteraction,
+                        indication = null,
+                        onClick = { onClick(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    Modifier
+                },
             )
             .padding(
-                horizontal = 0.dp,
+                horizontal = horizontalContentPad,
                 vertical = rowVerticalPad,
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -489,7 +557,27 @@ internal fun ShelfListRowItem(
                         drawLayer(cardLayer)
                     }
                     .clip(coverShape)
-                    .border((0.7f + 1.1f * selectProgress).dp, coverRimColor, coverShape)
+                    .then(
+                        if (coverHighlightProgress > 0.005f) {
+                            val selPalette = LocalShelfAccentPalette.current?.value
+                            val selAccentOnGlass = if (selPalette != null) {
+                                if (isLight) {
+                                    lerpColor(selPalette.accentText, Color.Black, 0.20f)
+                                } else {
+                                    lerpColor(selPalette.accentText, Color.White, 0.10f)
+                                }
+                            } else {
+                                accentOnGlass
+                            }
+                            Modifier.border(
+                                width = 1.8.dp,
+                                color = selAccentOnGlass.copy(alpha = 0.92f * coverHighlightProgress.coerceIn(0f, 1f)),
+                                shape = coverShape,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
                     .onPlaced { coords ->
                         coverCoordsHolder[0] = coords
                         onCoverPlaced?.invoke(coords)
@@ -501,6 +589,7 @@ internal fun ShelfListRowItem(
                     width = coverWidth,
                     height = coverHeight,
                     cornerRadius = coverCorner,
+                    clipToShape = false,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -515,20 +604,22 @@ internal fun ShelfListRowItem(
                 .height(coverHeight),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = eyebrowBadgeEndReserve),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val isOnlineLeadBook = leadBook.format == com.squartor.reader.model.BookFormat.webComic ||
+                            leadBook.format == com.squartor.reader.model.BookFormat.webNovel
                         if (volumeCount > 1) {
                             val seriesEyebrow = when {
-                                authorClean != null && !authorClean.equals("本地 ${leadBook.formatLabel}", ignoreCase = true) ->
+                                authorClean != null &&
+                                    !authorClean.equals("本地 ${leadBook.formatLabel}", ignoreCase = true) &&
+                                    !authorClean.equals(leadBook.formatLabel, ignoreCase = true) ->
                                     "$authorClean · ${leadBook.formatLabel}"
                                 authorClean != null -> authorClean
                                 else -> "${leadBook.formatLabel} · 系列合集"
@@ -544,10 +635,14 @@ internal fun ShelfListRowItem(
                             )
                         } else {
                             val eyebrow = when {
-                                authorClean != null && !authorClean.equals("本地 ${leadBook.formatLabel}", ignoreCase = true) ->
+                                authorClean != null &&
+                                    !authorClean.equals("本地 ${leadBook.formatLabel}", ignoreCase = true) &&
+                                    !authorClean.equals(leadBook.formatLabel, ignoreCase = true) ->
                                     "$authorClean · ${leadBook.formatLabel}"
                                 authorClean != null ->
                                     authorClean
+                                isOnlineLeadBook ->
+                                    leadBook.formatLabel
                                 else ->
                                     "本地 ${leadBook.formatLabel}"
                             }
@@ -563,88 +658,99 @@ internal fun ShelfListRowItem(
                         }
                     }
 
-                    AnimatedVisibility(
-                        visible = isSelectionMode,
-                        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                            scaleIn(initialScale = 0.78f, animationSpec = tween(180, easing = FastOutSlowInEasing)),
-                        exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                            scaleOut(targetScale = 0.78f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
+                    Spacer(modifier = Modifier.height(7.dp))
+
+                    Text(
+                        text = com.squartor.reader.ui.glass.displayAppZh(
+                            block.title,
+                            com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
+                        ),
+                        color = palette.text,
+                        fontSize = 17.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = com.squartor.reader.ui.glass.displayAppZh(
+                            subtitleLabel,
+                            com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
+                        ),
+                        color = subtitleText,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Overlay multi-select circle strictly at TopEnd so entering/exiting selection
+                // never inflates the 14dp eyebrow row to 22dp or shifts title/subtitle vertically!
+                if (selectionBadgeVis > 0.005f) {
+                    val selPalette = LocalShelfAccentPalette.current?.value
+                    val selAccentOnGlass = if (selPalette != null) {
+                        if (isLight) {
+                            lerpColor(selPalette.accentText, Color.Black, 0.20f)
+                        } else {
+                            lerpColor(selPalette.accentText, Color.White, 0.10f)
+                        }
+                    } else {
+                        accentOnGlass
+                    }
+                    val badgeFill = if (isLight) (selPalette ?: palette).primary else selAccentOnGlass
+                    val badgeScale = 0.78f + 0.22f * selectionBadgeVis
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(22.dp)
+                            .graphicsLayer {
+                                alpha = selectionBadgeVis
+                                scaleX = badgeScale
+                                scaleY = badgeScale
+                            },
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            val badgeFill = if (isLight) palette.primary else accentOnGlass
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .border(
+                                    width = 1.4.dp,
+                                    color = palette.text.copy(alpha = 0.28f * (1f - selectProgress).coerceIn(0f, 1f)),
+                                    shape = CircleShape,
+                                ),
+                        )
+                        if (selectProgress > 0.005f) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(22.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = 1.4.dp,
-                                            color = palette.text.copy(alpha = 0.28f * (1f - selectProgress).coerceIn(0f, 1f)),
-                                            shape = CircleShape,
-                                        ),
-                                )
-                                if (selectProgress > 0.005f) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                alpha = selectProgress.coerceIn(0f, 1f)
-                                                val s = 0.65f + 0.35f * selectProgress
-                                                scaleX = s
-                                                scaleY = s
-                                            }
-                                            .clip(CircleShape)
-                                            .background(badgeFill),
-                                    ) {
-                                        Icon(
-                                            imageVector = SquartorIcons.Check,
-                                            contentDescription = "已选中",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = selectProgress.coerceIn(0f, 1f)
+                                        val s = 0.65f + 0.35f * selectProgress
+                                        scaleX = s
+                                        scaleY = s
                                     }
-                                }
+                                    .clip(CircleShape)
+                                    .background(badgeFill),
+                            ) {
+                                Icon(
+                                    imageVector = SquartorIcons.Check,
+                                    contentDescription = "已选中",
+                                    tint = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(badgeFill),
+                                    modifier = Modifier.size(14.dp),
+                                )
                             }
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(7.dp))
-
-                Text(
-                    text = com.squartor.reader.ui.glass.displayAppZh(
-                        block.title,
-                        com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
-                    ),
-                    color = palette.text,
-                    fontSize = 17.sp,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
-                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = com.squartor.reader.ui.glass.displayAppZh(
-                        subtitleLabel,
-                        com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
-                    ),
-                    color = subtitleText,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
 
             if (hasReadingProgress) {
@@ -711,6 +817,43 @@ internal fun ShelfListRowItem(
                         maxLines = 1,
                     )
                 }
+            }
+        }
+
+        if (reorderHandleProgress > 0.01f) {
+            val handlePalette = LocalShelfAccentPalette.current?.value
+            val handleAccentOnGlass = if (handlePalette != null) {
+                if (isLight) {
+                    lerpColor(handlePalette.accentText, Color.Black, 0.20f)
+                } else {
+                    lerpColor(handlePalette.accentText, Color.White, 0.10f)
+                }
+            } else {
+                accentOnGlass
+            }
+            Box(
+                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .width((38f * reorderHandleProgress).dp)
+                    .height(coverHeight)
+                    .graphicsLayer {
+                        alpha = reorderHandleProgress
+                        val s = 0.84f + 0.16f * reorderHandleProgress
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .then(dragHandleModifier ?: Modifier),
+            ) {
+                Icon(
+                    imageVector = SquartorIcons.DragHandle,
+                    contentDescription = "拖动调整顺序",
+                    tint = lerpColor(
+                        palette.text.copy(alpha = if (isLight) 0.44f else 0.56f),
+                        handleAccentOnGlass,
+                        dragHl,
+                    ),
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

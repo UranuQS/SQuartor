@@ -588,4 +588,100 @@ class VeneraComicEngineTest {
             tmpCache.deleteRecursively()
         }
     }
+
+    @Test
+    fun syncInitFireAndForgetFetch_andSearch404RefreshRetry_workGenerically() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("squartor-venera-init-404-").toFile()
+        val tmpCache = Files.createTempDirectory("squartor-venera-init-404-cache-").toFile()
+        try {
+            var discoveryCalls = 0
+            val script = """
+                class DynamicEndpointSource extends ComicSource {
+                    name = "Dynamic Search Mock"
+                    key = "dyn_search_mock"
+                    version = "1.0.0"
+                    minAppVersion = "1.6.0"
+                    static searchPath = "/api/v1/old_stale_search"
+
+                    init() {
+                        // Fire-and-forget async discovery called inside synchronous init()
+                        this.refreshSearchApi();
+                    }
+
+                    async refreshSearchApi() {
+                        const res = await fetch("https://mock.dyn.test/discover");
+                        if (res.status === 200) {
+                            const txt = await res.text();
+                            const m = txt.match(/endpoint="([^"]+)"/);
+                            if (m && m[1]) {
+                                DynamicEndpointSource.searchPath = m[1];
+                            }
+                        }
+                    }
+
+                    search = {
+                        load: async (keyword, options, page) => {
+                            const res = await Network.get(
+                                "https://mock.dyn.test" + DynamicEndpointSource.searchPath + "?q=" + encodeURIComponent(keyword),
+                                {}
+                            );
+                            if (res.status !== 200) {
+                                throw "Invalid status code: " + res.status;
+                            }
+                            const data = JSON.parse(res.body);
+                            return {
+                                comics: data.items.map(i => new Comic({ id: i.id, title: i.title, cover: "" })),
+                                maxPage: 1
+                            };
+                        }
+                    }
+                }
+            """.trimIndent()
+
+            val mockExec: (String, String, Map<String, String>, ByteArray?) -> VeneraHttpResponse = { _, url, _, _ ->
+                when {
+                    url.endsWith("/discover") -> {
+                        discoveryCalls++
+                        // First call simulates initial endpoint v2; second call simulates rotated endpoint v3.
+                        val ep = if (discoveryCalls == 1) "/api/v2/live_search" else "/api/v3/rotated_search"
+                        VeneraHttpResponse(200, mapOf("content-type" to "text/html"), """<html>endpoint="$ep"</html>""".toByteArray())
+                    }
+                    url.contains("/api/v2/live_search") && discoveryCalls == 1 -> {
+                        // First search right after sync init() must hit /api/v2/live_search (NOT /api/v1/old_stale_search!)
+                        VeneraHttpResponse(200, mapOf("content-type" to "application/json"), """{"items":[{"id":"ok1","title":"Hit V2"}]}""".toByteArray())
+                    }
+                    url.contains("/api/v2/live_search") -> {
+                        // Endpoint rotated mid-session -> returns 404, triggering automatic refreshSearchApi() + retry!
+                        VeneraHttpResponse(404, emptyMap(), ByteArray(0))
+                    }
+                    url.contains("/api/v3/rotated_search") -> {
+                        VeneraHttpResponse(200, mapOf("content-type" to "application/json"), """{"items":[{"id":"ok2","title":"Hit V3"}]}""".toByteArray())
+                    }
+                    else -> VeneraHttpResponse(404, emptyMap(), ByteArray(0))
+                }
+            }
+
+            val repo = VeneraSourceRepository(tmpRoot, tmpCache, customHttpExecutor = mockExec)
+            repo.installFromScript(script)
+
+            val r1 = repo.searchSource("dyn_search_mock", "test", page = 1)
+            assertEquals("Sync init() fire-and-forget fetch must settle before first search", null, r1.error)
+            assertEquals(listOf("ok1"), r1.comics.map { it.id })
+
+            // Simulate mid-session rotation: force v2 to start returning 404 by bumping discoveryCalls
+            discoveryCalls = 1
+            val r2 = repo.searchSource("dyn_search_mock", "test2", page = 1)
+            // First hit still succeeds at v2 when discoveryCalls==1; bump to 2 to simulate v2 returning 404:
+            assertEquals(null, r2.error)
+            discoveryCalls = 2
+            val r3 = repo.searchSource("dyn_search_mock", "test3", page = 1)
+            assertEquals("HTTP 404 must auto-invoke declared refreshSearchApi() and retry once", null, r3.error)
+            assertEquals(listOf("ok2"), r3.comics.map { it.id })
+
+            repo.close()
+        } finally {
+            tmpRoot.deleteRecursively()
+            tmpCache.deleteRecursively()
+        }
+    }
 }

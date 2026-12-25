@@ -14,6 +14,7 @@ import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -26,7 +27,41 @@ object WebComicStreamEngine {
     private const val SCHEME = "sq-webcomic://"
     private val SAFE_SEGMENT_REGEX = Regex("[^a-zA-Z0-9._-]")
     private val episodeUrlsCache = ConcurrentHashMap<String, List<String>>()
+    private val inFlightEpisodeUrlRefresh = ConcurrentHashMap<String, CompletableDeferred<List<String>>>()
+    private val refreshedUrlOverrides = ConcurrentHashMap<String, String>()
     private val prefetchedFirstPageBitmaps = ConcurrentHashMap<String, Bitmap>()
+
+    private suspend fun refreshEpisodeImageUrls(
+        repo: VeneraSourceRepository,
+        sourceKey: String,
+        comicId: String,
+        epId: String,
+    ): List<String> {
+        val rawEpId = if (epId == "default") "" else epId
+        val cacheKey = "$sourceKey::$comicId::$rawEpId"
+        val owned = CompletableDeferred<List<String>>()
+        val existing = inFlightEpisodeUrlRefresh.putIfAbsent(cacheKey, owned)
+        if (existing != null) {
+            return existing.await()
+        }
+        var refreshed: List<String> = emptyList()
+        return try {
+            episodeUrlsCache.remove(cacheKey)
+            refreshed = runCatching {
+                repo.loadEpisodeImages(sourceKey, comicId, rawEpId.ifBlank { null })
+            }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) {
+                if (episodeUrlsCache.size > 64) episodeUrlsCache.clear()
+                episodeUrlsCache[cacheKey] = refreshed
+            }
+            refreshed
+        } finally {
+            inFlightEpisodeUrlRefresh.remove(cacheKey, owned)
+            if (!owned.isCompleted) {
+                owned.complete(refreshed)
+            }
+        }
+    }
 
     fun getPrefetchedFirstPageBitmap(
         sourceKey: String,
@@ -182,13 +217,37 @@ object WebComicStreamEngine {
     ): VeneraSourceRepository.ComicPageDisplayResult? {
         val parsed = parseImageUri(imageUri) ?: return null
         val repo = resolveRepo(context) ?: return null
+        val effectiveUrl = refreshedUrlOverrides[imageUri]?.takeIf { it.isNotBlank() } ?: parsed.imageUrl
+        val first = runCatching {
+            repo.fetchComicPageForDisplay(
+                sourceKey = parsed.sourceKey,
+                comicId = parsed.comicId,
+                epId = parsed.epId,
+                pageIndex = parsed.pageIndex,
+                imageUrl = effectiveUrl,
+                forceRefresh = forceRefresh,
+            )
+        }.getOrNull()
+        if (first != null) return first
+        // If the embedded/cached CDN URL expired (e.g. rotated signed token), refresh episode image URLs
+        // once (single-flight per chapter) and retry with the fresh URL for this page index.
+        val freshUrls = refreshEpisodeImageUrls(
+            repo = repo,
+            sourceKey = parsed.sourceKey,
+            comicId = parsed.comicId,
+            epId = parsed.epId,
+        )
+        val refreshedUrl = freshUrls.getOrNull(parsed.pageIndex)?.takeIf { it.isNotBlank() } ?: return null
+        if (refreshedUrl == effectiveUrl) return null
+        if (refreshedUrlOverrides.size > 256) refreshedUrlOverrides.clear()
+        refreshedUrlOverrides[imageUri] = refreshedUrl
         return runCatching {
             repo.fetchComicPageForDisplay(
                 sourceKey = parsed.sourceKey,
                 comicId = parsed.comicId,
                 epId = parsed.epId,
                 pageIndex = parsed.pageIndex,
-                imageUrl = parsed.imageUrl,
+                imageUrl = refreshedUrl,
                 forceRefresh = forceRefresh,
             )
         }.getOrNull()
@@ -219,8 +278,9 @@ object WebComicStreamEngine {
         val safeKey = parsed.sourceKey.replace(SAFE_SEGMENT_REGEX, "_").take(64).ifBlank { "x" }
         val safeComic = parsed.comicId.replace(SAFE_SEGMENT_REGEX, "_").take(64).ifBlank { "x" }
         val safeEp = parsed.epId.replace(SAFE_SEGMENT_REGEX, "_").take(64).ifBlank { "x" }
+        val effectiveUrl = refreshedUrlOverrides[imageUri]?.takeIf { it.isNotBlank() } ?: parsed.imageUrl
         val hash = VeneraCryptoBridge.hexEncode(
-            VeneraCryptoBridge.digest("SHA-1", parsed.imageUrl.toByteArray(Charsets.UTF_8)),
+            VeneraCryptoBridge.digest("SHA-1", effectiveUrl.toByteArray(Charsets.UTF_8)),
         ).take(10)
         val cachedFile = File(
             File(ctx.cacheDir, "web_comics/$safeKey/$safeComic/$safeEp"),
@@ -265,13 +325,25 @@ object WebComicStreamEngine {
         val safeComic = details.id.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(40)
         val bookId = existingBook?.id ?: "webcomic_${safeSrc}_$safeComic"
         val bookDir = File(booksRootDir, bookId).apply { mkdirs() }
-        val coverFile = File(bookDir, "cover.jpg")
-        val resolvedCoverPath = if (coverFile.exists() && coverFile.length() > 64L) {
-            coverFile.absolutePath
-        } else if (repo.downloadCoverToFile(details.sourceKey, details.cover, coverFile)) {
-            coverFile.absolutePath
+        val freshCoverUrl = details.cover.trim()
+        val expectedCoverName = com.squartor.reader.ui.state.onlineCoverFileNameForUrl(freshCoverUrl)
+        val existingCoverFile = existingBook?.coverPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        val targetCoverFile = File(bookDir, expectedCoverName)
+        val coverUrlMatchesExisting = existingCoverFile != null &&
+            existingCoverFile.isFile &&
+            existingCoverFile.length() > 64L &&
+            (freshCoverUrl.isBlank() || existingCoverFile.name == expectedCoverName)
+        val resolvedCoverPath = if (coverUrlMatchesExisting) {
+            existingCoverFile.absolutePath
+        } else if (targetCoverFile.isFile && targetCoverFile.length() > 64L) {
+            targetCoverFile.absolutePath
+        } else if (freshCoverUrl.isNotBlank() && repo.downloadCoverToFile(details.sourceKey, freshCoverUrl, targetCoverFile)) {
+            if (existingCoverFile != null && existingCoverFile.absolutePath != targetCoverFile.absolutePath) {
+                runCatching { existingCoverFile.delete() }
+            }
+            targetCoverFile.absolutePath
         } else {
-            existingBook?.coverPath
+            existingBook?.coverPath?.takeIf { File(it).isFile }
         }
         val chapters = if (details.chapters.isNotEmpty()) {
             details.chapters.map { ch ->

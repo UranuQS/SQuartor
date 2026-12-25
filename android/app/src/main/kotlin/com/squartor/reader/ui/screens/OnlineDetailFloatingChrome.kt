@@ -1,6 +1,9 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.computeUnifiedBottomDockRetreatAlpha
 import com.squartor.reader.ui.icons.SquartorIcons
+import com.squartor.reader.ui.theme.SquartorMotion
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -21,9 +24,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,12 +36,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,7 +54,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.BottomMiniDockScrollEdgeFade
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
@@ -60,6 +68,8 @@ import com.squartor.reader.ui.glass.glassSafeHorizontalEdgeFade
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
+import com.squartor.reader.ui.glass.VitroGlassPopoverItem
+import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 
 /**
@@ -92,10 +102,115 @@ internal fun shouldMountDetailFloatingChrome(
  * - Bottom-Left Floating Liquid Glass Back-to-Top Orb
  * - Bottom-Center Copied-Tag Toast Pill
  */
+/**
+ * Resolves a genuine HTTP(S) original webpage URL for an online comic or light novel purely from
+ * source-provided metadata (zero hardcoded third-party domains). Returns `null` when the source
+ * only exposes an opaque internal identifier without a real webpage URL.
+ */
+internal fun resolveOnlineDetailOriginalWebUrl(
+    isLightNovel: Boolean,
+    sourceKey: String,
+    bookId: String,
+    loadedDetailsUrl: String?,
+    novelBookUrl: String?,
+    resolvedNovelBaseUrl: String?,
+    sourceBookWebUrl: String?,
+    rewriteNovelUrl: ((String) -> String)? = null,
+): String? {
+    fun sanitizeHttpUrl(raw: String?): String? {
+        val cleaned = com.squartor.reader.novel.LegadoRuleEngine
+            .stripLegadoUrlOptions(raw.orEmpty())
+            .trim()
+        if (cleaned.isEmpty()) return null
+        if (!(cleaned.startsWith("http://", ignoreCase = true) ||
+                cleaned.startsWith("https://", ignoreCase = true))
+        ) {
+            return null
+        }
+        val host = cleaned.substringAfter("://", "").substringBefore('/').substringBefore('?').trim()
+        return if (host.isNotEmpty() && !host.contains(' ')) cleaned else null
+    }
+    if (isLightNovel) {
+        val rawCandidate = listOf(novelBookUrl, sourceBookWebUrl, loadedDetailsUrl, bookId)
+            .firstNotNullOfOrNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?: return null
+        val baseUrl = resolvedNovelBaseUrl?.trim()?.takeIf { it.isNotEmpty() } ?: sourceKey.trim()
+        val resolved = com.squartor.reader.novel.LegadoRuleEngine.resolveUrl(baseUrl, rawCandidate)
+        val rewritten = rewriteNovelUrl?.invoke(resolved) ?: resolved
+        return sanitizeHttpUrl(rewritten) ?: sanitizeHttpUrl(resolved)
+    }
+    return sanitizeHttpUrl(loadedDetailsUrl)
+        ?: sanitizeHttpUrl(sourceBookWebUrl)
+        ?: sanitizeHttpUrl(bookId)
+}
+
+internal enum class OnlineDetailMoreActionKind {
+    CopyTitle,
+    CopyAuthor,
+    CopyId,
+    OpenOriginalWeb,
+}
+
+internal data class OnlineDetailMoreActionSpec(
+    val kind: OnlineDetailMoreActionKind,
+    val label: String,
+    val copyValue: String? = null,
+    val sectionBreakBefore: Boolean = false,
+)
+
+internal fun buildOnlineDetailMoreActionSpecs(
+    displayTitle: String,
+    displayAuthor: String,
+    bookId: String,
+    hasOriginalWebUrl: Boolean,
+): List<OnlineDetailMoreActionSpec> = buildList {
+    val cleanTitle = displayTitle.trim()
+    if (cleanTitle.isNotEmpty()) {
+        add(
+            OnlineDetailMoreActionSpec(
+                kind = OnlineDetailMoreActionKind.CopyTitle,
+                label = "复制标题",
+                copyValue = cleanTitle,
+            ),
+        )
+    }
+    val cleanAuthor = displayAuthor.trim()
+    if (cleanAuthor.isNotEmpty() && cleanAuthor != "未知作者") {
+        add(
+            OnlineDetailMoreActionSpec(
+                kind = OnlineDetailMoreActionKind.CopyAuthor,
+                label = "复制作者",
+                copyValue = cleanAuthor,
+            ),
+        )
+    }
+    val cleanId = bookId.trim()
+    if (cleanId.isNotEmpty()) {
+        add(
+            OnlineDetailMoreActionSpec(
+                kind = OnlineDetailMoreActionKind.CopyId,
+                label = "复制 ID",
+                copyValue = cleanId,
+            ),
+        )
+    }
+    if (hasOriginalWebUrl) {
+        add(
+            OnlineDetailMoreActionSpec(
+                kind = OnlineDetailMoreActionKind.OpenOriginalWeb,
+                label = "打开原网页",
+                sectionBreakBefore = isNotEmpty(),
+            ),
+        )
+    }
+}
+
 @Composable
 internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     summaryKey: String,
     displayTitle: String,
+    displayAuthor: String = "",
+    bookId: String = "",
     topInset: Dp,
     navBottom: Dp,
     palette: AppPalette,
@@ -108,12 +223,101 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     copiedTagToast: String?,
     onBackClick: () -> Unit,
     onBackToTopClick: () -> Unit,
+    hasOriginalWebUrl: Boolean = false,
+    onOpenOriginalWebUrl: (() -> Unit)? = null,
+    onCopyDetailText: ((label: String, text: String) -> Unit)? = null,
+    onMoreMenuOpened: (() -> Unit)? = null,
     isLightNovel: Boolean = false,
     lowerTabBridge: OnlineDetailLowerTabBridge? = null,
     canvasBg: Color = palette.background,
 ) {
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
+    var showMoreMenu by remember(summaryKey) { mutableStateOf(false) }
+    var moreAnchorRect by remember(summaryKey) { mutableStateOf<Rect?>(null) }
+    var moreMenuOrbVis by remember(summaryKey) { mutableFloatStateOf(1f) }
+    if (isClosing && showMoreMenu) {
+        showMoreMenu = false
+    }
+    val effectiveHasOriginalWebUrl = hasOriginalWebUrl && onOpenOriginalWebUrl != null
+    val moreActionSpecs = remember(displayTitle, displayAuthor, bookId, effectiveHasOriginalWebUrl) {
+        buildOnlineDetailMoreActionSpecs(
+            displayTitle = displayTitle,
+            displayAuthor = displayAuthor,
+            bookId = bookId,
+            hasOriginalWebUrl = effectiveHasOriginalWebUrl,
+        )
+    }
+    val morePopoverItems = remember(
+        moreActionSpecs,
+        onOpenOriginalWebUrl,
+        onCopyDetailText,
+        context,
+        haptics,
+    ) {
+        moreActionSpecs.map { spec ->
+            val icon = when (spec.kind) {
+                OnlineDetailMoreActionKind.CopyTitle -> SquartorIcons.ContentCopy
+                OnlineDetailMoreActionKind.CopyAuthor -> SquartorIcons.Person
+                OnlineDetailMoreActionKind.CopyId -> SquartorIcons.Link
+                OnlineDetailMoreActionKind.OpenOriginalWeb -> SquartorIcons.OpenInNew
+            }
+            VitroGlassPopoverItem(
+                label = spec.label,
+                icon = icon,
+                sectionBreakBefore = spec.sectionBreakBefore,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    when (spec.kind) {
+                        OnlineDetailMoreActionKind.OpenOriginalWeb -> onOpenOriginalWebUrl?.invoke()
+                        OnlineDetailMoreActionKind.CopyTitle -> {
+                            val value = spec.copyValue.orEmpty()
+                            if (value.isNotEmpty()) {
+                                if (onCopyDetailText != null) {
+                                    onCopyDetailText("标题", value)
+                                } else {
+                                    runCatching {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                            as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("book_title", value))
+                                    }
+                                }
+                            }
+                        }
+                        OnlineDetailMoreActionKind.CopyAuthor -> {
+                            val value = spec.copyValue.orEmpty()
+                            if (value.isNotEmpty()) {
+                                if (onCopyDetailText != null) {
+                                    onCopyDetailText("作者", value)
+                                } else {
+                                    runCatching {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                            as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("book_author", value))
+                                    }
+                                }
+                            }
+                        }
+                        OnlineDetailMoreActionKind.CopyId -> {
+                            val value = spec.copyValue.orEmpty()
+                            if (value.isNotEmpty()) {
+                                if (onCopyDetailText != null) {
+                                    onCopyDetailText("ID", value)
+                                } else {
+                                    runCatching {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                            as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("book_id", value))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
     val scrollChromeWantedWithoutHero by remember(summaryKey, showCollapsedBarTitle, lowerTabBridge) {
         derivedStateOf {
             val bridge = lowerTabBridge
@@ -132,28 +336,37 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
             heroReady && scrollChromeWantedWithoutHero
         }
     }
-    // Single shared reveal fraction driving all 3 floating capsules + top veil simultaneously
-    // with CompositingStrategy.ModulateAlpha (0 grey shadow-clipping rectangles in Light Mode!).
-    val floatingChromeVis by animateFloatAsState(
-        targetValue = if (showFloatingScrollChrome) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (showFloatingScrollChrome) 190 else 140,
-            easing = FastOutSlowInEasing,
-        ),
-        label = "detailFloatingChromeVis",
-    )
+    // Canonical Main Dock / Reader Chrome vertical slide-in / slide-out transition (`DockRetreatUp` /
+    // `DockRetreatDown` + `computeUnifiedBottomDockRetreatAlpha`, scale = 1f, zero per-frame recomposition).
+    // Always initialize offscreen (1f) so first scroll reveal glides in smoothly instead of popping.
+    val chromeRetreatAnim = remember(summaryKey) { Animatable(1f) }
+    LaunchedEffect(showFloatingScrollChrome) {
+        val target = if (showFloatingScrollChrome) 0f else 1f
+        if (kotlin.math.abs(chromeRetreatAnim.value - target) <= SquartorMotion.DockRetreatVisibilityThreshold) {
+            chromeRetreatAnim.snapTo(target)
+        } else {
+            chromeRetreatAnim.animateTo(
+                targetValue = target,
+                animationSpec = if (showFloatingScrollChrome) SquartorMotion.DockRetreatUp else SquartorMotion.DockRetreatDown,
+            )
+        }
+    }
+    val chromeRetreatMounted by remember(chromeRetreatAnim) {
+        derivedStateOf { chromeRetreatAnim.value < 0.995f }
+    }
+    val mountVisProxy = if (chromeRetreatMounted) 1f else 0f
     // Keep floating capsule RenderNodes mounted at alpha = 0f throughout interactive predictive-back
     // drag & cancel rebound so `detailPredictiveFreezeLayer`'s recorded DisplayList keeps referencing
     // the exact same child RenderNodes and fades them smoothly back in (0% -> 100%) on cancel!
     val mountFloatingChrome = shouldMountDetailFloatingChrome(
-        floatingChromeVis = floatingChromeVis,
+        floatingChromeVis = mountVisProxy,
         isPredictiveBackActive = isPredictiveBackActive,
         isClosing = isClosing,
         scrollChromeWantedWithoutHero = scrollChromeWantedWithoutHero,
         threshold = 0.004f,
     )
     val mountTopVeil = shouldMountDetailFloatingChrome(
-        floatingChromeVis = floatingChromeVis,
+        floatingChromeVis = mountVisProxy,
         isPredictiveBackActive = isPredictiveBackActive,
         isClosing = isClosing,
         scrollChromeWantedWithoutHero = scrollChromeWantedWithoutHero,
@@ -186,7 +399,8 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                 .fillMaxWidth()
                 .height(topInset + if (isLightMode) 54.dp else 64.dp)
                 .graphicsLayer {
-                    alpha = floatingChromeVis
+                    val slideT = chromeRetreatAnim.value.coerceIn(0f, 1f)
+                    alpha = computeUnifiedBottomDockRetreatAlpha(slideT)
                 }
                 .drawBehind {
                     drawRect(brush = veilBrush)
@@ -264,10 +478,9 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .graphicsLayer {
-                            alpha = floatingChromeVis
-                            val sc = lerp(0.86f, 1f, floatingChromeVis)
-                            scaleX = sc
-                            scaleY = sc
+                            val slideT = chromeRetreatAnim.value.coerceIn(0f, 1f)
+                            alpha = computeUnifiedBottomDockRetreatAlpha(slideT)
+                            translationY = -(topInset.toPx() + 96.dp.toPx()) * slideT
                             compositingStrategy = CompositingStrategy.ModulateAlpha
                         }
                         .height(44.dp)
@@ -320,9 +533,79 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
             }
         }
 
-        // Right balance spacer (keeps collapsed title pill dead-center; comments moved inline into lower dual-tab!)
-        Spacer(modifier = Modifier.size(44.dp))
+        // Right 44.dp slot: 1:1 twin Liquid Glass multi-action `···` orb opening copy actions
+        // (title / author / ID) and original webpage inside the detail page's live VitroPopoverOverlayHost.
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(44.dp)
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        moreAnchorRect = coords.boundsInRoot()
+                    }
+                },
+        ) {
+            if (morePopoverItems.isNotEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            alpha = if (moreMenuOrbVis < 0.5f) 0f else 1f
+                        }
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "更多操作"
+                        }
+                        .vitroInteractiveCard(
+                            shape = CircleShape,
+                            variant = Ios27GlassVariant.Chrome,
+                            palette = palette,
+                            style = readingStyle,
+                            backdrop = effectiveDetailBackdrop,
+                            disableVitroBackdrop = effectiveDetailBackdrop == null,
+                            suspendVitroBlur = suspendDetailGlass,
+                            tintOverride = topOrbTint,
+                            showFloatingCapsuleChrome = true,
+                            verticalOnly = false,
+                            maxPullDp = 16.dp,
+                            pressScaleTarget = null,
+                            showFingerHighlight = true,
+                            onClick = {
+                                if (!isClosing) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val opening = !showMoreMenu
+                                    if (opening) onMoreMenuOpened?.invoke()
+                                    showMoreMenu = opening
+                                }
+                            },
+                        ),
+                ) {
+                    Icon(
+                        imageVector = SquartorIcons.MoreHoriz,
+                        contentDescription = null,
+                        tint = topOrbIconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
     }
+
+    VitroGlassPopoverMenu(
+        visible = showMoreMenu && !isClosing && morePopoverItems.isNotEmpty(),
+        anchorBoundsInRoot = moreAnchorRect,
+        items = morePopoverItems,
+        palette = palette,
+        onDismiss = { showMoreMenu = false },
+        backdrop = effectiveDetailBackdrop,
+        width = 188.dp,
+        anchorCornerDp = 22.dp,
+        anchorIcon = SquartorIcons.MoreHoriz,
+        anchorIconSize = 20.dp,
+        anchorIconTint = topOrbIconTint,
+        tintOverride = topOrbTint,
+        onOrbVisibilityChanged = { vis -> moreMenuOrbVis = vis },
+    )
 
     // Bottom-Left Floating Liquid Glass Back-to-Top Orb (1:1 visual parity with Top-Left Back Orb!)
     if (mountFloatingChrome) {
@@ -332,10 +615,9 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                 .align(Alignment.BottomStart)
                 .padding(start = 16.dp, bottom = bottomDockPad)
                 .graphicsLayer {
-                    alpha = floatingChromeVis
-                    val sc = lerp(0.86f, 1f, floatingChromeVis)
-                    scaleX = sc
-                    scaleY = sc
+                    val slideT = chromeRetreatAnim.value.coerceIn(0f, 1f)
+                    alpha = computeUnifiedBottomDockRetreatAlpha(slideT)
+                    translationY = SquartorMotion.DockRetreatTravelDp.toPx() * slideT
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
                 .size(44.dp)
@@ -391,10 +673,9 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomDockPad)
                 .graphicsLayer {
-                    alpha = floatingChromeVis
-                    val sc = lerp(0.86f, 1f, floatingChromeVis)
-                    scaleX = sc
-                    scaleY = sc
+                    val slideT = chromeRetreatAnim.value.coerceIn(0f, 1f)
+                    alpha = computeUnifiedBottomDockRetreatAlpha(slideT)
+                    translationY = SquartorMotion.DockRetreatTravelDp.toPx() * slideT
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
                 .width(segPillWidthDp)
@@ -413,7 +694,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
                 backdrop = isolatedBottomBackdrop,
                 slotWidth = slotWidthDp,
                 style = readingStyle,
-                isHidden = floatingChromeVis <= 0.004f,
+                isHidden = !chromeRetreatMounted,
                 suspendVitroBlur = suspendDetailGlass,
                 touchEnabled = showBottomTabPill,
                 externalProgressProvider = { bridge.progressProvider() },

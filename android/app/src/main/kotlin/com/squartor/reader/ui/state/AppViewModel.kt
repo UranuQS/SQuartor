@@ -9,6 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.squartor.reader.data.AudiobookPlaybackState
 import com.squartor.reader.data.AudiobookPlayerManager
 import com.squartor.reader.data.BookRepository
+import com.squartor.reader.data.BookRepositoryPersistence
+import com.squartor.reader.data.recentRemovedTombstoneKeysForBook
+import com.squartor.reader.data.recentTransientActivityMillis
 import com.squartor.reader.data.TtsSettings
 import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppearanceOverride
@@ -227,6 +230,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val cloudSyncSettings: StateFlow<CloudSyncSettings> = _cloudSyncSettings.asStateFlow()
 
+    internal val _cloudBookTransferProgress =
+        MutableStateFlow<Map<String, com.squartor.reader.data.CloudBookTransferState>>(emptyMap())
+
+    val cloudBookTransferProgress: StateFlow<Map<String, com.squartor.reader.data.CloudBookTransferState>> =
+        _cloudBookTransferProgress.asStateFlow()
+
+    internal val _cloudBookBatchStatus =
+        MutableStateFlow<com.squartor.reader.data.CloudBookBatchStatus?>(null)
+
+    val cloudBookBatchStatus: StateFlow<com.squartor.reader.data.CloudBookBatchStatus?> =
+        _cloudBookBatchStatus.asStateFlow()
+
+    internal var cloudBookUploadJob: Job? = null
+
     internal val _storageStats = MutableStateFlow(
         StorageStats(booksBytes = 0L, cacheBytes = 0L),
     )
@@ -335,6 +352,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     internal var lastProgressCheckpointElapsedMs: Long = 0L
 
+    @Volatile
+    internal var hasUnsyncedCloudProgress: Boolean = false
+
+    @Volatile
+    internal var lastAutoCloudSyncElapsedMs: Long = 0L
+
+    internal val recentRemovedTombstonesOverlayLock = Any()
+
+    internal val recentRemovedTombstonesOverlay = LinkedHashMap<String, Long>()
+
+    internal val recentRemovedTombstonesClearedKeys = HashSet<String>()
+
+    internal var autoCloudSyncJob: Job? = null
+
     internal var misclickDwellCommitJob: Job? = null
 
     internal var booksSaveJob: Job? = null
@@ -401,7 +432,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal var initialLoadJob: Job? = null
 
     init {
+        com.squartor.reader.ui.screens.OnlineBrowsePrefsSyncBus.onLocalPrefChanged = {
+            markLocalCloudStateDirty()
+        }
         loadInitialState()
+    }
+
+    internal fun markLocalCloudStateDirty(delayMs: Long = 3_500L, minThrottleMs: Long = 15_000L) {
+        hasUnsyncedCloudProgress = true
+        scheduleSilentAutoCloudSyncImpl(delayMs = delayMs, minThrottleMs = minThrottleMs)
     }
 
     fun loadInitialState() = loadInitialStateImpl()
@@ -473,6 +512,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (current.shelfBrowseMode != modeName) {
             updateStyle(current.copy(shelfBrowseMode = modeName))
         }
+    }
+
+    fun updateShelfSort(modeName: String, ascending: Boolean) {
+        val current = _style.value
+        if (current.shelfSortMode != modeName || current.shelfSortAscending != ascending) {
+            updateStyle(
+                current.copy(
+                    shelfSortMode = modeName,
+                    shelfSortAscending = ascending,
+                ),
+            )
+        }
+    }
+
+    fun updateShelfManualOrder(shelfKey: String, orderedBlockKeys: List<String>) {
+        val current = _style.value
+        val existing = current.shelfManualOrders[shelfKey]
+        if (existing == orderedBlockKeys) return
+        val updated = current.shelfManualOrders.toMutableMap()
+        if (orderedBlockKeys.isEmpty()) {
+            updated.remove(shelfKey)
+        } else {
+            updated[shelfKey] = orderedBlockKeys
+        }
+        updateStyle(current.copy(shelfManualOrders = updated))
     }
 
     fun updateSeriesDrawerGridMode(isGridMode: Boolean) {
@@ -585,11 +649,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun restartReadingBook(bookId: String) = restartReadingBookImpl(bookId)
 
+    fun restartReadingBooks(bookIds: Set<String>) = restartReadingBooksImpl(bookIds)
+
     /**
-     * 用户主动触发「标注为已读完」：写入已读完时间戳并将进度设为 100%。
+     * 用户主动触发「标注为已读完」：写入已读完时间戳并将进度设为 100%，同时移出搁置。
      */
 
     fun markBookFinished(bookId: String) = markBookFinishedImpl(bookId)
+
+    fun markBooksFinished(bookIds: Set<String>) = markBooksFinishedImpl(bookIds)
+
+    /**
+     * 手动将书籍加入/移出书架「搁置」队列：保留原有阅读进度、时长与标注。
+     */
+    fun setBooksShelved(bookIds: Set<String>, shelved: Boolean) = setBooksShelvedImpl(bookIds, shelved)
 
     fun checkBookSourceOnOpen(bookId: String) = checkBookSourceOnOpenImpl(bookId)
 
@@ -884,11 +957,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelPreparingImport() = cancelPreparingImportImpl()
 
+    fun cancelActiveImport() = cancelActiveImportImpl()
+
+    fun currentImportSessionSeq(): Int = importSessionSeq.get()
+
     fun openFolderScanPreview(folderName: String) {
         _folderScanPreview.value = FolderScanPreviewState(
             folderName = folderName.ifBlank { "所选文件夹" },
             isScanning = true,
             candidates = emptyList(),
+        )
+    }
+
+    fun openFolderScanPreviewReady(
+        folderName: String,
+        candidates: List<FolderScanCandidate>,
+    ) {
+        _folderScanPreview.value = FolderScanPreviewState(
+            folderName = folderName.ifBlank { "所选文件夹" },
+            isScanning = false,
+            candidates = candidates,
         )
     }
 
@@ -1017,6 +1105,106 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal fun snapshotLocalRecentRemovedTombstones(
+        booksForLegacyHidden: List<BookEntry> = _books.value,
+    ): Map<String, Long> {
+        val merged = LinkedHashMap<String, Long>(repository.loadRecentRemovedTombstones())
+        synchronized(recentRemovedTombstonesOverlayLock) {
+            for (k in recentRemovedTombstonesClearedKeys) {
+                merged.remove(k)
+            }
+            for ((k, ts) in recentRemovedTombstonesOverlay) {
+                val prev = merged[k] ?: 0L
+                if (ts > prev) {
+                    merged[k] = ts
+                }
+            }
+        }
+        val legacyHiddenIds = _recentHiddenBookIds.value
+        if (legacyHiddenIds.isNotEmpty()) {
+            for (book in booksForLegacyHidden) {
+                if (book.id !in legacyHiddenIds) continue
+                val keys = with(BookRepositoryPersistence) { recentRemovedTombstoneKeysForBook(book) }
+                if (keys.none { it in merged }) {
+                    val syntheticTs = (book.lastReadAtMillis ?: 0L).coerceAtLeast(1L) + 1L
+                    for (k in keys) {
+                        merged[k] = syntheticTs
+                    }
+                }
+            }
+        }
+        return merged
+    }
+
+    internal fun recordLocalRecentRemovedTombstonesAsync(
+        removedBooks: List<BookEntry>,
+        removedAtMillis: Long = System.currentTimeMillis(),
+        triggerSync: Boolean = true,
+    ) {
+        if (removedBooks.isNotEmpty()) {
+            val stampedKeys = LinkedHashMap<String, Long>()
+            for (book in removedBooks) {
+                val effectiveTs = with(BookRepositoryPersistence) {
+                    maxOf(removedAtMillis, recentTransientActivityMillis(book) + 1L)
+                }
+                val keys = with(BookRepositoryPersistence) { recentRemovedTombstoneKeysForBook(book) }
+                for (k in keys) {
+                    val prev = stampedKeys[k] ?: 0L
+                    if (effectiveTs > prev) {
+                        stampedKeys[k] = effectiveTs
+                    }
+                }
+            }
+            synchronized(recentRemovedTombstonesOverlayLock) {
+                for ((k, ts) in stampedKeys) {
+                    recentRemovedTombstonesClearedKeys.remove(k)
+                    val prev = recentRemovedTombstonesOverlay[k] ?: 0L
+                    if (ts > prev) {
+                        recentRemovedTombstonesOverlay[k] = ts
+                    }
+                }
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.recordRecentRemovedTombstones(removedBooks, removedAtMillis)
+                synchronized(recentRemovedTombstonesOverlayLock) {
+                    for ((k, ts) in stampedKeys) {
+                        if (recentRemovedTombstonesOverlay[k] == ts) {
+                            recentRemovedTombstonesOverlay.remove(k)
+                        }
+                    }
+                }
+                if (triggerSync) {
+                    hasUnsyncedCloudProgress = true
+                    scheduleSilentAutoCloudSyncImpl(delayMs = 1500L, minThrottleMs = 4_000L)
+                }
+            }
+        } else if (triggerSync) {
+            hasUnsyncedCloudProgress = true
+            scheduleSilentAutoCloudSyncImpl(delayMs = 1500L, minThrottleMs = 4_000L)
+        }
+    }
+
+    internal fun clearLocalRecentRemovedTombstonesAsync(restoredBooks: List<BookEntry>) {
+        if (restoredBooks.isEmpty()) return
+        val keys = LinkedHashSet<String>()
+        for (book in restoredBooks) {
+            keys.addAll(with(BookRepositoryPersistence) { recentRemovedTombstoneKeysForBook(book) })
+        }
+        if (keys.isEmpty()) return
+        synchronized(recentRemovedTombstonesOverlayLock) {
+            for (k in keys) {
+                recentRemovedTombstonesOverlay.remove(k)
+                recentRemovedTombstonesClearedKeys.add(k)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.clearRecentRemovedTombstones(restoredBooks)
+            synchronized(recentRemovedTombstonesOverlayLock) {
+                recentRemovedTombstonesClearedKeys.removeAll(keys)
+            }
+        }
+    }
+
     internal fun recordRecentTransientBook(entry: BookEntry) {
         if (_books.value.any { it.id == entry.id }) {
             removeRecentTransientBook(entry.id)
@@ -1025,22 +1213,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val next = (listOf(entry) + _recentTransientBooks.value.filterNot { it.id == entry.id }).take(40)
         _recentTransientBooks.value = next
         persistRecentTransientBooks(next)
+        clearLocalRecentRemovedTombstonesAsync(listOf(entry))
     }
 
-    internal fun removeRecentTransientBook(bookId: String) {
+    internal fun removeRecentTransientBook(
+        bookId: String,
+        recordTombstone: Boolean = false,
+    ) {
         val prev = _recentTransientBooks.value
+        val removed = prev.filter { it.id == bookId }
         val next = prev.filterNot { it.id == bookId }
         if (next.size != prev.size) {
             _recentTransientBooks.value = next
             persistRecentTransientBooks(next)
+            if (recordTombstone && removed.isNotEmpty()) {
+                recordLocalRecentRemovedTombstonesAsync(removed, triggerSync = true)
+            }
         }
     }
 
-    internal fun clearRecentTransientBooks() {
-        synchronized(patchLock) { pendingTransientRecentBooks.clear() }
-        if (_recentTransientBooks.value.isNotEmpty()) {
+    internal fun clearRecentTransientBooks(recordTombstones: Boolean = false) {
+        val pendingRemoved = synchronized(patchLock) {
+            val vals = pendingTransientRecentBooks.values.toList()
+            pendingTransientRecentBooks.clear()
+            vals
+        }
+        val prev = _recentTransientBooks.value
+        if (prev.isNotEmpty()) {
             _recentTransientBooks.value = emptyList()
             persistRecentTransientBooks(emptyList())
+        }
+        if (recordTombstones) {
+            val allRemoved = (prev + pendingRemoved).distinctBy { it.id }
+            if (allRemoved.isNotEmpty()) {
+                recordLocalRecentRemovedTombstonesAsync(allRemoved, triggerSync = true)
+            }
         }
     }
 
@@ -1053,8 +1260,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal fun removeRecentReadingBooks(bookIds: Set<String>) {
         if (bookIds.isEmpty()) return
 
-        val shelfIds = _books.value.mapTo(HashSet()) { it.id }
-        val hiddenShelfIds = bookIds.filterTo(LinkedHashSet()) { it in shelfIds }
+        val currentBooks = _books.value
+        val hiddenShelfBooks = currentBooks.filter { it.id in bookIds }
+        val hiddenShelfIds = hiddenShelfBooks.mapTo(LinkedHashSet()) { it.id }
         if (hiddenShelfIds.isNotEmpty()) {
             val nextHidden = _recentHiddenBookIds.value + hiddenShelfIds
             if (nextHidden.size != _recentHiddenBookIds.value.size) {
@@ -1063,14 +1271,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        synchronized(patchLock) {
-            bookIds.forEach { pendingTransientRecentBooks.remove(it) }
+        val removedPendingTransient = synchronized(patchLock) {
+            bookIds.mapNotNull { pendingTransientRecentBooks.remove(it) }
         }
         val previousTransient = _recentTransientBooks.value
+        val removedTransient = previousTransient.filter { it.id in bookIds }
         val nextTransient = previousTransient.filterNot { it.id in bookIds }
         if (nextTransient.size != previousTransient.size) {
             _recentTransientBooks.value = nextTransient
             persistRecentTransientBooks(nextTransient)
+        }
+
+        val allRemoved = (hiddenShelfBooks + removedTransient + removedPendingTransient).distinctBy { it.id }
+        if (allRemoved.isNotEmpty()) {
+            recordLocalRecentRemovedTombstonesAsync(allRemoved, triggerSync = true)
         }
     }
 
@@ -1078,19 +1292,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal fun revealRecentReadingBook(bookId: String) {
         val previous = _recentHiddenBookIds.value
-        if (bookId !in previous) return
-        val next = previous - bookId
-        _recentHiddenBookIds.value = next
-        persistRecentHiddenBookIds(next)
+        val targetBook = _books.value.firstOrNull { it.id == bookId }
+        if (bookId in previous) {
+            val next = previous - bookId
+            _recentHiddenBookIds.value = next
+            persistRecentHiddenBookIds(next)
+        }
+        if (targetBook != null) {
+            clearLocalRecentRemovedTombstonesAsync(listOf(targetBook))
+        }
     }
 
     /** 「全部清除」：清空未收藏的在线漫画记录，并把书架书在「最近阅读」里隐藏到当前时刻（不重置进度）。 */
 
     internal fun clearAllRecentReading() {
         val now = System.currentTimeMillis()
+        val prevTransient = _recentTransientBooks.value
         _recentHiddenBeforeMillis.value = now
         persistRecentHiddenBeforeMillis(now)
-        clearRecentTransientBooks()
+        clearRecentTransientBooks(recordTombstones = false)
+        recordLocalRecentRemovedTombstonesAsync(
+            removedBooks = prevTransient,
+            removedAtMillis = now,
+            triggerSync = true,
+        )
     }
 
     internal fun persistRecentTransientBooks(list: List<BookEntry>) {
@@ -1177,11 +1402,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteFont(font: ImportedFont) = deleteFontImpl(font)
 
     fun updateCloudSyncSettings(settings: CloudSyncSettings) {
+        val prev = _cloudSyncSettings.value
+        val wasConfigured = prev.configured
+        val providerSwitched = prev.provider != settings.provider
+        val enabledBookFileSyncJustNow = !prev.syncBookFiles && settings.syncBookFiles
         _cloudSyncSettings.value = settings
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveCloudSyncSettings(settings)
         }
+        if ((!wasConfigured || providerSwitched) &&
+            settings.configured &&
+            (providerSwitched || (settings.lastDownloadAtMillis == null && settings.lastUploadAtMillis == null))
+        ) {
+            syncBidirectional()
+        } else if (enabledBookFileSyncJustNow && settings.configured) {
+            triggerAutoUploadCloudBooksIfEligibleImpl()
+        }
     }
+
+    fun uploadBookFilesToCloud(bookIds: Set<String>) =
+        uploadBookFilesToCloudImpl(bookIds = bookIds, respectWifiAndLimit = false, silent = false)
+
+    fun uploadAllPendingCloudBookFiles() =
+        uploadBookFilesToCloudImpl(bookIds = null, respectWifiAndLimit = false, silent = false)
+
+    fun downloadCloudBookAndOpen(bookId: String, onReady: (BookEntry) -> Unit) =
+        downloadCloudBookAndOpenImpl(bookId = bookId, onReady = onReady)
+
+    fun downloadCloudBooks(bookIds: Set<String>) = downloadCloudBooksImpl(bookIds)
+
+    fun evictLocalBookCopies(bookIds: Set<String>) = evictLocalBookCopiesImpl(bookIds)
 
     fun syncBidirectional() = syncBidirectionalImpl()
 
@@ -1258,6 +1508,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             null
         }
         val effectiveProgress = if (alreadyFinished || nextFinishedAt != null) 1.0 else patch.progress
+        val autoUnshelved = book.isShelved && patch.lastReadAtMillis != null
         return book.copy(
             chapters = updatedChapters,
             currentChapterIndex = patch.chapterIndex,
@@ -1267,6 +1518,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             lastReadAtMillis = nextLastReadAt,
             startedAtMillis = nextStartedAt,
             finishedAtMillis = nextFinishedAt,
+            isShelved = if (autoUnshelved) false else book.isShelved,
+            metaUpdatedAtMillis = if (autoUnshelved) nextLastReadAt else book.metaUpdatedAtMillis,
         )
     }
 
@@ -1350,17 +1603,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    internal fun scheduleActiveReadingDiskCheckpoint() {
-        // Non-starving throttled background disk checkpoint during active reading:
-        // NEVER cancels an in-flight checkpoint on subsequent page turns and NEVER mutates `_books.value`
-        // (zero Home/Shelf recomposition or reorder), so continuous reading flushes to disk every <= 2s
-        // and even sudden SIGKILL / `adb install -r` won't lose pages.
-        if (activeProgressCheckpointJob?.isActive == true) return
+    internal fun scheduleActiveReadingDiskCheckpoint(immediate: Boolean = false) {
+        // Non-starving background disk checkpoint during active reading / chapter turns / book close:
+        // NEVER mutates `_books.value` (zero Home/Shelf recomposition or reorder), so continuous
+        // reading flushes to disk every <= 2s and chapter changes / book exits flush immediately
+        // so sudden SIGKILL / `adb install -r` won't lose progress.
+        if (!immediate && activeProgressCheckpointJob?.isActive == true) return
+        if (immediate) {
+            activeProgressCheckpointJob?.cancel()
+        }
         activeProgressCheckpointJob = viewModelScope.launch(Dispatchers.IO) {
-            val elapsedSinceLast = (android.os.SystemClock.elapsedRealtime() - lastProgressCheckpointElapsedMs)
-                .coerceAtLeast(0L)
-            val waitMs = (2000L - elapsedSinceLast).coerceAtLeast(350L)
-            delay(waitMs)
+            if (!immediate) {
+                val elapsedSinceLast = (android.os.SystemClock.elapsedRealtime() - lastProgressCheckpointElapsedMs)
+                    .coerceAtLeast(0L)
+                val waitMs = (2000L - elapsedSinceLast).coerceAtLeast(350L)
+                delay(waitMs)
+            }
             val snapshot = synchronized(patchLock) {
                 if (pendingBookPatches.isEmpty()) return@synchronized null
                 val current = _books.value
@@ -1465,6 +1723,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         fun requestAutoReleaseManagedBooksGlobal() {
             _autoReleaseAllFilesRequests.tryEmit(Unit)
+        }
+
+        fun filterVisibleRecentBooks(
+            books: List<BookEntry>,
+            hiddenBookIds: Set<String>,
+            hiddenBeforeMillis: Long,
+        ): List<BookEntry> {
+            if (hiddenBookIds.isEmpty() && hiddenBeforeMillis <= 0L) return books
+            return books.filter { book ->
+                if (book.id in hiddenBookIds) return@filter false
+                if (hiddenBeforeMillis > 0L) {
+                    val ts = book.lastReadAtMillis ?: book.importedAtMillis
+                    if (ts <= hiddenBeforeMillis) return@filter false
+                }
+                true
+            }
         }
 
         fun sortRecentBooks(books: List<BookEntry>): List<BookEntry> {

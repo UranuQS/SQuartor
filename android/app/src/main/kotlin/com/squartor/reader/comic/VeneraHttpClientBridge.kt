@@ -49,8 +49,10 @@ internal class VeneraHttpClient(
         private const val DNS_CACHE_TTL_MS = 60_000L
         private const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
         private const val DEFAULT_READ_TIMEOUT_MS = 25_000
+        // Match official Venera `webUA` (Desktop Chrome without `Mobile`) so web-API source plugins
+        // receive standard desktop HTML when probing dynamic endpoints instead of a mobile SPA shell.
         private const val DEFAULT_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
         private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
         private val http1PreferredHostsUntilMs = ConcurrentHashMap<String, Long>()

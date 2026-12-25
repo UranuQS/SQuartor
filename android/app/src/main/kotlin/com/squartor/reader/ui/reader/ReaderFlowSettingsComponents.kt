@@ -322,6 +322,7 @@ internal fun ReaderMiniToggleChip(
 ) {
     val bg = glass.solidCard
     val shape = RoundedCornerShape(16.dp)
+    val haptics = LocalHapticFeedback.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -346,15 +347,14 @@ internal fun ReaderMiniToggleChip(
             maxLines = 1,
             modifier = Modifier
                 .weight(1f)
-                .glassPressable(
-                    onClick = { onCheckedChange(!checked) },
-                    shape = RoundedCornerShape(8.dp),
-                    tier = GlassPressTier.Row,
+                .clickable(
                     enabled = enabled,
-                    haptic = HapticFeedbackType.TextHandleMove,
-                    isDarkSurface = glass.dark,
-                    contentDescription = title,
-                )
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(!checked)
+                }
                 .padding(vertical = 4.dp),
         )
         Spacer(modifier = Modifier.width(6.dp))
@@ -383,6 +383,7 @@ internal fun ReaderCompactSwitchPill(
 ) {
     val bg = glass.solidCard
     val shape = RoundedCornerShape(18.dp)
+    val haptics = LocalHapticFeedback.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -402,15 +403,14 @@ internal fun ReaderCompactSwitchPill(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .glassPressable(
-                    onClick = { onCheckedChange(!checked) },
-                    shape = RoundedCornerShape(10.dp),
-                    tier = GlassPressTier.Row,
+                .clickable(
                     enabled = enabled,
-                    haptic = HapticFeedbackType.TextHandleMove,
-                    isDarkSurface = glass.dark,
-                    contentDescription = title,
-                )
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(!checked)
+                }
                 .padding(vertical = 1.dp),
         ) {
             Text(

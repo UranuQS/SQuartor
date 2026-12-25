@@ -185,13 +185,36 @@ internal fun OnlineComicUpdatesFullScreenPage(
     val canvasBg = palette.unifiedCanvasBackground
     val dividerColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.09f)
 
-    // Hold theme accent shifts & update buckets while Detail / Reader covers the frozen Updates backdrop,
-    // including Frame-0 pending launches and retiring Detail flights (zero premature dissolve or jump!).
-    val overlayObscuringUpdates = flipHost.isReaderOpenState.value ||
-        flipHost.pendingOpenDetailSummaryState.value != null ||
-        flipHost.detailPageOverlayContentState.value != null ||
-        flipHost.retiringDetailFlights.isNotEmpty() ||
-        flipHost.detailHeroBackdropDepthState.floatValue > 0.004f
+    // Hold theme accent shifts & update buckets while Detail / Reader covers the frozen Updates backdrop.
+    // Wrapped in derivedStateOf so reading `detailHeroBackdropDepthState.floatValue` NEVER triggers
+    // 144Hz full-page recompositions during Detail open/close!
+    val overlayObscuringUpdates by remember(flipHost) {
+        androidx.compose.runtime.derivedStateOf {
+            flipHost.isReaderOpenState.value ||
+                flipHost.pendingOpenDetailSummaryState.value != null ||
+                flipHost.detailPageOverlayContentState.value != null ||
+                flipHost.retiringDetailFlights.isNotEmpty() ||
+                flipHost.detailHeroBackdropDepthState.floatValue > 0.004f
+        }
+    }
+    // Live zero-recomposition cover LayoutCoordinates map so closing Detail/Reader Hero flights
+    // track fast-scrolled Updates rows pixel-for-pixel at 144Hz.
+    val liveCoverCoordsMap = remember { java.util.HashMap<String, LayoutCoordinates>() }
+    DisposableEffect(flipHost) {
+        val resolver: (String) -> Rect? = { bookId ->
+            liveCoverCoordsMap[bookId]
+                ?.takeIf { it.isAttached }
+                ?.unclippedVisibleBoundsInRoot()
+                ?.takeUnless { it.isEmpty }
+        }
+        flipHost.updatesBookBoundsResolver = resolver
+        onDispose {
+            if (flipHost.updatesBookBoundsResolver === resolver) {
+                flipHost.updatesBookBoundsResolver = null
+            }
+            liveCoverCoordsMap.clear()
+        }
+    }
     var committedThemeTriplet by remember(isLight) {
         mutableStateOf(Triple(palette.primary, palette.primarySoft, palette.accentText))
     }
@@ -238,8 +261,10 @@ internal fun OnlineComicUpdatesFullScreenPage(
 
     val collectedBooks = remember(shelfBooks, comicEnabled, novelEnabled) {
         shelfBooks.filter { book ->
-            (comicEnabled && book.format == BookFormat.webComic && book.remoteComicMeta != null) ||
-                (novelEnabled && book.format == BookFormat.webNovel && book.remoteNovelMeta != null)
+            !book.isShelved && (
+                (comicEnabled && book.format == BookFormat.webComic && book.remoteComicMeta != null) ||
+                    (novelEnabled && book.format == BookFormat.webNovel && book.remoteNovelMeta != null)
+                )
         }.sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
     }
 
@@ -282,7 +307,16 @@ internal fun OnlineComicUpdatesFullScreenPage(
     var showSourceMenu by remember { mutableStateOf(false) }
 
     fun syncBadgeCount(map: Map<String, OnlineComicUpdateRecord>) {
-        flipHost.comicUpdatesCountState.intValue = collectedBooks.count { (map[it.id]?.newChapters ?: 0) > 0 }
+        flipHost.comicUpdatesCountState.intValue = if (flipHost.showComicUpdatesPageState.value) {
+            0
+        } else {
+            OnlineComicUpdateStore.countUnseenPendingUpdates(
+                records = map,
+                shelfBooks = collectedBooks,
+                comicEnabled = comicEnabled,
+                novelEnabled = novelEnabled,
+            )
+        }
     }
 
     fun runCheckTargets(targets: List<BookEntry>) {
@@ -301,12 +335,36 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     onNovelDetailsFetched = flipHost.onSyncLoadedNovelDetails,
                     onProgress = { checked, _, updatedMap ->
                         checkedProgress = checked
-                        records = updatedMap
-                        syncBadgeCount(updatedMap)
+                        val effectiveMap = if (flipHost.showComicUpdatesPageState.value) {
+                            withContext(Dispatchers.IO) {
+                                OnlineComicUpdateStore.markUpdatesSeen(
+                                    context = context,
+                                    shelfBooks = collectedBooks,
+                                    comicEnabled = comicEnabled,
+                                    novelEnabled = novelEnabled,
+                                )
+                            }
+                        } else {
+                            updatedMap
+                        }
+                        records = effectiveMap
+                        syncBadgeCount(effectiveMap)
                     },
                 )
-                records = finalRecords
-                syncBadgeCount(finalRecords)
+                val settledRecords = if (flipHost.showComicUpdatesPageState.value) {
+                    withContext(Dispatchers.IO) {
+                        OnlineComicUpdateStore.markUpdatesSeen(
+                            context = context,
+                            shelfBooks = collectedBooks,
+                            comicEnabled = comicEnabled,
+                            novelEnabled = novelEnabled,
+                        )
+                    }
+                } else {
+                    finalRecords
+                }
+                records = settledRecords
+                syncBadgeCount(settledRecords)
             } finally {
                 isChecking = false
             }
@@ -314,7 +372,18 @@ internal fun OnlineComicUpdatesFullScreenPage(
     }
 
     LaunchedEffect(collectedBooks) {
-        val loaded = withContext(Dispatchers.IO) { OnlineComicUpdateStore.loadAll(context) }
+        val loaded = withContext(Dispatchers.IO) {
+            if (flipHost.showComicUpdatesPageState.value) {
+                OnlineComicUpdateStore.markUpdatesSeen(
+                    context = context,
+                    shelfBooks = collectedBooks,
+                    comicEnabled = comicEnabled,
+                    novelEnabled = novelEnabled,
+                )
+            } else {
+                OnlineComicUpdateStore.loadAll(context)
+            }
+        }
         records = loaded
         syncBadgeCount(loaded)
     }
@@ -663,8 +732,11 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     }
                 }
                 .drawWithContent {
+                    val detailOpaqueNow = (flipHost.detailPageOverlayContentState.value != null ||
+                        flipHost.standaloneDetailLaunchState.value != null) &&
+                        flipHost.detailHeroBackdropDepthState.floatValue >= com.squartor.reader.HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                     this@drawWithContent.drawContent()
-                    if (usePagePreBlur) {
+                    if (usePagePreBlur && !detailOpaqueNow) {
                         val heroFreeze = heroPatchHost != null && heroPatchHost.isFreezeActive()
                         val curHeroPatchSig = if (heroFreeze) {
                             heroPatchHost.patchSignature()
@@ -786,6 +858,12 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         val overscrollMod = Modifier.shelfTanhVerticalOverscroll()
 
                         val updatesDensity = androidx.compose.ui.platform.LocalDensity.current
+                        val latestUpdatesWinSize = rememberUpdatedState(
+                            androidx.compose.ui.platform.LocalWindowInfo.current.containerSize,
+                        )
+                        val latestUpdatesPalette = rememberUpdatedState(palette)
+                        val latestUpdatesStyle = rememberUpdatedState(readingStyle)
+                        val latestUpdatesTopInset = rememberUpdatedState(topInset)
 
                         fun prewarmUpdateDetailHero(
                             summaryKey: String,
@@ -798,6 +876,57 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                     ?.asAndroidBitmap()
                                     ?.takeIf { !it.isRecycled }
                             if (resolvedBmp != null) {
+                                // Pre-bake Detail's GPU waterfall + aurora wave + pre-blur on tap
+                                // (1:1 MainAppShell.prewarmDetailBackdropOnTap) to eliminate Frame-0 GPU stalls!
+                                val winSz = latestUpdatesWinSize.value
+                                if (winSz.width > 0 && winSz.height > 0) {
+                                    val pal = latestUpdatesPalette.value
+                                    val st = latestUpdatesStyle.value
+                                    val topIn = latestUpdatesTopInset.value
+                                    val winWDp = with(updatesDensity) { winSz.width.toDp() }
+                                    val winHDp = with(updatesDensity) { winSz.height.toDp() }
+                                    val coverWDp = (winWDp * 0.347f).coerceIn(126.dp, 144.dp)
+                                    val metrics = computeDetailLayout1HeaderMetrics(
+                                        windowHeightDp = winHDp,
+                                        topInset = topIn,
+                                        heroCoverWidthDp = coverWDp,
+                                    )
+                                    val backdropMetrics = computeDetailBackdropAndWaveMetrics(
+                                        windowHeightDp = winHDp,
+                                        headerMetrics = metrics,
+                                        heroCoverWidthDp = coverWDp,
+                                    )
+                                    val fixedH = backdropMetrics.fixedBackdropHeightDp
+                                    val meltStartYDp = backdropMetrics.meltStartYDp
+                                    val floorEndYDp = backdropMetrics.floorEndYDp
+                                    val waveLayerHDp = backdropMetrics.waveCurtainHeightDp
+                                    val rawColor = OnlineComicCoverAccentCache.peekOrSeed(
+                                        key = summaryKey,
+                                        seedColor = com.squartor.reader.ui.glass.CoverAssetCache.getExtractedCoverColor(book),
+                                        bitmap = resolvedBmp,
+                                    )
+                                    val seedColor = resolveOnlineComicAccentTokens(
+                                        rawCoverColor = rawColor,
+                                        palette = pal,
+                                    ).primarySolidBg
+                                    com.squartor.reader.ui.glass.prewarmDetailWaterfallBackdrop(
+                                        coverBitmap = resolvedBmp,
+                                        widthPx = winSz.width,
+                                        heightPx = with(updatesDensity) { fixedH.roundToPx() },
+                                        waveAnchorPx = with(updatesDensity) { metrics.waterfallBackdropHeightDp.toPx() },
+                                        density = updatesDensity.density,
+                                        seedColor = seedColor,
+                                        canvasBg = pal.unifiedCanvasBackground,
+                                        isLight = pal.isLight,
+                                        filterMode = st.activeWaterfallFilter(pal.isLight),
+                                        glassBlurLevel = st.glassBlurLevel,
+                                        waveLayerHeightPx = with(updatesDensity) { waveLayerHDp.roundToPx() },
+                                        meltStartYPx = with(updatesDensity) { meltStartYDp.toPx() },
+                                        floorEndYPx = with(updatesDensity) { floorEndYDp.toPx() },
+                                        glassDistortionLevel = st.glassDistortionLevel,
+                                        transitionStyle = st.activeWaterfallTransitionStyle(pal.isLight),
+                                    )
+                                }
                                 if (OnlineComicBlurredHeaderCache.get(summaryKey) == null) {
                                     scope.launch(kotlinx.coroutines.Dispatchers.Default) {
                                         OnlineComicBlurredHeaderCache.getOrCreate(summaryKey, resolvedBmp)
@@ -932,7 +1061,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                         .then(overscrollMod),
                                 ) {
                                     if (updatedItems.isNotEmpty()) {
-                                        item(key = "hdr_updated") {
+                                        item(key = "hdr_updated", contentType = "upd_hdr") {
                                             ComicUpdatesSectionHeader(
                                                 title = "有新章节",
                                                 count = updatedItems.size,
@@ -946,18 +1075,39 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 topPadding = 0.dp,
                                             )
                                         }
-                                         itemsIndexed(updatedItems, key = { _, (book, _) -> "upd_${book.id}" }) { idx, (book, follow) ->
-                                            val isDissolving = dissolvingBookId == book.id
-                                            val dissolveAnim = remember("upd_${book.id}") { Animatable(1f) }
-                                            LaunchedEffect(isDissolving) {
-                                                if (isDissolving) {
-                                                    dissolveAnim.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                                    )
-                                                } else {
-                                                    dissolveAnim.snapTo(1f)
+                                        val hasActiveUpdatesDissolve = dissolvingBookId != null
+                                        itemsIndexed(
+                                            items = updatedItems,
+                                            key = { _, (book, _) -> "upd_${book.id}" },
+                                            contentType = { _, _ -> "upd_row" },
+                                        ) { idx, (book, follow) ->
+                                            val dissolveMod = if (hasActiveUpdatesDissolve) {
+                                                val isDissolving = dissolvingBookId == book.id
+                                                val dissolveAnim = remember("upd_${book.id}") { Animatable(1f) }
+                                                LaunchedEffect(isDissolving) {
+                                                    if (isDissolving) {
+                                                        dissolveAnim.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                                        )
+                                                    } else {
+                                                        dissolveAnim.snapTo(1f)
+                                                    }
                                                 }
+                                                Modifier.graphicsLayer {
+                                                    val p = dissolveAnim.value.coerceIn(0f, 1f)
+                                                    if (p < 0.999f) {
+                                                        alpha = p
+                                                        val s = 0.95f + 0.05f * p
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    }
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                            val onCoverPlacedRow = remember(book.id) {
+                                                { coords: LayoutCoordinates -> liveCoverCoordsMap[book.id] = coords }
                                             }
                                             ComicUpdateListRow(
                                                 book = book,
@@ -968,6 +1118,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 dividerColor = dividerColor,
                                                 palette = animatedPalette,
                                                 accentText = accentText,
+                                                onCoverPlaced = onCoverPlacedRow,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = true) },
                                                 modifier = Modifier
                                                     .animateItem(
@@ -975,21 +1126,13 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                         fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                                                         placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                                     )
-                                                    .graphicsLayer {
-                                                        val p = dissolveAnim.value.coerceIn(0f, 1f)
-                                                        if (p < 0.999f) {
-                                                            alpha = p
-                                                            val s = 0.95f + 0.05f * p
-                                                            scaleX = s
-                                                            scaleY = s
-                                                        }
-                                                    },
+                                                    .then(dissolveMod),
                                             )
                                         }
                                     }
 
                                     if (catchingUpItems.isNotEmpty()) {
-                                        item(key = "hdr_catching_up") {
+                                        item(key = "hdr_catching_up", contentType = "upd_hdr") {
                                             ComicUpdatesSectionHeader(
                                                 title = "追更中",
                                                 count = catchingUpItems.size,
@@ -1003,7 +1146,14 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 topPadding = if (hasCatchingUpFirst) 0.dp else 18.dp,
                                             )
                                         }
-                                        itemsIndexed(catchingUpItems, key = { _, (book, _) -> "ing_${book.id}" }) { idx, (book, follow) ->
+                                        itemsIndexed(
+                                            items = catchingUpItems,
+                                            key = { _, (book, _) -> "ing_${book.id}" },
+                                            contentType = { _, _ -> "upd_row" },
+                                        ) { idx, (book, follow) ->
+                                            val onCoverPlacedRow = remember(book.id) {
+                                                { coords: LayoutCoordinates -> liveCoverCoordsMap[book.id] = coords }
+                                            }
                                             ComicUpdateListRow(
                                                 book = book,
                                                 record = effectiveRecords[book.id],
@@ -1013,6 +1163,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 dividerColor = dividerColor,
                                                 palette = animatedPalette,
                                                 accentText = accentText,
+                                                onCoverPlaced = onCoverPlacedRow,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
                                                 modifier = Modifier.animateItem(
                                                     fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
@@ -1024,7 +1175,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                     }
 
                                     if (notStartedItems.isNotEmpty()) {
-                                        item(key = "hdr_not_started") {
+                                        item(key = "hdr_not_started", contentType = "upd_hdr") {
                                             ComicUpdatesSectionHeader(
                                                 title = "未开始",
                                                 count = notStartedItems.size,
@@ -1038,7 +1189,14 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 topPadding = if (hasNotStartedFirst) 0.dp else 18.dp,
                                             )
                                         }
-                                        itemsIndexed(notStartedItems, key = { _, (book, _) -> "new_${book.id}" }) { idx, (book, follow) ->
+                                        itemsIndexed(
+                                            items = notStartedItems,
+                                            key = { _, (book, _) -> "new_${book.id}" },
+                                            contentType = { _, _ -> "upd_row" },
+                                        ) { idx, (book, follow) ->
+                                            val onCoverPlacedRow = remember(book.id) {
+                                                { coords: LayoutCoordinates -> liveCoverCoordsMap[book.id] = coords }
+                                            }
                                             ComicUpdateListRow(
                                                 book = book,
                                                 record = effectiveRecords[book.id],
@@ -1048,6 +1206,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 dividerColor = dividerColor,
                                                 palette = animatedPalette,
                                                 accentText = accentText,
+                                                onCoverPlaced = onCoverPlacedRow,
                                                 onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
                                                 modifier = Modifier.animateItem(
                                                     fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),

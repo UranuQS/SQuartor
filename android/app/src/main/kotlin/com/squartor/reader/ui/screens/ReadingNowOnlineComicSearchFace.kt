@@ -148,11 +148,26 @@ internal fun ReadingNowOnlineComicSearchFace(
 
     var selectedSourceKey by remember { mutableStateOf<String?>(loadSavedComicSourceKey(context)) }
     var searchHistory by remember { mutableStateOf(loadOnlineSearchHistory(context)) }
+    LaunchedEffect(context) {
+        OnlineBrowsePrefsSyncBus.version.collect { ver ->
+            if (ver > 0L) {
+                val syncedSourceKey = loadSavedComicSourceKey(context)
+                if (!syncedSourceKey.isNullOrBlank() && syncedSourceKey != selectedSourceKey) {
+                    selectedSourceKey = syncedSourceKey
+                }
+                val syncedHistory = loadOnlineSearchHistory(context)
+                if (syncedHistory != searchHistory) {
+                    searchHistory = syncedHistory
+                }
+            }
+        }
+    }
     var activeComicLaunch by remember { mutableStateOf<ActiveOnlineComicLaunch?>(null) }
     // Draw-phase-only airborne slot state (1:1 LocalHeroBookSlotAlpha for local books):
     // NEVER read in composition so Open landing, Close Frame 0, and Close flight cause ZERO
     // ReadingNowOnlineComicSearchFace recompositions and ZERO heroUnifiedSharpLayer FBO dirtying!
-    val heroAirborneKeyState = remember { mutableStateOf<String?>(null) }
+    val localHeroAirborneKeyState = remember { mutableStateOf<String?>(null) }
+    val heroAirborneKeyState = flipHost?.heroAirborneOnlineComicKeyState ?: localHeroAirborneKeyState
     val heroSlotAlphaProvider: (String) -> Float = remember(flipHost) {
         { comicKey ->
             val suppressRetiring = flipHost?.suppressRetiringHideDuringFreezeRef?.get(0) == true
@@ -170,7 +185,11 @@ internal fun ReadingNowOnlineComicSearchFace(
             if (flipHost?.isSearchFaceState?.value != true) {
                 null
             } else {
-                liveComicCoverRects[key]?.second?.takeIf {
+                val fromCoords = flipHost.liveOnlineCoverCoords[key]?.second
+                    ?.takeIf { it.isAttached }
+                    ?.unclippedVisibleBoundsInRoot()
+                    ?.takeUnless { it.isEmpty }
+                (fromCoords ?: liveComicCoverRects[key]?.second)?.takeIf {
                     it.width >= 8f &&
                         it.height >= 8f &&
                         it.right > -4f &&
@@ -195,78 +214,101 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
+    val latestWindowSizeState = androidx.compose.runtime.rememberUpdatedState(androidx.compose.ui.platform.LocalWindowInfo.current.containerSize)
+    val latestPaletteState = androidx.compose.runtime.rememberUpdatedState(palette)
+    val latestReadingStyleState = androidx.compose.runtime.rememberUpdatedState(readingStyle)
+    val latestTopInsetState = androidx.compose.runtime.rememberUpdatedState(topInset)
+    val latestLibraryBooksState = androidx.compose.runtime.rememberUpdatedState(libraryBooks)
+
     fun launchOnlineComicDetail(rawLaunch: ActiveOnlineComicLaunch) {
         val nextKey = "${rawLaunch.summary.sourceKey}::${rawLaunch.summary.id}"
-        val prevLaunch = activeComicLaunch
-        val prevKey = prevLaunch?.let { "${it.summary.sourceKey}::${it.summary.id}" }
-        // Switching to a different comic while the current Detail is open or closing:
-        // hand off the old comic to the parallel retiring flight pool so it keeps landing smoothly.
-        if (prevLaunch != null && prevKey != nextKey) {
-            val snap = flipHost?.activeDetailFlightSnapshotProvider?.invoke()
-            if (snap != null && snap.summaryKey == prevKey) {
-                flipHost.spawnRetiringDetailFlight(snap, scope)
+        // Pre-warm the tiny 72px header blur & full GPU waterfall backdrop + static wave immediately
+        // on Frame 0 BEFORE Detail composes/measures so brand-new cold books hit HardwareBitmaps on Draw Frame 1!
+        rawLaunch.initialCoverBitmap?.takeIf { !it.isRecycled }?.let { prewarmBmp ->
+            val winSz = latestWindowSizeState.value
+            if (winSz.width > 0 && winSz.height > 0) {
+                val pal = latestPaletteState.value
+                val st = latestReadingStyleState.value
+                val topIn = latestTopInsetState.value
+                val winWDp = with(density) { winSz.width.toDp() }
+                val winHDp = with(density) { winSz.height.toDp() }
+                val coverWDp = (winWDp * 0.347f).coerceIn(126.dp, 144.dp)
+                val metrics = computeDetailLayout1HeaderMetrics(
+                    windowHeightDp = winHDp,
+                    topInset = topIn,
+                    heroCoverWidthDp = coverWDp,
+                )
+                val backdropMetrics = computeDetailBackdropAndWaveMetrics(
+                    windowHeightDp = winHDp,
+                    headerMetrics = metrics,
+                    heroCoverWidthDp = coverWDp,
+                )
+                val fixedH = backdropMetrics.fixedBackdropHeightDp
+                val meltStartYDp = backdropMetrics.meltStartYDp
+                val floorEndYDp = backdropMetrics.floorEndYDp
+                val waveLayerHDp = backdropMetrics.waveCurtainHeightDp
+                val matchedShelfBook = rawLaunch.sourceBookId?.let { srcId ->
+                    latestLibraryBooksState.value.firstOrNull { it.id == srcId }
+                        ?: flipHost?.activeTransientOnlineBookState?.value?.takeIf { it.id == srcId }
+                        ?: flipHost?.recentTransientBooksState?.value?.firstOrNull { it.id == srcId }
+                } ?: latestLibraryBooksState.value.firstOrNull { b ->
+                    if (rawLaunch.novelSummary != null) {
+                        val m = b.remoteNovelMeta
+                        m != null && m.sourceUrl == rawLaunch.summary.sourceKey && m.bookUrl == rawLaunch.summary.id
+                    } else {
+                        val m = b.remoteComicMeta
+                        m != null && m.sourceKey == rawLaunch.summary.sourceKey && m.comicId == rawLaunch.summary.id
+                    }
+                }
+                val shelfSeedColor = com.squartor.reader.ui.glass.CoverAssetCache.getExtractedCoverColor(matchedShelfBook)
+                val rawColor = OnlineComicCoverAccentCache.peekOrSeed(nextKey, shelfSeedColor, prewarmBmp)
+                    ?: if (prewarmBmp.config != android.graphics.Bitmap.Config.HARDWARE) {
+                        com.squartor.reader.ui.glass.CoverAssetCache.extractVibrantColorPair(prewarmBmp)?.first?.also { extracted ->
+                            OnlineComicCoverAccentCache.seed(nextKey, extracted)
+                            OnlineComicCoverAccentCache.seedByBitmap(prewarmBmp, extracted)
+                        }
+                    } else {
+                        null
+                    }
+                val seedColor = resolveOnlineComicAccentTokens(rawColor, pal).primarySolidBg
+                com.squartor.reader.ui.glass.prewarmDetailWaterfallBackdrop(
+                    coverBitmap = prewarmBmp,
+                    widthPx = winSz.width,
+                    heightPx = with(density) { fixedH.roundToPx() },
+                    waveAnchorPx = with(density) { metrics.waterfallBackdropHeightDp.toPx() },
+                    density = density.density,
+                    seedColor = seedColor,
+                    canvasBg = pal.unifiedCanvasBackground,
+                    isLight = pal.isLight,
+                    filterMode = st.activeWaterfallFilter(pal.isLight),
+                    glassBlurLevel = st.glassBlurLevel,
+                    waveLayerHeightPx = with(density) { waveLayerHDp.roundToPx() },
+                    meltStartYPx = with(density) { meltStartYDp.toPx() },
+                    floorEndYPx = with(density) { floorEndYDp.toPx() },
+                    glassDistortionLevel = st.glassDistortionLevel,
+                    transitionStyle = st.activeWaterfallTransitionStyle(pal.isLight),
+                )
             }
-        }
-        // If the newly tapped comic is itself mid-flight in the retiring pool, reclaim its live
-        // progress & velocity so it reverses smoothly from mid-air with zero duplicate cover.
-        val reclaimed = flipHost?.reclaimRetiringDetailFlight(nextKey)
-        val effectiveLaunch = if (reclaimed != null && !rawLaunch.skipOpenHeroAnimation) {
-            rawLaunch.copy(
-                initialProgress = reclaimed.first,
-                initialVelocity = maxOf(reclaimed.second, com.squartor.reader.HeroMotionSpec.OPEN_X_INITIAL_VELOCITY),
-            )
-        } else {
-            rawLaunch
-        }
-        // Pre-warm the tiny 72px header blur immediately on Default before Detail's first frame
-        // composes so the blurred cover backdrop is already cached with zero mid-flight swap!
-        effectiveLaunch.initialCoverBitmap?.takeIf { !it.isRecycled }?.let { prewarmBmp ->
             if (OnlineComicBlurredHeaderCache.get(nextKey) == null) {
                 scope.launch(Dispatchers.Default) {
                     OnlineComicBlurredHeaderCache.getOrCreate(nextKey, prewarmBmp)
                 }
             }
         }
-        // Only mark airborne eagerly when reclaiming an already-flying retiring cover;
-        // for fresh taps, OnlineComicDetailFullScreenContent's Frame-1 SideEffect hides the
-        // underlying slot in the exact draw pass where the overlay preview first renders
-        // (eliminating the 1-frame empty-hole blink caused by SideEffect mount latency!).
-        if (reclaimed != null && !effectiveLaunch.isCoverlessRowLaunch) {
-            heroAirborneKeyState.value = nextKey
-        }
-        flipHost?.activeDetailLaunchIdState?.longValue = effectiveLaunch.launchId
-        // Synchronously publish the resting cover patch BEFORE Frame 0 draws so `rootPreBlur`
-        // (and 0%-blur `rootBackdrop`) repaints the exact cover + Row-4 alpha + bottom scroll fade
-        // into the Dock backdrop on the exact frame the underlying card hides (`0.0 RGB` delta!).
-        val patchBmp = effectiveLaunch.initialCoverBitmap?.takeIf { !it.isRecycled }
-        val patchRect = effectiveLaunch.originRect
         if (flipHost != null) {
-            flipHost.activeDetailBackdropCoverPatchState.value =
-                if (!effectiveLaunch.skipOpenHeroAnimation &&
-                    !effectiveLaunch.isCoverlessRowLaunch &&
-                    patchBmp != null &&
-                    patchRect.width >= 8f &&
-                    patchRect.height >= 8f
-                ) {
-                    val cornerPx = com.squartor.reader.HeroMotionSpec.resolveHeroStartCornerPx(
-                        slotKind = effectiveLaunch.sourceSlotKind,
-                        srcRect = patchRect,
-                        density = density,
-                    )
-                    com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
-                        key = nextKey,
-                        launchId = effectiveLaunch.launchId,
-                        rectInRoot = patchRect,
-                        imageBitmap = patchBmp.asImageBitmap(),
-                        cornerRadiusPx = cornerPx,
-                        restingAlpha = effectiveLaunch.restingSlotAlpha.coerceIn(0.4f, 1f),
-                        isOnlineCard = effectiveLaunch.sourceBookId == null,
-                    )
-                } else {
-                    null
-                }
+            flipHost.launchRootOnlineDetail(
+                rawLaunch = rawLaunch,
+                scope = scope,
+                density = density,
+            )
+            return
         }
-        activeComicLaunch = effectiveLaunch
+        val prevLaunch = activeComicLaunch
+        val prevKey = prevLaunch?.let { "${it.summary.sourceKey}::${it.summary.id}" }
+        if (prevLaunch != null && prevKey != nextKey) {
+            heroAirborneKeyState.value = null
+        }
+        activeComicLaunch = rawLaunch
     }
 
     // Search execution state (Scheme A: per-source streaming horizontal carousels + live direct-ID resolution!)
@@ -372,13 +414,16 @@ internal fun ReadingNowOnlineComicSearchFace(
         enabledSources.firstOrNull { it.key == selectedSourceKey }
     }
 
-    // Ensure installed sources inspect their `explorePages` once when Comic face is opened.
-    // Defer visibility flip until the T1 Vertical Sheet Deck settles so toggling `isSearchFaceState` on Frame 0
-    // NEVER triggers a synchronous 14-15ms recomposition of this 2595-line composable during takeoff!
+    // Ensure installed sources inspect their `explorePages` once when Comic face settles on screen.
+    // Require `flipProgressState >= DUAL_FACE_FLIP_REST_HIGH` on cold initial mount as well so tapping
+    // Explore before the 1.85s pre-mount NEVER fires `ensureSourceLoaded` / `loadExplorePage` /
+    // `getCategorySchema` (and the resulting 119ms Mark-Compact GC + full-tree recompose) mid-glide!
     var isFaceVisible by remember(flipHost) {
         mutableStateOf(
             androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
-                flipHost?.isSearchFaceState?.value == true
+                flipHost != null &&
+                    flipHost.isSearchFaceState.value &&
+                    flipHost.flipProgressState.floatValue >= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
             },
         )
     }
@@ -586,9 +631,15 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
+    val hasActiveDetailForBack by remember(flipHost) {
+        derivedStateOf {
+            activeComicLaunch != null || flipHost?.activeRootDetailLaunchState?.value != null
+        }
+    }
+
     BackHandler(
         enabled = isFaceVisible &&
-            activeComicLaunch == null &&
+            !hasActiveDetailForBack &&
             (showCategoryPanel || showPageJumpMenu || (activeTagCategory != null && !searchExpanded)),
     ) {
         when {
@@ -603,7 +654,7 @@ internal fun ReadingNowOnlineComicSearchFace(
 
     PredictiveBackHandler(
         enabled = isFaceVisible &&
-            activeComicLaunch == null &&
+            !hasActiveDetailForBack &&
             !showCategoryPanel &&
             !showPageJumpMenu &&
             searchExpanded &&
@@ -706,7 +757,7 @@ internal fun ReadingNowOnlineComicSearchFace(
 
     PredictiveBackHandler(
         enabled = isFaceVisible &&
-            activeComicLaunch == null &&
+            !hasActiveDetailForBack &&
             !showCategoryPanel &&
             !showPageJumpMenu &&
             expandedSearchSourceKey != null &&
@@ -1838,7 +1889,6 @@ internal fun ReadingNowOnlineComicSearchFace(
     }
 
     OnlineBrowsePendingRequestsEffects(
-        context = context,
         flipHost = flipHost,
         repo = repo,
         novelController = novelController,
@@ -1851,9 +1901,11 @@ internal fun ReadingNowOnlineComicSearchFace(
         searchableNovelSources = searchableNovelSources,
         onDismissActiveDetail = {
             activeComicLaunch = null
-            heroAirborneKeyState.value = null
-            flipHost?.detailHeroBookIdState?.value = null
-            flipHost?.detailHeroBackdropDepthState?.floatValue = 0f
+            if (flipHost != null) {
+                flipHost.dismissActiveRootDetail()
+            } else {
+                heroAirborneKeyState.value = null
+            }
         },
         onClearTagCategory = {
             activeTagCategory = null
@@ -1873,7 +1925,6 @@ internal fun ReadingNowOnlineComicSearchFace(
             )
         },
         onRunSearch = { kw -> runSearch(kw, sourceKeyOverride = null) },
-        onLaunchComicDetail = ::launchOnlineComicDetail,
         directMatches = directMatches,
         onDirectMatchesChanged = { directMatches = it },
         onDirectMatchLoadingChanged = { directMatchLoading = it },
@@ -1911,23 +1962,30 @@ internal fun ReadingNowOnlineComicSearchFace(
     val searchShiftDp = searchSlotFullHeightDp * searchExpandAnim.value.coerceIn(0f, 1f) +
         recentStripFullHeightDp * recentStripExpandAnim.value.coerceIn(0f, 1f)
 
-    val savedWebComics = remember(libraryBooks) {
-        libraryBooks.filter { it.format == BookFormat.webComic }
-            .sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
+    val savedWebComicsByKey = remember(browseMode, libraryBooks) {
+        if (browseMode != OnlineBrowseMode.Comic) {
+            emptyMap()
+        } else {
+            libraryBooks.asSequence()
+                .filter { it.format == BookFormat.webComic }
+                .sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
+                .mapNotNull { book ->
+                    val meta = book.remoteComicMeta ?: return@mapNotNull null
+                    "${meta.sourceKey}::${meta.comicId}" to book
+                }
+                .toMap()
+        }
     }
-    val savedWebComicsByKey = remember(savedWebComics) {
-        savedWebComics.mapNotNull { book ->
-            val meta = book.remoteComicMeta ?: return@mapNotNull null
-            "${meta.sourceKey}::${meta.comicId}" to book
-        }.toMap()
-    }
-    val novelSources by novelController.repo.sources.collectAsState()
-    val savedWebNovelsByKey = remember(libraryBooks, novelSources) {
-        buildMap {
-            libraryBooks.forEach { book ->
-                val meta = book.remoteNovelMeta ?: return@forEach
-                novelController.repo.shelfLookupKeys(meta).forEach { key ->
-                    put(key, book)
+    val savedWebNovelsByKey = remember(browseMode, libraryBooks, enabledNovelSources) {
+        if (browseMode != OnlineBrowseMode.LightNovel) {
+            emptyMap()
+        } else {
+            buildMap {
+                libraryBooks.forEach { book ->
+                    val meta = book.remoteNovelMeta ?: return@forEach
+                    novelController.repo.shelfLookupKeys(meta).forEach { key ->
+                        put(key, book)
+                    }
                 }
             }
         }
@@ -2271,6 +2329,13 @@ internal fun ReadingNowOnlineComicSearchFace(
             }
         }
 
+        // Show clean shimmer skeleton cards while the Explore sheet is rising before `isFaceVisible`
+        // triggers `loadExplorePage` on settle, preventing any brief empty-state flash on the sheet.
+        val awaitingInitialExploreLoad = browseMode == OnlineBrowseMode.Comic &&
+            activeExploreSource != null &&
+            loadedExploreSourceKey != activeExploreSource.key &&
+            exploreComics.isEmpty() &&
+            exploreError == null
         OnlineBrowseFeedStageLayer(
             onlineWallCoordsRef = onlineWallCoordsRef,
             useOnlineTopPreBlur = useOnlineTopPreBlur,
@@ -2330,7 +2395,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             launchOnlineComicDetail = ::launchOnlineComicDetail,
             searchSections = searchSections,
             exploreComics = exploreComics,
-            exploreLoading = exploreLoading,
+            exploreLoading = exploreLoading || awaitingInitialExploreLoad,
             exploreLoadingMore = exploreLoadingMore,
             exploreError = exploreError,
             exploreHasMore = exploreHasMore,
@@ -2538,11 +2603,31 @@ internal fun ReadingNowOnlineComicSearchFace(
     }
 
     // ── Popovers (Page-Jump, Category/Ranking Morphing Panel, Source, Mode, More) + Legado Login Sheet ──
-    // Prefer the root pre-blurred backdrop (same holder driving Top Capsules & Mini-Dock) so Discovery
-    // Stretch popovers (`分类` / `页码`) run the true single-pass AGSL liquid-neck shader with zero
-    // redundant full-screen Vitro FBO pass; fall back to local `popoverBackdrop` when standalone.
-    val resolvedPopoverBackdrop = rootPreBlurredHoldersForPopovers.firstOrNull()?.backdrop ?: popoverBackdrop
-    OnlineBrowsePopoversLayer(
+    // Lazily mount the 7-popover + login-dialog layer only once any popover or dialog is actually
+    // opened, keeping cold Explore Frame-0 composition lean while preserving zero-lag dismissal tails.
+    val anyBrowsePopoverActiveNow = showPageJumpMenu ||
+        pageJumpPopoverPresenting ||
+        showCategoryPanel ||
+        categoryPanelPresenting ||
+        novelLoginDialogSource != null ||
+        novelLoginSheetPresenting ||
+        flipHost?.showSourceMenuState?.value == true ||
+        flipHost?.sourceMenuPresentingState?.value == true ||
+        flipHost?.showModeMenuState?.value == true ||
+        flipHost?.showMoreMenuState?.value == true ||
+        flipHost?.showSearchSortMenuState?.value == true ||
+        flipHost?.showSearchFilterMenuState?.value == true ||
+        flipHost?.rightActionMenuPresentingState?.value == true
+    var hasEverOpenedBrowsePopover by remember { mutableStateOf(anyBrowsePopoverActiveNow) }
+    if (anyBrowsePopoverActiveNow && !hasEverOpenedBrowsePopover) {
+        hasEverOpenedBrowsePopover = true
+    }
+    if (hasEverOpenedBrowsePopover) {
+        // Prefer the root pre-blurred backdrop (same holder driving Top Capsules & Mini-Dock) so Discovery
+        // Stretch popovers (`分类` / `页码`) run the true single-pass AGSL liquid-neck shader with zero
+        // redundant full-screen Vitro FBO pass; fall back to local `popoverBackdrop` when standalone.
+        val resolvedPopoverBackdrop = rootPreBlurredHoldersForPopovers.firstOrNull()?.backdrop ?: popoverBackdrop
+        OnlineBrowsePopoversLayer(
         palette = palette,
         accentOnGlass = accentOnGlass,
         t2sEnabled = t2sEnabled,
@@ -2666,27 +2751,27 @@ internal fun ReadingNowOnlineComicSearchFace(
             }
         },
         activeSingleSearchComics = activeSingleSearchForPill?.comics.orEmpty(),
-    )
+        )
+    }
 
-    // ── Unified Full-Screen Detail Page (shared 1:1 between Online Comic & Online Light Novel, z=65f!) ──
-    OnlineBrowseDetailOverlayHostBridge(
-        activeComicLaunch = activeComicLaunch,
-        isReaderOpen = isReaderOpen,
-        flipHost = flipHost,
-        repo = repo,
-        novelController = novelController,
-        palette = palette,
-        libraryBooks = libraryBooks,
-        heroAirborneKeyState = heroAirborneKeyState,
-        onOpenBook = onOpenBook,
-        onDismissFinished = {
-            activeComicLaunch = null
-            heroAirborneKeyState.value = null
-            flipHost?.detailHeroBookIdState?.value = null
-            flipHost?.detailHeroBackdropDepthState?.floatValue = 0f
-            flipHost?.activeDetailBackdropCoverPatchState?.value = null
-        },
-    )
+    // ── Standalone fallback Detail Host (when embedded inside MainAppShell, MainOnlineComicDetailSlot owns Detail at z=65f) ──
+    if (flipHost == null) {
+        OnlineBrowseDetailOverlayHostBridge(
+            activeComicLaunch = activeComicLaunch,
+            isReaderOpen = isReaderOpen,
+            flipHost = null,
+            repo = repo,
+            novelController = novelController,
+            palette = palette,
+            libraryBooks = libraryBooks,
+            heroAirborneKeyState = heroAirborneKeyState,
+            onOpenBook = onOpenBook,
+            onDismissFinished = {
+                activeComicLaunch = null
+                heroAirborneKeyState.value = null
+            },
+        )
+    }
 }
 
 /**

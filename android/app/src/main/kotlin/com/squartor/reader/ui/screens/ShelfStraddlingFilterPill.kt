@@ -287,10 +287,10 @@ internal fun ShelfStraddlingStickyFilterPill(
         ) {
             val hideGlassNow = isHidden || !isOnScreenState.value
             val countText = "$displayedBookCount 本"
-            // Keep slot width rock-steady across `在读` / `未读` / `全部` tab switches so the
+            // Keep slot width rock-steady across `在读` / `未读` / `全部` / `搁置` tab switches so the
             // centered capsule & Kyant active-label layer NEVER shift horizontally mid-flight!
-            val countSlotWidth = if (maxOf(maxShelfBookCount, displayedBookCount) >= 1000) 66.dp else 60.dp
-            val slotWidthDp = 58.dp
+            val countSlotWidth = if (maxOf(maxShelfBookCount, displayedBookCount) >= 1000) 64.dp else 58.dp
+            val slotWidthDp = if (labels.size >= 4) 52.dp else 58.dp
             val totalPillWidthDp = slotWidthDp * labels.size + MINI_DOCK_PAD * 2 + 6.dp + countSlotWidth
             val petOffsetXDp = (totalPillWidthDp * 0.5f - 44.dp).coerceAtLeast(48.dp)
             val petExtraBottomDp = if (isPetHanging) INK_PET_HANG_EXTRA_BOTTOM_DP else 0.dp

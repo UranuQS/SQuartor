@@ -8,6 +8,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -31,7 +35,6 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -78,6 +81,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.components.PredictiveBackSubpageHost
 import com.squartor.reader.ui.components.computeUnderlyingParallaxScrimAlpha
 import com.squartor.reader.ui.components.computeUnderlyingParallaxTranslationX
+import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.LiquidGlassSheet
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
@@ -169,8 +173,6 @@ internal fun AboutSubPage(
     }
 
     var updatePillState by remember { mutableStateOf(UpdatePillState.Idle) }
-    var updateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
-    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(updatePillState) {
         if (updatePillState == UpdatePillState.UpToDate) {
             delay(2400L)
@@ -425,6 +427,19 @@ internal fun AboutSubPage(
                                                 }
                                             }
                                         },
+                                        onLongClick = {
+                                            updatePillState = UpdatePillState.Checking
+                                            scope.launch {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    fetchLatestGithubRelease(
+                                                        currentVersion = aboutVersionName,
+                                                        forceShowLatestAsUpdate = true,
+                                                    )
+                                                }
+                                                updatePillState = UpdatePillState.Idle
+                                                updateSheetResult = result
+                                            }
+                                        },
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -665,7 +680,11 @@ internal fun AboutSubPage(
                                     ) {
                                         Text(
                                             text = if (idx == 0) "${entry.version} · 最新" else entry.version,
-                                            color = if (idx == 0) Color.White else palette.text,
+                                            color = if (idx == 0) {
+                                                com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(accentColor)
+                                            } else {
+                                                palette.text
+                                            },
                                             style = SquartorTypography.MicroBadge.copy(fontWeight = FontWeight.Bold),
                                         )
                                     }
@@ -931,285 +950,406 @@ internal fun AboutSubPage(
             }
         }
 
-        // Update / Release Notes LiquidGlassSheet
-        val updateResult = updateSheetResult
-        fun dismissUpdateSheet() {
-            updateDownloadJob?.cancel()
-            updateDownloadJob = null
-            updateDownloadState = UpdateDownloadState.Idle
-            updateSheetResult = null
-        }
-        fun triggerInAppApkDownload(result: AboutUpdateCheckResult) {
-            val apkUrl = result.apkDownloadUrl
-            if (apkUrl.isNullOrBlank()) {
-                dismissUpdateSheet()
-                openExternalUrl(context, result.releaseUrl)
-                return
-            }
-            val fileName = result.apkFileName ?: "SQuartor-${result.latestVersion ?: "latest"}.apk"
-            updateDownloadJob?.cancel()
-            updateDownloadState = UpdateDownloadState.Downloading(0L, result.apkSizeBytes)
-            updateDownloadJob = scope.launch {
-                try {
-                    val apkFile = downloadUpdateApk(
-                        context = context,
-                        downloadUrl = apkUrl,
-                        fileName = fileName,
-                        expectedBytes = result.apkSizeBytes,
-                        currentVersion = aboutVersionName,
-                        onProgress = { dl, total ->
-                            updateDownloadState = UpdateDownloadState.Downloading(dl, total)
-                        },
-                    )
-                    when (launchApkInstaller(context, apkFile)) {
-                        ApkInstallLaunchResult.Launched -> {
-                            updateDownloadState = UpdateDownloadState.ReadyToInstall(
-                                apkFile = apkFile,
-                                needsUnknownSourcesPermission = false,
-                            )
-                        }
-                        ApkInstallLaunchResult.NeedsPermission -> {
-                            updateDownloadState = UpdateDownloadState.ReadyToInstall(
-                                apkFile = apkFile,
-                                needsUnknownSourcesPermission = true,
-                            )
-                        }
-                        ApkInstallLaunchResult.Failed -> {
-                            updateDownloadState = UpdateDownloadState.Failed("无法拉起系统安装器，请尝试在浏览器下载。")
-                        }
-                    }
-                } catch (_: CancellationException) {
-                    updateDownloadState = UpdateDownloadState.Idle
-                } catch (err: Throwable) {
-                    updateDownloadState = UpdateDownloadState.Failed(
-                        "下载失败（${err.message ?: err.javaClass.simpleName}），可重试或改用浏览器下载。",
-                    )
-                }
-            }
-        }
-
-        LiquidGlassSheet(
-            visible = updateResult != null,
-            onDismissRequest = { dismissUpdateSheet() },
+        // Update / Release Notes LiquidGlassSheet (100% in-app APK download & PackageInstaller, zero browser redirects)
+        val updateDownloadController = rememberAppUpdateDownloadController(
+            context = context,
+            currentVersionName = aboutVersionName,
+        )
+        AppUpdateReleaseSheet(
+            updateResult = updateSheetResult,
+            currentVersionName = aboutVersionName,
             palette = palette,
             backdrop = resolvedSheetBackdrop,
-            zIndex = SquartorZLayer.RootModal,
-            bottomPadding = SquartorSpacing.Sm,
-            showGrabber = true,
-            horizontalPadding = SquartorSpacing.ScreenHorizontal,
-            verticalPadding = SquartorSpacing.Md,
-        ) {
-            if (updateResult != null) {
-                val dlState = updateDownloadState
-                val insetShape = RoundedCornerShape(SquartorRadius.InsetGroup)
-                val headerActionLabel = when {
-                    !updateResult.hasUpdate -> "Releases"
-                    dlState is UpdateDownloadState.Downloading -> "取消"
-                    dlState is UpdateDownloadState.ReadyToInstall -> "安装"
-                    dlState is UpdateDownloadState.Failed -> "重试"
-                    else -> "下载"
-                }
-                AboutIos26SheetHeader(
-                    title = if (updateResult.errorMessage != null) "检查更新" else "发现新版本",
-                    palette = palette,
-                    accentColor = accentColor,
-                    onClose = { dismissUpdateSheet() },
-                    trailingLabel = headerActionLabel,
-                    trailingIsPrimary = updateResult.hasUpdate && dlState !is UpdateDownloadState.Downloading,
-                    onTrailingClick = {
-                        when {
-                            !updateResult.hasUpdate -> {
-                                dismissUpdateSheet()
-                                openExternalUrl(context, updateResult.releaseUrl)
-                            }
-                            dlState is UpdateDownloadState.Downloading -> {
-                                updateDownloadJob?.cancel()
-                                updateDownloadJob = null
-                                updateDownloadState = UpdateDownloadState.Idle
-                            }
-                            dlState is UpdateDownloadState.ReadyToInstall -> {
-                                when (launchApkInstaller(context, dlState.apkFile)) {
-                                    ApkInstallLaunchResult.Launched -> {
-                                        updateDownloadState = dlState.copy(needsUnknownSourcesPermission = false)
-                                    }
-                                    ApkInstallLaunchResult.NeedsPermission -> {
-                                        updateDownloadState = dlState.copy(needsUnknownSourcesPermission = true)
-                                    }
-                                    ApkInstallLaunchResult.Failed -> {
-                                        updateDownloadState = UpdateDownloadState.Failed("无法拉起系统安装器，请尝试在浏览器下载。")
-                                    }
-                                }
-                            }
-                            else -> triggerInAppApkDownload(updateResult)
-                        }
+            downloadState = updateDownloadController.state,
+            onDismiss = {
+                updateDownloadController.reset()
+                updateSheetResult = null
+            },
+            onCancelDownload = { updateDownloadController.cancel() },
+            onStartDownload = { result -> updateDownloadController.startDownload(result) },
+            onLaunchInstall = { dlState -> updateDownloadController.launchInstall(dlState) },
+        )
+    }
+}
+
+@androidx.compose.runtime.Stable
+internal class AppUpdateDownloadController(
+    private val context: Context,
+    private val currentVersionName: String,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+) {
+    var state by mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle)
+        private set
+    private var job: Job? = null
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+        state = UpdateDownloadState.Idle
+    }
+
+    fun reset() {
+        cancel()
+    }
+
+    fun startDownload(result: AboutUpdateCheckResult) {
+        val apkUrl = result.apkDownloadUrl
+        if (apkUrl.isNullOrBlank()) {
+            state = UpdateDownloadState.Failed("当前发布版本暂未附带应用内 APK 安装包，请稍后重试。")
+            return
+        }
+        val fileName = result.apkFileName ?: "SQuartor-${result.latestVersion ?: "latest"}.apk"
+        job?.cancel()
+        state = UpdateDownloadState.Downloading(0L, result.apkSizeBytes)
+        job = scope.launch {
+            try {
+                val apkFile = downloadUpdateApk(
+                    context = context,
+                    downloadUrl = apkUrl,
+                    fileName = fileName,
+                    expectedBytes = result.apkSizeBytes,
+                    currentVersion = currentVersionName,
+                    onProgress = { dl, total ->
+                        state = UpdateDownloadState.Downloading(dl, total)
                     },
                 )
+                when (launchApkInstaller(context, apkFile)) {
+                    ApkInstallLaunchResult.Launched -> {
+                        state = UpdateDownloadState.ReadyToInstall(
+                            apkFile = apkFile,
+                            needsUnknownSourcesPermission = false,
+                        )
+                    }
+                    ApkInstallLaunchResult.NeedsPermission -> {
+                        state = UpdateDownloadState.ReadyToInstall(
+                            apkFile = apkFile,
+                            needsUnknownSourcesPermission = true,
+                        )
+                    }
+                    ApkInstallLaunchResult.Failed -> {
+                        state = UpdateDownloadState.Failed("无法拉起系统安装器，请检查安装未知应用权限后点击重试。")
+                    }
+                }
+            } catch (_: CancellationException) {
+                state = UpdateDownloadState.Idle
+            } catch (err: Throwable) {
+                state = UpdateDownloadState.Failed(
+                    "下载失败（${err.message ?: err.javaClass.simpleName}），请点击右上角重试。",
+                )
+            }
+        }
+    }
 
-                Spacer(modifier = Modifier.height(14.dp))
+    fun launchInstall(dlState: UpdateDownloadState.ReadyToInstall) {
+        when (launchApkInstaller(context, dlState.apkFile)) {
+            ApkInstallLaunchResult.Launched -> {
+                state = dlState.copy(needsUnknownSourcesPermission = false)
+            }
+            ApkInstallLaunchResult.NeedsPermission -> {
+                state = dlState.copy(needsUnknownSourcesPermission = true)
+            }
+            ApkInstallLaunchResult.Failed -> {
+                state = UpdateDownloadState.Failed("无法拉起系统安装器，请检查安装未知应用权限后点击重试。")
+            }
+        }
+    }
+}
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(SquartorSpacing.Xs),
+@Composable
+internal fun rememberAppUpdateDownloadController(
+    context: Context,
+    currentVersionName: String,
+): AppUpdateDownloadController {
+    val scope = rememberCoroutineScope()
+    val controller = remember(context, currentVersionName, scope) {
+        AppUpdateDownloadController(
+            context = context,
+            currentVersionName = currentVersionName,
+            scope = scope,
+        )
+    }
+    DisposableEffect(controller) {
+        onDispose { controller.cancel() }
+    }
+    return controller
+}
+
+/**
+ * Shared Liquid Glass release-update sheet conforming to DESIGN.md:
+ * `LiquidGlassSheet` (`showGrabber = true`, 0-border `SquartorSurfaces.insetCard`,
+ * `AboutIos26SheetHeader`, scroll-gated `scrollEdgeVeil(ScrollEdgeTokens.Footnote)`).
+ * Performs 100% in-app APK download and PackageInstaller launch with zero browser redirects.
+ */
+@Composable
+internal fun AppUpdateReleaseSheet(
+    updateResult: AboutUpdateCheckResult?,
+    currentVersionName: String,
+    palette: AppPalette,
+    backdrop: GlassSceneBackdrop?,
+    zIndex: Float = SquartorZLayer.RootModal,
+    downloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    onDismiss: () -> Unit,
+    onCancelDownload: () -> Unit = {},
+    onStartDownload: (AboutUpdateCheckResult) -> Unit,
+    onLaunchInstall: (UpdateDownloadState.ReadyToInstall) -> Unit = {},
+) {
+    val isLight = palette.isLight
+    val accentColor = resolveAppleSolidAccentFill(palette, !isLight)
+    val crispAccentInk = resolveAppleCrispAccentInk(palette, !isLight)
+    val neutralTagBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.095f)
+    // Retain the last non-null release payload while visible flips false so LiquidGlassSheet keeps
+    // its full card height throughout the slide-down exit transition instead of collapsing to 0dp!
+    var retainedResult by remember { mutableStateOf(updateResult) }
+    if (updateResult != null) {
+        retainedResult = updateResult
+    }
+    val displayResult = updateResult ?: retainedResult
+
+    LiquidGlassSheet(
+        visible = updateResult != null,
+        onDismissRequest = onDismiss,
+        palette = palette,
+        backdrop = backdrop,
+        zIndex = zIndex,
+        bottomPadding = SquartorSpacing.Sm,
+        showGrabber = true,
+        horizontalPadding = SquartorSpacing.ScreenHorizontal,
+        verticalPadding = SquartorSpacing.Md,
+    ) {
+        if (displayResult != null) {
+            val insetShape = RoundedCornerShape(SquartorRadius.InsetGroup)
+            val headerActionLabel = when {
+                !displayResult.hasUpdate -> null
+                downloadState is UpdateDownloadState.Downloading -> "取消"
+                downloadState is UpdateDownloadState.ReadyToInstall -> "安装"
+                downloadState is UpdateDownloadState.Failed -> "重试"
+                else -> "立即更新"
+            }
+            AboutIos26SheetHeader(
+                title = if (displayResult.errorMessage != null) "检查更新" else "发现新版本",
+                palette = palette,
+                accentColor = accentColor,
+                onClose = onDismiss,
+                trailingLabel = headerActionLabel,
+                trailingIsPrimary = displayResult.hasUpdate && downloadState !is UpdateDownloadState.Downloading,
+                onTrailingClick = if (headerActionLabel != null) {
+                    {
+                        when (downloadState) {
+                            is UpdateDownloadState.Downloading -> onCancelDownload()
+                            is UpdateDownloadState.ReadyToInstall -> onLaunchInstall(downloadState)
+                            else -> onStartDownload(displayResult)
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(SquartorSpacing.Xs),
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_squartor_about_icon),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(14.dp)),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(neutralTagBg)
+                        .padding(horizontal = SquartorSpacing.Sm, vertical = SquartorSpacing.Xxs),
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_squartor_about_icon),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp)),
+                    Text(
+                        text = if (displayResult.errorMessage != null) {
+                            "当前 v$currentVersionName"
+                        } else {
+                            "v$currentVersionName  →  ${displayResult.latestVersion}"
+                        },
+                        color = crispAccentInk,
+                        style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Bold),
                     )
+                }
+                if (displayResult.publishedDate.isNotBlank()) {
+                    val sizeSuffix = if (displayResult.apkSizeBytes > 0L) {
+                        " · ${formatUpdateTransferSize(displayResult.apkSizeBytes)}"
+                    } else {
+                        ""
+                    }
+                    Text(
+                        text = "发布于 ${displayResult.publishedDate}$sizeSuffix · GitHub Release",
+                        color = palette.muted,
+                        style = SquartorTypography.MicroBadge,
+                    )
+                }
+            }
+
+            var retainedDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+            if (downloadState !is UpdateDownloadState.Idle) {
+                retainedDownloadState = downloadState
+            }
+            // Keep lower stage height strictly constant (268.dp) across Idle <-> Downloading/Ready/Failed
+            // so the outer LiquidGlassSheet, header, icon, and version badge NEVER jump up or down.
+            val progressExpand by animateFloatAsState(
+                targetValue = if (downloadState !is UpdateDownloadState.Idle) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                label = "updateDownloadProgressCard",
+            )
+            val totalLowerStageDp = 268f
+            val progressCardSlotDp = 78f
+            val activeProgressSlotDp = (progressCardSlotDp * progressExpand).coerceIn(0f, progressCardSlotDp)
+            val notesBoxHeightDp = (totalLowerStageDp - activeProgressSlotDp).coerceAtLeast(160f)
+
+            Spacer(modifier = Modifier.height(SquartorSpacing.Sm))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(totalLowerStageDp.dp),
+            ) {
+                if (progressExpand > 0.004f) {
+                    val activeDisplayState = if (downloadState !is UpdateDownloadState.Idle) {
+                        downloadState
+                    } else {
+                        retainedDownloadState
+                    }
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(neutralTagBg)
-                            .padding(horizontal = SquartorSpacing.Sm, vertical = SquartorSpacing.Xxs),
-                    ) {
-                        Text(
-                            text = if (updateResult.errorMessage != null) {
-                                "当前 v$aboutVersionName"
-                            } else {
-                                "v$aboutVersionName  →  ${updateResult.latestVersion}"
-                            },
-                            color = crispAccentInk,
-                            style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Bold),
-                        )
-                    }
-                    if (updateResult.publishedDate.isNotBlank()) {
-                        val sizeSuffix = if (updateResult.apkSizeBytes > 0L) {
-                            " · ${formatUpdateTransferSize(updateResult.apkSizeBytes)}"
-                        } else {
-                            ""
-                        }
-                        Text(
-                            text = "发布于 ${updateResult.publishedDate}$sizeSuffix · GitHub Release",
-                            color = palette.muted,
-                            style = SquartorTypography.MicroBadge,
-                        )
-                    }
-                }
-
-                if (dlState !is UpdateDownloadState.Idle) {
-                    Spacer(modifier = Modifier.height(SquartorSpacing.Sm))
-                    Column(
-                        modifier = Modifier
                             .fillMaxWidth()
-                            .clip(insetShape)
-                            .background(SquartorSurfaces.insetCard(isLight), insetShape)
-                            .padding(horizontal = SquartorSpacing.Md, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                            .height(activeProgressSlotDp.dp)
+                            .graphicsLayer {
+                                alpha = ((progressExpand - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                                clip = true
+                            },
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        when (dlState) {
-                            is UpdateDownloadState.Downloading -> {
-                                val fraction = if (dlState.totalBytes > 0L) {
-                                    (dlState.downloadedBytes.toFloat() / dlState.totalBytes.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    0f
-                                }
-                                val pctText = if (dlState.totalBytes > 0L) "${(fraction * 100f).roundToInt()}%" else "下载中…"
-                                val bytesText = if (dlState.totalBytes > 0L) {
-                                    "${formatUpdateTransferSize(dlState.downloadedBytes)} / ${formatUpdateTransferSize(dlState.totalBytes)}"
-                                } else {
-                                    formatUpdateTransferSize(dlState.downloadedBytes)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "正在下载安装包 · $bytesText",
-                                        color = palette.text,
-                                        style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Medium),
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                                .clip(insetShape)
+                                .background(SquartorSurfaces.insetCard(isLight), insetShape)
+                                .padding(horizontal = SquartorSpacing.Md, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            when (activeDisplayState) {
+                                is UpdateDownloadState.Downloading -> {
+                                    val targetFraction = if (activeDisplayState.totalBytes > 0L) {
+                                        (activeDisplayState.downloadedBytes.toFloat() / activeDisplayState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                    val animatedFraction by animateFloatAsState(
+                                        targetValue = targetFraction,
+                                        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                                        label = "updateDownloadBarFraction",
                                     )
-                                    Text(
-                                        text = pctText,
-                                        color = palette.accentText,
-                                        style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Bold),
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)),
-                                ) {
+                                    val pctText = if (activeDisplayState.totalBytes > 0L) "${(targetFraction * 100f).roundToInt()}%" else "下载中…"
+                                    val bytesText = if (activeDisplayState.totalBytes > 0L) {
+                                        "${formatUpdateTransferSize(activeDisplayState.downloadedBytes)} / ${formatUpdateTransferSize(activeDisplayState.totalBytes)}"
+                                    } else {
+                                        formatUpdateTransferSize(activeDisplayState.downloadedBytes)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "正在下载安装包 · $bytesText",
+                                            color = palette.text,
+                                            style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Medium),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = pctText,
+                                            color = palette.accentText,
+                                            style = SquartorTypography.Caption.tabularNumbers().copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                        )
+                                    }
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(fraction = fraction.coerceAtLeast(0.02f))
+                                            .fillMaxWidth()
                                             .height(5.dp)
                                             .clip(CircleShape)
-                                            .background(accentColor),
+                                            .background(if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(fraction = animatedFraction.coerceAtLeast(0.02f))
+                                                .height(5.dp)
+                                                .clip(CircleShape)
+                                                .background(accentColor),
+                                        )
+                                    }
+                                }
+                                is UpdateDownloadState.ReadyToInstall -> {
+                                    Text(
+                                        text = if (activeDisplayState.needsUnknownSourcesPermission) {
+                                            "安装包已就绪，请在系统设置开启「允许安装未知来源应用」后返回点击「安装」。"
+                                        } else {
+                                            "安装包已下载完成，如未自动弹出安装界面请点击右上角「安装」。"
+                                        },
+                                        color = palette.text,
+                                        style = SquartorTypography.Caption,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                            }
-                            is UpdateDownloadState.ReadyToInstall -> {
-                                Text(
-                                    text = if (dlState.needsUnknownSourcesPermission) {
-                                        "安装包已就绪，请在系统设置开启「允许安装未知来源应用」后返回点击「安装」。"
-                                    } else {
-                                        "安装包已下载完成，如未自动弹出安装界面请点击右上角「安装」。"
-                                    },
-                                    color = palette.text,
-                                    style = SquartorTypography.Caption,
-                                )
-                            }
-                            is UpdateDownloadState.Failed -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
+                                is UpdateDownloadState.Failed -> {
                                     Text(
-                                        text = dlState.message,
+                                        text = activeDisplayState.message,
                                         color = palette.muted,
                                         style = SquartorTypography.Caption,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Spacer(modifier = Modifier.width(SquartorSpacing.Xs))
-                                    Text(
-                                        text = "浏览器打开",
-                                        color = palette.accentText,
-                                        style = SquartorTypography.Caption.copy(fontWeight = FontWeight.SemiBold),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(SquartorSpacing.Xs))
-                                            .clickable {
-                                                openExternalUrl(context, updateResult.releaseUrl)
-                                            }
-                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                                UpdateDownloadState.Idle -> Unit
                             }
-                            UpdateDownloadState.Idle -> Unit
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(SquartorSpacing.Sm))
-
-                val formattedUpdateNotes = remember(updateResult.errorMessage, updateResult.releaseNotes, palette.text, palette.accentText) {
+                val formattedUpdateNotes = remember(displayResult.errorMessage, displayResult.releaseNotes, palette.text, palette.accentText) {
                     formatReleaseMarkdown(
-                        raw = updateResult.errorMessage ?: updateResult.releaseNotes,
+                        raw = displayResult.errorMessage ?: displayResult.releaseNotes,
                         textColor = palette.text,
                         accentColor = palette.accentText,
                     )
                 }
-                Column(
+                val notesScrollState = rememberScrollState()
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 260.dp)
+                        .height(notesBoxHeightDp.dp)
                         .clip(insetShape)
-                        .background(SquartorSurfaces.insetCard(isLight), insetShape)
-                        .scrollEdgeVeil(spec = ScrollEdgeTokens.SheetTop)
-                        .verticalScroll(rememberScrollState())
-                        .padding(SquartorSpacing.Md),
+                        .background(SquartorSurfaces.insetCard(isLight), insetShape),
                 ) {
-                    Text(
-                        text = formattedUpdateNotes,
-                        style = SquartorTypography.Subhead.copy(fontWeight = FontWeight.Normal),
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scrollEdgeVeil(
+                                spec = ScrollEdgeTokens.Footnote,
+                                enableTop = notesScrollState.canScrollBackward,
+                                enableBottom = notesScrollState.canScrollForward,
+                            )
+                            .verticalScroll(notesScrollState)
+                            .padding(SquartorSpacing.Md),
+                    ) {
+                        Text(
+                            text = formattedUpdateNotes,
+                            style = SquartorTypography.Subhead.copy(fontWeight = FontWeight.Normal),
+                        )
+                    }
                 }
             }
         }

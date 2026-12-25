@@ -71,6 +71,7 @@ internal fun BookRepositoryPersistence.serializeBookForCloudSync(
     item.put("seriesOrder", book.seriesOrder ?: JSONObject.NULL)
     item.put("rating", book.rating?.toDouble() ?: JSONObject.NULL)
     item.put("isFavorite", book.isFavorite)
+    item.put("isShelved", book.isShelved)
     item.put("readingOverride", book.readingOverride?.toJson() ?: JSONObject.NULL)
     if (book.metaUpdatedAtMillis != null) {
         item.put("metaUpdatedAt", formatIso8601(book.metaUpdatedAtMillis))
@@ -93,6 +94,12 @@ internal fun BookRepositoryPersistence.serializeBookForCloudSync(
             item.put("chapters", JSONArray().apply { book.chapters.forEach { put(it.toJson()) } })
         }
     } else {
+        if (!book.cloudBlobKey.isNullOrBlank()) {
+            item.put("cloudBlobKey", book.cloudBlobKey)
+        }
+        if (!book.cloudCoverKey.isNullOrBlank()) {
+            item.put("cloudCoverKey", book.cloudCoverKey)
+        }
         encodeCustomCoverBase64IfUserEdited(book.coverPath)?.let { b64 ->
             item.put("customCoverJpegBase64", b64)
         }
@@ -292,11 +299,112 @@ internal fun BookRepositoryPersistence.reconstructOnlineBookFromCloud(
             remote.optDouble("rating").let { if (it.isNaN()) null else it.toFloat().coerceIn(0f, 5f) }
         },
         isFavorite = remote.optBoolean("isFavorite", false),
+        isShelved = remote.optBoolean("isShelved", false),
         startedAtMillis = if (remote.isNull("startedAt") || !remote.has("startedAt")) null else parseIso8601(remote.optString("startedAt")),
         finishedAtMillis = if (remote.isNull("finishedAt") || !remote.has("finishedAt")) null else parseIso8601(remote.optString("finishedAt")),
         remoteComicMeta = comicMeta,
         remoteNovelMeta = novelMeta,
     )
+}
+
+internal fun BookRepositoryPersistence.reconstructCloudOnlyBookFromCloud(
+    remote: JSONObject,
+    booksRootDir: File?,
+): BookEntry? {
+    val format = BookFormat.fromName(remote.optString("format", ""))
+    if (format == BookFormat.webComic || format == BookFormat.webNovel) return null
+    val cloudBlobKey = remote.optString("cloudBlobKey", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("cloudBlobKey")
+    } ?: return null
+    val cloudCoverKey = remote.optString("cloudCoverKey", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("cloudCoverKey")
+    }
+    val remoteId = remote.optString("id", "").trim().ifEmpty { BookRepository.newBookId() }
+    val bookmarksArr = remote.optJSONArray("bookmarks")
+    val bookmarks = buildList {
+        if (bookmarksArr != null) {
+            for (i in 0 until bookmarksArr.length()) {
+                bookmarksArr.optJSONObject(i)?.let {
+                    val bm = BookBookmark.fromJson(it)
+                    if (bm.id.isNotEmpty()) add(bm)
+                }
+            }
+        }
+    }.sortedByDescending { it.createdAtMillis }
+    val extraShelves = buildList {
+        val arr = remote.optJSONArray("extraShelfNames")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "").trim()
+                if (s.isNotEmpty() && s != DEFAULT_SHELF_NAME && !contains(s)) add(s)
+            }
+        }
+    }
+    val tags = buildList {
+        val arr = remote.optJSONArray("tags")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val t = arr.optString(i, "").trim()
+                if (t.isNotEmpty() && !contains(t)) add(t)
+            }
+        }
+    }
+    val bookDirPath = booksRootDir?.let { File(it, remoteId).apply { mkdirs() }.absolutePath }.orEmpty()
+    val rawOverride = BookReadingOverride.fromJson(remote.optJSONObject("readingOverride"))
+    val safeOverride = rawOverride?.let { ov ->
+        val fp = ov.fontPath?.takeIf { it.isNotBlank() && File(it).exists() }
+        ov.copy(fontPath = fp)
+    }
+    val base = BookEntry(
+        id = remoteId,
+        title = remote.optString("title", "未命名书籍").ifBlank { "未命名书籍" },
+        author = remote.optString("author", "未知作者").ifBlank { "未知作者" },
+        format = format,
+        bookDir = bookDirPath,
+        sourcePath = "",
+        importedAtMillis = parseIso8601(remote.optString("importedAt")) ?: System.currentTimeMillis(),
+        chapters = emptyList(),
+        coverPath = null,
+        currentChapterIndex = remote.optInt("currentChapterIndex", 0).coerceAtLeast(0),
+        currentPage = remote.optInt("currentPage", 0).coerceAtLeast(0),
+        pageCount = remote.optInt("pageCount", 1).coerceAtLeast(1),
+        progress = remote.optDouble("progress", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) },
+        lastReadAtMillis = if (remote.isNull("lastReadAt")) null else parseIso8601(remote.optString("lastReadAt")),
+        shelfName = remote.optString("shelfName").takeIf { it.isNotEmpty() && !remote.isNull("shelfName") },
+        extraShelfNames = extraShelves,
+        wordCount = if (remote.isNull("wordCount") || !remote.has("wordCount")) null else remote.optInt("wordCount"),
+        seriesOverride = remote.optString("seriesOverride").takeIf { it.isNotEmpty() && !remote.isNull("seriesOverride") },
+        seriesOrder = if (remote.isNull("seriesOrder") || !remote.has("seriesOrder")) null else remote.optInt("seriesOrder"),
+        bookmarks = bookmarks,
+        storageMode = BookStorageMode.MANAGED_COPY,
+        fileSizeBytes = remote.optLong("fileSizeBytes", 0L).coerceAtLeast(0L),
+        readingOverride = safeOverride,
+        synopsis = remote.optString("synopsis").takeIf { it.isNotEmpty() && !remote.isNull("synopsis") },
+        tags = tags,
+        rating = if (remote.isNull("rating") || !remote.has("rating")) {
+            null
+        } else {
+            remote.optDouble("rating").let { if (it.isNaN()) null else it.toFloat().coerceIn(0f, 5f) }
+        },
+        isFavorite = remote.optBoolean("isFavorite", false),
+        isShelved = remote.optBoolean("isShelved", false),
+        startedAtMillis = if (remote.isNull("startedAt") || !remote.has("startedAt")) null else parseIso8601(remote.optString("startedAt")),
+        finishedAtMillis = if (remote.isNull("finishedAt") || !remote.has("finishedAt")) null else parseIso8601(remote.optString("finishedAt")),
+        sourceSha256 = remote.optString("sourceSha256").takeIf { it.isNotBlank() && !remote.isNull("sourceSha256") },
+        metaUpdatedAtMillis = if (remote.isNull("metaUpdatedAt") || !remote.has("metaUpdatedAt")) {
+            null
+        } else {
+            parseIso8601(remote.optString("metaUpdatedAt"))
+        },
+        cloudBlobKey = cloudBlobKey,
+        cloudCoverKey = cloudCoverKey,
+        isCloudOnly = true,
+    )
+    val customCoverB64 = remote.optString("customCoverJpegBase64", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("customCoverJpegBase64")
+    }
+    val restoredCustomCover = customCoverB64?.let { restoreCustomCoverFromBase64(base, it, booksRootDir) }
+    return if (restoredCustomCover != null) base.copy(coverPath = restoredCustomCover) else base
 }
 
 internal fun BookRepositoryPersistence.mergeSingleBook(
@@ -330,9 +438,18 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     }
 
     val remoteIsAhead = remoteProgress != null && remoteProgress > book.progress + 0.001
-    val remoteIsNewer = remoteLastReadMillis != null &&
-        (book.lastReadAtMillis == null || remoteLastReadMillis > book.lastReadAtMillis)
-    val shouldUseRemotePosition = remoteIsAhead || remoteIsNewer
+    val localLastReadMillis = book.lastReadAtMillis
+    val shouldUseRemotePosition = when {
+        // When both sides have real reading timestamps, strictly honor Last-Write-Wins
+        // so newly-added online chapters (which shrink progress ratio) or intentional re-reads
+        // NEVER get rolled back by an older cloud snapshot.
+        remoteLastReadMillis != null && localLastReadMillis != null ->
+            remoteLastReadMillis > localLastReadMillis ||
+                (remoteLastReadMillis == localLastReadMillis && remoteIsAhead)
+        remoteLastReadMillis != null -> true
+        localLastReadMillis != null -> isBackfillOrRestore && remoteIsAhead
+        else -> remoteIsAhead
+    }
 
     val remoteBookmarksArr = remote.optJSONArray("bookmarks")
     val bookmarksById = LinkedHashMap<String, BookBookmark>()
@@ -415,6 +532,13 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
         book.isFavorite
     }
     val favoriteChanged = nextFavorite != book.isFavorite
+
+    val nextShelved = if (allowRemoteOrgOverwrite && remote.has("isShelved") && !remote.isNull("isShelved")) {
+        remote.optBoolean("isShelved", false)
+    } else {
+        book.isShelved
+    }
+    val shelvedChanged = nextShelved != book.isShelved
 
     val nextStartedAt = when {
         book.startedAtMillis == null -> remoteStartedAtMillis
@@ -503,6 +627,24 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     val nextCoverPath = restoredCustomCoverPath ?: book.coverPath
     val coverChanged = nextCoverPath != book.coverPath
 
+    val remoteCloudBlobKey = remote.optString("cloudBlobKey", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("cloudBlobKey")
+    }
+    val nextCloudBlobKey = remoteCloudBlobKey ?: book.cloudBlobKey
+    val cloudBlobChanged = nextCloudBlobKey != book.cloudBlobKey
+
+    val remoteCloudCoverKey = remote.optString("cloudCoverKey", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("cloudCoverKey")
+    }
+    val nextCloudCoverKey = remoteCloudCoverKey ?: book.cloudCoverKey
+    val cloudCoverChanged = nextCloudCoverKey != book.cloudCoverKey
+
+    val remoteSha256 = remote.optString("sourceSha256", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("sourceSha256")
+    }
+    val nextSourceSha256 = book.sourceSha256 ?: remoteSha256
+    val sha256Changed = nextSourceSha256 != book.sourceSha256
+
     val nextMetaUpdatedAtMillis = when {
         remoteMetaUpdatedAtMillis == null -> book.metaUpdatedAtMillis
         book.metaUpdatedAtMillis == null -> remoteMetaUpdatedAtMillis
@@ -518,6 +660,7 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
         !shouldUpdateSeriesOrder &&
         !ratingChanged &&
         !favoriteChanged &&
+        !shelvedChanged &&
         !startedChanged &&
         !finishedChanged &&
         !overrideChanged &&
@@ -526,6 +669,9 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
         !synopsisChanged &&
         !tagsChanged &&
         !coverChanged &&
+        !cloudBlobChanged &&
+        !cloudCoverChanged &&
+        !sha256Changed &&
         !metaTsChanged
     ) {
         return book to false
@@ -576,8 +722,12 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
         seriesOrder = if (shouldUpdateSeriesOrder) remoteSeriesOrder else book.seriesOrder,
         rating = nextRating,
         isFavorite = nextFavorite,
+        isShelved = nextShelved,
         readingOverride = nextOverride,
         bookmarks = mergedBookmarks,
+        sourceSha256 = nextSourceSha256,
+        cloudBlobKey = nextCloudBlobKey,
+        cloudCoverKey = nextCloudCoverKey,
     )
     return updated to true
 }
@@ -690,6 +840,95 @@ internal fun BookRepositoryPersistence.matchKeysForRemote(remote: JSONObject): S
     keys.add("title:$format|$title|$author")
     keys.add("titleOnly:$format|$title")
     return keys
+}
+
+internal fun BookRepositoryPersistence.deletionTombstoneKeysForBook(book: BookEntry): Set<String> {
+    val keys = LinkedHashSet<String>()
+    book.remoteComicMeta?.let { cm ->
+        if (cm.sourceKey.isNotBlank() && cm.comicId.isNotBlank()) {
+            keys.add("comic:${cm.sourceKey.lowercase()}|${cm.comicId}")
+        }
+    }
+    book.remoteNovelMeta?.let { nm ->
+        val bookUrl = nm.bookUrl.trim()
+        if (bookUrl.isNotEmpty()) {
+            val canonSrc = LegadoSourceRepository.canonicalSourceKey(nm.sourceUrl)
+            if (canonSrc.isNotEmpty()) {
+                keys.add("novel:$canonSrc|$bookUrl")
+            }
+            keys.add("novelUrl:$bookUrl")
+        }
+    }
+    book.sourceSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let {
+        keys.add("sha256:$it")
+    }
+    if (book.format != BookFormat.webComic && book.format != BookFormat.webNovel) {
+        keys.add("strict:${BookRepository.syncStrictKey(book)}")
+    }
+    if (keys.isEmpty()) {
+        val idClean = book.id.trim()
+        if (idClean.isNotEmpty()) {
+            keys.add("id:$idClean")
+        }
+    }
+    return keys
+}
+
+internal fun BookRepositoryPersistence.recentRemovedTombstoneKeysForBook(book: BookEntry): Set<String> {
+    val keys = LinkedHashSet<String>(deletionTombstoneKeysForBook(book))
+    val idClean = book.id.trim()
+    if (idClean.isNotEmpty()) {
+        keys.add("id:$idClean")
+    }
+    return keys
+}
+
+internal fun BookRepositoryPersistence.recentTransientActivityMillis(book: BookEntry): Long =
+    maxOf(book.lastReadAtMillis ?: 0L, book.importedAtMillis)
+
+internal fun BookRepositoryPersistence.deletionTombstoneKeysForRemote(remote: JSONObject): Set<String> {
+    val keys = LinkedHashSet<String>(matchKeysForRemote(remote))
+    val idClean = remote.optString("id", "").trim()
+    if (idClean.isNotEmpty() && !remote.isNull("id")) {
+        keys.add("id:$idClean")
+    }
+    return keys
+}
+
+internal fun BookRepositoryPersistence.remoteBookActivityMillis(remote: JSONObject): Long {
+    val importedAt = if (remote.isNull("importedAt")) 0L else (parseIso8601(remote.optString("importedAt")) ?: 0L)
+    val lastReadAt = if (remote.isNull("lastReadAt")) 0L else (parseIso8601(remote.optString("lastReadAt")) ?: 0L)
+    val metaUpdatedAt = if (remote.isNull("metaUpdatedAt")) {
+        remote.optLong("metaUpdatedAtMillis", 0L).coerceAtLeast(0L)
+    } else {
+        (parseIso8601(remote.optString("metaUpdatedAt")) ?: remote.optLong("metaUpdatedAtMillis", 0L)).coerceAtLeast(0L)
+    }
+    return maxOf(importedAt, lastReadAt, metaUpdatedAt)
+}
+
+internal fun BookRepositoryPersistence.localBookActivityMillis(book: BookEntry): Long =
+    maxOf(
+        book.importedAtMillis,
+        book.lastReadAtMillis ?: 0L,
+        book.metaUpdatedAtMillis ?: 0L,
+    )
+
+internal fun BookRepositoryPersistence.pruneDeletedBookTombstones(
+    tombstones: Map<String, Long>,
+    nowMillis: Long = System.currentTimeMillis(),
+): Map<String, Long> {
+    if (tombstones.isEmpty()) return emptyMap()
+    val maxAgeMillis = 180L * 24L * 60L * 60L * 1000L
+    val minAllowedTs = (nowMillis - maxAgeMillis).coerceAtLeast(1L)
+    val filtered = tombstones.entries
+        .filter { (k, ts) -> k.isNotBlank() && ts >= minAllowedTs }
+        .sortedByDescending { it.value }
+        .take(1000)
+    val result = LinkedHashMap<String, Long>(filtered.size)
+    for ((k, ts) in filtered) {
+        result[k] = ts
+    }
+    return result
 }
 
 internal fun BookRepositoryPersistence.normalizeIdentityKeyFormatCase(raw: String): String {

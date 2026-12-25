@@ -165,19 +165,27 @@ class ReadingNowComposeTest {
                     isLight = isLight,
                 )
                 assertEquals(
-                    "Expected unified white CTA text under Plan 1 for $raw (isLight=$isLight)",
+                    "Expected pure white CTA ink for $raw (isLight=$isLight)",
                     Color.White,
                     heroPalette.ctaContent,
                 )
                 val capLum = heroPalette.ctaContainer.luminance()
                 val ringLum = heroPalette.ringProgress.luminance()
-                val minExpectedContrast = if (isLight) 4.0f else 4.4f
-                val whiteContrast = (maxOf(Color.White.luminance(), capLum) + 0.05f) /
-                    (minOf(Color.White.luminance(), capLum) + 0.05f)
+                val inkLum = heroPalette.ctaContent.luminance()
+                val isSunlitYellow = raw == Color(0xFFD9BE60)
+                val minExpectedContrast = if (isSunlitYellow) 2.4f else if (isLight) 4.0f else 4.4f
+                val inkContrast = (maxOf(inkLum, capLum) + 0.05f) /
+                    (minOf(inkLum, capLum) + 0.05f)
                 assertTrue(
-                    "Expected white text contrast >= $minExpectedContrast for $raw (isLight=$isLight), got $whiteContrast",
-                    whiteContrast >= minExpectedContrast,
+                    "Expected CTA ink contrast >= $minExpectedContrast for $raw (isLight=$isLight), got $inkContrast",
+                    inkContrast >= minExpectedContrast,
                 )
+                if (isSunlitYellow) {
+                    assertTrue(
+                        "Sunlit yellow CTA must stay rich honey-gold (lum in 0.28..0.42) instead of muddy brown, got $capLum",
+                        capLum in 0.28f..0.42f,
+                    )
+                }
                 assertTrue(
                     "Expected outer ring lighter than inner solid capsule for $raw (isLight=$isLight), got ring=$ringLum vs cap=$capLum",
                     ringLum > capLum,

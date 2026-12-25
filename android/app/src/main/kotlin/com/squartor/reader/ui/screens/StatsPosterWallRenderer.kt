@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.Bitmap as AndroidBitmap
+import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.ColorFilter as AndroidColorFilter
@@ -148,6 +149,7 @@ internal object MangaScreentoneShaderCache {
 internal object StatsMangaHalftoneCache {
     private val bakeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val bakePermits = Semaphore(permits = 2)
+    private val offscreenBakePermits = Semaphore(permits = 1)
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
     private val tickPending = AtomicBoolean(false)
 
@@ -167,20 +169,44 @@ internal object StatsMangaHalftoneCache {
         return (idHash shl 32) xor dims
     }
 
-    fun getOrRequest(src: AndroidBitmap): AndroidBitmap? {
+    fun getCached(src: AndroidBitmap): AndroidBitmap? {
+        if (src.isRecycled || src.width <= 1 || src.height <= 1) return null
+        val cached = cache.get(keyFor(src))
+        return cached?.takeIf { !it.isRecycled }
+    }
+
+    fun getOrRequest(
+        src: AndroidBitmap,
+        coverPath: String? = null,
+        allowStartBake: Boolean = true,
+        urgent: Boolean = true,
+    ): AndroidBitmap? {
         if (src.isRecycled || src.width <= 1 || src.height <= 1) return null
         val key = keyFor(src)
         val cached = cache.get(key)
         if (cached != null && !cached.isRecycled) return cached
+        if (!allowStartBake) return null
         if (inFlight.add(key)) {
             bakeScope.launch {
                 try {
-                    val baked = bakePermits.withPermit {
-                        runCatching { bakeMangaHalftonePlate(src) }.getOrNull()
+                    if (!urgent) {
+                        com.squartor.reader.AppInteractionQuietGate.awaitQuiet()
+                    }
+                    val permitPool = if (urgent) bakePermits else offscreenBakePermits
+                    val baked = permitPool.withPermit {
+                        if (!urgent) {
+                            com.squartor.reader.AppInteractionQuietGate.awaitQuiet()
+                        }
+                        runCatching { bakeMangaHalftonePlate(src, coverPath = coverPath, allowHwReadback = urgent) }.getOrNull()
                     }
                     if (baked != null) {
                         cache.put(key, baked)
                         scheduleTickBump()
+                    }
+                    if (!urgent) {
+                        // Gentle breather between off-screen plates prevents 140MB simultaneous heap
+                        // spikes & Mark-Compact GC pauses from colliding with early user interactions.
+                        delay(36L)
                     }
                 } finally {
                     inFlight.remove(key)
@@ -190,12 +216,53 @@ internal object StatsMangaHalftoneCache {
         return null
     }
 
-    fun prewarm(bitmaps: Collection<ImageBitmap?>) {
+    fun prewarm(
+        bitmaps: Collection<ImageBitmap?>,
+        urgent: Boolean = true,
+    ) {
         for (img in bitmaps) {
             if (img != null) {
-                getOrRequest(img.asAndroidBitmap())
+                getOrRequest(img.asAndroidBitmap(), allowStartBake = true, urgent = urgent)
             }
         }
+    }
+
+    fun prewarmWithPaths(
+        entries: Collection<Pair<ImageBitmap, String?>>,
+        urgent: Boolean = true,
+    ) {
+        for ((img, path) in entries) {
+            getOrRequest(img.asAndroidBitmap(), coverPath = path, allowStartBake = true, urgent = urgent)
+        }
+    }
+
+    /**
+     * Decodes a bounded (`<= 600px`) software `ARGB_8888` bitmap directly from local disk on CPU so
+     * baking halftone plates for `Bitmap.Config.HARDWARE` thumbnails NEVER triggers
+     * `RenderProxy#copyHWBitmapInto` / `RenderThread copyImageInto` readbacks!
+     */
+    internal fun decodeBoundedSoftwareFromPath(coverPath: String?): AndroidBitmap? {
+        val path = coverPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val file = java.io.File(path)
+        if (!file.isFile || !file.canRead()) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            val rawW = bounds.outWidth
+            val rawH = bounds.outHeight
+            if (rawW <= 1 || rawH <= 1) return@runCatching null
+            var sample = 1
+            val maxDim = maxOf(rawW, rawH)
+            while (maxDim / (sample * 2) >= 420) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = AndroidBitmap.Config.ARGB_8888
+                inMutable = false
+            }
+            BitmapFactory.decodeFile(path, opts)
+        }.getOrNull()
     }
 
     fun cachedKb(): Int = cache.size()
@@ -242,12 +309,23 @@ internal object StatsMangaHalftoneCache {
         }
     }
 
-    internal fun bakeMangaHalftonePlate(src: AndroidBitmap): AndroidBitmap? {
+    internal fun bakeMangaHalftonePlate(
+        src: AndroidBitmap,
+        coverPath: String? = null,
+        allowHwReadback: Boolean = true,
+    ): AndroidBitmap? {
         if (src.isRecycled || src.width <= 1 || src.height <= 1) return null
-        val readableSrc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             src.config == AndroidBitmap.Config.HARDWARE
-        ) {
-            src.copy(AndroidBitmap.Config.ARGB_8888, false) ?: return null
+        val readableSrc = if (isHardware) {
+            decodeBoundedSoftwareFromPath(coverPath) ?: run {
+                // Only fall back to HWUI RenderThread readback when no local disk cover exists
+                // (e.g. online-only transient covers) and never during an active touch gesture.
+                if (!allowHwReadback && com.squartor.reader.AppInteractionQuietGate.isInteractionBusy()) {
+                    return null
+                }
+                src.copy(AndroidBitmap.Config.ARGB_8888, false) ?: return null
+            }
         } else {
             src
         }
@@ -504,14 +582,16 @@ internal fun premeasurePosterTileLabels(
 ): Map<String, PremeasuredTileLabels> {
     val out = HashMap<String, PremeasuredTileLabels>(macroTiles.size)
     val labelZoom = restingZoom.coerceAtLeast(0.12f)
+    val groutPx = with(density) { 1.dp.toPx().roundToInt().toFloat().coerceAtLeast(1f) }
     for (mt in macroTiles) {
         val unit = unitById[mt.sourceId] ?: continue
-        val screenTileW = mt.width * labelZoom
-        val screenTileH = mt.height * labelZoom
+        val screenTileW = (mt.width * labelZoom - groutPx * 2f).coerceAtLeast(1f)
+        val screenTileH = (mt.height * labelZoom - groutPx * 2f).coerceAtLeast(1f)
         val tileWDp = screenTileW / density.density
         val tileHDp = screenTileH / density.density
-        if (tileWDp < 68f || tileHDp < 56f) continue
+        if (tileWDp < 64f || tileHDp < 52f) continue
         val hPadPx = with(density) { (if (tileWDp >= 110f) 8.dp else 5.dp).toPx() }
+        val vPadPx = with(density) { (if (tileWDp >= 110f) 7.dp else 5.dp).toPx() }
         val maxTextW = (screenTileW - hPadPx * 2f).roundToInt().coerceAtLeast(24)
         val sizeBucket = when {
             tileWDp >= 210f -> 4
@@ -532,7 +612,7 @@ internal fun premeasurePosterTileLabels(
             convertAppTraditionalToSimplified,
         )
         val memoKey = if (memoCache != null) {
-            "v3|${mt.sourceId}|$resolvedTitle|${unit.seconds}|${unit.volumeCount}|${maxTextW / 4}|$sizeBucket|$hasSub|$hasBadge"
+            "v4|${mt.sourceId}|$resolvedTitle|${unit.seconds}|${unit.volumeCount}|${maxTextW / 4}|$sizeBucket|$hasSub|$hasBadge"
         } else {
             null
         }
@@ -594,7 +674,13 @@ internal fun premeasurePosterTileLabels(
         } else {
             null
         }
-        val entry = PremeasuredTileLabels(titleLayout, subLayout, badgeLayout)
+        val entry = PremeasuredTileLabels(
+            titleLayout = titleLayout,
+            subLayout = subLayout,
+            badgeLayout = badgeLayout,
+            padHPx = hPadPx,
+            padVPx = vPadPx,
+        )
         if (memoKey != null && memoCache != null) {
             if (memoCache.size >= 220) {
                 memoCache.clear()
@@ -787,6 +873,7 @@ private fun DrawScope.drawSinglePosterTileFloat(
     echoFilterSpec: StatsEchoFilterVisualSpec,
     palette: AppPalette,
     metrics: StatsPosterTileDrawMetrics,
+    allowHalftoneBake: Boolean = true,
 ) {
     // Pure background grout inset (2.dp opaque #0A0B0F wall seam between tiles) eliminates
     // all sub-pixel Stroke border shimmering during 144Hz zoom/pan while matching Pass 1 <-> Pass 3
@@ -810,10 +897,23 @@ private fun DrawScope.drawSinglePosterTileFloat(
         0f
     }
     val activeAndroidColorFilter = if (echoFade > 0.005f) echoFilterSpec.androidColorFilter else null
-    val resolvedBaseSpineColor = if (echoFade > 0.01f && echoFilterSpec.fallbackDesatMix > 0.01f) {
-        lerpColor(unit.spineColor, Color(0xFF252834), echoFilterSpec.fallbackDesatMix * echoFade)
+    val isCoverlessBook = StatsTypographicCoverCache.isCoverlessForStatsPoster(unit.leadBook)
+    val coverlessGradColors = if (isCoverlessBook) {
+        StatsTypographicCoverCache.resolveBaseGradientColors(unit.leadBook.id, palette.primary)
     } else {
-        unit.spineColor
+        null
+    }
+    val rawBaseTopColor = coverlessGradColors?.first ?: unit.spineColor
+    val rawBaseBottomColor = coverlessGradColors?.second ?: Color(0xFF171922)
+    val resolvedBaseSpineColor = if (echoFade > 0.01f && echoFilterSpec.fallbackDesatMix > 0.01f) {
+        lerpColor(rawBaseTopColor, Color(0xFF252834), echoFilterSpec.fallbackDesatMix * echoFade)
+    } else {
+        rawBaseTopColor
+    }
+    val resolvedBaseBottomColor = if (echoFade > 0.01f && echoFilterSpec.fallbackDesatMix > 0.01f) {
+        lerpColor(rawBaseBottomColor, Color(0xFF151820), echoFilterSpec.fallbackDesatMix * echoFade)
+    } else {
+        rawBaseBottomColor
     }
 
     clipRect(left = drawL, top = drawT, right = drawR, bottom = drawB) {
@@ -860,7 +960,12 @@ private fun DrawScope.drawSinglePosterTileFloat(
             scratch.dstRectF.set(imgLeft, imgTop, imgLeft + imgW, imgTop + imgH)
             val androidBmp = coverBmp.asAndroidBitmap()
             val mangaPlateBmp = if (echoFade > 0.005f && echoFilterSpec.isMangaInkStyle) {
-                StatsMangaHalftoneCache.getOrRequest(androidBmp)
+                StatsMangaHalftoneCache.getOrRequest(
+                    src = androidBmp,
+                    coverPath = unit.leadBook.coverPath,
+                    allowStartBake = allowHalftoneBake,
+                    urgent = allowHalftoneBake,
+                )
             } else {
                 null
             }
@@ -915,10 +1020,13 @@ private fun DrawScope.drawSinglePosterTileFloat(
                 brush = Brush.linearGradient(
                     colors = listOf(
                         resolvedBaseSpineColor.copy(alpha = alphaFactor),
-                        Color(0xFF171922).copy(alpha = alphaFactor),
+                        resolvedBaseBottomColor.copy(alpha = alphaFactor),
                     ),
                     start = Offset(drawL, drawT),
-                    end = Offset(drawR, drawB),
+                    end = Offset(
+                        if (isCoverlessBook) drawL + wF * 0.75f else drawR,
+                        drawB,
+                    ),
                 ),
                 topLeft = Offset(drawL, drawT),
                 size = Size(wF, hF),
@@ -996,8 +1104,8 @@ private fun DrawScope.drawSinglePosterTileFloat(
                 )
             }
             if (!isFocusedTile && badgeA > 0.01f) {
-                val padH = if (tileWDp >= 110f) metrics.padHLargePx else metrics.padHSmallPx
-                val padV = if (tileWDp >= 110f) metrics.padVLargePx else metrics.padVSmallPx
+                val padH = if (labels.padHPx > 0f) labels.padHPx else if (tileWDp >= 110f) metrics.padHLargePx else metrics.padHSmallPx
+                val padV = if (labels.padVPx > 0f) labels.padVPx else if (tileWDp >= 110f) metrics.padVLargePx else metrics.padVSmallPx
                 val subLayout = labels.subLayout
                 val availW = (wF - padH * 2f).coerceAtLeast(1f)
                 val contentMaxW = maxOf(
@@ -1165,6 +1273,7 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
     echoFilterSpec: StatsEchoFilterVisualSpec,
     palette: AppPalette,
     metrics: StatsPosterTileDrawMetrics,
+    allowHalftoneBake: Boolean = true,
 ) {
     val safeZ = camZoom.coerceAtLeast(0.08f)
     val invZ = 1f / safeZ
@@ -1270,6 +1379,7 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
                 echoFilterSpec = echoFilterSpec,
                 palette = palette,
                 metrics = metrics,
+                allowHalftoneBake = allowHalftoneBake,
             )
         }
     }
@@ -1300,34 +1410,45 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
                 val la = layerAlpha * labelFade * zoomLabelFade
                 if (la <= 0.01f) continue
                 clipRect(left = lF, top = tF, right = rF, bottom = bF) {
-                    val padH = if (liveTileWDp >= 110f) metrics.padHLargePx else metrics.padHSmallPx
-                    val padV = if (liveTileWDp >= 110f) metrics.padVLargePx else metrics.padVSmallPx
+                    // Lock padding & text reference bounds to the tile's resting bucket so neighbor
+                    // labels NEVER flip `8dp <-> 5dp` or jump during camera focus zoom-in/out, while
+                    // keeping `drawText` at constant 1.0x resting scale (never scale text continuously
+                    // with `safeZ / baseZoom`, which thrashes Skia's CPU glyph atlas every frame at 144Hz!).
+                    val padH = if (labels.padHPx > 0f) labels.padHPx else if (baseTileWDp >= 110f) metrics.padHLargePx else metrics.padHSmallPx
+                    val padV = if (labels.padVPx > 0f) labels.padVPx else if (baseTileWDp >= 110f) metrics.padVLargePx else metrics.padVSmallPx
+                    val refW = if (isFocusing) (tile.width * baseZoom - groutScreenPx * 2f).coerceAtLeast(1f) else wF
+                    val refH = if (isFocusing) (tile.height * baseZoom - groutScreenPx * 2f).coerceAtLeast(1f) else hF
                     val subLayout = labels.subLayout
-                    val availW = (wF - padH * 2f).coerceAtLeast(1f)
+                    val availW = (refW - padH * 2f).coerceAtLeast(1f)
                     val contentMaxW = maxOf(
                         labels.titleLayout.size.width.toFloat(),
                         subLayout?.size?.width?.toFloat() ?: 0f,
                     ).coerceAtLeast(1f)
                     val totalTextH = labels.titleLayout.size.height.toFloat() +
                         (subLayout?.let { it.size.height.toFloat() + metrics.subGapPx } ?: 0f)
-                    val availH = (hF - padV * 2f).coerceAtLeast(1f)
+                    val availH = (refH - padV * 2f).coerceAtLeast(1f)
                     val scaleW = (availW / contentMaxW).coerceAtMost(1f)
                     val scaleH = if (totalTextH > availH * 0.56f) ((availH * 0.56f) / totalTextH).coerceAtMost(1f) else 1f
                     val textScale = minOf(scaleW, scaleH).coerceIn(0.42f, 1f)
-                    withTransform({
-                        if (textScale < 0.998f) {
-                            scale(scaleX = textScale, scaleY = textScale, pivot = Offset(lF + padH, bF - padV))
-                        }
-                    }) {
+                    val drawTileLabels: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
                         var cursorBottom = bF - padV
                         val subH = subLayout?.let { it.size.height + metrics.subGapPx } ?: 0f
-                        if (subLayout != null && (cursorBottom - subH - labels.titleLayout.size.height) >= tF + padV - (hF * (1f / textScale - 1f))) {
+                        if (subLayout != null && (cursorBottom - subH - labels.titleLayout.size.height) >= bF - refH + padV - (refH * (1f / textScale - 1f))) {
                             val subY = cursorBottom - subLayout.size.height
                             drawText(subLayout, topLeft = Offset(lF + padH, subY), alpha = la)
                             cursorBottom = subY - metrics.subGapPx
                         }
                         val titleY = cursorBottom - labels.titleLayout.size.height
                         drawText(labels.titleLayout, topLeft = Offset(lF + padH, titleY), alpha = la)
+                    }
+                    if (textScale < 0.998f) {
+                        withTransform({
+                            scale(scaleX = textScale, scaleY = textScale, pivot = Offset(lF + padH, bF - padV))
+                        }) {
+                            drawTileLabels()
+                        }
+                    } else {
+                        drawTileLabels()
                     }
                     labels.badgeLayout?.let { badge ->
                         val bw = badge.size.width + metrics.badgePadHPx * 2f
@@ -1337,7 +1458,7 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
                         val baseBy = tile.y * baseZoom + basePanY + groutScreenPx + metrics.badgeOffsetPx
                         val badgeSafe = ((baseBy - metrics.topInsetPx * 0.70f) / (metrics.topInsetPx * 0.30f).coerceAtLeast(1f)).coerceIn(0f, 1f)
                         val ba = la * badgeSafe
-                        if (ba > 0.01f && bw + metrics.badgeOffsetPx * 2f <= wF) {
+                        if (ba > 0.01f && bw + metrics.badgeOffsetPx * 2f <= refW) {
                             drawRoundRect(
                                 color = Color(0x980A0C12).copy(alpha = 0.60f * ba),
                                 topLeft = Offset(bx, by),
@@ -1408,6 +1529,7 @@ internal fun DrawScope.drawLayerVisiblePosterTiles(
                 echoFilterSpec = echoFilterSpec,
                 palette = palette,
                 metrics = metrics,
+                allowHalftoneBake = allowHalftoneBake,
             )
         }
     }

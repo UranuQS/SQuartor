@@ -280,6 +280,7 @@ internal fun LiquidDockBatchRow(
     dangerTint: Color,
     onBatchSelectAll: () -> Unit,
     onBatchMoveToShelf: () -> Unit,
+    onBatchReadingStatus: () -> Unit = {},
     onBatchEditSingleBook: () -> Unit = {},
     onBatchMergeSeries: () -> Unit,
     onBatchEditAnnotation: () -> Unit = {},
@@ -348,6 +349,19 @@ internal fun LiquidDockBatchRow(
                 onClick = {
                     performConfirmHaptic()
                     onBatchMoveToShelf()
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+            DockBatchActionSlot(
+                icon = SquartorIcons.Flag,
+                label = "阅读状态",
+                tint = inactiveColor,
+                enabled = batchInteractive && batchHasSelection,
+                onClick = {
+                    performConfirmHaptic()
+                    onBatchReadingStatus()
                 },
                 modifier = Modifier
                     .weight(1f)

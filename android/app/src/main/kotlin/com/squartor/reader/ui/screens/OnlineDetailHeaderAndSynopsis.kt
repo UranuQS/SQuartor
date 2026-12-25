@@ -8,13 +8,18 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import kotlin.math.roundToInt
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -28,7 +33,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -45,6 +49,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
+import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -180,6 +185,7 @@ internal fun OnlineDetailHeroCoverSection(
     displayAuthor: String,
     displayUpdateTime: String,
     topInset: Dp,
+    windowWidthPx: Float = 0f,
     windowHeightDp: Dp,
     heroCoverWidthDp: Dp,
     @Suppress("UNUSED_PARAMETER") canvasBg: Color,
@@ -196,6 +202,10 @@ internal fun OnlineDetailHeroCoverSection(
     @Suppress("UNUSED_PARAMETER") chipGlassBg: Color = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFF1F2F6),
     onTagCopied: (String) -> Unit = {},
     onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit = { _, _, _ -> },
+    onTagTapMenu: ((sourceKey: String, namespace: String, tag: String, anchorBoundsInRoot: Rect, edgeMask: com.squartor.reader.ui.glass.TagStripEdgeMask?) -> Unit)? = null,
+    hiddenTagKey: String? = null,
+    hiddenTagAlphaProvider: (() -> Float)? = null,
+    onHiddenTagBoundsUpdated: ((Rect) -> Unit)? = null,
     inShelf: Boolean = false,
     actionBusy: Boolean = false,
     pendingAutoStartReading: Boolean = false,
@@ -423,7 +433,14 @@ internal fun OnlineDetailHeroCoverSection(
             val titleMeasurer = rememberTextMeasurer()
             val densityLocal = LocalDensity.current
 
-            BoxWithConstraints(
+            val maxWidthPx = if (windowWidthPx > 0f) {
+                (windowWidthPx - with(densityLocal) { (heroCoverWidthDp + 46.dp).toPx() })
+                    .roundToInt()
+                    .coerceAtLeast(1)
+            } else {
+                with(densityLocal) { 210.dp.toPx() }.roundToInt().coerceAtLeast(1)
+            }
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .padding(top = headerMetrics.rightColumnTopPaddingDp)
@@ -434,7 +451,6 @@ internal fun OnlineDetailHeroCoverSection(
                         translationY = if (suppressCloseHeroFlight) 0f else (1f - ca) * 14f
                     },
             ) {
-                val maxWidthPx = constraints.maxWidth.coerceAtLeast(1)
                 val detailUiFontFamily = LocalTextStyle.current.fontFamily
                 val titleStyle = TextStyle(
                     fontFamily = detailUiFontFamily,
@@ -534,6 +550,10 @@ internal fun OnlineDetailHeroCoverSection(
                             maxRows = maxTagRows,
                             onTagCopied = onTagCopied,
                             onComicTagClicked = onComicTagClicked,
+                            onTagTapMenu = onTagTapMenu,
+                            hiddenTagKey = hiddenTagKey,
+                            hiddenTagAlphaProvider = hiddenTagAlphaProvider,
+                            onHiddenTagBoundsUpdated = onHiddenTagBoundsUpdated,
                         )
                     }
                 }
@@ -575,43 +595,104 @@ private fun OnlineDetailInlineRightTagStrip(
     maxRows: Int = 2,
     onTagCopied: (String) -> Unit,
     onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
+    onTagTapMenu: ((sourceKey: String, namespace: String, tag: String, anchorBoundsInRoot: Rect, edgeMask: com.squartor.reader.ui.glass.TagStripEdgeMask?) -> Unit)? = null,
+    hiddenTagKey: String? = null,
+    hiddenTagAlphaProvider: (() -> Float)? = null,
+    onHiddenTagBoundsUpdated: ((Rect) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val blockedTags = com.squartor.reader.ui.glass.LocalReadingStyle.current.blockedTags
+    val edgeMaskResolverRef = remember { arrayOf<(() -> com.squartor.reader.ui.glass.TagStripEdgeMask?)>({ null }) }
 
     @Composable
     fun TagChip(tagNamespace: String, tag: String) {
         val displayTag = tag.displayAppZh()
-        Box(
-            contentAlignment = Alignment.Center,
+        val isBlocked = remember(tag, blockedTags) {
+            com.squartor.reader.model.ContentBlockingFilter.isTagBlocked(tag, blockedTags)
+        }
+        val chipKey = "$tagNamespace::$tag"
+        val chipCoordsRef = remember(tagNamespace, tag) { arrayOfNulls<LayoutCoordinates>(1) }
+        val animatedTagTextColor by animateColorAsState(
+            targetValue = if (isBlocked) chipTextColor.copy(alpha = 0.56f) else chipTextColor,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "tagChipBlockedTextColor",
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .height(24.dp)
+                .graphicsLayer {
+                    if (hiddenTagKey != null && hiddenTagKey == chipKey) {
+                        alpha = hiddenTagAlphaProvider?.invoke()?.coerceIn(0f, 1f) ?: 1f
+                    }
+                }
+                .onPlaced { coords ->
+                    chipCoordsRef[0] = coords
+                    if (hiddenTagKey != null && hiddenTagKey == chipKey && coords.isAttached) {
+                        val live = coords.unclippedBoundsInRoot()
+                        if (!live.isEmpty) onHiddenTagBoundsUpdated?.invoke(live)
+                    }
+                }
                 .clip(CircleShape)
                 .combinedClickable(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onComicTagClicked(sourceKey, tagNamespace, tag)
+                        val anchor = chipCoordsRef[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+                        if (onTagTapMenu != null && anchor != null && !anchor.isEmpty) {
+                            onTagTapMenu(sourceKey, tagNamespace, tag, anchor, edgeMaskResolverRef[0]())
+                        } else {
+                            onComicTagClicked(sourceKey, tagNamespace, tag)
+                        }
                     },
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        runCatching {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText(if (isLightNovel) "novel_tag" else "comic_tag", displayTag))
+                        if (onTagTapMenu != null) {
+                            onComicTagClicked(sourceKey, tagNamespace, tag)
+                        } else {
+                            runCatching {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText(if (isLightNovel) "novel_tag" else "comic_tag", displayTag))
+                            }
+                            onTagCopied("已复制「$displayTag」")
                         }
-                        onTagCopied("已复制「$displayTag」")
                     },
                 )
                 .background(chipGlassBg, CircleShape)
                 .padding(horizontal = 10.dp),
         ) {
+            AnimatedVisibility(
+                visible = isBlocked,
+                enter = expandHorizontally(
+                    expandFrom = Alignment.Start,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                ) + fadeIn(tween(durationMillis = 160)),
+                exit = shrinkHorizontally(
+                    shrinkTowards = Alignment.Start,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                ) + fadeOut(tween(durationMillis = 140)),
+                label = "tagChipBlockedDot",
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF453A)),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+            }
             Text(
                 text = displayTag,
                 style = TextStyle(
                     fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
-                    color = chipTextColor,
+                    color = animatedTagTextColor,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
+                    textDecoration = if (isBlocked) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
                     shadow = chipTextShadow,
                 ),
                 maxLines = 1,
@@ -624,6 +705,7 @@ private fun OnlineDetailInlineRightTagStrip(
         cleanTags.size <= 6 &&
         cleanTags.sumOf { it.second.length } <= 20
     if (useCompactFlowRow) {
+        edgeMaskResolverRef[0] = { null }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -646,9 +728,37 @@ private fun OnlineDetailInlineRightTagStrip(
         }
     }
     val hasHorizontalOverflow = scrollState.maxValue in 1 until Int.MAX_VALUE
+    val stripCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    edgeMaskResolverRef[0] = {
+        val maxScroll = scrollState.maxValue
+        val stripCoords = stripCoordsRef[0]?.takeIf { it.isAttached }
+        if (maxScroll in 1 until Int.MAX_VALUE && stripCoords != null) {
+            val stripBounds = stripCoords.unclippedBoundsInRoot()
+            val w = stripBounds.width
+            if (w > 1f) {
+                val fadePx = with(density) { 24.dp.toPx() }
+                val rampPx = (fadePx * 0.45f).coerceAtLeast(1f)
+                val leftFrac = (scrollState.value / rampPx).coerceIn(0f, 1f)
+                val rightFrac = ((maxScroll - scrollState.value).coerceAtLeast(0) / rampPx).coerceIn(0f, 1f)
+                val leftW = (fadePx * leftFrac).coerceAtMost(w * 0.30f)
+                val rightW = (fadePx * rightFrac).coerceAtMost(w * 0.30f)
+                com.squartor.reader.ui.glass.TagStripEdgeMask(
+                    stripLeftInRoot = stripBounds.left,
+                    stripRightInRoot = stripBounds.right,
+                    leftFadeWidthPx = leftW,
+                    rightFadeWidthPx = rightW,
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .onPlaced { coords -> stripCoordsRef[0] = coords }
             .graphicsLayer {
                 if (hasHorizontalOverflow) {
                     compositingStrategy = CompositingStrategy.Offscreen
@@ -799,6 +909,7 @@ internal fun OnlineDetailActionRow(
         // Dominant Start / Continue Reading CTA Capsule:
         // Keep full cover-harmonized primarySolidBg from Frame 0 (ZERO muddy-to-bright color snap when chapters finish loading!).
         val showCtaSpinner = actionBusy || (pendingAutoStartReading && loadedDetails == null)
+        val onPrimarySolidInk = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(primarySolidBg)
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -818,7 +929,7 @@ internal fun OnlineDetailActionRow(
                     },
                     shape = CircleShape,
                     tier = GlassPressTier.CapsuleItem,
-                    isDarkSurface = true,
+                    isDarkSurface = onPrimarySolidInk == Color.White,
                 )
                 .clip(CircleShape)
                 .background(primarySolidBg)
@@ -826,7 +937,7 @@ internal fun OnlineDetailActionRow(
         ) {
             if (showCtaSpinner) {
                 LiquidGlassActivityIndicator(
-                    color = Color.White,
+                    color = onPrimarySolidInk,
                     modifier = Modifier.size(18.dp),
                 )
             } else {
@@ -837,7 +948,7 @@ internal fun OnlineDetailActionRow(
                     Icon(
                         imageVector = SquartorIcons.PlayArrow,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = onPrimarySolidInk,
                         modifier = Modifier.size(20.dp),
                     )
                     val novelEmptyChapters = isLightNovel && loadedDetails != null && loadedDetails.chapters.isEmpty()
@@ -862,7 +973,7 @@ internal fun OnlineDetailActionRow(
                     ) { labelText ->
                         Text(
                             text = labelText,
-                            color = Color.White,
+                            color = onPrimarySolidInk,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -904,6 +1015,7 @@ internal fun OnlineDetailSynopsisSection(
     synopsisExpanded: Boolean,
     onToggleSynopsis: () -> Unit,
     palette: AppPalette,
+    windowWidthPx: Float = 0f,
     detailContentRevealAlphaProvider: () -> Float,
 ) {
     // ── Optional Compact Collapsible Synopsis on Open Canvas (ZERO box!) ──
@@ -937,7 +1049,13 @@ internal fun OnlineDetailSynopsisSection(
             ),
         exit = ExitTransition.None,
     ) {
-        BoxWithConstraints(
+        val densityLocal = LocalDensity.current
+        val maxWidthPx = if (windowWidthPx > 0f) {
+            (windowWidthPx - with(densityLocal) { 32.dp.toPx() }).roundToInt().coerceAtLeast(1)
+        } else {
+            with(densityLocal) { 328.dp.toPx() }.roundToInt().coerceAtLeast(1)
+        }
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 2.dp)
@@ -945,7 +1063,6 @@ internal fun OnlineDetailSynopsisSection(
                     alpha = detailContentRevealAlphaProvider()
                 },
         ) {
-            val maxWidthPx = constraints.maxWidth.coerceAtLeast(1)
             val collapsedMeasure = remember(shownDesc, maxWidthPx, synopsisStyle) {
                 synopsisMeasurer.measure(
                     text = shownDesc,
@@ -955,17 +1072,29 @@ internal fun OnlineDetailSynopsisSection(
                     constraints = Constraints(maxWidth = maxWidthPx),
                 )
             }
-            val fullMeasure = remember(shownDesc, maxWidthPx, synopsisStyle) {
-                synopsisMeasurer.measure(
-                    text = shownDesc,
-                    style = synopsisStyle,
-                    maxLines = Int.MAX_VALUE,
-                    constraints = Constraints(maxWidth = maxWidthPx),
-                )
+            // Defer full multi-paragraph StaticLayout measurement until the user actually expands
+            // the synopsis (saves a redundant Frame-0 TextLayout pass when collapsed).
+            val needFullMeasureState = remember(synopsisExpanded) {
+                androidx.compose.runtime.derivedStateOf {
+                    synopsisExpanded || expandFracState.value > 0.001f
+                }
+            }
+            val needFullMeasure = needFullMeasureState.value
+            val fullMeasure = remember(shownDesc, maxWidthPx, synopsisStyle, collapsedMeasure, needFullMeasure) {
+                if (!collapsedMeasure.hasVisualOverflow || !needFullMeasure) {
+                    collapsedMeasure
+                } else {
+                    synopsisMeasurer.measure(
+                        text = shownDesc,
+                        style = synopsisStyle,
+                        maxLines = Int.MAX_VALUE,
+                        constraints = Constraints(maxWidth = maxWidthPx),
+                    )
+                }
             }
             val hMin = collapsedMeasure.size.height.coerceAtLeast(1)
             val hMax = fullMeasure.size.height.coerceAtLeast(hMin)
-            val hasOverflow = fullMeasure.lineCount > 2 && hMax > hMin
+            val hasOverflow = collapsedMeasure.hasVisualOverflow || (fullMeasure.lineCount > 2 && hMax > hMin)
             val synopsisInk = if (palette.isLight) Color(0xFF3E444F) else palette.muted
             val featherBg = palette.unifiedCanvasBackground
             Box(

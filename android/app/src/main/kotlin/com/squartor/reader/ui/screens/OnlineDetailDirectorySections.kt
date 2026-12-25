@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.comic.VeneraComicChapter
+import com.squartor.reader.comic.VeneraComicComment
 import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.novel.OnlineNovelDetails
@@ -482,6 +483,7 @@ private fun OnlineDetailChapterGroupRow(
     // Color.White by deriveHeroActionPalette) so selected `单行本` / `连载话` pills match the
     // `继续阅读` CTA button 1:1 instead of falling back to global app theme pink/rose.
     val solidAccentFill = palette.primary
+    val solidAccentOnInk = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill)
     Column(modifier = Modifier.fillMaxWidth()) {
         Spacer(modifier = Modifier.height(11.dp))
         Row(
@@ -498,7 +500,7 @@ private fun OnlineDetailChapterGroupRow(
                 } else {
                     if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.055f)
                 }
-                val targetFg = if (isSel) Color.White else palette.muted
+                val targetFg = if (isSel) solidAccentOnInk else palette.muted
                 val bgColor = if (!interactive) {
                     targetBg
                 } else {
@@ -914,6 +916,9 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
     onRetryDetail: () -> Unit,
     onRetryComments: () -> Unit,
     onLoadMoreComments: () -> Unit,
+    commentRepliesMap: Map<String, CommentRepliesThreadState> = emptyMap(),
+    onToggleCommentReplies: ((VeneraComicComment) -> Unit)? = null,
+    onLoadMoreCommentReplies: ((VeneraComicComment) -> Unit)? = null,
     onStartReading: (Int, Rect?, AnnotationHeroCardSpec?) -> Unit,
 ) {
     if (effectiveLowerTab == 1) {
@@ -985,6 +990,9 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                         isDark = isDark,
                         dividerColor = dividerInk,
                         onJumpToParent = onJumpToParentComment,
+                        repliesThread = if (isLightNovel) null else commentRepliesMap[cm.id],
+                        onToggleReplies = if (isLightNovel || onToggleCommentReplies == null) null else ({ onToggleCommentReplies(cm) }),
+                        onLoadMoreReplies = if (isLightNovel || onLoadMoreCommentReplies == null) null else ({ onLoadMoreCommentReplies(cm) }),
                     )
                 }
             }

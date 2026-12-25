@@ -25,7 +25,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -447,61 +446,15 @@ internal fun rememberHeroSeamlessCoverFlightState(
             null
         }
     }
-    // For online web comics: if Detail Page prefetched Chapter Page 1 into RAM, enable seamless Hero zoom
-    // straight into crisp Page 1 (zero blurry low-res thumbnail showcase!), with exact Frame-0 scroll target!
-    val prefetchedWebComicPage1 = remember(readerBook.id, readerBook.currentChapterIndex) {
-        if (readerBook.format == BookFormat.webComic) {
-            val meta = readerBook.remoteComicMeta
-            val targetCh = readerBook.currentChapterIndex.coerceIn(0, (readerBook.chapters.size - 1).coerceAtLeast(0))
-            val epId = readerBook.chapters.getOrNull(targetCh)?.href
-            if (meta != null) {
-                com.squartor.reader.comic.WebComicStreamEngine
-                    .getPrefetchedFirstPageBitmap(meta.sourceKey, meta.comicId, epId)
-                    ?.asImageBitmap()
-            } else {
-                null
-            }
-        } else {
-            null
-        }
-    }
-    val webComicScrollFrame0Target = remember(
-        readerBook.id,
-        prefetchedWebComicPage1,
-        effectiveReaderStyle.readingFlow.isPaged,
-        screenW,
-    ) {
-        if (readerBook.format == BookFormat.webComic &&
-            prefetchedWebComicPage1 != null &&
-            !effectiveReaderStyle.readingFlow.isPaged
-        ) {
-            val page1Aspect = if (prefetchedWebComicPage1.height > 0) {
-                (prefetchedWebComicPage1.width.toFloat() / prefetchedWebComicPage1.height.toFloat()).coerceIn(0.20f, 4.0f)
-            } else {
-                coverAspect.coerceIn(0.25f, 4.0f)
-            }
-            val fullW = screenW.coerceAtLeast(1f)
-            val fullH = (fullW / page1Aspect).coerceAtLeast(1f)
-            HeroCoverTarget(
-                imageSrc = PREDICTED_COVER_TARGET_SENTINEL,
-                rect = Rect(0f, 0f, fullW, fullH),
-                cornerRadiusDp = 0f,
-            )
-        } else {
-            null
-        }
-    }
-    val effectiveInitialCoverTarget = preloadedCoverTarget ?: webComicScrollFrame0Target
-    val seamlessSupported = readerBook.format != BookFormat.webComic || prefetchedWebComicPage1 != null
+    // Online comics (`webComic`) open to an interior chapter page (and in scroll mode stack Page 1 + Page 2 +
+    // footer vertically), NOT the series color book cover. Keep `webComic` on the clean non-seamless card morph
+    // path so open never exposes a dark void or misaligned narrow Page 1, and close never hides Page 2 into black.
+    val seamlessSupported = readerBook.format != BookFormat.webComic
     val state = remember(readerBook.id, seamlessSupported) {
         HeroSeamlessCoverFlightState(
-            initialTarget = if (seamlessSupported) effectiveInitialCoverTarget else null,
+            initialTarget = if (seamlessSupported) preloadedCoverTarget else null,
             seamlessSupported = seamlessSupported,
-        ).also { s ->
-            if (prefetchedWebComicPage1 != null) {
-                s.liveCoverBitmapState = prefetchedWebComicPage1
-            }
-        }
+        )
     }
 
     LaunchedEffect(readerBook.id, isClosingNow, state.seamlessOpenAllowed) {
@@ -649,6 +602,7 @@ internal fun computeHeroCoverBoxFrameState(
     showcaseCornerPx: Float,
     resolveLiveStartRect: () -> Rect,
     resolveEffectiveStartCornerPx: () -> Float,
+    flushCardFillCoverOnOpen: Boolean = false,
 ): Boolean {
     val seamlessBlend = if (isSeamlessActive && targetRect != null) {
         if (!closing) seamlessBlendRaw.coerceIn(0f, 1f) else 1f
@@ -725,7 +679,7 @@ internal fun computeHeroCoverBoxFrameState(
             d[HeroGeo.COVER_CORNER] = heroFlightLerpFloat(nonSeamlessCorner, effectiveCorner, seamlessBlend)
             d[HeroGeo.COVER_SCALE] = curUniformScale
             d[HeroGeo.BLEND] = seamlessBlend
-        } else if (!closing) {
+        } else if (!closing && !flushCardFillCoverOnOpen) {
             // Non-seamless open: smoothly enlarge cover to full centered reading-page scale
             // on the paper while loading, then crossfade cleanly into book content once ready.
             val showcaseRect = computeFittedCoverRectInBox(
@@ -759,7 +713,11 @@ internal fun computeHeroCoverBoxFrameState(
             d[HeroGeo.COVER_TOP] = nsCy - nsH * 0.5f
             d[HeroGeo.COVER_W] = nsW
             d[HeroGeo.COVER_H] = nsH
-            d[HeroGeo.COVER_CORNER] = heroFlightLerpFloat(effectiveStartCorner, showcaseCornerPx, tAvg).coerceAtLeast(0f)
+            d[HeroGeo.COVER_CORNER] = if (flushCardFillCoverOnOpen && !closing) {
+                cardCorner
+            } else {
+                heroFlightLerpFloat(effectiveStartCorner, showcaseCornerPx, tAvg).coerceAtLeast(0f)
+            }
             d[HeroGeo.COVER_SCALE] = nsScale
             d[HeroGeo.BLEND] = 0f
         }

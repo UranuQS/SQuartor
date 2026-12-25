@@ -220,13 +220,13 @@ internal fun ReaderChapterAndBitmapLookaheadEffect(
                     } else {
                         emptyList()
                     }
-                    // Restrict GPU super-res pre-baking to immediate neighbors [center-1..center+2]
-                    // (~24MB << 64MB LRU) so prefetch can never LRU-thrash or spin on failed pages.
+                    // Restrict GPU super-res pre-baking to the single immediate next neighbor (`center + 1`)
+                    // so ArtCNN never piles up multi-page GPU queues behind the reader.
                     val activeEnhancePreset = MangaEnhancePreset.fromStorageKey(latestMangaEnhancePreset)
                     val shouldPrebakeEnhanceHere = isManga &&
                         activeEnhancePreset != MangaEnhancePreset.Off &&
                         !MangaHardwareEnhancer.isRobolectric() &&
-                        adj in (center - 1)..(center + 2)
+                        adj == center + 1
                     val missingImgs = if (adj in bitmapPrefetchSet) {
                         candidateSrcs.filter { src ->
                             val bmp = ReaderImageCache.getBitmap(src)
@@ -302,7 +302,7 @@ internal fun ReaderChapterAndBitmapLookaheadEffect(
                             val prevRatio = NativeStaticLayoutPager.getCachedAspectRatio(src)
                             val prevDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
                             val decoded = decodeReaderImageBitmap(src, latestLoadImageBytes)
-                            if (decoded != null && isManga && adj in (center - 1)..(center + 2)) {
+                            if (decoded != null && isManga && adj == center + 1) {
                                 MangaHardwareEnhancer.prebakeIfEnabled(
                                     sourceKey = src,
                                     sourceBitmap = decoded,
@@ -446,7 +446,7 @@ internal fun ReaderWebComicPrefetchEffect(
                             concurrency.withPermit {
                                 val prevDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
                                 val decoded = decodeReaderImageBitmap(src, latestLoadImageBytes)
-                                if (decoded != null) {
+                                if (decoded != null && idx == pageIdx + 1) {
                                     MangaHardwareEnhancer.prebakeIfEnabled(
                                         sourceKey = src,
                                         sourceBitmap = decoded,
@@ -511,15 +511,7 @@ internal fun ReaderWebComicPrefetchEffect(
                             async(Dispatchers.IO) {
                                 concurrency.withPermit {
                                     if (ReaderImageCache.getBitmap(src) == null) {
-                                        val decoded = decodeReaderImageBitmap(src, latestLoadImageBytes)
-                                        if (decoded != null) {
-                                            MangaHardwareEnhancer.prebakeIfEnabled(
-                                                sourceKey = src,
-                                                sourceBitmap = decoded,
-                                                presetStorageKey = latestWebComicEnhancePreset,
-                                                density = webComicDensity,
-                                            )
-                                        }
+                                        decodeReaderImageBitmap(src, latestLoadImageBytes)
                                     }
                                 }
                             }

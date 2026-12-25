@@ -477,7 +477,7 @@ internal fun OnlineBrowseFeedGridView(
             )
         }
     }
-    val activeComics = when {
+    val rawActiveComics = when {
         isNovelSearchTarget -> refinedSingleSearchComics
         isNovelTarget -> remember(activeNovelSummaries) {
             activeNovelSummaries.map { it.toUnifiedFeedSummary() }
@@ -497,6 +497,29 @@ internal fun OnlineBrowseFeedGridView(
         }
         else -> exploreSnapshotsByTabId[target.tabId]
             ?: if (target.tabId == currentExploreTabId && !exploreLoading) exploreComics else emptyList()
+    }
+    val blockStyle = com.squartor.reader.ui.glass.LocalReadingStyle.current
+    val activeComics = remember(
+        rawActiveComics,
+        blockStyle.blockedTags,
+        blockStyle.blockMatchTitle,
+        novelController.novelBySummaryKey.size,
+    ) {
+        if (blockStyle.blockedTags.isEmpty()) {
+            rawActiveComics
+        } else {
+            rawActiveComics.filterNot { comic ->
+                val novelTags = novelController.novelBySummaryKey["${comic.sourceKey}::${comic.id}"]?.tags
+                val combinedTags = if (novelTags.isNullOrEmpty()) comic.tags else (comic.tags + novelTags)
+                com.squartor.reader.model.ContentBlockingFilter.shouldBlockOnlineItem(
+                    title = comic.title,
+                    tags = combinedTags,
+                    subtitle = comic.subtitle,
+                    blockedTags = blockStyle.blockedTags,
+                    matchTitle = blockStyle.blockMatchTitle,
+                )
+            }
+        }
     }
     val activeLoading = when {
         isNovelSearchTarget -> singleSearchSec?.loading == true && activeComics.isEmpty()
@@ -1243,12 +1266,18 @@ internal fun OnlineBrowseFeedGridView(
                         renderComics.size > 9 &&
                         metrics.row4DockAlignSpacerDp > 0.5.dp
                     val firstBlockCount = if (insertDockAlignSpacer) 9 else renderComics.size
+                    val feedItemContentType = when {
+                        isCoverlessNovelFeed -> "online_novel_text"
+                        columnsCount == 3 -> "online_grid3"
+                        else -> "online_list"
+                    }
                     items(
                         count = firstBlockCount,
                         key = { idx ->
                             val c = renderComics[idx]
                             "${if (isNovelTarget) "n" else if (isSingleSearch) "s" else "e"}_${c.sourceKey}_${c.id.ifBlank { "noid" }}_$idx"
                         },
+                        contentType = { feedItemContentType },
                     ) { idx ->
                         val comic = renderComics[idx]
                         val comicKey = "${comic.sourceKey}::${comic.id}"
@@ -1333,7 +1362,11 @@ internal fun OnlineBrowseFeedGridView(
                         }
                     }
                     if (insertDockAlignSpacer) {
-                        item(key = "row4_dock_align_spacer", span = { GridItemSpan(maxLineSpan) }) {
+                        item(
+                            key = "row4_dock_align_spacer",
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "online_spacer",
+                        ) {
                             Spacer(modifier = Modifier.height(metrics.row4DockAlignSpacerDp))
                         }
                         items(
@@ -1343,6 +1376,7 @@ internal fun OnlineBrowseFeedGridView(
                                 val c = renderComics[absIdx]
                                 "${if (isNovelTarget) "n" else if (isSingleSearch) "s" else "e"}_${c.sourceKey}_${c.id.ifBlank { "noid" }}_$absIdx"
                             },
+                            contentType = { "online_grid3" },
                         ) { relIdx ->
                             val absIdx = relIdx + 9
                             val comic = renderComics[absIdx]

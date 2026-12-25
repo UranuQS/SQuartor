@@ -57,8 +57,16 @@ internal object OnlineComicCoverAccentCache {
     }
 
     fun peekOrSeed(key: String, seedColor: Color?, bitmap: Bitmap? = null): Color? {
+        // Authoritative shelf/library CoverAssetCache seed always takes precedence over any earlier
+        // remote-thumbnail cache entry so opening Detail from ReadingNow/Shelf matches the outside card 1:1.
+        if (seedColor != null) {
+            synchronized(cache) {
+                cache.put(key, seedColor)
+            }
+            return seedColor
+        }
         peek(key)?.let { return it }
-        val resolvedSeed = seedColor ?: peekByBitmap(bitmap)
+        val resolvedSeed = peekByBitmap(bitmap)
         if (resolvedSeed != null) {
             synchronized(cache) {
                 cache.put(key, resolvedSeed)
@@ -98,8 +106,8 @@ internal fun rememberOnlineComicAccentTokens(
     val rawCoverColor by produceState<Color?>(
         initialValue = OnlineComicCoverAccentCache.peekOrSeed(cacheKey, seedColor, bitmap),
         key1 = cacheKey,
-        key2 = bitmap,
-        key3 = deferExtraction,
+        key2 = seedColor,
+        key3 = bitmap to deferExtraction,
     ) {
         val existing = OnlineComicCoverAccentCache.peekOrSeed(cacheKey, seedColor, bitmap)
         if (existing != null) {
@@ -142,20 +150,12 @@ internal fun resolveOnlineComicAccentTokens(
 
 /** Fallback only while a cover is unavailable or has not produced a chromatic seed yet. */
 internal fun resolveOnlineComicThemeAccentTokens(palette: AppPalette): OnlineComicAccentTokens {
-    val accent = if (palette.isLight) {
-        palette.accentText
-    } else {
-        androidx.compose.ui.graphics.lerp(palette.primarySoft, Color.White, 0.22f)
-    }
-    val primarySolidBg = if (palette.isLight) {
-        palette.primary
-    } else {
-        androidx.compose.ui.graphics.lerp(palette.primary, Color.White, 0.10f)
-    }
+    val accent = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(palette, !palette.isLight)
+    val primarySolidBg = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !palette.isLight)
     return OnlineComicAccentTokens(
         accent = accent,
         accentOnGlass = accent,
-        ctaInk = accent,
+        ctaInk = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(primarySolidBg),
         primarySolidBg = primarySolidBg,
     )
 }

@@ -9,7 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +46,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.PlatformTextStyle
@@ -111,10 +110,9 @@ internal fun OnlineComicGridCard(
     val isDark = !palette.isLight
     val isLight = palette.isLight
     val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
-    val rimColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.17f)
     val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.46f)
     val coverCorner = 10.dp // 1:1 ShelfBookGridTiles.kt:151!
-    val coverShape = remember { RoundedCornerShape(coverCorner) }
+    val coverShape = SHELF_GRID3_COVER_SHAPE
     val comicKey = "${comic.sourceKey}::${comic.id}"
 
     val initialCachedCover = remember(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
@@ -139,21 +137,28 @@ internal fun OnlineComicGridCard(
         }
     }
     var coverLoadFailed by remember(comic.sourceKey, comic.cover) { mutableStateOf(initialKnownMissing) }
-    val coverBoundsRef = remember { arrayOf(Rect.Zero) }
+    val flipHostForCoords = LocalHomeSearchFlipHost.current
+    val coverCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val rectToken = remember { Any() }
-    DisposableEffect(liveCoverRects, comicKey) {
+    val uiFontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current
+    val gridCaptionStyle = remember(uiFontFamily) {
+        TextStyle(fontFamily = uiFontFamily, platformStyle = PlatformTextStyle(includeFontPadding = false))
+    }
+    DisposableEffect(liveCoverRects, flipHostForCoords, comicKey) {
         onDispose {
+            if (flipHostForCoords?.liveOnlineCoverCoords?.get(comicKey)?.first === rectToken) {
+                flipHostForCoords.liveOnlineCoverCoords.remove(comicKey)
+            }
             if (liveCoverRects?.get(comicKey)?.first === rectToken) {
                 liveCoverRects.remove(comicKey)
             }
         }
     }
 
-    // Load cover bitmap off the main thread for crisp zero-jank display.
-    LaunchedEffect(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
-        var bmp = coverBitmapState.value?.takeIf { !it.isRecycled }
-        if (bmp == null && comic.cover.isNotBlank() && !coverLoadFailed) {
-            bmp = if (isLightNovel && novelRepo != null) {
+    // Load cover bitmap off the main thread only when NOT already cached in memory (0 coroutines on cached scrolls!).
+    if (coverBitmapState.value == null && comic.cover.isNotBlank() && !coverLoadFailed) {
+        LaunchedEffect(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
+            val bmp = if (isLightNovel && novelRepo != null) {
                 novelRepo.loadCoverBitmap(comic.sourceKey, comic.cover)?.takeIf { !it.isRecycled }
             } else {
                 repo.loadCoverBitmap(comic.sourceKey, comic.cover)?.takeIf { !it.isRecycled }
@@ -184,29 +189,11 @@ internal fun OnlineComicGridCard(
     }
     val subtitleDisplay = subtitleRaw.displayAppZh()
 
-    val itemInteraction = remember(comic.sourceKey, comic.id) { MutableInteractionSource() }
-    val pressScaleAnim = remember(comic.sourceKey, comic.id) { Animatable(1f) }
-    LaunchedEffect(itemInteraction) {
-        var pressCount = 0
-        itemInteraction.interactions.collect { interaction ->
-            val wasPressed = pressCount > 0
-            when (interaction) {
-                is androidx.compose.foundation.interaction.PressInteraction.Press -> pressCount++
-                is androidx.compose.foundation.interaction.PressInteraction.Release,
-                is androidx.compose.foundation.interaction.PressInteraction.Cancel,
-                -> pressCount = (pressCount - 1).coerceAtLeast(0)
-            }
-            val nowPressed = pressCount > 0
-            if (nowPressed != wasPressed) {
-                launch {
-                    pressScaleAnim.animateTo(
-                        targetValue = if (nowPressed) 0.968f else 1f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                    )
-                }
-            }
-        }
-    }
+    val itemInteraction = rememberLazyPressScaleInteractionSource(
+        comic.sourceKey,
+        comic.id,
+        targetScale = 0.968f,
+    )
 
     Column(
         modifier = Modifier
@@ -216,7 +203,12 @@ internal fun OnlineComicGridCard(
                 interactionSource = itemInteraction,
                 indication = null,
             ) {
-                onSelect(coverBoundsRef[0], coverBitmapState.value)
+                val clickBounds = coverCoordsRef[0]
+                    ?.takeIf { it.isAttached }
+                    ?.unclippedVisibleBoundsInRoot()
+                    ?.takeUnless { it.isEmpty }
+                    ?: Rect.Zero
+                onSelect(clickBounds, coverBitmapState.value)
             },
     ) {
         Spacer(modifier = Modifier.height(stackHeadroomDp))
@@ -224,19 +216,21 @@ internal fun OnlineComicGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(coverHeightDp)
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) {
+                .onPlaced { coords ->
+                    coverCoordsRef[0] = coords
+                    if (flipHostForCoords != null) {
+                        flipHostForCoords.liveOnlineCoverCoords[comicKey] = rectToken to coords
+                    } else if (liveCoverRects != null && coords.isAttached) {
                         val b = coords.unclippedVisibleBoundsInRoot()
-                        coverBoundsRef[0] = b
                         if (b != Rect.Zero) {
-                            liveCoverRects?.put(comicKey, rectToken to b)
-                        } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
+                            liveCoverRects[comicKey] = rectToken to b
+                        } else if (liveCoverRects[comicKey]?.first === rectToken) {
                             liveCoverRects.remove(comicKey)
                         }
                     }
                 }
                 .graphicsLayer {
-                    val s = pressScaleAnim.value
+                    val s = itemInteraction.scaleState.floatValue
                     scaleX = s
                     scaleY = s
                 }
@@ -256,6 +250,7 @@ internal fun OnlineComicGridCard(
                     }
                 },
         ) {
+            val showTypographicPlaceholder = comic.cover.isBlank() || coverLoadFailed
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -264,10 +259,9 @@ internal fun OnlineComicGridCard(
                         drawContent()
                     }
                     .clip(coverShape)
-                    .background(placeholderBg)
-                    .border(0.7.dp, rimColor, coverShape),
+                    .then(if (showTypographicPlaceholder) Modifier.background(placeholderBg) else Modifier),
             ) {
-                if (comic.cover.isBlank() || coverLoadFailed) {
+                if (showTypographicPlaceholder) {
                     OnlineTypographicPlaceholderCover(
                         title = titleDisplay,
                         author = comic.subtitle,
@@ -305,7 +299,7 @@ internal fun OnlineComicGridCard(
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.15).sp,
-                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = gridCaptionStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -314,7 +308,7 @@ internal fun OnlineComicGridCard(
                 color = mutedText,
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
-                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = gridCaptionStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -352,12 +346,11 @@ internal fun OnlineComicListRow(
     val isDark = !palette.isLight
     val isLight = palette.isLight
     val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.09f)
     val secondaryText = palette.text.copy(alpha = if (isLight) 0.56f else 0.60f)
     val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.46f)
     val subtitleText = palette.text.copy(alpha = if (isLight) 0.64f else 0.68f)
     val coverCorner = 12.dp
-    val coverShape = remember { RoundedCornerShape(coverCorner) }
+    val coverShape = SHELF_GRID_MAIN_SHAPE
     val coverHeight = (cardHeight - rowVerticalPad * 2).coerceAtLeast(112.dp)
     val coverWidth = (coverHeight.value * 0.67f).dp
     val comicKey = "${comic.sourceKey}::${comic.id}"
@@ -378,18 +371,22 @@ internal fun OnlineComicListRow(
     }
     var coverBitmap by remember(comic.sourceKey, comic.cover) { mutableStateOf(initialCachedCover) }
     var coverLoadFailed by remember(comic.sourceKey, comic.cover) { mutableStateOf(initialKnownMissing) }
-    val coverBoundsRef = remember { arrayOf(Rect.Zero) }
+    val flipHostForListCoords = LocalHomeSearchFlipHost.current
+    val coverCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val rectToken = remember { Any() }
-    DisposableEffect(liveCoverRects, comicKey) {
+    DisposableEffect(liveCoverRects, flipHostForListCoords, comicKey) {
         onDispose {
+            if (flipHostForListCoords?.liveOnlineCoverCoords?.get(comicKey)?.first === rectToken) {
+                flipHostForListCoords.liveOnlineCoverCoords.remove(comicKey)
+            }
             if (liveCoverRects?.get(comicKey)?.first === rectToken) {
                 liveCoverRects.remove(comicKey)
             }
         }
     }
 
-    LaunchedEffect(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
-        if (coverBitmap == null && comic.cover.isNotBlank() && !coverLoadFailed) {
+    if (coverBitmap == null && comic.cover.isNotBlank() && !coverLoadFailed) {
+        LaunchedEffect(comic.sourceKey, comic.cover, isLightNovel, novelRepo) {
             val loaded = if (isLightNovel && novelRepo != null) {
                 novelRepo.loadCoverBitmap(comic.sourceKey, comic.cover)
             } else {
@@ -469,29 +466,11 @@ internal fun OnlineComicListRow(
         }
     }
 
-    val rowInteraction = remember(comic.sourceKey, comic.id) { MutableInteractionSource() }
-    val coverPressScaleAnim = remember(comic.sourceKey, comic.id) { Animatable(1f) }
-    LaunchedEffect(rowInteraction) {
-        var pressCount = 0
-        rowInteraction.interactions.collect { interaction ->
-            val wasPressed = pressCount > 0
-            when (interaction) {
-                is androidx.compose.foundation.interaction.PressInteraction.Press -> pressCount++
-                is androidx.compose.foundation.interaction.PressInteraction.Release,
-                is androidx.compose.foundation.interaction.PressInteraction.Cancel,
-                -> pressCount = (pressCount - 1).coerceAtLeast(0)
-            }
-            val nowPressed = pressCount > 0
-            if (nowPressed != wasPressed) {
-                launch {
-                    coverPressScaleAnim.animateTo(
-                        targetValue = if (nowPressed) 0.968f else 1f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                    )
-                }
-            }
-        }
-    }
+    val rowInteraction = rememberLazyPressScaleInteractionSource(
+        comic.sourceKey,
+        comic.id,
+        targetScale = 0.968f,
+    )
 
     Box(
         modifier = Modifier
@@ -507,26 +486,33 @@ internal fun OnlineComicListRow(
                     interactionSource = rowInteraction,
                     indication = null,
                 ) {
-                    onSelect(coverBoundsRef[0], coverBitmap)
+                    val clickBounds = coverCoordsRef[0]
+                        ?.takeIf { it.isAttached }
+                        ?.unclippedVisibleBoundsInRoot()
+                        ?.takeUnless { it.isEmpty }
+                        ?: Rect.Zero
+                    onSelect(clickBounds, coverBitmap)
                 }
                 .padding(horizontal = 0.dp, vertical = rowVerticalPad),
         ) {
             Box(
                 modifier = Modifier
                     .size(width = coverWidth, height = coverHeight)
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
+                    .onPlaced { coords ->
+                        coverCoordsRef[0] = coords
+                        if (flipHostForListCoords != null) {
+                            flipHostForListCoords.liveOnlineCoverCoords[comicKey] = rectToken to coords
+                        } else if (liveCoverRects != null && coords.isAttached) {
                             val b = coords.unclippedVisibleBoundsInRoot()
-                            coverBoundsRef[0] = b
                             if (b != Rect.Zero) {
-                                liveCoverRects?.put(comicKey, rectToken to b)
-                            } else if (liveCoverRects?.get(comicKey)?.first === rectToken) {
+                                liveCoverRects[comicKey] = rectToken to b
+                            } else if (liveCoverRects[comicKey]?.first === rectToken) {
                                 liveCoverRects.remove(comicKey)
                             }
                         }
                     }
                     .graphicsLayer {
-                        val s = coverPressScaleAnim.value
+                        val s = rowInteraction.scaleState.floatValue
                         scaleX = s
                         scaleY = s
                     }
@@ -546,6 +532,7 @@ internal fun OnlineComicListRow(
                         }
                     },
             ) {
+                val showListTypographicPlaceholder = comic.cover.isBlank() || coverLoadFailed
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -554,10 +541,9 @@ internal fun OnlineComicListRow(
                             drawContent()
                         }
                         .clip(coverShape)
-                        .background(placeholderBg)
-                        .border(0.7.dp, rimColor, coverShape),
+                        .then(if (showListTypographicPlaceholder) Modifier.background(placeholderBg) else Modifier),
                 ) {
-                    if (comic.cover.isBlank() || coverLoadFailed) {
+                    if (showListTypographicPlaceholder) {
                         OnlineTypographicPlaceholderCover(
                             title = comic.title,
                             author = comic.subtitle,

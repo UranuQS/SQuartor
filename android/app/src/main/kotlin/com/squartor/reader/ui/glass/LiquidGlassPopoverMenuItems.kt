@@ -106,6 +106,7 @@ import kotlinx.coroutines.launch
 data class VitroGlassPopoverItem(
     val label: String,
     val selected: Boolean = false,
+    val enabled: Boolean = true,
     val icon: ImageVector? = null,
     val leadingThumbnail: ImageBitmap? = null,
     val leadingSwatchColor: Color = Color.Unspecified,
@@ -184,13 +185,18 @@ internal fun resolvePopoverHoveredRow(
         val bounds = rowLocalBounds(visibleRows[i].key) ?: continue
         val (top, rowH) = bounds
         if (colY >= top - 3f && colY <= top + rowH + 3f) {
-            return i
+            val row = visibleRows[i]
+            return if (row.key == "back" || row.item.enabled) i else null
         }
     }
     if (colY in 0f..activeH) {
         val firstBounds = rowLocalBounds(visibleRows.first().key) ?: return null
-        if (colY < firstBounds.first) return 0
-        return visibleRows.lastIndex
+        if (colY < firstBounds.first) {
+            val firstRow = visibleRows.first()
+            return if (firstRow.key == "back" || firstRow.item.enabled) 0 else null
+        }
+        val lastRow = visibleRows.last()
+        return if (lastRow.key == "back" || lastRow.item.enabled) visibleRows.lastIndex else null
     }
     return null
 }
@@ -302,35 +308,46 @@ internal fun Modifier.popoverMenuPointerInteraction(
                     }
                     if (releaseHover != null && releaseHover in visibleRows.indices) {
                         val tapped = visibleRows[releaseHover]
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        when {
-                            tapped.key == "back" -> {
-                                onExpandedSubmenuIndexChanged(null)
-                            }
-                            !tapped.isSubItem && tapped.item.subItems.isNotEmpty() -> {
-                                onExpandedSubmenuIndexChanged(tapped.parentIndex)
-                            }
-                            tapped.isSubItem -> {
-                                if (tapped.item.closeParentOnClick) {
-                                    onDismiss()
-                                } else if (tapped.item.dismissOnClick) {
-                                    // Clicking a sub-item collapses ONLY the L2 stacked card back to L1!
+                        if (tapped.key == "back" || tapped.item.enabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when {
+                                tapped.key == "back" -> {
                                     onExpandedSubmenuIndexChanged(null)
                                 }
-                                tapped.item.onClick()
-                            }
-                            else -> {
-                                if (tapped.item.dismissOnClick) {
-                                    onDismiss()
+                                !tapped.isSubItem && tapped.item.subItems.isNotEmpty() -> {
+                                    onExpandedSubmenuIndexChanged(tapped.parentIndex)
                                 }
-                                tapped.item.onClick()
+                                tapped.isSubItem -> {
+                                    if (tapped.item.closeParentOnClick) {
+                                        onDismiss()
+                                    } else if (tapped.item.dismissOnClick) {
+                                        // Clicking a sub-item collapses ONLY the L2 stacked card back to L1!
+                                        onExpandedSubmenuIndexChanged(null)
+                                    }
+                                    tapped.item.onClick()
+                                }
+                                else -> {
+                                    if (tapped.item.dismissOnClick) {
+                                        onDismiss()
+                                    }
+                                    tapped.item.onClick()
+                                }
                             }
                         }
                     } else if (maxTravelPx <= touchSlopPx) {
-                        if (isChildOpen) {
-                            onExpandedSubmenuIndexChanged(null)
+                        val releasedInsideCard = if (isChildOpen) {
+                            active.position.x in (cLeft - hitPadding)..(cRight + hitPadding) &&
+                                active.position.y in (cTop - hitPadding)..(cBottom + hitPadding)
                         } else {
-                            onDismiss()
+                            active.position.x in (pLeft - hitPadding)..(pRight + hitPadding) &&
+                                active.position.y in (pTop - hitPadding)..(pBottom + hitPadding)
+                        }
+                        if (!releasedInsideCard) {
+                            if (isChildOpen) {
+                                onExpandedSubmenuIndexChanged(null)
+                            } else {
+                                onDismiss()
+                            }
                         }
                     }
                     break
@@ -602,14 +619,22 @@ internal fun VitroPopoverParentMenuContent(
             items.forEachIndexed { index, item ->
                 val parentKey = "p_$index"
                 val parentVisibleIdx = visibleRows.indexOfFirst { it.key == parentKey }
-                val isRowHovered = isMenuTouching && !submenuShowTarget && parentVisibleIdx >= 0 && hoveredIndex == parentVisibleIdx
+                val isRowHovered = item.enabled && isMenuTouching && !submenuShowTarget && parentVisibleIdx >= 0 && hoveredIndex == parentVisibleIdx
                 val hasSub = item.subItems.isNotEmpty()
                 val isExpandedRow = mountChildContent && index == lastExpandedParentIndex
-                val itemColor = when {
+                val targetItemColor = when {
+                    !item.enabled -> (if (item.tint.isSpecified) item.tint else palette.text).copy(
+                        alpha = if (isLight) 0.32f else 0.35f,
+                    )
                     item.tint.isSpecified -> item.tint
                     isRowHovered || item.selected -> palette.accentText
                     else -> palette.text
                 }
+                val itemColor by animateColorAsState(
+                    targetValue = targetItemColor,
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                    label = "popoverRowItemColor",
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -746,17 +771,31 @@ internal fun VitroPopoverParentMenuContent(
                             Icon(
                                 imageVector = SquartorIcons.ChevronRight,
                                 contentDescription = null,
-                                tint = palette.muted.copy(alpha = 0.72f),
+                                tint = palette.muted.copy(alpha = if (item.enabled) 0.72f else 0.30f),
                                 modifier = Modifier.size(18.dp),
                             )
-                        } else if (item.selected) {
+                        } else if (item.selected || !item.dismissOnClick) {
                             Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = SquartorIcons.Check,
-                                contentDescription = null,
-                                tint = palette.accentText,
+                            Box(
                                 modifier = Modifier.size(18.dp),
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = item.selected,
+                                    enter = fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.84f, animationSpec = tween(170, easing = FastOutSlowInEasing)),
+                                    exit = fadeOut(tween(110, easing = FastOutSlowInEasing)) +
+                                        scaleOut(targetScale = 0.84f, animationSpec = tween(110, easing = FastOutSlowInEasing)),
+                                    label = "popoverRowCheckTransition",
+                                ) {
+                                    Icon(
+                                        imageVector = SquartorIcons.Check,
+                                        contentDescription = null,
+                                        tint = if (item.enabled) palette.accentText else palette.accentText.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -892,9 +931,9 @@ internal fun VitroPopoverChildSubmenuGlassPane(
             brightnessOverride = brightnessOverride,
             disableLightCenterVeil = disableLightCenterVeil,
             glassState = childGlassState,
-            fingerPointerProvider = childLocalPointerProvider,
-            fingerPressed = fingerPressed,
-            showFingerHighlight = true,
+            fingerPointerProvider = { Offset.Unspecified },
+            fingerPressed = false,
+            showFingerHighlight = false,
         )
         // Crisp 0.85dp optical highlight rim defining the elevated stacked card contour
         Box(

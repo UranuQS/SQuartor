@@ -20,7 +20,7 @@ internal fun AppViewModel.syncFromCloudImpl() {
     if (_isSyncing.value) return
     val settings = _cloudSyncSettings.value
     if (!settings.configured) {
-        _errorMessage.value = "请先填写 WebDAV 地址、账号和密码"
+        _errorMessage.value = settings.missingConfigHint
         return
     }
     _isSyncing.value = true
@@ -32,6 +32,8 @@ internal fun AppViewModel.syncFromCloudImpl() {
             val payload = repository.downloadCloudSync(settings)
             val localBooks = consumePendingPatchesInto(_books.value)
             val currentStats = synchronized(readingStatsLock) { _readingStats.value }
+            val localTombstones = repository.loadDeletedBookTombstones()
+            val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
             val mergeResult = repository.mergeCloudSyncPayload(
                 payload = payload,
                 localBooks = localBooks,
@@ -41,6 +43,10 @@ internal fun AppViewModel.syncFromCloudImpl() {
                 localTtsSettings = _ttsSettings.value,
                 localRecentTransientBooks = _recentTransientBooks.value,
                 preferRemoteSettings = true,
+                localDeletedBookTombstones = localTombstones,
+                localRecentRemovedTombstones = localRecentRemovedTombstones,
+                localRecentHiddenBookIds = _recentHiddenBookIds.value,
+                localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
             )
 
             // 1. Restore comic & novel sources + configs + cookies BEFORE refreshing online book covers
@@ -55,8 +61,26 @@ internal fun AppViewModel.syncFromCloudImpl() {
                     .importCloudSyncSnapshot(mergeResult.legadoSourcesSnapshot, overwriteExisting = true)
             }.getOrDefault(0)
 
-            // 2. Restore online browse preferences & search history
-            importOnlineBrowsePrefsJson(app, mergeResult.onlineBrowsePrefs)
+            // 2. Restore online browse preferences, search history, update seen watermarks & render lab preferences
+            importOnlineBrowsePrefsJson(
+                context = app,
+                prefsObj = mergeResult.onlineBrowsePrefs,
+                preferRemote = true,
+                fallbackRemoteUpdatedAtMillis = mergeResult.remotePayloadUpdatedAtMillis,
+            )
+            runCatching {
+                com.squartor.reader.ui.screens.OnlineComicUpdateStore.importCloudSyncSeenWatermarksJson(
+                    app,
+                    mergeResult.comicUpdatesSeenWatermarks,
+                )
+            }
+            val labChanged = runCatching {
+                com.squartor.reader.ui.glass.RenderPerfLabState.importCloudSyncJson(
+                    app,
+                    mergeResult.renderPerfLabPrefs,
+                    overwriteAll = true,
+                )
+            }.getOrDefault(false)
 
             // 3-6. Apply merged settings, shelves, books, stats, pending local-book backfill, and online covers
             val applyOutcome = applyMergedCloudSyncResultImpl(
@@ -76,9 +100,16 @@ internal fun AppViewModel.syncFromCloudImpl() {
             _errorMessage.value = null
 
             val summaryParts = mutableListOf<String>()
-            if (mergeResult.styleChanged || mergeResult.ttsSettingsChanged) summaryParts.add("应用设置")
+            if (mergeResult.styleChanged || mergeResult.ttsSettingsChanged || labChanged) summaryParts.add("应用设置")
             if (veneraRestored > 0 || legadoRestored > 0) summaryParts.add("书源与 Cookie")
-            if (mergeResult.booksChanged || mergeResult.readingStatsChanged) summaryParts.add("进度与统计")
+            if (mergeResult.booksChanged ||
+                mergeResult.readingStatsChanged ||
+                mergeResult.recentTransientBooksChanged ||
+                mergeResult.recentHiddenBookIdsChanged ||
+                mergeResult.recentHiddenBeforeMillisChanged
+            ) {
+                summaryParts.add("进度与统计")
+            }
             val baseMsg = if (summaryParts.isNotEmpty()) {
                 "已从云端同步：${summaryParts.joinToString("、")}"
             } else {
@@ -119,10 +150,19 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
     if (mergeResult.styleChanged && mergeResult.style != null) {
         styleSaveJob?.cancel()
         pendingStyleToSave = null
+        _seriesDrawerGridMode.value = mergeResult.style.seriesDrawerGridMode
+        _statsGroupBySeries.value = mergeResult.style.statsGroupBySeries
         _style.value = mergeResult.style
         val ts = mergeResult.styleUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-        repository.saveStyle(mergeResult.style, updatedAtMillis = ts, touchTimestamp = true)
+        repository.saveStyle(
+            mergeResult.style,
+            updatedAtMillis = ts,
+            touchTimestamp = true,
+            fieldTimestampsOverride = mergeResult.styleFieldTimestamps.takeIf { it.isNotEmpty() },
+        )
         appliedStyleTs = ts
+    } else if (mergeResult.styleFieldTimestamps.isNotEmpty()) {
+        repository.saveStyleFieldTimestamps(mergeResult.styleFieldTimestamps)
     }
     if (mergeResult.ttsSettingsChanged && mergeResult.ttsSettings != null) {
         _ttsSettings.value = mergeResult.ttsSettings
@@ -148,12 +188,61 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
             }
         }
     }
+    // Backfill OnlineComicHistoryCache for merged online comics (both shelf & transient) so
+    // tapping an online comic card shows synced chapter/page history immediately on Frame 0.
+    runCatching {
+        val app = getApplication<android.app.Application>()
+        val allOnlineComics = buildList {
+            for (b in mergeResult.books) {
+                if (b.remoteComicMeta != null) add(b)
+            }
+            for (b in (mergeResult.recentTransientBooks ?: _recentTransientBooks.value)) {
+                if (b.remoteComicMeta != null) add(b)
+            }
+        }
+        for (book in allOnlineComics) {
+            val meta = book.remoteComicMeta ?: continue
+            if (book.currentChapterIndex > 0 || book.currentPage > 0 || (book.lastReadAtMillis ?: 0L) > 0L) {
+                val existing = OnlineComicHistoryCache.loadProgress(app, meta.sourceKey, meta.comicId)
+                val shouldUpdate = existing == null ||
+                    book.currentChapterIndex > existing.first ||
+                    (book.currentChapterIndex == existing.first && book.currentPage > existing.second)
+                if (shouldUpdate) {
+                    OnlineComicHistoryCache.saveProgress(
+                        context = app,
+                        sourceKey = meta.sourceKey,
+                        comicId = meta.comicId,
+                        chapterIndex = book.currentChapterIndex,
+                        page = book.currentPage,
+                    )
+                }
+            }
+        }
+    }
     if (mergeResult.readingStatsChanged) {
         synchronized(readingStatsLock) {
             _readingStats.value = mergeResult.readingStats
             _dailyReadingTotals.value = AppViewModel.computeDailyTotals(mergeResult.readingStats)
         }
         repository.saveReadingStats(mergeResult.readingStats, synchronous = true)
+    }
+    if (mergeResult.deletedBookTombstonesChanged) {
+        repository.saveDeletedBookTombstones(mergeResult.deletedBookTombstones)
+    }
+    if (mergeResult.recentRemovedTombstonesChanged) {
+        repository.saveRecentRemovedTombstones(mergeResult.recentRemovedTombstones)
+        synchronized(recentRemovedTombstonesOverlayLock) {
+            recentRemovedTombstonesOverlay.clear()
+            recentRemovedTombstonesClearedKeys.clear()
+        }
+    }
+    if (mergeResult.recentHiddenBookIdsChanged && mergeResult.recentHiddenBookIds != null) {
+        _recentHiddenBookIds.value = mergeResult.recentHiddenBookIds
+        persistRecentHiddenBookIds(mergeResult.recentHiddenBookIds)
+    }
+    if (mergeResult.recentHiddenBeforeMillisChanged) {
+        _recentHiddenBeforeMillis.value = mergeResult.recentHiddenBeforeMillis
+        persistRecentHiddenBeforeMillis(mergeResult.recentHiddenBeforeMillis)
     }
     if (mergeResult.recentTransientBooksChanged && mergeResult.recentTransientBooks != null) {
         _recentTransientBooks.value = mergeResult.recentTransientBooks
@@ -180,6 +269,19 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
         }
     }
 
+    val missingCloudOnlyCoverBooks = mergeResult.books.filter { book ->
+        book.isCloudOnly &&
+            !book.cloudCoverKey.isNullOrBlank() &&
+            (book.id in mergeResult.addedCloudOnlyBookIds ||
+                book.coverPath.isNullOrBlank() ||
+                !File(book.coverPath).exists())
+    }
+    if (missingCloudOnlyCoverBooks.isNotEmpty()) {
+        viewModelScope.launch(Dispatchers.IO) {
+            hydrateCloudOnlyCoversImpl(missingCloudOnlyCoverBooks)
+        }
+    }
+
     return CloudSyncApplyOutcome(
         appliedStyleUpdatedAtMillis = appliedStyleTs,
         appliedTtsUpdatedAtMillis = appliedTtsTs,
@@ -188,6 +290,7 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
 }
 
 internal fun exportOnlineBrowsePrefsJson(context: android.content.Context): org.json.JSONObject {
+    val timestamps = com.squartor.reader.ui.screens.loadOnlineBrowsePrefTimestamps(context)
     return org.json.JSONObject().apply {
         put("browseMode", com.squartor.reader.ui.screens.loadSavedOnlineBrowseMode(context).name)
         put("viewMode", com.squartor.reader.ui.screens.loadSavedOnlineViewMode(context).name)
@@ -198,70 +301,169 @@ internal fun exportOnlineBrowsePrefsJson(context: android.content.Context): org.
         if (history.isNotEmpty()) {
             put("searchHistory", org.json.JSONArray(history))
         }
+        if (timestamps.isNotEmpty()) {
+            val tsObj = org.json.JSONObject()
+            for ((k, v) in timestamps) {
+                if (v > 0L) tsObj.put(k, v)
+            }
+            if (tsObj.length() > 0) {
+                put("fieldTimestamps", tsObj)
+            }
+        }
     }
 }
 
-internal fun importOnlineBrowsePrefsJson(context: android.content.Context, prefsObj: org.json.JSONObject?) {
-    if (prefsObj == null || prefsObj.length() == 0) return
+internal fun importOnlineBrowsePrefsJson(
+    context: android.content.Context,
+    prefsObj: org.json.JSONObject?,
+    preferRemote: Boolean = false,
+    fallbackRemoteUpdatedAtMillis: Long = 0L,
+): Boolean {
+    if (prefsObj == null || prefsObj.length() == 0) return false
+    var anyChanged = false
     runCatching {
+        val localTs = com.squartor.reader.ui.screens.loadOnlineBrowsePrefTimestamps(context)
+        val remoteTsObj = prefsObj.optJSONObject("fieldTimestamps")
+        fun remoteFieldTs(fieldKey: String): Long {
+            val explicit = remoteTsObj?.optLong(fieldKey, 0L)?.takeIf { it > 0L }
+            return explicit ?: fallbackRemoteUpdatedAtMillis.coerceAtLeast(1L)
+        }
+        fun shouldApplyField(fieldKey: String): Boolean {
+            if (preferRemote) return true
+            val rTs = remoteFieldTs(fieldKey)
+            val lTs = localTs[fieldKey] ?: 0L
+            if (lTs <= 0L) {
+                // Local never recorded an explicit edit for this field: adopt remote value cleanly.
+                return !com.squartor.reader.ui.screens.hasSavedOnlineBrowsePrefValue(context, fieldKey) || rTs > 0L
+            }
+            return rTs > lTs
+        }
+
         val browseModeRaw = prefsObj.optString("browseMode", "")
-        if (browseModeRaw == com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel.name) {
-            com.squartor.reader.ui.screens.saveOnlineBrowseMode(
-                context,
-                com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel,
-            )
-        } else if (browseModeRaw == com.squartor.reader.ui.screens.OnlineBrowseMode.Comic.name) {
-            com.squartor.reader.ui.screens.saveOnlineBrowseMode(
-                context,
-                com.squartor.reader.ui.screens.OnlineBrowseMode.Comic,
-            )
+        if (browseModeRaw.isNotEmpty() && shouldApplyField("browseMode")) {
+            val targetMode = when (browseModeRaw) {
+                com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel.name ->
+                    com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel
+                com.squartor.reader.ui.screens.OnlineBrowseMode.Comic.name ->
+                    com.squartor.reader.ui.screens.OnlineBrowseMode.Comic
+                else -> null
+            }
+            if (targetMode != null) {
+                val curMode = com.squartor.reader.ui.screens.loadSavedOnlineBrowseMode(context)
+                com.squartor.reader.ui.screens.saveOnlineBrowseMode(
+                    context = context,
+                    mode = targetMode,
+                    updatedAtMillis = remoteFieldTs("browseMode"),
+                    fromCloudSync = true,
+                )
+                if (curMode != targetMode) anyChanged = true
+            }
         }
+
         val viewModeRaw = prefsObj.optString("viewMode", "")
-        if (viewModeRaw == com.squartor.reader.ui.screens.OnlineComicViewMode.List.name) {
-            com.squartor.reader.ui.screens.saveOnlineViewMode(
-                context,
-                com.squartor.reader.ui.screens.OnlineComicViewMode.List,
-            )
-        } else if (viewModeRaw == com.squartor.reader.ui.screens.OnlineComicViewMode.Grid3.name) {
-            com.squartor.reader.ui.screens.saveOnlineViewMode(
-                context,
-                com.squartor.reader.ui.screens.OnlineComicViewMode.Grid3,
-            )
+        if (viewModeRaw.isNotEmpty() && shouldApplyField("viewMode")) {
+            val targetView = when (viewModeRaw) {
+                com.squartor.reader.ui.screens.OnlineComicViewMode.List.name ->
+                    com.squartor.reader.ui.screens.OnlineComicViewMode.List
+                com.squartor.reader.ui.screens.OnlineComicViewMode.Grid3.name ->
+                    com.squartor.reader.ui.screens.OnlineComicViewMode.Grid3
+                else -> null
+            }
+            if (targetView != null) {
+                val curView = com.squartor.reader.ui.screens.loadSavedOnlineViewMode(context)
+                com.squartor.reader.ui.screens.saveOnlineViewMode(
+                    context = context,
+                    mode = targetView,
+                    updatedAtMillis = remoteFieldTs("viewMode"),
+                    fromCloudSync = true,
+                )
+                if (curView != targetView) anyChanged = true
+            }
         }
+
         val flowRaw = prefsObj.optString("browseFlow", "")
-        if (flowRaw == com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.ContinuousScroll.name) {
-            com.squartor.reader.ui.screens.saveOnlineFeedBrowseFlow(
-                context,
-                com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.ContinuousScroll,
-            )
-        } else if (flowRaw == com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged.name) {
-            com.squartor.reader.ui.screens.saveOnlineFeedBrowseFlow(
-                context,
-                com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged,
-            )
+        if (flowRaw.isNotEmpty() && shouldApplyField("browseFlow")) {
+            val targetFlow = when (flowRaw) {
+                com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.ContinuousScroll.name ->
+                    com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.ContinuousScroll
+                com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged.name ->
+                    com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged
+                else -> null
+            }
+            if (targetFlow != null) {
+                val curFlow = com.squartor.reader.ui.screens.loadSavedOnlineFeedBrowseFlow(context)
+                com.squartor.reader.ui.screens.saveOnlineFeedBrowseFlow(
+                    context = context,
+                    flow = targetFlow,
+                    updatedAtMillis = remoteFieldTs("browseFlow"),
+                    fromCloudSync = true,
+                )
+                if (curFlow != targetFlow) anyChanged = true
+            }
         }
+
         val comicKey = prefsObj.optString("comicSourceKey", "").trim()
-        if (comicKey.isNotEmpty()) {
-            com.squartor.reader.ui.screens.saveComicSourceKey(context, comicKey)
+        if (comicKey.isNotEmpty() && shouldApplyField("comicSourceKey")) {
+            val curKey = com.squartor.reader.ui.screens.loadSavedComicSourceKey(context)
+            com.squartor.reader.ui.screens.saveComicSourceKey(
+                context = context,
+                sourceKey = comicKey,
+                updatedAtMillis = remoteFieldTs("comicSourceKey"),
+                fromCloudSync = true,
+            )
+            if (curKey != comicKey) anyChanged = true
         }
+
         val novelUrl = prefsObj.optString("novelSourceUrl", "").trim()
-        if (novelUrl.isNotEmpty()) {
-            com.squartor.reader.ui.screens.saveNovelSourceUrl(context, novelUrl)
+        if (novelUrl.isNotEmpty() && shouldApplyField("novelSourceUrl")) {
+            val curUrl = com.squartor.reader.ui.screens.loadSavedNovelSourceUrl(context)
+            com.squartor.reader.ui.screens.saveNovelSourceUrl(
+                context = context,
+                sourceUrl = novelUrl,
+                updatedAtMillis = remoteFieldTs("novelSourceUrl"),
+                fromCloudSync = true,
+            )
+            if (curUrl != novelUrl) anyChanged = true
         }
+
         val histArr = prefsObj.optJSONArray("searchHistory")
         if (histArr != null && histArr.length() > 0) {
+            val localHist = com.squartor.reader.ui.screens.loadOnlineSearchHistory(context)
+            val remoteFirst = shouldApplyField("searchHistory")
             val merged = buildList {
-                for (i in 0 until histArr.length()) {
-                    val s = histArr.optString(i, "").trim()
-                    if (s.isNotEmpty() && !contains(s)) add(s)
-                }
-                for (local in com.squartor.reader.ui.screens.loadOnlineSearchHistory(context)) {
-                    if (local.isNotBlank() && !contains(local)) add(local)
+                if (remoteFirst) {
+                    for (i in 0 until histArr.length()) {
+                        val s = histArr.optString(i, "").trim()
+                        if (s.isNotEmpty() && !contains(s)) add(s)
+                    }
+                    for (local in localHist) {
+                        if (local.isNotBlank() && !contains(local)) add(local)
+                    }
+                } else {
+                    for (local in localHist) {
+                        if (local.isNotBlank() && !contains(local)) add(local)
+                    }
+                    for (i in 0 until histArr.length()) {
+                        val s = histArr.optString(i, "").trim()
+                        if (s.isNotEmpty() && !contains(s)) add(s)
+                    }
                 }
             }.take(12)
-            com.squartor.reader.ui.screens.saveOnlineSearchHistory(context, merged)
+            if (merged != localHist) {
+                com.squartor.reader.ui.screens.saveOnlineSearchHistory(
+                    context = context,
+                    list = merged,
+                    updatedAtMillis = maxOf(remoteFieldTs("searchHistory"), localTs["searchHistory"] ?: 0L),
+                    fromCloudSync = true,
+                )
+                anyChanged = true
+            }
         }
     }
+    if (anyChanged) {
+        com.squartor.reader.ui.screens.OnlineBrowsePrefsSyncBus.notifySyncedFromCloud()
+    }
+    return anyChanged
 }
 
 internal fun BookEntry.hasMissingOnlineCover(): Boolean {
@@ -772,6 +974,7 @@ internal fun AppViewModel.storeImportedBooksBatchImpl(
     val acceptedRaw = mutableListOf<BookEntry>()
     val skippedDups = mutableListOf<BookEntry>()
     val reassignedExistingIds = mutableSetOf<String>()
+    val cloudHydrationReplacements = LinkedHashMap<String, BookEntry>()
     synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         val existingByContentKey = HashMap<String, MutableList<BookEntry>>(currentBooks.size * 2)
@@ -791,7 +994,32 @@ internal fun AppViewModel.storeImportedBooksBatchImpl(
                 ?: existingByContentKey[contentKey]?.firstOrNull { BookRepository.areDuplicateBooks(it, book) }
             val duplicateInBatch = srcKeys.any { it in acceptedSourceKeys } ||
                 acceptedByContentKey[contentKey]?.any { BookRepository.areDuplicateBooks(it, book) } == true
-            if (existingMatch == null && !duplicateInBatch) {
+            if (existingMatch != null && existingMatch.isCloudOnly && existingMatch.id !in cloudHydrationReplacements) {
+                val safeChapterIdx = if (book.chapters.isNotEmpty()) {
+                    existingMatch.currentChapterIndex.coerceIn(0, book.chapters.lastIndex)
+                } else {
+                    existingMatch.currentChapterIndex.coerceAtLeast(0)
+                }
+                val resolvedCover = existingMatch.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
+                    ?: book.coverPath
+                val hydrated = existingMatch.copy(
+                    bookDir = book.bookDir,
+                    sourcePath = book.sourcePath,
+                    chapters = book.chapters,
+                    coverPath = resolvedCover,
+                    currentChapterIndex = safeChapterIdx,
+                    wordCount = existingMatch.wordCount ?: book.wordCount,
+                    storageMode = book.storageMode,
+                    sourceUri = book.sourceUri,
+                    fileSizeBytes = book.fileSizeBytes.takeIf { it > 0L } ?: existingMatch.fileSizeBytes,
+                    sourceSha256 = book.sourceSha256 ?: existingMatch.sourceSha256,
+                    shelfName = existingMatch.shelfName ?: normalizedTargetShelf,
+                    isCloudOnly = false,
+                )
+                cloudHydrationReplacements[existingMatch.id] = hydrated
+                acceptedByContentKey.getOrPut(contentKey) { mutableListOf() }.add(hydrated)
+                acceptedSourceKeys.addAll(srcKeys)
+            } else if (existingMatch == null && !duplicateInBatch) {
                 val staged = if (normalizedTargetShelf != null) book.copy(shelfName = normalizedTargetShelf) else book
                 acceptedRaw.add(staged)
                 acceptedByContentKey.getOrPut(contentKey) { mutableListOf() }.add(staged)
@@ -815,7 +1043,7 @@ internal fun AppViewModel.storeImportedBooksBatchImpl(
             repository.deleteBookFiles(dup)
         }
     }
-    if (acceptedRaw.isEmpty() && reassignedExistingIds.isEmpty()) return emptyList()
+    if (acceptedRaw.isEmpty() && reassignedExistingIds.isEmpty() && cloudHydrationReplacements.isEmpty()) return emptyList()
 
     val cohesiveSeries = resolveCohesiveFolderSeriesOverride(acceptedRaw, sourceFolderName)
     val acceptedGrouped = if (cohesiveSeries != null) {
@@ -850,10 +1078,12 @@ internal fun AppViewModel.storeImportedBooksBatchImpl(
     val updatedExisting = mutableListOf<BookEntry>()
     synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value).map { book ->
-            if (normalizedTargetShelf != null && book.id in reassignedExistingIds) {
-                book.copy(shelfName = normalizedTargetShelf).also { updatedExisting.add(it) }
-            } else {
-                book
+            val hydrated = cloudHydrationReplacements[book.id]
+            when {
+                hydrated != null -> hydrated.also { updatedExisting.add(it) }
+                normalizedTargetShelf != null && book.id in reassignedExistingIds ->
+                    book.copy(shelfName = normalizedTargetShelf).also { updatedExisting.add(it) }
+                else -> book
             }
         }
         val arrSeq = importArrivalSeq.incrementAndGet()

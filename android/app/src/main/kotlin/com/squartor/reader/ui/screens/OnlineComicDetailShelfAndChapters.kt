@@ -454,7 +454,11 @@ internal fun OnlineComicMultiShelfSheet(
                     label = "shelfSheetConfirmBg",
                 )
                 val confirmBtnTextColor by animateColorAsState(
-                    targetValue = if (canConfirm) Color.White else palette.muted,
+                    targetValue = when {
+                        isRemovingFromShelf -> Color.White
+                        canConfirm -> com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(primarySolidBg)
+                        else -> palette.muted
+                    },
                     animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                     label = "shelfSheetConfirmInk",
                 )
@@ -518,8 +522,7 @@ internal fun OnlineComicMultiShelfSheet(
                             spotColor = auraColor.copy(alpha = 0.40f),
                         )
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (isDark) Color(0xFF232734) else Color(0xFFE7EAF2))
-                        .border(0.7.dp, Color.White.copy(alpha = if (isDark) 0.22f else 0.55f), RoundedCornerShape(9.dp)),
+                        .background(if (isDark) Color(0xFF232734) else Color(0xFFE7EAF2)),
                 ) {
                     if (coverBitmap != null && !coverBitmap.isRecycled) {
                         Image(
@@ -807,7 +810,11 @@ internal fun OnlineComicMultiShelfSheet(
                             label = "detailCreateShelfBg",
                         )
                         val createBtnInk by animateColorAsState(
-                            targetValue = if (canCreate) Color.White else palette.muted,
+                            targetValue = if (canCreate) {
+                                com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(primarySolidBg)
+                            } else {
+                                palette.muted
+                            },
                             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                             label = "detailCreateShelfInk",
                         )

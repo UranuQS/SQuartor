@@ -1,5 +1,14 @@
 package com.squartor.reader.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -154,18 +164,30 @@ internal fun AboutIos26SheetHeader(
         )
 
         if (trailingLabel != null && onTrailingClick != null) {
+            val trailingBg by animateColorAsState(
+                targetValue = if (trailingIsPrimary) {
+                    accentColor
+                } else {
+                    if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
+                },
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                label = "aboutSheetTrailingBg",
+            )
+            val trailingInk by animateColorAsState(
+                targetValue = if (trailingIsPrimary) {
+                    com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(accentColor)
+                } else {
+                    palette.accentText
+                },
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                label = "aboutSheetTrailingInk",
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .height(SquartorDimensions.SheetActionOrbSize)
                     .clip(CircleShape)
-                    .background(
-                        if (trailingIsPrimary) {
-                            accentColor
-                        } else {
-                            if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
-                        },
-                    )
+                    .background(trailingBg)
                     .settingsSolidRowPressFeedback(
                         enabled = true,
                         palette = palette,
@@ -175,12 +197,27 @@ internal fun AboutIos26SheetHeader(
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = trailingLabel,
-                    color = if (trailingIsPrimary) Color.White else palette.accentText,
-                    style = opticalCenteredButtonTextStyle(SquartorTypography.Subhead.fontSize, FontWeight.SemiBold),
-                    maxLines = 1,
-                )
+                AnimatedContent(
+                    targetState = trailingLabel,
+                    transitionSpec = {
+                        fadeIn(tween(durationMillis = 160, easing = FastOutSlowInEasing))
+                            .togetherWith(fadeOut(tween(durationMillis = 120, easing = FastOutSlowInEasing)))
+                            .using(
+                                SizeTransform(
+                                    clip = false,
+                                    sizeAnimationSpec = { _, _ -> spring(dampingRatio = 0.90f, stiffness = 400f) },
+                                ),
+                            )
+                    },
+                    label = "aboutSheetTrailingLabel",
+                ) { labelText ->
+                    Text(
+                        text = labelText,
+                        color = trailingInk,
+                        style = opticalCenteredButtonTextStyle(SquartorTypography.Subhead.fontSize, FontWeight.SemiBold),
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

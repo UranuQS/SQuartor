@@ -155,8 +155,28 @@ fun RecentReadingFullScreenPage(
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
+    val recentFlipHost = LocalHomeSearchFlipHost.current
     val isDark = !palette.isLight
     val isLight = palette.isLight
+
+    // Live zero-recomposition cover LayoutCoordinates map so closing Reader/Detail Hero flights
+    // track fast-scrolled Recent Reading rows & Grid3 cells pixel-for-pixel at 144Hz.
+    val liveCoverCoordsMap = remember { java.util.HashMap<String, LayoutCoordinates>() }
+    DisposableEffect(recentFlipHost) {
+        val resolver: (String) -> Rect? = { bookId ->
+            liveCoverCoordsMap[bookId]
+                ?.takeIf { it.isAttached }
+                ?.unclippedVisibleBoundsInRoot()
+                ?.takeUnless { it.isEmpty }
+        }
+        recentFlipHost?.recentReadingBookBoundsResolver = resolver
+        onDispose {
+            if (recentFlipHost?.recentReadingBookBoundsResolver === resolver) {
+                recentFlipHost.recentReadingBookBoundsResolver = null
+            }
+            liveCoverCoordsMap.clear()
+        }
+    }
 
     val preBlurBundle = com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle(
         readingStyle = readingStyle,
@@ -456,6 +476,13 @@ fun RecentReadingFullScreenPage(
                     bundle = preBlurBundle,
                     fullFrameBakeProvider = { showClearMenu || clearMenuPresenting || contextTargetBook != null },
                     useHeroPatchFreeze = true,
+                    recordAndBakeEnabledProvider = {
+                        val host = recentFlipHost
+                        val detailOpaque = host != null &&
+                            (host.detailPageOverlayContentState.value != null || host.standaloneDetailLaunchState.value != null) &&
+                            host.detailHeroBackdropDepthState.floatValue >= com.squartor.reader.HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
+                        !detailOpaque
+                    },
                 )
                 .background(canvasBg),
         ) {
@@ -541,7 +568,11 @@ fun RecentReadingFullScreenPage(
                             .then(overscrollMod),
                     ) {
                         if (pageSections.isEmpty()) {
-                            item(key = "recent_empty_state", span = { GridItemSpan(maxLineSpan) }) {
+                            item(
+                                key = "recent_empty_state",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "recent_empty",
+                            ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
@@ -570,6 +601,7 @@ fun RecentReadingFullScreenPage(
                                 item(
                                     key = "bucket_hdr_${bucket.name}",
                                     span = { GridItemSpan(maxLineSpan) },
+                                    contentType = "recent_hdr",
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -602,6 +634,7 @@ fun RecentReadingFullScreenPage(
                                     }
                                 }
 
+                                val hasActiveDissolve = dissolvingBookId != null
                                 items(
                                     count = sectionItems.size,
                                     // Bucket-scoped key: same-bucket promotions (Today #3 -> Today #1) still
@@ -609,29 +642,25 @@ fun RecentReadingFullScreenPage(
                                     // (Week/Earlier -> Today) dissolve cleanly in place instead of launching
                                     // the card upward through other covers, section headers, and the top bar!
                                     key = { idx -> "${bucket.name}::${sectionItems[idx].book.id}" },
+                                    contentType = { if (listMode) "recent_list" else "recent_grid" },
                                 ) { idx ->
                                     val model = sectionItems[idx]
                                     val itemKey = "${bucket.name}::${model.book.id}"
                                     val isSelected = model.book.id in selectedVisibleIds
-                                    val isDissolvingCard = dissolvingBookId == model.book.id
-                                    val dissolveProgress = remember(itemKey) { Animatable(1f) }
-                                    LaunchedEffect(isDissolvingCard) {
-                                        if (isDissolvingCard) {
-                                            dissolveProgress.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
-                                            )
-                                        } else {
-                                            dissolveProgress.snapTo(1f)
+                                    val dissolveMod = if (hasActiveDissolve) {
+                                        val isDissolvingCard = dissolvingBookId == model.book.id
+                                        val dissolveProgress = remember(itemKey) { Animatable(1f) }
+                                        LaunchedEffect(isDissolvingCard) {
+                                            if (isDissolvingCard) {
+                                                dissolveProgress.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                                                )
+                                            } else {
+                                                dissolveProgress.snapTo(1f)
+                                            }
                                         }
-                                    }
-                                    val itemModifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                            fadeOutSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                                            placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                                        )
-                                        .graphicsLayer {
+                                        Modifier.graphicsLayer {
                                             val p = dissolveProgress.value.coerceIn(0f, 1f)
                                             if (p < 0.999f) {
                                                 alpha = p
@@ -641,27 +670,46 @@ fun RecentReadingFullScreenPage(
                                                 translationY = -(1f - p) * 16.dp.toPx()
                                             }
                                         }
-                                    val onItemClick: (Rect?) -> Unit = { rect ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (isSelectionMode) {
-                                            toggleSelection(model.book.id)
-                                        } else {
-                                            val slotKind = if (listMode) {
-                                                com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingList
-                                            } else {
-                                                com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingGrid
-                                            }
-                                            onOpenBook(model.book, rect, slotKind)
+                                    } else {
+                                        Modifier
+                                    }
+                                    val itemModifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                            placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                        )
+                                        .then(dissolveMod)
+                                    val onCoverPlacedItem = remember(model.book.id) {
+                                        { coords: LayoutCoordinates ->
+                                            liveCoverCoordsMap[model.book.id] = coords
                                         }
                                     }
-                                    val onItemLongPress: (Rect?) -> Unit = { rect ->
-                                        if (isSelectionMode) {
+                                    val onItemClick = remember(model.book, isSelectionMode, listMode) {
+                                        { rect: Rect? ->
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            toggleSelection(model.book.id)
-                                        } else if (!model.isOnShelf) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            contextTargetBook = model
-                                            contextAnchorRect = rect
+                                            if (isSelectionMode) {
+                                                toggleSelection(model.book.id)
+                                            } else {
+                                                val slotKind = if (listMode) {
+                                                    com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingList
+                                                } else {
+                                                    com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingGrid
+                                                }
+                                                onOpenBook(model.book, rect, slotKind)
+                                            }
+                                        }
+                                    }
+                                    val onItemLongPress = remember(model, isSelectionMode) {
+                                        { rect: Rect? ->
+                                            if (isSelectionMode) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                toggleSelection(model.book.id)
+                                            } else if (!model.isOnShelf) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                contextTargetBook = model
+                                                contextAnchorRect = rect
+                                            }
                                         }
                                     }
                                     if (listMode) {
@@ -673,6 +721,7 @@ fun RecentReadingFullScreenPage(
                                             isSelectionMode = isSelectionMode,
                                             isSelected = isSelected,
                                             selectionAccent = selectionAccent,
+                                            onCoverPlaced = onCoverPlacedItem,
                                             onClick = onItemClick,
                                             onLongPress = onItemLongPress,
                                             modifier = itemModifier,
@@ -684,6 +733,7 @@ fun RecentReadingFullScreenPage(
                                             isSelectionMode = isSelectionMode,
                                             isSelected = isSelected,
                                             selectionAccent = selectionAccent,
+                                            onCoverPlaced = onCoverPlacedItem,
                                             onClick = onItemClick,
                                             onLongPress = onItemLongPress,
                                             modifier = itemModifier,

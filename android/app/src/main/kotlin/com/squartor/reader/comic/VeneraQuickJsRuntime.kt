@@ -144,10 +144,14 @@ internal class VeneraQuickJsRuntime(
                     }
                     if (typeof __inst.init === "function") {
                         try {
-                            await Promise.race([
-                                Promise.resolve().then(() => __inst.init()).catch(() => {}),
-                                _async({ method: "delay", time: 1800 }),
-                            ]);
+                            if (typeof __sqRunSourceInit === "function") {
+                                await __sqRunSourceInit(__inst, 1800);
+                            } else {
+                                await Promise.race([
+                                    Promise.resolve().then(() => __inst.init()).catch(() => {}),
+                                    _async({ method: "delay", time: 1800 }),
+                                ]);
+                            }
                         } catch (_) {}
                     }
                     return "ok";
@@ -540,10 +544,14 @@ internal class VeneraQuickJsRuntime(
                             }
                             if (typeof __inst.init === "function") {
                                 try {
-                                    await Promise.race([
-                                        Promise.resolve().then(() => __inst.init()).catch(() => {}),
-                                        _async({ method: "delay", time: 3500 }),
-                                    ]);
+                                    if (typeof __sqRunSourceInit === "function") {
+                                        await __sqRunSourceInit(__inst, 3500);
+                                    } else {
+                                        await Promise.race([
+                                            Promise.resolve().then(() => __inst.init()).catch(() => {}),
+                                            _async({ method: "delay", time: 3500 }),
+                                        ]);
+                                    }
                                 } catch (_) {}
                             }
                             return __sqInspectSource(__inst);
@@ -880,9 +888,11 @@ internal class VeneraQuickJsRuntime(
         comicId: String,
         subId: String? = null,
         page: Int = 1,
+        replyTo: String? = null,
     ): VeneraCommentsResult = withSourceEngine(sourceKey, timeoutMs = 25_000L) { engine ->
         val subArg = if (subId == null) "null" else JSONObject.quote(subId)
-        val call = "__sqLoadComments(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(comicId)}, $subArg, $page)"
+        val replyArg = if (replyTo.isNullOrBlank()) "null" else JSONObject.quote(replyTo)
+        val call = "__sqLoadComments(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(comicId)}, $subArg, $page, $replyArg)"
         val raw = evalAsyncStringLocked(engine, call)
         val obj = JSONObject(raw)
         val supported = obj.optBoolean("supported", true)
@@ -1100,14 +1110,33 @@ internal class VeneraQuickJsRuntime(
         }
     }
 
-    suspend fun loginWithPassword(sourceKey: String, account: String, password: String) =
+    suspend fun loginWithPassword(sourceKey: String, account: String, password: String) {
         withSourceEngine(sourceKey, timeoutMs = 25_000L) { engine ->
             evalAsyncStringLocked(
                 engine,
                 "__sqLogin(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(account)}, ${JSONObject.quote(password)})",
             )
+            storage.saveData(sourceKey, "account", JSONArray(listOf(account, password)))
             storage.setLogged(sourceKey, true, account)
         }
+        invalidateImageEngine(sourceKey)
+    }
+
+    suspend fun reLogin(sourceKey: String): Boolean {
+        val ok = withSourceEngine(sourceKey, timeoutMs = 25_000L) { engine ->
+            evalAsyncStringLocked(
+                engine,
+                "__sqReLogin(${JSONObject.quote(sourceKey)})",
+            ) == "true"
+        }
+        if (ok) {
+            invalidateImageEngine(sourceKey)
+        }
+        return ok
+    }
+
+    suspend fun tryAutoReLogin(sourceKey: String): Boolean =
+        runCatching { reLogin(sourceKey) }.getOrDefault(false)
 
     suspend fun loginWithCookies(sourceKey: String, values: List<String>): Boolean =
         withSourceEngine(sourceKey, timeoutMs = 25_000L) { engine ->
@@ -1133,9 +1162,13 @@ internal class VeneraQuickJsRuntime(
             ok
         }
 
-    suspend fun logout(sourceKey: String) = withSourceEngine(sourceKey, timeoutMs = 15_000L) { engine ->
-        evalAsyncStringLocked(engine, "__sqLogout(${JSONObject.quote(sourceKey)})")
-        storage.setLogged(sourceKey, false, "")
+    suspend fun logout(sourceKey: String) {
+        withSourceEngine(sourceKey, timeoutMs = 15_000L) { engine ->
+            evalAsyncStringLocked(engine, "__sqLogout(${JSONObject.quote(sourceKey)})")
+            storage.deleteData(sourceKey, "account")
+            storage.setLogged(sourceKey, false, "")
+        }
+        invalidateImageEngine(sourceKey)
     }
 
     suspend fun runSettingCallback(sourceKey: String, settingKey: String) {

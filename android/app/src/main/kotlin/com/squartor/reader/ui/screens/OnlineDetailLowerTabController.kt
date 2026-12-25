@@ -61,11 +61,38 @@ internal class OnlineDetailLowerTabController(
     val containerTopInRootPxState: androidx.compose.runtime.MutableFloatState,
     val dividerBottomInRootPxState: androidx.compose.runtime.MutableFloatState,
     val pinLowerTabAtTopState: androidx.compose.runtime.MutableState<Boolean>,
+    val pinLowerTabFillHeightPxState: androidx.compose.runtime.MutableFloatState,
     val hidePinnedTopHeaderBehindBarState: androidx.compose.runtime.MutableState<Boolean>,
     val isShowingDualLowerPanesState: androidx.compose.runtime.State<Boolean>,
     val animateToLowerTab: (Int, Float) -> Unit,
     val lowerContinuousSwipeModifier: Modifier,
 )
+
+/**
+ * Computes the exact bottom filler height needed while [OnlineDetailLowerTabController.pinLowerTabAtTopState]
+ * is active so switching tabs while scrolled past the header keeps item 1 pinned below the top bar
+ * for short tabs (e.g. 1-volume manga) WITHOUT appending a full-screen blank tail below long tabs
+ * (such as comments or multi-chapter directories).
+ */
+internal fun computeDetailLowerPinFillHeightPx(
+    viewportHeightPx: Float,
+    topVisibleThresholdPx: Float,
+    afterContentPaddingPx: Float,
+    hasRealLowerItems: Boolean,
+    allRealLowerItemsVisible: Boolean,
+    measuredRealLowerContentPx: Float,
+): Float {
+    if (!viewportHeightPx.isFinite() || viewportHeightPx <= 1f) return 0f
+    val targetLowerSpanPx = (viewportHeightPx - topVisibleThresholdPx - afterContentPaddingPx)
+        .coerceAtLeast(0f)
+    if (!hasRealLowerItems) return targetLowerSpanPx
+    if (!allRealLowerItemsVisible) return 0f
+    val rawShortfall = targetLowerSpanPx - measuredRealLowerContentPx.coerceAtLeast(0f)
+    if (rawShortfall <= 0f) return 0f
+    // Add a 4px sub-pixel rounding cushion when filler is required so Compose's LazyColumn scroll
+    // bounds never clamp item 1 back up toward item 0 due to fractional dp/px truncation.
+    return rawShortfall + 4f
+}
 
 @Composable
 internal fun rememberOnlineDetailLowerTabController(
@@ -106,6 +133,8 @@ internal fun rememberOnlineDetailLowerTabController(
     // clears ONLY once the user has scrolled all the way to the top (`index == 0 && offset <= 2`)
     // where the bottom spacer is 100% offscreen (0.0px jump instead of mid-scroll clamping teleport!).
     val pinLowerTabAtTopState = remember(summaryKey) { mutableStateOf(false) }
+    val pinLowerTabFillHeightPxState = remember(summaryKey) { mutableFloatStateOf(0f) }
+    val pendingPinTargetTabState = remember(summaryKey) { mutableIntStateOf(-1) }
     val hidePinnedTopHeaderBehindBarState = remember(summaryKey) { mutableStateOf(false) }
     val pinnedHeaderRevealDistPx = with(density) { 28.dp.toPx() }
 
@@ -118,8 +147,87 @@ internal fun rememberOnlineDetailLowerTabController(
             .collect { atVeryTop ->
                 if (atVeryTop && pinLowerTabAtTopState.value) {
                     pinLowerTabAtTopState.value = false
+                    pinLowerTabFillHeightPxState.floatValue = 0f
+                    pendingPinTargetTabState.intValue = -1
                 }
             }
+    }
+    // Dynamically size (or clear) the bottom pin filler to the exact shortfall of the active lower
+    // tab so long comments/chapter lists never retain a full-screen blank gap at the bottom after
+    // switching between Chapters and Comments while scrolled down — while strictly gating on
+    // `pendingPinTargetTabState` so the outgoing long tab NEVER clears the filler 1 frame before
+    // a short incoming tab (e.g. a single collapsed volume range) mounts and teleports to top!
+    LaunchedEffect(summaryKey, lazyListState, topVisibleThresholdPx, derived.effectiveLowerTab) {
+        val pendingTarget = pendingPinTargetTabState.intValue
+        if (pendingTarget != -1 && pendingTarget != derived.effectiveLowerTab) {
+            return@LaunchedEffect
+        }
+        // Yield 2 frames after switching lower tabs so Compose commits BOTH recomposition and
+        // LazyColumn measure/layout of the incoming tab before inspecting visible items.
+        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { }
+        if (pendingPinTargetTabState.intValue == derived.effectiveLowerTab) {
+            pendingPinTargetTabState.intValue = -1
+        }
+        snapshotFlow {
+            val active = pinLowerTabAtTopState.value
+            val busy = isHorizontalTabAnimating || isHorizontalTabDragging
+            val waitingForTabCommit = pendingPinTargetTabState.intValue != -1 &&
+                pendingPinTargetTabState.intValue != derived.effectiveLowerTab
+            val info = lazyListState.layoutInfo
+            val viewportH = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+            val afterPad = info.afterContentPadding.toFloat()
+            val firstIdx = lazyListState.firstVisibleItemIndex
+            val total = info.totalItemsCount
+            val hasFillItemInList = active && pinLowerTabFillHeightPxState.floatValue > 0.5f
+            val lastRealIdx = if (hasFillItemInList) total - 2 else total - 1
+            val realVisible = info.visibleItemsInfo.filter {
+                it.key != "detail_top_header" && it.key != "lower_scroll_pin_fill"
+            }
+            val firstRealVisible = realVisible.firstOrNull()
+            val lastRealVisible = realVisible.lastOrNull()
+            val allRealVisible = lastRealIdx >= 1 &&
+                firstIdx <= 1 &&
+                firstRealVisible != null &&
+                lastRealVisible != null &&
+                firstRealVisible.index == 1 &&
+                lastRealVisible.index == lastRealIdx
+            val measuredSpanPx = if (allRealVisible) {
+                (lastRealVisible.offset + lastRealVisible.size - firstRealVisible.offset).toFloat().coerceAtLeast(0f)
+            } else {
+                0f
+            }
+            val hasMoreRealBelow = lastRealIdx >= 1 && (firstIdx > 1 || (lastRealVisible?.index ?: 0) < lastRealIdx)
+            Triple(
+                active && !busy && !waitingForTabCommit,
+                Triple(viewportH, afterPad, lastRealIdx >= 1),
+                Triple(allRealVisible, hasMoreRealBelow, measuredSpanPx),
+            )
+        }.collect { (shouldRefine, metrics, visibility) ->
+            if (!shouldRefine) return@collect
+            val (viewportH, afterPad, hasRealItems) = metrics
+            val (allRealVisible, hasMoreRealBelow, measuredSpanPx) = visibility
+            if (viewportH <= 1f) return@collect
+            if (hasMoreRealBelow) {
+                pinLowerTabFillHeightPxState.floatValue = 0f
+                pinLowerTabAtTopState.value = false
+                return@collect
+            }
+            val exactFillPx = computeDetailLowerPinFillHeightPx(
+                viewportHeightPx = viewportH,
+                topVisibleThresholdPx = topVisibleThresholdPx,
+                afterContentPaddingPx = afterPad,
+                hasRealLowerItems = hasRealItems,
+                allRealLowerItemsVisible = allRealVisible,
+                measuredRealLowerContentPx = measuredSpanPx,
+            )
+            if (exactFillPx <= 1f) {
+                pinLowerTabFillHeightPxState.floatValue = 0f
+                pinLowerTabAtTopState.value = false
+            } else if (abs(pinLowerTabFillHeightPxState.floatValue - exactFillPx) > 1f) {
+                pinLowerTabFillHeightPxState.floatValue = exactFillPx
+            }
+        }
     }
     LaunchedEffect(summaryKey, lazyListState, topVisibleThresholdPx, pinnedHeaderRevealDistPx) {
         snapshotFlow {
@@ -323,7 +431,17 @@ internal fun rememberOnlineDetailLowerTabController(
             val isScrolledDownNow = lazyListState.firstVisibleItemIndex >= 1 ||
                 lazyListState.firstVisibleItemScrollOffset > 2
             if (targetTab != latestEffectiveLowerTab && isScrolledDownNow) {
+                val infoNow = lazyListState.layoutInfo
+                val provisionalFill = (
+                    (infoNow.viewportEndOffset - infoNow.viewportStartOffset).toFloat() -
+                        latestTopVisibleThresholdPx -
+                        infoNow.afterContentPadding.toFloat()
+                    ).coerceAtLeast(0f)
+                pinLowerTabFillHeightPxState.floatValue = provisionalFill
                 pinLowerTabAtTopState.value = true
+                pendingPinTargetTabState.intValue = targetTab
+            } else if (targetTab == latestEffectiveLowerTab && pendingPinTargetTabState.intValue != -1) {
+                pendingPinTargetTabState.intValue = targetTab
             }
             pagerSettleJob?.cancel()
             pagerSettleJob = scope.launch {
@@ -342,7 +460,15 @@ internal fun rememberOnlineDetailLowerTabController(
                             (divBottomAtSettle > 0f && divBottomAtSettle <= latestTopVisibleThresholdPx + 2f)
                         val scrolledAtSettle = pastHeaderAtSettle || lazyListState.firstVisibleItemScrollOffset > 2
                         if (scrolledAtSettle) {
+                            val infoAtSettle = lazyListState.layoutInfo
+                            val provisionalFill = (
+                                (infoAtSettle.viewportEndOffset - infoAtSettle.viewportStartOffset).toFloat() -
+                                    latestTopVisibleThresholdPx -
+                                    infoAtSettle.afterContentPadding.toFloat()
+                                ).coerceAtLeast(0f)
+                            pinLowerTabFillHeightPxState.floatValue = provisionalFill
                             pinLowerTabAtTopState.value = true
+                            pendingPinTargetTabState.intValue = targetTab
                         }
                         if (pastHeaderAtSettle) {
                             hidePinnedTopHeaderBehindBarState.value = true
@@ -430,6 +556,13 @@ internal fun rememberOnlineDetailLowerTabController(
                             if (lazyListState.firstVisibleItemIndex >= 1 ||
                                 lazyListState.firstVisibleItemScrollOffset > 2
                             ) {
+                                val infoDrag = lazyListState.layoutInfo
+                                val provisionalFill = (
+                                    (infoDrag.viewportEndOffset - infoDrag.viewportStartOffset).toFloat() -
+                                        latestTopVisibleThresholdPx -
+                                        infoDrag.afterContentPadding.toFloat()
+                                    ).coerceAtLeast(0f)
+                                pinLowerTabFillHeightPxState.floatValue = provisionalFill
                                 pinLowerTabAtTopState.value = true
                             }
                             pagerSettleJob?.cancel()
@@ -487,6 +620,7 @@ internal fun rememberOnlineDetailLowerTabController(
         containerTopInRootPxState,
         dividerBottomInRootPxState,
         pinLowerTabAtTopState,
+        pinLowerTabFillHeightPxState,
         hidePinnedTopHeaderBehindBarState,
         isShowingDualLowerPanesState,
         animateToLowerTab,
@@ -504,6 +638,7 @@ internal fun rememberOnlineDetailLowerTabController(
             containerTopInRootPxState = containerTopInRootPxState,
             dividerBottomInRootPxState = dividerBottomInRootPxState,
             pinLowerTabAtTopState = pinLowerTabAtTopState,
+            pinLowerTabFillHeightPxState = pinLowerTabFillHeightPxState,
             hidePinnedTopHeaderBehindBarState = hidePinnedTopHeaderBehindBarState,
             isShowingDualLowerPanesState = isShowingDualLowerPanesState,
             animateToLowerTab = animateToLowerTab,

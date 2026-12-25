@@ -700,6 +700,8 @@ internal data class PremeasuredTileLabels(
     val titleLayout: TextLayoutResult,
     val subLayout: TextLayoutResult?,
     val badgeLayout: TextLayoutResult?,
+    val padHPx: Float = 0f,
+    val padVPx: Float = 0f,
 )
 
 

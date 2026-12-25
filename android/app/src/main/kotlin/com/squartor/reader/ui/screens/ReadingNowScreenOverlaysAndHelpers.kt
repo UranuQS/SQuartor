@@ -79,7 +79,9 @@ internal fun ReadingNowStylePopoverMenu(
     val styleHaptics = LocalHapticFeedback.current
     val activeFilter = readingStyle.activeWaterfallFilter(isLightTheme)
     val activeTransition = readingStyle.activeWaterfallTransitionStyle(isLightTheme)
-    val useWashPopoverInk = isLightTheme && activeFilter.usesLightColorWashStage
+    val styleChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+    val tab0HasWaterfallCovers = styleChromeHost?.tab0HasWaterfallCovers ?: true
+    val useWashPopoverInk = isLightTheme && tab0HasWaterfallCovers && activeFilter.usesLightColorWashStage
     val styleMenuItems = remember(
         isLightTheme,
         activeFilter,
@@ -129,8 +131,9 @@ internal fun ReadingNowStylePopoverMenu(
             // 1:1 unified with Tab 0 capsule & cards: luminous pure-white selected accent + crisp soft-white items
             palette.copy(
                 primary = Color.White,
-                text = tab0Wash.inkPrimary.copy(alpha = 0.84f),
-                muted = tab0Wash.inkSecondary.copy(alpha = 0.78f),
+                primarySoft = Color.White,
+                text = tab0Wash.inkPrimary.copy(alpha = 0.80f),
+                muted = tab0Wash.inkSecondary.copy(alpha = 0.74f),
             )
         }
     }
@@ -158,7 +161,6 @@ internal fun ReadingNowStylePopoverMenu(
     val styleMenuTextShadow = remember(useWashPopoverInk, tab0Wash) {
         if (useWashPopoverInk) washLegibleTextShadow(tab0Wash, subtle = true) else null
     }
-    val styleChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     VitroGlassPopoverMenu(
         visible = showStyleSheet,
         anchorBoundsInRoot = leftAnchorBounds,
@@ -319,6 +321,7 @@ internal fun HomeFlipAnimationDriver(
     homeFlipProgressState: MutableFloatState,
     resolvedIsActiveState: State<Boolean>,
     anyOnlineExtEnabled: Boolean,
+    isBackFaceMountedProvider: () -> Boolean = { true },
     onEnsureBackFaceMounted: () -> Unit,
     onDismissStyleSheet: () -> Unit,
     onVisualStateChanged: () -> Unit,
@@ -332,10 +335,12 @@ internal fun HomeFlipAnimationDriver(
             onDismissStyleSheet()
         }
     }
-    val hasPendingComicDetailRequest = anyOnlineExtEnabled &&
-        homeSearchFlipHost != null &&
-        homeSearchFlipHost.pendingOpenDetailTokenState.intValue > 0
-    if (anyOnlineExtEnabled && (isSearchFace || hasPendingComicDetailRequest)) {
+    // Capture whether the Explore back face was already mounted BEFORE SideEffect mounts it:
+    // on a cold first Explore tap (before the 1.85s idle pre-mount), yielding one frame lets
+    // Frame 0 finish lightweight composition & layout at progress=0f before Frame 1 records the
+    // Front+Back Offscreen FBOs — splitting the monolithic Frame-0 stall without changing the curve.
+    val backFaceMountedBeforeToggle = remember(isSearchFace) { isBackFaceMountedProvider() }
+    if (anyOnlineExtEnabled && isSearchFace) {
         androidx.compose.runtime.SideEffect {
             onEnsureBackFaceMounted()
         }
@@ -357,6 +362,12 @@ internal fun HomeFlipAnimationDriver(
                 homeFlipProgressState.floatValue = target
             }
             return@LaunchedEffect
+        }
+        if (isSearchFace && !backFaceMountedBeforeToggle) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (!homeSearchFlipHost.isSearchFaceState.value) {
+                return@LaunchedEffect
+            }
         }
         homeFlipAnim.animateTo(
             targetValue = target,

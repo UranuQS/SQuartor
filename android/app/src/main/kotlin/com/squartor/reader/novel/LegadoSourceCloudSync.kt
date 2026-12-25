@@ -166,6 +166,9 @@ internal fun LegadoSourceRepository.importCloudSyncSnapshotImpl(
     }
     val cookiesChanged = cookieStore.mergeCookiesJson(snapshot.optJSONArray("cookies"), overwriteExisting)
     changedCount += cookiesChanged
+    if (cookiesChanged > 0) {
+        cookieStore.seedToAndroidWebViewCookieManager()
+    }
     if (loginChanged) {
         persistLoginState()
     }

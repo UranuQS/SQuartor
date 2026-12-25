@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,14 +93,16 @@ import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
 import com.squartor.reader.ui.glass.LocalGlassSurfaceDark
-import com.squartor.reader.ui.glass.glassSceneBackdrop
+import com.squartor.reader.ui.glass.ProvideSubpageGlassPreBlur
 import com.squartor.reader.ui.glass.glassSceneEffectContainer
-import com.squartor.reader.ui.glass.rememberGlassSceneBackdrop
+import com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle
+import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -210,6 +213,7 @@ internal fun FullscreenReaderImageViewer(
     galleryImages: List<BookImageItem> = viewerState.galleryImages,
     initialGalleryIndex: Int = viewerState.initialGalleryIndex,
     onLocateInText: ((BookImageItem) -> Unit)? = null,
+    onActiveImageSrcChanged: ((String) -> Unit)? = null,
 ) {
     val isGalleryMode = galleryImages.size > 1
     val safeInitialGalleryIdx = if (galleryImages.isNotEmpty()) {
@@ -234,6 +238,11 @@ internal fun FullscreenReaderImageViewer(
     val latestOnRequestClose by rememberUpdatedState(onRequestClose)
     val latestOnDismissed by rememberUpdatedState(onDismissed)
     val latestOnLocateInText by rememberUpdatedState(onLocateInText)
+    val latestOnActiveImageSrcChanged by rememberUpdatedState(onActiveImageSrcChanged)
+
+    LaunchedEffect(activeImageSrc) {
+        latestOnActiveImageSrcChanged?.invoke(activeImageSrc)
+    }
 
     val expandProgress = remember(viewerSessionKey) { Animatable(0f) }
     var scale by remember(viewerSessionKey) { mutableFloatStateOf(1f) }
@@ -315,8 +324,13 @@ internal fun FullscreenReaderImageViewer(
         }
     }
 
-    val viewerBackdrop = rememberGlassSceneBackdrop()
+    val viewerBackdropBundle = rememberSubpageGlassPreBlurBundle(
+        readingStyle = style,
+        isLight = false,
+    )
+    val viewerBackdrop = viewerBackdropBundle.effectiveBackdrop
 
+    ProvideSubpageGlassPreBlur(viewerBackdropBundle) {
     CompositionLocalProvider(
         LocalGlassSurfaceDark provides true,
         LocalVitroBackdrop provides viewerBackdrop,
@@ -384,9 +398,6 @@ internal fun FullscreenReaderImageViewer(
                 ((clampedP - 0.45f) / 0.55f).coerceIn(0f, 1f) *
                     (1f - pullRatio * 1.4f).coerceIn(0f, 1f)
             }
-            val controlsVisible by remember(isClosing, dismissRangePx) {
-                derivedStateOf { computeControlsAlpha() > 0.01f }
-            }
             val controlsInteractive by remember(isClosing, dismissRangePx) {
                 derivedStateOf { !isClosing && computeControlsAlpha() > 0.1f }
             }
@@ -430,7 +441,13 @@ internal fun FullscreenReaderImageViewer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .glassSceneBackdrop(viewerBackdrop)
+                    .subpageGlassSceneBackdrop(
+                        bundle = viewerBackdropBundle,
+                        topBandDp = 110.dp,
+                        bottomBandDp = 120.dp,
+                        recordBackingColor = Color.Black.copy(alpha = 0.85f),
+                        recordAndBakeEnabledProvider = { computeControlsAlpha() > 0.01f },
+                    )
                     .drawBehind {
                         val rawP = expandProgress.value
                         val clampedP = rawP.coerceIn(0f, 1f)
@@ -571,11 +588,17 @@ internal fun FullscreenReaderImageViewer(
                         val pageBmp by produceState<ImageBitmap?>(
                             initialValue = ReaderImageCache.getBitmap(pageItem.imageSrc),
                             pageItem.imageSrc,
+                            pageIdx,
                         ) {
                             val cached = ReaderImageCache.getBitmap(pageItem.imageSrc)
                             if (cached != null) {
                                 value = cached
                                 return@produceState
+                            }
+                            // Defer off-screen neighbor full-res decodes until the opening zoom flight
+                            // completes so multi-megapixel IO decodes & GPU uploads never fight the spring.
+                            if (pageIdx != safeInitialGalleryIdx && expandProgress.value < 0.92f) {
+                                snapshotFlow { expandProgress.value }.first { it >= 0.92f }
                             }
                             value = withContext(Dispatchers.IO) {
                                 decodeReaderImageBitmap(pageItem.imageSrc, loadImageBytes)
@@ -786,6 +809,9 @@ internal fun FullscreenReaderImageViewer(
                             .layout { measurable, _ ->
                                 val rawP = expandProgress.value
                                 val clampedP = rawP.coerceIn(0f, 1f)
+                                if (clampedP >= 0.49f) {
+                                    return@layout layout(0, 0) {}
+                                }
                                 val tClose = if (isClosing) {
                                     (clampedP / closeStartProgress.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
                                 } else {
@@ -857,8 +883,8 @@ internal fun FullscreenReaderImageViewer(
                 }
             }
 
-            // Top gallery index + chapter pill (when browsing multi-image book gallery)
-            if (isGalleryMode && controlsVisible) {
+            // Top gallery index + chapter pill (mounted from Frame 0 with graphicsLayer alpha to avoid mid-flight mount hitches)
+            if (isGalleryMode) {
                 val itemTitle = currentGalleryItem?.chapterTitle?.takeIf { it.isNotBlank() }
                 val headerLabel = if (itemTitle != null) {
                     "${galleryPagerState.currentPage + 1} / ${galleryImages.size}  ·  $itemTitle"
@@ -899,7 +925,7 @@ internal fun FullscreenReaderImageViewer(
                 }
             }
 
-            if (controlsVisible && (loadedBmp != null || isGalleryMode)) {
+            if (loadedBmp != null || isGalleryMode) {
                 val saveInteraction = remember { MutableInteractionSource() }
                 val saveGlassState = rememberSafeGlassEffectState(
                     interactionSource = saveInteraction,
@@ -1010,6 +1036,7 @@ internal fun FullscreenReaderImageViewer(
                 }
             }
         }
+    }
     }
 }
 

@@ -53,10 +53,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -156,11 +158,13 @@ internal fun ShelfSeriesModalOverlay(
     onReorderSeriesBooks: (List<String>) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
     onRestartReading: (String) -> Unit = {},
+    onRestartReadingBooks: ((Set<String>) -> Unit)? = null,
     onGroupSeries: (Set<String>, String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
     onEditBook: (BookEntry) -> Unit,
     onUpdateBookMeta: ((bookId: String, title: String, author: String, coverFile: File?) -> Unit)? = null,
-    onMarkBookFinished: ((String) -> Unit)? = null,
+    onMarkBooksFinished: ((Set<String>) -> Unit)? = null,
+    onSetBooksShelved: ((Set<String>, Boolean) -> Unit)? = null,
     seriesDrawerGridModeState: State<Boolean>? = null,
     onPersistSeriesDrawerGridMode: (Boolean) -> Unit = {},
 ) {
@@ -275,8 +279,11 @@ internal fun ShelfSeriesModalOverlay(
             } else {
                 LayerCompositingStrategy.Auto
             }
-            if (seriesModalCaptureLayer.compositingStrategy != targetStrategy) {
-                seriesModalCaptureLayer.compositingStrategy = targetStrategy
+            // Keep `seriesModalCaptureLayer` strictly `Auto` (zero 1080x2400 10.4MB FBO!) — only
+            // `seriesDialogCompositeLayer` (0.5x = 540x1200, 2.6MB) caches an Offscreen GPU texture
+            // for SinglePassAgslPopoverGlass sampling, cutting Frame-0 FBO memory & fillrate by 8x!
+            if (seriesModalCaptureLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                seriesModalCaptureLayer.compositingStrategy = LayerCompositingStrategy.Auto
             }
             if (seriesDialogCompositeLayer.compositingStrategy != targetStrategy) {
                 seriesDialogCompositeLayer.compositingStrategy = targetStrategy
@@ -453,6 +460,13 @@ internal fun ShelfSeriesModalOverlay(
                 morphState.liveOriginRectProvider = {
                     shelfBlockOriginCoords[drawerBlock.key]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
                 }
+                morphState.isScrolledFromTopProvider = {
+                    if (morphState.isGridMode) {
+                        modalGridState.firstVisibleItemIndex > 0 || modalGridState.firstVisibleItemScrollOffset > 0
+                    } else {
+                        modalListState.firstVisibleItemIndex > 0 || modalListState.firstVisibleItemScrollOffset > 0
+                    }
+                }
 
                 SeriesMorphEffects(
                     drawerBlock = drawerBlock,
@@ -486,16 +500,12 @@ internal fun ShelfSeriesModalOverlay(
                 val cardHairlineStrokePx = with(density) { 0.5.dp.toPx() }
                 val cardHairlineStroke = remember(cardHairlineStrokePx) { Stroke(width = cardHairlineStrokePx) }
                 val spineCreaseMaxWPx = with(density) { 6.dp.toPx() }
-                val shelfLeadRimWidthPx = with(density) { 0.7.dp.toPx() }
-                val shelfLeadRimStroke = remember(shelfLeadRimWidthPx) { Stroke(width = shelfLeadRimWidthPx) }
-                val shelfLeadRimColor = if (isLightTheme) {
-                    Color.Black.copy(alpha = 0.09f)
-                } else {
-                    Color.White.copy(alpha = if (resolvedIsFromCompactList) 0.18f else 0.17f)
-                }
                 val coverFallbackBg = if (isLightTheme) Color(0xFFE7ECF4) else Color(0xFF232836)
                 val spineCreaseBitmap = remember(isLightTheme) { SpineCreaseBitmapCache.get(isLightTheme) }
                 val oneShotLeadClipPath = remember(seriesSessionKey) { Path() }
+                val cloudTransferMapState = com.squartor.reader.ui.glass.LocalCloudBookTransferProgressState.current
+                val cloudDownloadPainter = rememberVectorPainter(com.squartor.reader.ui.icons.SquartorIcons.CloudDownload)
+                val cloudUploadPainter = rememberVectorPainter(com.squartor.reader.ui.icons.SquartorIcons.CloudUpload)
                 // Exact 1:1 Bookshelf bottom-band fade veil so closing a bottom-row Series cover
                 // smoothly enters Bookshelf's bottom edge gradient (0 1-frame shadow pop on unmount).
                 val (shelfFadeColor, shelfFadePeakAlpha, shelfFadeExtraDp) = resolveUnifiedBottomDockFadeSpec(
@@ -983,23 +993,34 @@ internal fun ShelfSeriesModalOverlay(
                                     val preBlurredOuter = outerPreBlurredHolder?.takeIf {
                                         it.hasBaked && it.isFullFrameBaked
                                     }
-                                    seriesDialogCompositeLayer.record(size = IntSize(wPx, hPx)) {
-                                        translate(left = -dx, top = -dy) {
-                                            val directBmp = preBlurredOuter?.directImageBitmap
-                                            val directSz = preBlurredOuter?.directImageSize ?: IntSize.Zero
-                                            if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
-                                                drawImage(
-                                                    image = directBmp,
-                                                    dstSize = directSz,
-                                                    filterQuality = FilterQuality.Low,
-                                                )
-                                            } else if (preBlurredOuter != null) {
-                                                drawLayer(preBlurredOuter.outputLayer)
-                                            } else {
-                                                drawLayer(outerShelfBackdropLayer)
+                                    val useScaledComposite = useSeriesPreBlur && seriesDialogPreBlur.backdrop != null
+                                    val compW = if (useScaledComposite) (wPx * 0.5f).roundToInt().coerceAtLeast(2) else wPx
+                                    val compH = if (useScaledComposite) (hPx * 0.5f).roundToInt().coerceAtLeast(2) else hPx
+                                    val compSx = compW.toFloat() / wPx.toFloat()
+                                    val compSy = compH.toFloat() / hPx.toFloat()
+                                    seriesDialogCompositeLayer.record(size = IntSize(compW, compH)) {
+                                        withTransform({
+                                            if (useScaledComposite) {
+                                                scale(scaleX = compSx, scaleY = compSy, pivot = Offset.Zero)
                                             }
+                                        }) {
+                                            translate(left = -dx, top = -dy) {
+                                                val directBmp = preBlurredOuter?.directImageBitmap
+                                                val directSz = preBlurredOuter?.directImageSize ?: IntSize.Zero
+                                                if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
+                                                    drawImage(
+                                                        image = directBmp,
+                                                        dstSize = directSz,
+                                                        filterQuality = FilterQuality.Low,
+                                                    )
+                                                } else if (preBlurredOuter != null) {
+                                                    drawLayer(preBlurredOuter.outputLayer)
+                                                } else {
+                                                    drawLayer(outerShelfBackdropLayer)
+                                                }
+                                            }
+                                            drawLayer(seriesModalCaptureLayer)
                                         }
-                                        drawLayer(seriesModalCaptureLayer)
                                     }
                                     if (modalCoords != null) {
                                         writeAttachedVitroBackdropCoordinates(seriesDialogCompositeBackdrop, modalCoords)
@@ -1009,29 +1030,20 @@ internal fun ShelfSeriesModalOverlay(
                                             to = seriesDialogCompositeBackdrop,
                                         )
                                     }
-                                    if (useSeriesPreBlur && seriesDialogPreBlur.backdrop != null) {
-                                        val isPopoverActive = subModalUiState.isDialogBackdropActive()
+                                    if (useScaledComposite) {
                                         val resolvedCoords = modalCoords ?: readAttachedVitroBackdropCoordinates(activeScreenBackdrop)
-                                        if (isPopoverActive) {
-                                            // `outerShelfBackdropLayer` is already 1x pre-blurred (`rootPreBlur`);
-                                            // copying directly avoids 2x double-blurring the anchor orb zone while
-                                            // `SinglePassAgslPopoverGlass` supplies 12..22dp thick blur when expanded.
-                                            seriesDialogPreBlur.copyDirectFromLayer(
-                                                drawScope = this,
-                                                sourceLayer = seriesDialogCompositeLayer,
-                                                sourceCoords = resolvedCoords,
-                                                minBakeIntervalMs = if (forceFreshBake) 0L else 32L,
-                                            )
-                                        } else {
-                                            seriesDialogPreBlur.bakeFromLayer(
-                                                drawScope = this,
-                                                sourceLayer = seriesDialogCompositeLayer,
-                                                fullResBlurPx = seriesPreBlurDp.dp.toPx(),
-                                                downsampleScale = seriesPreBlurScale,
-                                                sourceCoords = resolvedCoords,
-                                                minBakeIntervalMs = if (forceFreshBake) 0L else 32L,
-                                            )
-                                        }
+                                        // `outerShelfBackdropLayer` is already 1x pre-blurred (`rootPreBlur`);
+                                        // copying the 0.5x composite layer directly avoids 2x double-blurring the
+                                        // anchor orb zone AND cuts Frame-0 composite FBO fillrate by 4x while
+                                        // staying 2x sharper than rootPreBlur (0.25x) & thickDsLayer (0.25x)!
+                                        seriesDialogPreBlur.copyDirectFromScaledLayer(
+                                            drawScope = this,
+                                            sourceLayer = seriesDialogCompositeLayer,
+                                            sourceScaleX = compSx,
+                                            sourceScaleY = compSy,
+                                            sourceCoords = resolvedCoords,
+                                            minBakeIntervalMs = if (forceFreshBake) 0L else 32L,
+                                        )
                                     }
                                 } else {
                                     drawContent()
@@ -1478,7 +1490,6 @@ internal fun ShelfSeriesModalOverlay(
                                         accentOnGlass = accentOnGlass,
                                         dismissNestedScroll = dismissNestedScroll,
                                         onRemoveFromSeries = onRemoveFromSeries,
-                                        onRestartReading = onRestartReading,
                                         onLaunchBook = onLaunchBook,
                                     )
                                 }
@@ -1588,7 +1599,7 @@ internal fun ShelfSeriesModalOverlay(
                                                 dstOffset = IntOffset(dstL, dstT),
                                                 dstSize = IntSize(dstWInt, dstHInt),
                                                 alpha = leadAlpha,
-                                                filterQuality = FilterQuality.High,
+                                                filterQuality = FilterQuality.Medium,
                                             )
                                             val creaseW = spineCreaseMaxWPx.coerceAtMost(visW)
                                             if (creaseW > 0.5f) {
@@ -1602,18 +1613,28 @@ internal fun ShelfSeriesModalOverlay(
                                                     alpha = leadAlpha,
                                                 )
                                             }
+                                            val lb = leadBook
+                                            if (lb != null && lb.isLocalFileFormat) {
+                                                val activeTransfer = cloudTransferMapState?.value?.get(lb.id)
+                                                if ((lb.isCloudOnly || activeTransfer != null) &&
+                                                    visW >= 52.dp.toPx() &&
+                                                    visH >= 70.dp.toPx()
+                                                ) {
+                                                    drawCloudBookCoverBadgeCanvas(
+                                                        coverLeft = visL,
+                                                        coverTop = visT,
+                                                        coverWidth = visW,
+                                                        coverHeight = visH,
+                                                        isLight = isLightTheme,
+                                                        palette = palette,
+                                                        activeTransfer = activeTransfer,
+                                                        downloadPainter = cloudDownloadPainter,
+                                                        uploadPainter = cloudUploadPainter,
+                                                        alpha = leadAlpha,
+                                                    )
+                                                }
+                                            }
                                         }
-                                        val leadInset = shelfLeadRimWidthPx * 0.5f
-                                        drawRoundRect(
-                                            color = shelfLeadRimColor.copy(alpha = shelfLeadRimColor.alpha * leadAlpha),
-                                            topLeft = Offset(visL + leadInset, visT + leadInset),
-                                            size = Size(
-                                                (visW - shelfLeadRimWidthPx).coerceAtLeast(1f),
-                                                (visH - shelfLeadRimWidthPx).coerceAtLeast(1f),
-                                            ),
-                                            cornerRadius = CornerRadius(visCorner, visCorner),
-                                            style = shelfLeadRimStroke,
-                                        )
                                         val bottomFadeTop = (size.height - shelfBottomFadeHeightPx).coerceAtLeast(0f)
                                         if (shelfBottomFadeHeightPx > 1f && (visT + visH) > bottomFadeTop) {
                                             val veilBlend = computeBottomBandLandingVeilBlend(
@@ -1857,8 +1878,10 @@ internal fun ShelfSeriesModalOverlay(
                 palette = palette,
                 onEditBook = onEditBook,
                 onUpdateBookMeta = onUpdateBookMeta,
-                onMarkBookFinished = onMarkBookFinished,
                 onRestartReading = onRestartReading,
+                onRestartReadingBooks = onRestartReadingBooks,
+                onMarkBooksFinished = onMarkBooksFinished,
+                onSetBooksShelved = onSetBooksShelved,
                 onRemoveFromSeries = onRemoveFromSeries,
                 onGroupSeries = onGroupSeries,
                 onRenameSeriesInPlace = { newKey, newTitle ->
@@ -1898,7 +1921,6 @@ private fun ShelfSeriesModalPanelContent(
     accentOnGlass: Color,
     dismissNestedScroll: NestedScrollConnection?,
     onRemoveFromSeries: (String) -> Unit,
-    onRestartReading: (String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
 ) {
     // Pure Book-Box inner content (floating title & glass orbs sit cleanly outside below the card;
@@ -1943,7 +1965,6 @@ private fun ShelfSeriesModalPanelContent(
                 subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
                 palette = palette,
-                onRestartReading = onRestartReading,
                 onRemoveFromSeries = onRemoveFromSeries,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )

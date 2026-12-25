@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -416,6 +417,13 @@ fun resolveVibrantDockActiveInk(
         val neutralL = if (!isDark) l0.coerceIn(0.32, 0.44) else l0.coerceIn(0.68, 0.78)
         return OklabSpace.oklchToColor(neutralL, c0, h0).copy(alpha = base.alpha)
     }
+    if (isCleanSunlitYellowOklch(l0, c0, h0)) {
+        return if (isDark) {
+            OklabSpace.oklchToColor(0.86, 0.148, h0.coerceIn(82.0, 90.0)).copy(alpha = base.alpha)
+        } else {
+            OklabSpace.oklchToColor(0.56, 0.135, 68.0).copy(alpha = base.alpha)
+        }
+    }
     val lOut = if (!isDark) {
         (l0 + 0.05).coerceIn(0.57, 0.63)
     } else {
@@ -443,6 +451,13 @@ fun resolveAppleCrispAccentInk(
     if (c0 < 0.025) {
         return if (isDark) Color(0xFFF5F5F7) else Color(0xFF1C1C1E)
     }
+    if (isCleanSunlitYellowOklch(l0, c0, h0)) {
+        return if (isDark) {
+            OklabSpace.oklchToColor(0.86, 0.148, h0.coerceIn(82.0, 90.0)).copy(alpha = 1f)
+        } else {
+            OklabSpace.oklchToColor(0.56, 0.135, 68.0).copy(alpha = 1f)
+        }
+    }
     val lOut = if (!isDark) {
         l0.coerceIn(0.46, 0.56)
     } else {
@@ -457,9 +472,17 @@ fun resolveAppleCrispAccentInk(
 }
 
 /**
- * Rich, borderless solid theme accent fill guaranteed to preserve crisp contrast (`>= 4.5:1`)
- * with pure [Color.White] text/icons in both Light and Dark Mode (Design C unified accent for
- * selected chips, mode cards, sliders, and primary CTAs — zero muddy pastel wash).
+ * Unified pure-white foreground ink for all solid theme-accent containers (`继续阅读`, primary CTAs,
+ * active badges/chips, empty-state buttons, and Reader solid selection pills).
+ */
+fun resolveAppleSolidAccentOnInk(@Suppress("UNUSED_PARAMETER") containerColor: Color): Color =
+    Color.White
+
+/**
+ * Rich, borderless solid theme accent fill:
+ * - Standard hues stay deep enough for crisp [Color.White] text/icons (`>= 4.5:1`);
+ * - Clean sunlit yellow/gold settles on rich warm honey-gold (`#D99100` dark / `#D28B00` light)
+ *   so pure white [Color.White] text/icons stay crisp while completely avoiding muddy olive-brown.
  */
 fun resolveAppleSolidAccentFill(
     palette: AppPalette,
@@ -469,6 +492,11 @@ fun resolveAppleSolidAccentFill(
     val (l0, c0, h0) = OklabSpace.colorToOklch(base)
     if (c0 < 0.025) {
         return if (isDark) Color(0xFF42444E) else Color(0xFF1C1C1E)
+    }
+    if (isCleanSunlitYellowOklch(l0, c0, h0)) {
+        val lOut = if (isDark) 0.71 else 0.69
+        val cOut = (c0 * 1.15).coerceIn(0.150, 0.162)
+        return OklabSpace.oklchToColor(lOut, cOut, h0.coerceIn(74.0, 78.0)).copy(alpha = 1f)
     }
     val lOut = if (isDark) {
         l0.coerceIn(0.51, 0.59)
@@ -618,13 +646,6 @@ fun <T> Ios27LiquidSegmentedPill(
                             haptic = null,
                             isDarkSurface = isDarkSurface,
                             contentDescription = label,
-                        )
-                        .vitroFingerSpotlight(
-                            shape = CircleShape,
-                            accentColor = palette.accentText,
-                            isDarkSurface = isDarkSurface,
-                            maxRadiusDp = 50.dp,
-                            intensity = 0.85f,
                         ),
                 ) {
                     Text(

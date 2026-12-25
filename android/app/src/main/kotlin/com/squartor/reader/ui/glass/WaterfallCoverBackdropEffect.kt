@@ -1,5 +1,7 @@
 package com.squartor.reader.ui.glass
 
+import com.squartor.reader.IdleGpuPromoteGate
+import com.squartor.reader.toPreUploadedHardwareOrSelf
 import android.graphics.Bitmap
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
@@ -14,6 +16,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -22,6 +25,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -48,6 +52,7 @@ import com.squartor.reader.model.LightWaterfallTransitionStyle
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -59,7 +64,7 @@ import kotlin.math.sin
  * `[0.5, iRes - 0.5]` and outputs opaque `alpha = 1.0` so downstream hardware Gaussian blur
  * NEVER pulls transparent black `(0,0,0,0)` into screen edges.
  */
-private const val WATERFALL_COVER_GRADIENT_MAP_AGSL = """
+internal const val WATERFALL_COVER_GRADIENT_MAP_AGSL = """
 uniform shader img;
 uniform float2 iRes;
 uniform float uDensity;
@@ -134,7 +139,7 @@ half4 main(float2 fragCoord) {
  * matching `ReadingNowBackdrop.kt`'s `WATERFALL_OBSIDIAN_SKYLIGHT_AGSL`, strictly edge-clamped
  * to `[0.5, iRes - 0.5]` with adaptive Japanese halftone screen on low-res thumbnails.
  */
-private const val WATERFALL_COVER_OBSIDIAN_SKYLIGHT_AGSL = """
+internal const val WATERFALL_COVER_OBSIDIAN_SKYLIGHT_AGSL = """
 uniform shader img;
 uniform float2 iRes;
 uniform float uDensity;
@@ -213,7 +218,7 @@ half4 main(float2 fragCoord) {
 }
 """
 
-private const val WATERFALL_COVER_LIGHT_HALFTONE_AGSL = """
+internal const val WATERFALL_COVER_LIGHT_HALFTONE_AGSL = """
 uniform shader img;
 uniform float2 iRes;
 uniform float uDensity;
@@ -270,7 +275,7 @@ half4 main(float2 fragCoord) {
 }
 """
 
-private const val WATERFALL_COVER_DARK_HALFTONE_SKYLIGHT_AGSL = """
+internal const val WATERFALL_COVER_DARK_HALFTONE_SKYLIGHT_AGSL = """
 uniform shader img;
 uniform float2 iRes;
 uniform float uDensity;
@@ -359,7 +364,7 @@ half4 main(float2 fragCoord) {
  *   5. Smooth C2 quintic melt (`uMeltStartY -> uFloorEndY`) into pure `#FFFFFF` / `#000000` across
  *      the CTA bottom runway so Synopsis & Chapter List begin seamlessly on pure L0 canvas.
  */
-private const val WATERFALL_WAVE_VITRO_GLASS_AGSL = """
+internal const val WATERFALL_WAVE_VITRO_GLASS_AGSL = """
 uniform shader backdrop;
 uniform float2 iRes;
 uniform float uContentTopY;
@@ -555,8 +560,10 @@ class WaterfallCoverBackdropHostState internal constructor(
     internal val blurPassLayer: GraphicsLayer,
     internal val bakedBlurLayer: GraphicsLayer,
     internal val flowSecondsState: FloatState,
+    internal val flowActiveState: State<Boolean>?,
 ) {
     internal var hasValidBake: Boolean = false
+    internal var liveLayersValid: Boolean = false
     internal var bakedWidth: Int = -1
     internal var bakedHeight: Int = -1
     internal var bakedDstY: Int = Int.MIN_VALUE
@@ -565,16 +572,54 @@ class WaterfallCoverBackdropHostState internal constructor(
     internal var bakedFilterOrd: Int = -1
     internal var bakedIsLight: Boolean = true
     internal var bakedBlurPxInt: Int = -1
+    internal var bakedPanPadPx: Int = 0
+    internal var bakedMaxPanY: Float = 0f
+    internal var bakedBlurInvSx: Float = 1f
+    internal var bakedBlurInvSy: Float = 1f
     internal var cachedBlurEffect: RenderEffect? = null
     internal var cachedBlurEffectPxInt: Int = -1
     internal var blurBakeVersion: Long = 0L
+    internal var bakedSrcBitmap: ImageBitmap? = null
+    internal var bakedBlurSourceBitmap: ImageBitmap? = null
+    internal var bakedBackdropKey: DetailWaterfallBackdropKey? = null
+    internal var bakedBlurHardwarePromoted: Boolean = false
+    internal val gpuBakeReadyTick = mutableIntStateOf(0)
+    internal val blurBakePromoteTick = mutableIntStateOf(0)
+    internal var backdropDrawnOnce: Boolean = false
+    internal var waveDrawnOnce: Boolean = false
+    internal var usingLiveBackdropRenderEffect: Boolean = true
+    internal var usingLiveWaveRenderEffect: Boolean = true
+
+    internal val isLiveRenderEffectFree: Boolean
+        get() = backdropDrawnOnce &&
+            waveDrawnOnce &&
+            !usingLiveBackdropRenderEffect &&
+            !usingLiveWaveRenderEffect
+
+    internal val isFlowActiveNow: Boolean
+        get() = flowActiveState?.value == true
 
     internal fun releaseOffscreen() {
         hasValidBake = false
+        liveLayersValid = false
         bakedWidth = -1
         bakedHeight = -1
         bakedDstY = Int.MIN_VALUE
         bakedBmpId = 0
+        bakedPanPadPx = 0
+        bakedMaxPanY = 0f
+        bakedBlurInvSx = 1f
+        bakedBlurInvSy = 1f
+        bakedSrcBitmap = null
+        bakedBlurSourceBitmap = null
+        bakedBackdropKey = null
+        bakedBlurHardwarePromoted = false
+        cachedBlurEffect = null
+        cachedBlurEffectPxInt = -1
+        backdropDrawnOnce = false
+        waveDrawnOnce = false
+        usingLiveBackdropRenderEffect = true
+        usingLiveWaveRenderEffect = true
         blurBakeVersion++
         srcLayer.compositingStrategy = LayerCompositingStrategy.Auto
         srcLayer.renderEffect = null
@@ -648,7 +693,9 @@ internal object WaterfallCoverAgslShaderPool {
 private class WaveCurtainAgslDrawCache {
     var lastLayerW: Int = -1
     var lastLayerH: Int = -1
-    var lastScrollOffsetPx: Float = Float.NaN
+    var lastBackdropTopY: Float = Float.NaN
+    var lastBlurInvSx: Float = Float.NaN
+    var lastBlurInvSy: Float = Float.NaN
     var lastBlurBakeVersion: Long = -1L
     var lastCanvasBgArgb: Int = 0
     var cachedEffect: RenderEffect? = null
@@ -682,7 +729,9 @@ private class WaveCurtainAgslDrawCache {
     fun reset() {
         lastLayerW = -1
         lastLayerH = -1
-        lastScrollOffsetPx = Float.NaN
+        lastBackdropTopY = Float.NaN
+        lastBlurInvSx = Float.NaN
+        lastBlurInvSy = Float.NaN
         lastBlurBakeVersion = -1L
         cachedEffect = null
     }
@@ -700,12 +749,13 @@ fun rememberWaterfallCoverBackdropHostState(
         minFrameIntervalNanos = 27_000_000L,
         ignoreShared = true,
     )
-    val state = remember(srcLayer, blurPassLayer, bakedBlurLayer, flowSecondsState) {
+    val state = remember(srcLayer, blurPassLayer, bakedBlurLayer, flowSecondsState, flowActiveState) {
         WaterfallCoverBackdropHostState(
             srcLayer = srcLayer,
             blurPassLayer = blurPassLayer,
             bakedBlurLayer = bakedBlurLayer,
             flowSecondsState = flowSecondsState,
+            flowActiveState = flowActiveState,
         )
     }
     DisposableEffect(state) {
@@ -780,6 +830,117 @@ internal fun buildWaterfallCoverDissolveStops(
 }
 
 /**
+ * Eager Frame-0 off-thread GPU pre-bake triggered immediately on card tap (BEFORE Detail's Frame-0
+ * composition/layout completes). Computes the bit-exact resting (`tSec = 0`) [DetailWaterfallBackdropKey]
+ * matching [WaterfallFixedCoverBackdrop] so brand-new cold books hit GPU-resident `srcBitmap` &
+ * `blurredBitmap` right on Draw Frame 1 (eliminating 3–5 frames of live RenderEffects on main RenderThread).
+ */
+fun prewarmDetailWaterfallBackdrop(
+    coverBitmap: Bitmap?,
+    widthPx: Int,
+    heightPx: Int,
+    waveAnchorPx: Float,
+    density: Float,
+    seedColor: Color,
+    canvasBg: Color,
+    isLight: Boolean,
+    filterMode: LightWaterfallFilter,
+    @Suppress("UNUSED_PARAMETER") glassBlurLevel: Float,
+    @Suppress("UNUSED_PARAMETER") waveLayerHeightPx: Int = 0,
+    @Suppress("UNUSED_PARAMETER") meltStartYPx: Float = Float.NaN,
+    @Suppress("UNUSED_PARAMETER") floorEndYPx: Float = Float.NaN,
+    @Suppress("UNUSED_PARAMETER") glassDistortionLevel: Float = 0.5f,
+    @Suppress("UNUSED_PARAMETER") transitionStyle: LightWaterfallTransitionStyle? = null,
+) {
+    if (!HardwareBitmapGpuBaker.isSupportedDevice()) return
+    val safeBmp = coverBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 } ?: return
+    if (widthPx <= 2 || heightPx <= 2 || density <= 0f) return
+    val w = widthPx.toFloat()
+    val h = heightPx.toFloat()
+    val bmpW = safeBmp.width.toFloat().coerceAtLeast(1f)
+    val bmpH = safeBmp.height.toFloat().coerceAtLeast(1f)
+    val fitScale = maxOf(w / bmpW, h / bmpH)
+    val dstW = ceil(bmpW * fitScale).toInt().coerceAtLeast(1)
+    val dstH = ceil(bmpH * fitScale).toInt().coerceAtLeast(1)
+    val overflowX = (dstW - w).coerceAtLeast(0f)
+    val overflowY = (dstH - h).coerceAtLeast(0f)
+    val dstX = -(overflowX * 0.5f).roundToInt()
+    val baseTopY = minOf(overflowY * 0.34f, 22f * density)
+    val maxPanY = minOf(baseTopY, overflowY - baseTopY, 9f * density).coerceAtLeast(0f)
+    val panPadPx = floor(maxPanY).toInt().coerceAtLeast(0)
+    val bakedDstY = -(baseTopY - panPadPx).coerceAtLeast(0f).roundToInt()
+    val anchorPx = waveAnchorPx.coerceIn(1f, h)
+    val upscaleRatio = w / bmpW
+    val lowResT = ((upscaleRatio - 2.2f) / 1.8f).coerceIn(0f, 1f)
+    val lowResFactor = lowResT * lowResT * (3f - 2f * lowResT)
+    val lowResKey = (lowResFactor * 100f).roundToInt()
+    val densityKey = (density * 100f).roundToInt()
+    val curAnchorInt = anchorPx.roundToInt().coerceAtLeast(1)
+    val curSeed = seedColor.toArgb()
+    val curFloorArgb = canvasBg.toArgb()
+    val gpuKey = DetailWaterfallBackdropKey(
+        bmpIdentity = System.identityHashCode(safeBmp),
+        width = widthPx,
+        height = heightPx,
+        panPadPx = panPadPx,
+        filterOrd = filterMode.ordinal,
+        seedArgb = curSeed,
+        floorArgb = curFloorArgb,
+        isLight = isLight,
+        lowResKey = lowResKey,
+        densityKey = densityKey,
+        anchorPx = curAnchorInt,
+    )
+    if (DetailWaterfallGpuBakeCache.peekBackdrop(gpuKey) != null) return
+    val useAgslGradientMap = isLight && (
+        filterMode == LightWaterfallFilter.duotone ||
+            filterMode == LightWaterfallFilter.tritone ||
+            filterMode == LightWaterfallFilter.halftone
+        )
+    val useAgslObsidianSkylight = !isLight && (
+        filterMode == LightWaterfallFilter.obsidianSkylight ||
+            filterMode == LightWaterfallFilter.halftone
+        )
+    val rawAndroidColorFilter = if (!useAgslGradientMap && !useAgslObsidianSkylight) {
+        AmbientWaterfallRenderer.resolveWaterfallColorFilter(seedColor, filterMode, isLight)
+    } else {
+        null
+    }
+    val topVeilAlpha = if (isLight) {
+        0f
+    } else {
+        when (filterMode) {
+            LightWaterfallFilter.cinema -> 0.24f
+            LightWaterfallFilter.tinted,
+            LightWaterfallFilter.split,
+            -> 0.14f
+            else -> 0f
+        }
+    }
+    val backdropReq = DetailWaterfallBackdropBakeRequest(
+        key = gpuKey,
+        coverBitmap = safeBmp,
+        dstX = dstX,
+        dstY = bakedDstY,
+        dstW = dstW,
+        dstH = dstH,
+        filterMode = filterMode,
+        seedColor = seedColor,
+        canvasBg = canvasBg,
+        useAgslGradientMap = useAgslGradientMap,
+        useAgslObsidianSkylight = useAgslObsidianSkylight,
+        androidColorFilter = rawAndroidColorFilter,
+        topVeilAlpha = topVeilAlpha,
+        lowResFactor = lowResFactor,
+        density = density,
+    )
+    DetailWaterfallGpuBakeCache.requestBackdropBake(
+        req = backdropReq,
+        onReadyOnMain = {},
+    )
+}
+
+/**
  * Pinned non-scrolling 0-blur colored-pencil / obsidian-skylight portrait layer (`z = 0` behind
  * the Detail `LazyColumn`):
  * - Draws the full-width cover (`scale = 1.0x`, 0% horizontal crop) with calm idle vertical-only
@@ -821,18 +982,19 @@ fun WaterfallFixedCoverBackdrop(
     val gradientEffectCache = remember { DetailWaterfallGradientMapEffectCache() }
     val obsidianEffectCache = remember { DetailWaterfallObsidianEffectCache() }
 
-    val composeColorFilter = remember(seedColor, filterMode, isLight, useAgslGradientMap, useAgslObsidianSkylight) {
+    val rawAndroidColorFilter = remember(seedColor, filterMode, isLight, useAgslGradientMap, useAgslObsidianSkylight) {
         if (!useAgslGradientMap && !useAgslObsidianSkylight) {
-            AmbientWaterfallRenderer
-                .resolveWaterfallColorFilter(seedColor, filterMode, isLight)
-                ?.asComposeColorFilter()
+            AmbientWaterfallRenderer.resolveWaterfallColorFilter(seedColor, filterMode, isLight)
         } else {
             null
         }
     }
+    val composeColorFilter = remember(rawAndroidColorFilter) {
+        rawAndroidColorFilter?.asComposeColorFilter()
+    }
 
-    val topBreathingVeilBrush = remember(canvasBg, isLight, filterMode) {
-        val topA = if (isLight) {
+    val topBreathingVeilAlpha = remember(isLight, filterMode) {
+        if (isLight) {
             0f
         } else {
             when (filterMode) {
@@ -843,10 +1005,12 @@ fun WaterfallFixedCoverBackdrop(
                 else -> 0f
             }
         }
-        if (topA > 0.001f) {
+    }
+    val topBreathingVeilBrush = remember(canvasBg, topBreathingVeilAlpha) {
+        if (topBreathingVeilAlpha > 0.001f) {
             Brush.verticalGradient(
-                0.00f to canvasBg.copy(alpha = topA),
-                0.14f to canvasBg.copy(alpha = topA * 0.40f),
+                0.00f to canvasBg.copy(alpha = topBreathingVeilAlpha),
+                0.14f to canvasBg.copy(alpha = topBreathingVeilAlpha * 0.40f),
                 0.30f to Color.Transparent,
             )
         } else {
@@ -856,20 +1020,89 @@ fun WaterfallFixedCoverBackdrop(
 
     val imageBmp = remember(safeBmp) { safeBmp?.asImageBitmap() }
     val bmpIdentity = remember(safeBmp) { if (safeBmp == null) 0 else System.identityHashCode(safeBmp) }
+    val promoteDensity = androidx.compose.ui.platform.LocalDensity.current
+    val promoteLayoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+
+    // Strictly idle-only HardwareBitmap promotion for Detail's 540x732 blurred wave source:
+    // severs Android 16 HWUI's per-frame BlurEffect cascade during Detail Scroll, Idle, Close,
+    // and warm Re-open (cached in DetailWaterfallGpuBakeCache) with 0 flight readbacks!
+    androidx.compose.runtime.LaunchedEffect(
+        hostState,
+        hostState.blurBakePromoteTick.intValue,
+        hostState.isFlowActiveNow,
+        promoteDensity,
+        promoteLayoutDirection,
+    ) {
+        if (isRobolectric ||
+            !hostState.hasValidBake ||
+            !hostState.isFlowActiveNow ||
+            hostState.bakedBlurHardwarePromoted ||
+            hostState.bakedBlurLayer.renderEffect == null
+        ) {
+            return@LaunchedEffect
+        }
+        val expectedKey = hostState.bakedBackdropKey ?: return@LaunchedEffect
+        val expectedBlurPxInt = hostState.bakedBlurPxInt
+        val expectedVer = hostState.blurBakeVersion
+        val dsSize = hostState.bakedBlurLayer.size
+        if (dsSize.width <= 1 || dsSize.height <= 1) return@LaunchedEffect
+        kotlinx.coroutines.delay(80L)
+        fun stillIdleForWaveBlurPromote(): Boolean =
+            hostState.hasValidBake &&
+                hostState.isFlowActiveNow &&
+                !hostState.bakedBlurHardwarePromoted &&
+                hostState.bakedBackdropKey == expectedKey &&
+                hostState.bakedBlurPxInt == expectedBlurPxInt &&
+                hostState.blurBakeVersion == expectedVer &&
+                hostState.bakedBlurLayer.size == dsSize
+        if (!stillIdleForWaveBlurPromote()) return@LaunchedEffect
+        val captured = IdleGpuPromoteGate.withLockYieldingFrame(
+            stillIdle = ::stillIdleForWaveBlurPromote,
+        ) {
+            runCatching { hostState.bakedBlurLayer.toImageBitmap() }.getOrNull()
+        } ?: return@LaunchedEffect
+        val hwBmp = captured.toPreUploadedHardwareOrSelf()
+        if (!stillIdleForWaveBlurPromote()) return@LaunchedEffect
+        DetailWaterfallGpuBakeCache.putBlurredBitmap(expectedKey, expectedBlurPxInt, hwBmp)
+        hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        hostState.bakedBlurLayer.clip = true
+        hostState.bakedBlurLayer.renderEffect = null
+        hostState.bakedBlurLayer.record(
+            density = promoteDensity,
+            layoutDirection = promoteLayoutDirection,
+            size = dsSize,
+        ) {
+            drawImage(
+                image = hwBmp,
+                dstSize = dsSize,
+                filterQuality = FilterQuality.Low,
+            )
+        }
+        hostState.bakedBlurHardwarePromoted = true
+        hostState.blurBakeVersion++
+    }
 
     Canvas(modifier = modifier.background(canvasBg)) {
+        @Suppress("UNUSED_EXPRESSION")
+        hostState.gpuBakeReadyTick.intValue
         val w = size.width
         val h = size.height
         val curW = w.roundToInt().coerceAtLeast(1)
         val curH = h.roundToInt().coerceAtLeast(1)
-        if (imageBmp == null || w <= 1f || h <= 1f) {
+        if (imageBmp == null || safeBmp == null || safeBmp.isRecycled || w <= 1f || h <= 1f) {
             hostState.hasValidBake = false
+            hostState.liveLayersValid = false
+            hostState.bakedSrcBitmap = null
+            hostState.bakedBlurSourceBitmap = null
+            hostState.bakedBackdropKey = null
+            hostState.usingLiveBackdropRenderEffect = false
+            hostState.backdropDrawnOnce = true
             return@Canvas
         }
         val visAlpha = backdropAlphaProvider().coerceIn(0f, 1f)
         if (visAlpha <= 0.002f && hostState.hasValidBake &&
             hostState.bakedWidth == curW &&
-            hostState.bakedHeight == curH &&
+            hostState.bakedHeight == curH + hostState.bakedPanPadPx * 2 &&
             hostState.bakedBmpId == bmpIdentity &&
             hostState.bakedIsLight == isLight &&
             hostState.bakedFilterOrd == filterMode.ordinal &&
@@ -889,9 +1122,12 @@ fun WaterfallFixedCoverBackdrop(
         val dstX = -(overflowX * 0.5f).roundToInt()
         val baseTopY = minOf(overflowY * 0.34f, 22.dp.toPx())
         val maxPanY = minOf(baseTopY, overflowY - baseTopY, 9.dp.toPx()).coerceAtLeast(0f)
+        val panPadPx = floor(maxPanY).toInt().coerceAtLeast(0)
+        val clampedMaxPanY = panPadPx.toFloat()
         val tSec = hostState.flowSecondsState.floatValue
-        val currentTopY = (baseTopY + sin((tSec * 0.24f).toDouble()).toFloat() * maxPanY)
-            .coerceIn(0f, overflowY)
+        val currentPanOffsetPx = (sin((tSec * 0.24f).toDouble()).toFloat() * clampedMaxPanY)
+            .coerceIn(-clampedMaxPanY, clampedMaxPanY)
+        val currentTopY = (baseTopY + currentPanOffsetPx).coerceIn(0f, overflowY)
         val dstY = -currentTopY.roundToInt()
 
         val anchorPx = waveAnchorY.toPx().coerceIn(1f, h)
@@ -901,7 +1137,172 @@ fun WaterfallFixedCoverBackdrop(
         val blurPx = blurDp.dp.toPx()
         val blurPxInt = blurPx.roundToInt()
 
+        // Pan-padded zero-copy GPU HardwareBitmap fast path: bakes ONCE at height
+        // `curH + 2 * panPadPx` so Hero open, settled 37Hz idle breathing, scroll, and close ALL
+        // stay on the GPU-baked `HardwareBitmap` with 0 cache misses, 0 live BlurEffect-over-AGSL
+        // bugs, and sub-pixel smooth breathing translation.
+        if (supportsAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val upscaleRatio = w / bmpW
+            val lowResT = ((upscaleRatio - 2.2f) / 1.8f).coerceIn(0f, 1f)
+            val lowResFactor = lowResT * lowResT * (3f - 2f * lowResT)
+            val lowResKey = (lowResFactor * 100f).roundToInt()
+            val densityKey = (density * 100f).roundToInt()
+            val curAnchorInt = anchorPx.roundToInt().coerceAtLeast(1)
+            val curFloorArgb = canvasBg.toArgb()
+            val gpuKey = DetailWaterfallBackdropKey(
+                bmpIdentity = bmpIdentity,
+                width = curW,
+                height = curH,
+                panPadPx = panPadPx,
+                filterOrd = curFilterOrd,
+                seedArgb = curSeed,
+                floorArgb = curFloorArgb,
+                isLight = isLight,
+                lowResKey = lowResKey,
+                densityKey = densityKey,
+                anchorPx = curAnchorInt,
+            )
+            val gpuHit = DetailWaterfallGpuBakeCache.peekBackdrop(gpuKey)
+            if (gpuHit != null) {
+                val bakedH = gpuKey.bakedHeight
+                val drawTopY = -(panPadPx.toFloat() + currentPanOffsetPx)
+                val needGpuBlurBake = !hostState.hasValidBake ||
+                    hostState.bakedBackdropKey != gpuKey ||
+                    hostState.bakedBlurSourceBitmap !== gpuHit.srcBitmap ||
+                    hostState.bakedWidth != curW ||
+                    hostState.bakedHeight != bakedH ||
+                    hostState.bakedBlurPxInt != blurPxInt
+                if (needGpuBlurBake) {
+                    // Single-layer 0.5x blur directly on `bakedBlurLayer` (eliminates redundant
+                    // `blurPassLayer` + `bakedBlurLayer` 2x 540x732 FBO ping-pong on Cold Frame 0),
+                    // and hits cached zero-RenderEffect `HardwareBitmap` on warm re-opens & post-idle!
+                    val dsW = (curW * 0.5f).roundToInt().coerceAtLeast(1)
+                    val dsH = (bakedH * 0.5f).roundToInt().coerceAtLeast(1)
+                    val dsBlurPx = blurPx * 0.5f
+                    val dsBlurKey = (dsBlurPx * 10f).roundToInt()
+                    hostState.blurPassLayer.renderEffect = null
+                    hostState.blurPassLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    if (dsBlurPx > 0.35f) {
+                        val cachedBlurred = DetailWaterfallGpuBakeCache.peekBlurredBitmap(gpuKey, blurPxInt)
+                        if (cachedBlurred != null) {
+                            hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                            hostState.bakedBlurLayer.clip = true
+                            hostState.bakedBlurLayer.renderEffect = null
+                            hostState.bakedBlurLayer.record(size = IntSize(dsW, dsH)) {
+                                drawImage(
+                                    image = cachedBlurred,
+                                    dstSize = IntSize(dsW, dsH),
+                                    filterQuality = FilterQuality.Low,
+                                )
+                            }
+                            hostState.bakedBlurHardwarePromoted = true
+                        } else {
+                            val blurEff = if (hostState.cachedBlurEffect != null && hostState.cachedBlurEffectPxInt == dsBlurKey) {
+                                hostState.cachedBlurEffect
+                            } else {
+                                AndroidRenderEffect.createBlurEffect(
+                                    dsBlurPx,
+                                    dsBlurPx,
+                                    Shader.TileMode.CLAMP,
+                                ).asComposeRenderEffect().also {
+                                    hostState.cachedBlurEffect = it
+                                    hostState.cachedBlurEffectPxInt = dsBlurKey
+                                }
+                            }
+                            hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                            hostState.bakedBlurLayer.clip = true
+                            hostState.bakedBlurLayer.renderEffect = blurEff
+                            hostState.bakedBlurLayer.record(size = IntSize(dsW, dsH)) {
+                                drawImage(
+                                    image = gpuHit.srcBitmap,
+                                    dstSize = IntSize(dsW, dsH),
+                                    filterQuality = FilterQuality.Low,
+                                )
+                            }
+                            hostState.bakedBlurHardwarePromoted = false
+                            hostState.blurBakePromoteTick.intValue++
+                        }
+                        hostState.bakedBlurInvSx = curW.toFloat() / dsW.toFloat()
+                        hostState.bakedBlurInvSy = bakedH.toFloat() / dsH.toFloat()
+                    } else {
+                        hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                        hostState.bakedBlurLayer.clip = true
+                        hostState.bakedBlurLayer.renderEffect = null
+                        hostState.bakedBlurLayer.record(size = IntSize(curW, bakedH)) {
+                            drawImage(
+                                image = gpuHit.srcBitmap,
+                                dstSize = IntSize(curW, bakedH),
+                                filterQuality = FilterQuality.Low,
+                            )
+                        }
+                        hostState.bakedBlurHardwarePromoted = true
+                        hostState.bakedBlurInvSx = 1f
+                        hostState.bakedBlurInvSy = 1f
+                    }
+                    hostState.bakedSrcBitmap = gpuHit.srcBitmap
+                    hostState.bakedBlurSourceBitmap = gpuHit.srcBitmap
+                    hostState.bakedBackdropKey = gpuKey
+                    hostState.hasValidBake = true
+                    hostState.liveLayersValid = false
+                    hostState.bakedWidth = curW
+                    hostState.bakedHeight = bakedH
+                    hostState.bakedPanPadPx = panPadPx
+                    hostState.bakedMaxPanY = clampedMaxPanY
+                    hostState.bakedDstY = dstY
+                    hostState.bakedBmpId = bmpIdentity
+                    hostState.bakedSeedArgb = curSeed
+                    hostState.bakedFilterOrd = curFilterOrd
+                    hostState.bakedIsLight = isLight
+                    hostState.bakedBlurPxInt = blurPxInt
+                    hostState.blurBakeVersion++
+                }
+                if (visAlpha > 0.002f) {
+                    translate(left = 0f, top = drawTopY) {
+                        drawImage(
+                            image = gpuHit.srcBitmap,
+                            dstSize = IntSize(curW, bakedH),
+                            alpha = visAlpha,
+                            filterQuality = FilterQuality.Low,
+                        )
+                    }
+                }
+                hostState.usingLiveBackdropRenderEffect = false
+                hostState.backdropDrawnOnce = true
+                return@Canvas
+            }
+            if (hostState.bakedBackdropKey != null && hostState.bakedBackdropKey != gpuKey) {
+                hostState.bakedSrcBitmap = null
+                hostState.bakedBlurSourceBitmap = null
+                hostState.bakedBackdropKey = null
+            }
+            val bakedDstY = -(baseTopY - panPadPx).coerceAtLeast(0f).roundToInt()
+            val bakeReq = DetailWaterfallBackdropBakeRequest(
+                key = gpuKey,
+                coverBitmap = safeBmp,
+                dstX = dstX,
+                dstY = bakedDstY,
+                dstW = dstW,
+                dstH = dstH,
+                filterMode = filterMode,
+                seedColor = seedColor,
+                canvasBg = canvasBg,
+                useAgslGradientMap = useAgslGradientMap,
+                useAgslObsidianSkylight = useAgslObsidianSkylight,
+                androidColorFilter = rawAndroidColorFilter,
+                topVeilAlpha = topBreathingVeilAlpha,
+                lowResFactor = lowResFactor,
+                density = density,
+            )
+            DetailWaterfallGpuBakeCache.requestBackdropBake(
+                req = bakeReq,
+                onReadyOnMain = { hostState.gpuBakeReadyTick.intValue++ },
+            )
+        }
+
+        hostState.usingLiveBackdropRenderEffect = true
+        hostState.backdropDrawnOnce = true
         val srcChanged = !hostState.hasValidBake ||
+            !hostState.liveLayersValid ||
             hostState.bakedWidth != curW ||
             hostState.bakedHeight != curH ||
             hostState.bakedDstY != dstY ||
@@ -910,6 +1311,7 @@ fun WaterfallFixedCoverBackdrop(
             hostState.bakedFilterOrd != curFilterOrd ||
             hostState.bakedIsLight != isLight
 
+        val blurChanged = srcChanged || hostState.bakedBlurPxInt != blurPxInt
         if (srcChanged) {
             // Adaptive low-res Japanese 45-degree manga halftone factor: 0.0 on crisp HD covers
             // (`<= 2.2x` upscale), smoothly ramping to 1.0 on blurry thumbnails (`>= 4.0x` upscale,
@@ -923,7 +1325,10 @@ fun WaterfallFixedCoverBackdrop(
             val styleComposeEffect: RenderEffect? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 when {
                     useAgslGradientMap -> {
+                        val isHalftone = filterMode == LightWaterfallFilter.halftone
+                        val wasHalftone = gradientEffectCache.filterOrd == LightWaterfallFilter.halftone.ordinal
                         val hit = gradientEffectCache.composeEffect != null &&
+                            isHalftone == wasHalftone &&
                             gradientEffectCache.w == curW &&
                             gradientEffectCache.h == curH &&
                             gradientEffectCache.seedArgb == curSeed &&
@@ -931,8 +1336,6 @@ fun WaterfallFixedCoverBackdrop(
                             gradientEffectCache.lowResKey == lowResKey &&
                             gradientEffectCache.densityKey == densityKey
                         if (!hit) {
-                            val isHalftone = filterMode == LightWaterfallFilter.halftone
-                            val wasHalftone = gradientEffectCache.filterOrd == LightWaterfallFilter.halftone.ordinal
                             val rt = if (gradientEffectCache.shader != null && isHalftone == wasHalftone) {
                                 gradientEffectCache.shader!!
                             } else {
@@ -976,7 +1379,10 @@ fun WaterfallFixedCoverBackdrop(
                     useAgslObsidianSkylight -> {
                         val curAnchor = anchorPx.roundToInt().coerceAtLeast(1)
                         val curFloor = canvasBg.toArgb()
+                        val isHalftone = filterMode == LightWaterfallFilter.halftone
+                        val wasHalftone = obsidianEffectCache.filterOrd == LightWaterfallFilter.halftone.ordinal
                         val hit = obsidianEffectCache.composeEffect != null &&
+                            isHalftone == wasHalftone &&
                             obsidianEffectCache.filterOrd == curFilterOrd &&
                             obsidianEffectCache.w == curW &&
                             obsidianEffectCache.h == curH &&
@@ -986,8 +1392,13 @@ fun WaterfallFixedCoverBackdrop(
                             obsidianEffectCache.lowResKey == lowResKey &&
                             obsidianEffectCache.densityKey == densityKey
                         if (!hit) {
-                            val isHalftone = filterMode == LightWaterfallFilter.halftone
-                            val wasHalftone = obsidianEffectCache.filterOrd == LightWaterfallFilter.halftone.ordinal
+                            val rt = if (obsidianEffectCache.shader != null && isHalftone == wasHalftone) {
+                                obsidianEffectCache.shader!!
+                            } else {
+                                WaterfallCoverAgslShaderPool.getObsidian(isHalftone)?.also {
+                                    obsidianEffectCache.shader = it
+                                } ?: return@Canvas
+                            }
                             val (l0, c0, h0) = OklabSpace.colorToOklch(seedColor)
                             val isAchromatic = c0 < 0.025
                             val refinedHue = when {
@@ -998,13 +1409,6 @@ fun WaterfallFixedCoverBackdrop(
                                 else -> h0
                             }
                             val cScale = if (isAchromatic) 0.0 else 1.0
-                            val rt = if (obsidianEffectCache.shader != null && isHalftone == wasHalftone) {
-                                obsidianEffectCache.shader!!
-                            } else {
-                                WaterfallCoverAgslShaderPool.getObsidian(isHalftone)?.also {
-                                    obsidianEffectCache.shader = it
-                                } ?: return@Canvas
-                            }
                             val cSkyLight = OklabSpace.oklchToColor(
                                 0.80,
                                 (c0 * 0.72).coerceIn(0.042, 0.098) * cScale,
@@ -1063,49 +1467,88 @@ fun WaterfallFixedCoverBackdrop(
             }
         }
 
-        val blurChanged = srcChanged || hostState.bakedBlurPxInt != blurPxInt
         if (blurChanged && supportsAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (blurPx > 0.35f) {
-                val blurEff = if (hostState.cachedBlurEffect != null && hostState.cachedBlurEffectPxInt == blurPxInt) {
+            // Cold Frame 0..1 fallback before the single-pass GPU src bake lands (~4ms): NEVER nest
+            // `BlurEffect` or `WATERFALL_WAVE_VITRO_GLASS_AGSL` over `srcLayer(RuntimeShaderEffect)` on
+            // Android 16 HWUI (nested RuntimeShaderEffects drop/darken on Frame 0). Draw `imageBmp`
+            // directly with a non-AGSL ColorFilter + 0.5x BlurEffect so Frame 0 matches the settled
+            // GPU-baked blurred wave smoothly with 0 dark-flash and 0 sharp->blur snap!
+            val dsW = (curW * 0.5f).roundToInt().coerceAtLeast(1)
+            val dsH = (curH * 0.5f).roundToInt().coerceAtLeast(1)
+            val dsBlurPx = blurPx * 0.5f
+            val dsBlurKey = (dsBlurPx * 10f).roundToInt()
+            val fallbackFilter = if (useAgslGradientMap || useAgslObsidianSkylight) {
+                AmbientWaterfallRenderer.resolveWaterfallColorFilter(
+                    seedColor = seedColor,
+                    filterMode = if (isLight) LightWaterfallFilter.tinted else LightWaterfallFilter.cinema,
+                    isLight = isLight,
+                )?.asComposeColorFilter()
+            } else {
+                composeColorFilter
+            }
+            hostState.blurPassLayer.renderEffect = null
+            hostState.blurPassLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            if (dsBlurPx > 0.35f) {
+                val blurEff = if (hostState.cachedBlurEffect != null && hostState.cachedBlurEffectPxInt == dsBlurKey) {
                     hostState.cachedBlurEffect
                 } else {
                     AndroidRenderEffect.createBlurEffect(
-                        blurPx,
-                        blurPx,
+                        dsBlurPx,
+                        dsBlurPx,
                         Shader.TileMode.CLAMP,
                     ).asComposeRenderEffect().also {
                         hostState.cachedBlurEffect = it
-                        hostState.cachedBlurEffectPxInt = blurPxInt
+                        hostState.cachedBlurEffectPxInt = dsBlurKey
                     }
                 }
-                hostState.blurPassLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                hostState.blurPassLayer.clip = true
-                hostState.blurPassLayer.renderEffect = blurEff
-                hostState.blurPassLayer.record(size = IntSize(curW, curH)) {
-                    drawLayer(hostState.srcLayer)
-                }
-                hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 hostState.bakedBlurLayer.clip = true
-                hostState.bakedBlurLayer.renderEffect = null
-                hostState.bakedBlurLayer.record(size = IntSize(curW, curH)) {
-                    drawLayer(hostState.blurPassLayer)
+                hostState.bakedBlurLayer.renderEffect = blurEff
+                hostState.bakedBlurLayer.record(size = IntSize(dsW, dsH)) {
+                    drawRect(canvasBg)
+                    withTransform({
+                        scale(scaleX = dsW.toFloat() / curW.toFloat(), scaleY = dsH.toFloat() / curH.toFloat(), pivot = Offset.Zero)
+                    }) {
+                        drawImage(
+                            image = imageBmp,
+                            dstOffset = IntOffset(dstX, dstY),
+                            dstSize = IntSize(dstW, dstH),
+                            filterQuality = FilterQuality.Low,
+                            colorFilter = fallbackFilter,
+                        )
+                    }
                 }
+                hostState.bakedBlurInvSx = curW.toFloat() / dsW.toFloat()
+                hostState.bakedBlurInvSy = curH.toFloat() / dsH.toFloat()
             } else {
-                hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 hostState.bakedBlurLayer.clip = true
                 hostState.bakedBlurLayer.renderEffect = null
                 hostState.bakedBlurLayer.record(size = IntSize(curW, curH)) {
-                    drawLayer(hostState.srcLayer)
+                    drawRect(canvasBg)
+                    drawImage(
+                        image = imageBmp,
+                        dstOffset = IntOffset(dstX, dstY),
+                        dstSize = IntSize(dstW, dstH),
+                        filterQuality = FilterQuality.Low,
+                        colorFilter = fallbackFilter,
+                    )
                 }
+                hostState.bakedBlurInvSx = 1f
+                hostState.bakedBlurInvSy = 1f
             }
+            hostState.bakedBlurSourceBitmap = null
             hostState.bakedBlurPxInt = blurPxInt
             hostState.blurBakeVersion++
         }
 
         if (srcChanged) {
             hostState.hasValidBake = true
+            hostState.liveLayersValid = true
             hostState.bakedWidth = curW
             hostState.bakedHeight = curH
+            hostState.bakedPanPadPx = 0
+            hostState.bakedMaxPanY = 0f
             hostState.bakedDstY = dstY
             hostState.bakedBmpId = bmpIdentity
             hostState.bakedSeedArgb = curSeed
@@ -1234,11 +1677,15 @@ fun WaterfallWaveLiquidGlassCurtain(
     if (waveShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Box(
             modifier = modifier.drawBehind {
+                @Suppress("UNUSED_EXPRESSION")
+                hostState.gpuBakeReadyTick.intValue
                 val w = size.width
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@drawBehind
                 val tSec = hostState.flowSecondsState.floatValue
                 if (!hostState.hasValidBake) {
+                    hostState.usingLiveWaveRenderEffect = false
+                    hostState.waveDrawnOnce = true
                     drawRect(canvasBg)
                     return@drawBehind
                 }
@@ -1248,27 +1695,8 @@ fun WaterfallWaveLiquidGlassCurtain(
                 val layerH = h.roundToInt().coerceAtLeast(1)
                 val canvasBgArgb = canvasBg.toArgb()
                 val curBlurBakeVer = hostState.blurBakeVersion
-                val geoChanged = waveDrawCache.lastLayerW != layerW ||
-                    waveDrawCache.lastLayerH != layerH ||
-                    waveDrawCache.lastBlurBakeVersion != curBlurBakeVer ||
-                    waveDrawCache.lastCanvasBgArgb != canvasBgArgb ||
-                    waveDrawCache.lastScrollOffsetPx.isNaN() ||
-                    abs(scrollOffsetPx - waveDrawCache.lastScrollOffsetPx) > 0.25f
-                if (geoChanged) {
-                    refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                    refractLayer.clip = true
-                    refractLayer.record(size = IntSize(layerW, layerH)) {
-                        drawRect(canvasBg)
-                        translate(left = 0f, top = scrollOffsetPx) {
-                            drawLayer(hostState.bakedBlurLayer)
-                        }
-                    }
-                    waveDrawCache.lastLayerW = layerW
-                    waveDrawCache.lastLayerH = layerH
-                    waveDrawCache.lastScrollOffsetPx = scrollOffsetPx
-                    waveDrawCache.lastBlurBakeVersion = curBlurBakeVer
-                    waveDrawCache.lastCanvasBgArgb = canvasBgArgb
-                }
+                val blurInvSx = hostState.bakedBlurInvSx
+                val blurInvSy = hostState.bakedBlurInvSy
 
                 val anchorPx = waveAnchorY.toPx().coerceIn(1f, h)
                 val baseCrestY = anchorPx - 16.dp.toPx()
@@ -1320,6 +1748,51 @@ fun WaterfallWaveLiquidGlassCurtain(
                 val bridgeArgb = bridgeColor.toArgb()
                 val warmArgb = auroraWarm.toArgb()
                 val floorArgb = canvasBgArgb
+
+                hostState.usingLiveWaveRenderEffect = true
+                hostState.waveDrawnOnce = true
+                val panDrawTopY = if (hostState.bakedBlurSourceBitmap != null && hostState.bakedPanPadPx > 0) {
+                    val maxP = hostState.bakedMaxPanY
+                    val panOff = (sin((tSec * 0.24f).toDouble()).toFloat() * maxP)
+                        .coerceIn(-maxP, maxP)
+                    -(hostState.bakedPanPadPx.toFloat() + panOff)
+                } else {
+                    0f
+                }
+                val backdropTopY = scrollOffsetPx + panDrawTopY
+                val geoChanged = waveDrawCache.lastLayerW != layerW ||
+                    waveDrawCache.lastLayerH != layerH ||
+                    waveDrawCache.lastBlurBakeVersion != curBlurBakeVer ||
+                    waveDrawCache.lastCanvasBgArgb != canvasBgArgb ||
+                    waveDrawCache.lastBackdropTopY.isNaN() ||
+                    abs(backdropTopY - waveDrawCache.lastBackdropTopY) > 0.25f ||
+                    waveDrawCache.lastBlurInvSx.isNaN() ||
+                    abs(blurInvSx - waveDrawCache.lastBlurInvSx) > 0.001f ||
+                    waveDrawCache.lastBlurInvSy.isNaN() ||
+                    abs(blurInvSy - waveDrawCache.lastBlurInvSy) > 0.001f
+                if (geoChanged) {
+                    refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    refractLayer.clip = true
+                    refractLayer.record(size = IntSize(layerW, layerH)) {
+                        drawRect(canvasBg)
+                        withTransform({
+                            translate(left = 0f, top = backdropTopY)
+                            if (abs(blurInvSx - 1f) > 0.001f || abs(blurInvSy - 1f) > 0.001f) {
+                                scale(scaleX = blurInvSx, scaleY = blurInvSy, pivot = Offset.Zero)
+                            }
+                        }) {
+                            drawLayer(hostState.bakedBlurLayer)
+                        }
+                    }
+                    waveDrawCache.lastLayerW = layerW
+                    waveDrawCache.lastLayerH = layerH
+                    waveDrawCache.lastBackdropTopY = backdropTopY
+                    waveDrawCache.lastBlurInvSx = blurInvSx
+                    waveDrawCache.lastBlurInvSy = blurInvSy
+                    waveDrawCache.lastBlurBakeVersion = curBlurBakeVer
+                    waveDrawCache.lastCanvasBgArgb = canvasBgArgb
+                }
+
                 val uniformsChanged = waveDrawCache.cachedEffect == null ||
                     abs(waveDrawCache.uW - w) > 0.25f ||
                     abs(waveDrawCache.uH - h) > 0.25f ||
@@ -1392,6 +1865,8 @@ fun WaterfallWaveLiquidGlassCurtain(
                 } else if (refractLayer.renderEffect !== waveDrawCache.cachedEffect) {
                     refractLayer.renderEffect = waveDrawCache.cachedEffect
                 }
+                // Draw `refractLayer` directly without an extra Offscreen wrapper (Android 16 HWUI
+                // re-executes both layers when an Offscreen GraphicsLayer wraps a RuntimeShaderEffect).
                 drawLayer(refractLayer)
 
                 // `prismCloud` mode: 3 drifting organic seam clouds gliding continuously across CTA -> tabs

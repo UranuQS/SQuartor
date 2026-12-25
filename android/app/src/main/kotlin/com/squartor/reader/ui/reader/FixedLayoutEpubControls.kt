@@ -9,12 +9,18 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -31,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import androidx.compose.material3.Text
@@ -63,6 +70,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -74,6 +82,7 @@ import com.squartor.reader.data.EpubStreamEngine
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReaderPalette
+import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
@@ -119,6 +128,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
     onPostBackdropDraw: ((DrawScope) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val appCacheDir = LocalContext.current.cacheDir
     val latestOnFirstContentReady by rememberUpdatedState(onFirstContentReady)
     val latestOnHeroCoverTargetChanged by rememberUpdatedState(onHeroCoverTargetChanged)
     var reportedReady by remember(book.id) { mutableStateOf(false) }
@@ -265,26 +275,56 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
             if (!workerAttached[workerIdx] || isClosing) return@LaunchedEffect
             val rasterizer = rasterizers[workerIdx]
             val isPaged = style.readingFlow.isPaged
-            val isUserScrolling: () -> Boolean = {
-                if (isPaged) {
-                    fxlState.pagerState.isScrollInProgress
-                } else {
-                    fxlState.scrollListState.isScrollInProgress
-                }
+            val isMotionActive: () -> Boolean = {
+                fxlState.programmaticMoveCount > 0 ||
+                    fxlState.curlController.isCurling ||
+                    if (isPaged) {
+                        fxlState.pagerState.isScrollInProgress ||
+                            abs(fxlState.pagerState.currentPageOffsetFraction) > 0.002f
+                    } else {
+                        fxlState.scrollListState.isScrollInProgress
+                    }
             }
-            suspend fun awaitScrollIdleZeroSettle() {
-                if (isUserScrolling()) {
-                    snapshotFlow { !isUserScrolling() }.first { it }
+            suspend fun awaitMotionQuiet(quietMs: Long) {
+                while (true) {
+                    if (isMotionActive()) {
+                        snapshotFlow { !isMotionActive() }.first { it }
+                    }
+                    delay(quietMs)
+                    if (!isMotionActive()) return
                 }
             }
             fun pickNextPage(): Pair<Int, Boolean>? {
                 val center = fxlState.currentSpineIndex
                 val forward = scrollDirRef[0] >= 0
+                if (!isPaged) {
+                    // Scroll mode displays 1-2 pages simultaneously on screen: prioritize EVERY visible
+                    // item immediately with zero motion-quiet gate so bottom half never spins!
+                    val visibleIndices = fxlState.scrollListState.layoutInfo.visibleItemsInfo
+                        .map { it.index }
+                        .filter { it in 0 until fxlState.totalPages }
+                    val visibleSet = if (visibleIndices.isNotEmpty()) {
+                        visibleIndices
+                    } else {
+                        listOf(center, (center + 1).coerceAtMost(fxlState.totalPages - 1)).distinct()
+                    }
+                    for (idx in visibleSet) {
+                        if (idx in inFlightPages) continue
+                        if (FixedLayoutPageBitmapCache.getPage(book.id, renderWidthPx, idx) != null) {
+                            if (!reportedReady && idx == fxlState.currentSpineIndex) {
+                                reportedReady = true
+                                latestOnFirstContentReady()
+                            }
+                            continue
+                        }
+                        return idx to true
+                    }
+                }
                 val offsets = when {
-                    forward && isPaged -> intArrayOf(0, 1, -1, 2, 3, -2)
-                    forward && !isPaged -> intArrayOf(0, 1, 2, -1, 3, -2)
-                    !forward && isPaged -> intArrayOf(0, -1, 1, -2, -3, 2)
-                    else -> intArrayOf(0, -1, 1, -2, -3, 2)
+                    forward && isPaged -> intArrayOf(0, 1, -1, 2, 3, 4, -2)
+                    forward && !isPaged -> intArrayOf(0, 1, 2, -1, 3, 4, -2)
+                    !forward && isPaged -> intArrayOf(0, -1, 1, -2, -3, -4, 2)
+                    else -> intArrayOf(0, -1, 1, -2, -3, -4, 2)
                 }
                 for (offset in offsets) {
                     val idx = center + offset
@@ -297,10 +337,8 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                         }
                         continue
                     }
-                    // 仅当前页 (offset == 0) 在滚动中允许立即提交；其余预热页一律等滚动停稳后再提交，
-                    // 彻底杜绝滚动中后台预热触发 40~60ms UI 线程卡顿！
-                    val isCurrentPage = offset == 0
-                    return idx to isCurrentPage
+                    val isVisibleNow = offset == 0 || (!isPaged && offset == 1)
+                    return idx to isVisibleNow
                 }
                 return null
             }
@@ -312,44 +350,60 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                     workerSignals[workerIdx].receive()
                     continue
                 }
-                val (idx, isCurrentPage) = next
+                val (idx, isVisibleNow) = next
                 inFlightPages.add(idx)
                 try {
-                    if (!isCurrentPage) {
-                        delay(90L)
-                        ensureActive()
-                    }
                     val entryHref = fxlState.meta.spineEntryHrefs.getOrNull(idx) ?: continue
                     val clean = EpubMediaAndResourceReader.normalizeEpubHref(entryHref.substringBefore('#'))
                     val url = "https://$FIXED_LAYOUT_VIRTUAL_HOST/$clean"
-                    var rendered: ImageBitmap? = null
-                    coroutineScope {
-                        var farJumpWatcher: Job? = null
-                        val renderJob = launch {
-                            rendered = tryFastDecodePureImageSpinePage(
-                                epubArchiveSource = fxlState.epubArchiveSource,
-                                bookDir = fxlState.bookDir,
-                                spineEntryHref = entryHref,
-                                targetWidthPx = renderWidthPx,
-                                targetHeightPx = renderHeightPx,
-                            ) ?: rasterizer.renderPageToBitmap(
-                                url = url,
-                                targetWidthPx = renderWidthPx,
-                                targetHeightPx = renderHeightPx,
-                                drawMutex = fxlDrawMutex,
-                                awaitIdleBeforeDraw = if (isCurrentPage) null else {
-                                    { awaitScrollIdleZeroSettle() }
-                                },
-                            )
+                    // Fast IO-only path (disk bitmap cache ~8ms + pure-image spine decode ~12ms):
+                    // 0ms main-thread cost, so run immediately even mid-scroll/mid-turn!
+                    var rendered: ImageBitmap? = FixedLayoutPageBitmapCache.tryLoadDiskPage(
+                        cacheDir = appCacheDir,
+                        bookId = book.id,
+                        epubArchiveSource = fxlState.epubArchiveSource,
+                        renderWidthPx = renderWidthPx,
+                        spineIndex = idx,
+                    ) ?: tryFastDecodePureImageSpinePage(
+                        epubArchiveSource = fxlState.epubArchiveSource,
+                        bookDir = fxlState.bookDir,
+                        spineEntryHref = entryHref,
+                        targetWidthPx = renderWidthPx,
+                        targetHeightPx = renderHeightPx,
+                    )
+                    if (rendered == null) {
+                        if (!isVisibleNow) {
+                            // Gate WebView `loadUrl()` + `draw()` strictly after page motion settles
+                            // so background prefetch never steals VSync from active turns.
+                            awaitMotionQuiet(if (isPaged) 180L else 70L)
+                            ensureActive()
                         }
-                        farJumpWatcher = launch {
-                            snapshotFlow { fxlState.currentSpineIndex }.first { cur ->
-                                abs(cur - idx) > 6
+                        coroutineScope {
+                            var farJumpWatcher: Job? = null
+                            val renderJob = launch {
+                                rendered = rasterizer.renderPageToBitmap(
+                                    url = url,
+                                    targetWidthPx = renderWidthPx,
+                                    targetHeightPx = renderHeightPx,
+                                    drawMutex = fxlDrawMutex,
+                                    awaitIdleBeforeDraw = if (isVisibleNow) null else {
+                                        { awaitMotionQuiet(if (isPaged) 130L else 50L) }
+                                    },
+                                    postDrawQuietMs = if (isVisibleNow) 0L else 36L,
+                                    diskCacheDir = appCacheDir,
+                                    epubArchiveSource = fxlState.epubArchiveSource,
+                                    spineIndex = idx,
+                                )
                             }
-                            renderJob.cancel()
+                            farJumpWatcher = launch {
+                                snapshotFlow { fxlState.currentSpineIndex }.first { cur ->
+                                    abs(cur - idx) > 6
+                                }
+                                renderJob.cancel()
+                            }
+                            renderJob.join()
+                            farJumpWatcher.cancel()
                         }
-                        renderJob.join()
-                        farJumpWatcher.cancel()
                     }
                     val finalBmp = rendered
                     if (finalBmp != null) {
@@ -357,7 +411,9 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                         if (idx == 0) {
                             ReaderImageCache.putBitmap(fxlHeroSrcId, finalBmp)
                         }
-                        bitmapTick++
+                        if (abs(idx - fxlState.currentSpineIndex) <= 1 || !isPaged) {
+                            bitmapTick++
+                        }
                         if (!reportedReady && idx == fxlState.currentSpineIndex) {
                             withFrameNanos { }
                             reportedReady = true
@@ -372,10 +428,12 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
         }
     }
 
-    // Auto-dismiss Chrome bar once user starts swiping or scrolling manually
-    LaunchedEffect(style.readingFlow.isPaged, fxlState) {
+    // Auto-dismiss Chrome bar once user starts swiping, curling, or scrolling manually
+    LaunchedEffect(style.readingFlow, fxlState) {
         snapshotFlow {
-            val moving = if (style.readingFlow.isPaged) {
+            val moving = if (style.readingFlow == ReadingFlowMode.curl) {
+                fxlState.curlController.isCurling
+            } else if (style.readingFlow.isPaged) {
                 fxlState.pagerState.isScrollInProgress && fxlState.programmaticMoveCount == 0
             } else {
                 fxlState.scrollListState.isScrollInProgress && fxlState.programmaticMoveCount == 0
@@ -392,7 +450,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
     val latestReverseTapPageTurn by rememberUpdatedState(style.reverseTapPageTurn)
     val isRtl = fxlState.meta.pageProgressionRtl
 
-    fun handleTapLocalX(localX: Float) {
+    fun handleTapLocal(localX: Float, localY: Float) {
         if (!immersiveReady || isClosing) return
         if (interaction.overlayState != ReaderOverlayState.None &&
             interaction.overlayState != ReaderOverlayState.Chrome
@@ -402,6 +460,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
         }
         val chromeWasOpen = interaction.overlayState == ReaderOverlayState.Chrome
         val ratio = (localX / screenWidthPx.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val tapYRatio = (localY / screenHeightPx.toFloat().coerceAtLeast(1f)).coerceIn(0.08f, 0.92f)
         when (
             resolveReaderTapAction(
                 tapXRatio = ratio,
@@ -412,11 +471,11 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
         ) {
             ReaderTapAction.PreviousPage -> {
                 if (chromeWasOpen) interaction.overlayState = ReaderOverlayState.None
-                fxlState.goToPreviousPage()
+                fxlState.goToPreviousPage(tapYRatio = tapYRatio)
             }
             ReaderTapAction.NextPage -> {
                 if (chromeWasOpen) interaction.overlayState = ReaderOverlayState.None
-                fxlState.goToNextPage()
+                fxlState.goToNextPage(tapYRatio = tapYRatio)
             }
             ReaderTapAction.ToggleChrome -> {
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -606,10 +665,12 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                 .then(
                     if (!isClosing) {
                         Modifier
-                            .pointerInput(style.readingFlow.isPaged, fxlState) {
+                            .pointerInput(style.readingFlow, fxlState) {
                                 awaitEachGesture {
                                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                    wasScrollingOnDown = if (style.readingFlow.isPaged) {
+                                    wasScrollingOnDown = if (style.readingFlow == ReadingFlowMode.curl) {
+                                        fxlState.curlController.isCurling
+                                    } else if (style.readingFlow.isPaged) {
                                         fxlState.pagerState.isScrollInProgress && fxlState.programmaticMoveCount == 0
                                     } else {
                                         fxlState.scrollListState.isScrollInProgress && fxlState.programmaticMoveCount == 0
@@ -711,7 +772,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                                         if (wasScrollingOnDown) {
                                             wasScrollingOnDown = false
                                         } else {
-                                            handleTapLocalX(upPos.x)
+                                            handleTapLocal(upPos.x, upPos.y)
                                         }
                                     }
                                 }
@@ -722,133 +783,211 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                 ),
         ) {
 
-        // 前台 144Hz 纯 GPU Compose 渲染层（完全不含 WebView！）
-        if (style.readingFlow.isPaged) {
-            val isZoomed by remember { derivedStateOf { zoomScaleAnim.value > 1.02f } }
-            val densityLocal = LocalDensity.current
-            val availWPx = (screenWidthPx - horizPadPx * 2f).coerceAtLeast(1f)
-            val availHPx = (screenHeightPx - topPadPx - bottomPadPx).coerceAtLeast(1f)
-            val availAspect = availWPx / availHPx
-            val fittedWPx: Float
-            val fittedHPx: Float
-            if (availAspect > pageAspect) {
-                fittedHPx = availHPx
-                fittedWPx = availHPx * pageAspect
-            } else {
-                fittedWPx = availWPx
-                fittedHPx = availWPx / pageAspect
+        // 前台 144Hz 纯 GPU Compose 渲染层（完整支持 覆盖 / 平移 / 仿真 / 滚动 4 模式 + 模式切换柔和交叉溶出！）
+        val isZoomed by remember { derivedStateOf { zoomScaleAnim.value > 1.02f } }
+        val densityLocal = LocalDensity.current
+        val availWPx = (screenWidthPx - horizPadPx * 2f).coerceAtLeast(1f)
+        val availHPx = (screenHeightPx - topPadPx - bottomPadPx).coerceAtLeast(1f)
+        val availAspect = availWPx / availHPx
+        val fittedWPx: Float
+        val fittedHPx: Float
+        if (availAspect > pageAspect) {
+            fittedHPx = availHPx
+            fittedWPx = availHPx * pageAspect
+        } else {
+            fittedWPx = availWPx
+            fittedHPx = availWPx / pageAspect
+        }
+        val fittedW = with(densityLocal) { fittedWPx.toDp() }
+        val fittedH = with(densityLocal) { fittedHPx.toDp() }
+        val (coverShadowBrush, coverShadowBrushRtl) = rememberCustomCoverShadowBrushes()
+        val fxlModeKey = when {
+            !style.readingFlow.isPaged -> 2
+            style.readingFlow == ReadingFlowMode.curl -> 1
+            else -> 0
+        }
+
+        @Composable
+        fun RenderFixedLayoutPagedCard(
+            pageIndex: Int,
+            animateFadeIn: Boolean = true,
+        ) {
+            val pageBmp = remember(book.id, renderWidthPx, pageIndex, bitmapTick) {
+                FixedLayoutPageBitmapCache.getPage(book.id, renderWidthPx, pageIndex)
             }
-            val fittedW = with(densityLocal) { fittedWPx.toDp() }
-            val fittedH = with(densityLocal) { fittedHPx.toDp() }
-            HorizontalPager(
-                state = fxlState.pagerState,
-                reverseLayout = isRtl,
-                beyondViewportPageCount = if (immersiveReady || isClosing) 1 else 0,
-                userScrollEnabled = allowsViewportScroll && !isZoomed,
+            val displayBmp = pageBmp ?: if (pageIndex == 0) coverFallbackThumb else null
+            val hideForHeroFlight = pageIndex == 0 &&
+                (heroHiddenCoverSrc == fxlHeroSrcId || heroHiddenCoverSrc == PREDICTED_COVER_TARGET_SENTINEL)
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val s = zoomScaleAnim.value
-                        scaleX = s
-                        scaleY = s
-                        translationX = panOffset.x
-                        translationY = panOffset.y
-                    },
-            ) { pageIndex ->
-                val pageBmp = remember(book.id, renderWidthPx, pageIndex, bitmapTick) {
-                    FixedLayoutPageBitmapCache.getPage(book.id, renderWidthPx, pageIndex)
-                }
-                val displayBmp = pageBmp ?: if (pageIndex == 0) coverFallbackThumb else null
-                val hideForHeroFlight = pageIndex == 0 &&
-                    (heroHiddenCoverSrc == fxlHeroSrcId || heroHiddenCoverSrc == PREDICTED_COVER_TARGET_SENTINEL)
+                    .padding(
+                        top = topPadDp,
+                        bottom = bottomPadDp,
+                        start = horizPadDp,
+                        end = horizPadDp,
+                    ),
+            ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(
-                            top = topPadDp,
-                            bottom = bottomPadDp,
-                            start = horizPadDp,
-                            end = horizPadDp,
-                        ),
+                        .size(width = fittedW, height = fittedH)
+                        .graphicsLayer {
+                            alpha = if (hideForHeroFlight) 0f else 1f
+                        }
+                        .shadow(
+                            elevation = if (isPaperDark) 10.dp else 4.dp,
+                            shape = RoundedCornerShape(3.dp),
+                            clip = false,
+                        )
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color.White),
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    FixedLayoutBitmapSlot(
+                        bitmap = displayBmp,
+                        pageIndex = pageIndex,
+                        mutedColor = readerPaper.muted,
+                        animateFadeIn = animateFadeIn,
+                    )
+                }
+            }
+        }
+
+        AnimatedContent(
+            targetState = fxlModeKey,
+            transitionSpec = {
+                fadeIn(
+                    animationSpec = tween(durationMillis = 240, delayMillis = 50, easing = FastOutSlowInEasing),
+                ) togetherWith fadeOut(
+                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                )
+            },
+            label = "fxlFlowModeCrossfade",
+            modifier = Modifier.fillMaxSize(),
+        ) { modeKey ->
+            when (modeKey) {
+                1 -> {
+                    CustomBitmapCurlPageStage(
+                        curlController = fxlState.curlController,
+                        totalPages = fxlState.totalPages,
+                        overlayActive = !allowsViewportScroll || isZoomed,
+                        isRtl = isRtl,
+                        readerPaper = readerPaper,
+                        contentVersion = bitmapTick,
                         modifier = Modifier
-                            .size(width = fittedW, height = fittedH)
+                            .fillMaxSize()
                             .graphicsLayer {
-                                alpha = if (hideForHeroFlight) 0f else 1f
+                                val s = zoomScaleAnim.value
+                                scaleX = s
+                                scaleY = s
+                                translationX = panOffset.x
+                                translationY = panOffset.y
+                            },
+                    ) { pageIndex ->
+                        RenderFixedLayoutPagedCard(pageIndex = pageIndex, animateFadeIn = false)
+                    }
+                }
+                0 -> {
+                    val fxlPagerFlingBehavior = PagerDefaults.flingBehavior(
+                        state = fxlState.pagerState,
+                        snapAnimationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 460f,
+                        ),
+                    )
+                    HorizontalPager(
+                        state = fxlState.pagerState,
+                        reverseLayout = isRtl,
+                        flingBehavior = fxlPagerFlingBehavior,
+                        beyondViewportPageCount = if (immersiveReady || isClosing) 1 else 0,
+                        userScrollEnabled = allowsViewportScroll && !isZoomed,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val s = zoomScaleAnim.value
+                                scaleX = s
+                                scaleY = s
+                                translationX = panOffset.x
+                                translationY = panOffset.y
+                            },
+                    ) { pageIndex ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .customPagedCoverPageTurn(
+                                    readingFlow = style.readingFlow,
+                                    pagerState = fxlState.pagerState,
+                                    pageIndex = pageIndex,
+                                    isRtl = isRtl,
+                                    backgroundColor = readerPaper.background,
+                                )
+                                .customPagedCoverOverlay(
+                                    readingFlow = style.readingFlow,
+                                    pagerState = fxlState.pagerState,
+                                    pageIndex = pageIndex,
+                                    isRtl = isRtl,
+                                    density = density,
+                                    edgeTextColor = readerPaper.text,
+                                    coverShadowBrush = coverShadowBrush,
+                                    coverShadowBrushRtl = coverShadowBrushRtl,
+                                ),
+                        ) {
+                            RenderFixedLayoutPagedCard(pageIndex)
+                        }
+                    }
+                }
+                else -> {
+                    val itemHeightDp = with(LocalDensity.current) {
+                        (screenWidthPx.toFloat() / pageAspect).coerceAtLeast(180f).toDp()
+                    }
+                    LazyColumn(
+                        state = fxlState.scrollListState,
+                        userScrollEnabled = allowsViewportScroll,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(
+                            top = safeTop + 12.dp,
+                            bottom = safeBottom + 44.dp,
+                        ),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(
+                            count = fxlState.totalPages,
+                            key = { idx -> "fxl-scroll-$idx" },
+                        ) { pageIndex ->
+                            val pageBmp = remember(book.id, renderWidthPx, pageIndex, bitmapTick) {
+                                FixedLayoutPageBitmapCache.getPage(book.id, renderWidthPx, pageIndex)
                             }
-                            .shadow(
-                                elevation = if (isPaperDark) 10.dp else 4.dp,
-                                shape = RoundedCornerShape(3.dp),
-                                clip = false,
-                            )
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White)
-                            .border(
-                                width = 0.5.dp,
-                                color = if (isPaperDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
-                                shape = RoundedCornerShape(3.dp),
-                            ),
-                    ) {
-                        FixedLayoutBitmapSlot(
-                            bitmap = displayBmp,
-                            pageIndex = pageIndex,
-                            mutedColor = readerPaper.muted,
-                        )
-                    }
-                }
-            }
-        } else {
-            val itemHeightDp = with(LocalDensity.current) {
-                (screenWidthPx.toFloat() / pageAspect).coerceAtLeast(180f).toDp()
-            }
-            LazyColumn(
-                state = fxlState.scrollListState,
-                userScrollEnabled = allowsViewportScroll,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(
-                    top = safeTop + 12.dp,
-                    bottom = safeBottom + 44.dp,
-                ),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(
-                    count = fxlState.totalPages,
-                    key = { idx -> "fxl-scroll-$idx" },
-                ) { pageIndex ->
-                    val pageBmp = remember(book.id, renderWidthPx, pageIndex, bitmapTick) {
-                        FixedLayoutPageBitmapCache.getPage(book.id, renderWidthPx, pageIndex)
-                    }
-                    val displayBmp = pageBmp ?: if (pageIndex == 0) coverFallbackThumb else null
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(itemHeightDp)
-                            .background(Color.White),
-                    ) {
-                        FixedLayoutBitmapSlot(
-                            bitmap = displayBmp,
-                            pageIndex = pageIndex,
-                            mutedColor = readerPaper.muted,
-                        )
-                    }
-                }
-                item(key = "fxl-book-end") {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                    ) {
-                        Text(
-                            text = "— 全书完 —",
-                            color = readerPaper.muted.copy(alpha = 0.65f),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                            val displayBmp = pageBmp ?: if (pageIndex == 0) coverFallbackThumb else null
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(itemHeightDp)
+                                    .background(Color.White),
+                            ) {
+                                FixedLayoutBitmapSlot(
+                                    bitmap = displayBmp,
+                                    pageIndex = pageIndex,
+                                    mutedColor = readerPaper.muted,
+                                )
+                            }
+                        }
+                        item(key = "fxl-book-end") {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                            ) {
+                                Text(
+                                    text = "— 全书完 —",
+                                    color = readerPaper.muted.copy(alpha = 0.65f),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -885,13 +1024,29 @@ private fun FixedLayoutBitmapSlot(
     bitmap: ImageBitmap?,
     pageIndex: Int,
     mutedColor: Color,
+    animateFadeIn: Boolean = true,
 ) {
+    val initiallyReady = remember(pageIndex, animateFadeIn) { !animateFadeIn || bitmap != null }
+    val fadeAlpha = remember(pageIndex, animateFadeIn) { Animatable(if (initiallyReady) 1f else 0f) }
+    LaunchedEffect(pageIndex, bitmap != null, animateFadeIn) {
+        if (bitmap != null) {
+            if (!animateFadeIn || initiallyReady) {
+                fadeAlpha.snapTo(1f)
+            } else if (fadeAlpha.value < 0.99f) {
+                fadeAlpha.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+            }
+        } else {
+            fadeAlpha.snapTo(if (animateFadeIn) 0f else 1f)
+        }
+    }
     if (bitmap != null) {
         Image(
             bitmap = bitmap,
             contentDescription = "第 ${pageIndex + 1} 页",
             contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = if (animateFadeIn) fadeAlpha.value else 1f },
         )
     } else {
         var showSpinner by remember(pageIndex) { mutableStateOf(false) }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,9 +73,11 @@ internal fun ComicSourceDetailChildPageContent(
     repo: VeneraSourceRepository,
     palette: AppPalette,
     busyMessage: String?,
+    reLoginBusy: Boolean,
     statusMessage: String?,
     statusIsError: Boolean,
     onOpenAuth: (VeneraSourceRecord) -> Unit,
+    onReLoginSource: (VeneraSourceRecord) -> Unit,
     onLogoutSource: (VeneraSourceRecord) -> Unit,
     onUpdateSource: (VeneraSourceRecord) -> Unit,
     onRemoveSource: (VeneraSourceRecord) -> Unit,
@@ -151,40 +154,44 @@ internal fun ComicSourceDetailChildPageContent(
             )
         }
 
-        AnimatedVisibility(
-            visible = !activeBanner.isNullOrBlank(),
-            enter = squartorDirectoryExpandEnter(),
-            exit = squartorDirectoryExpandExit(),
-            label = "comicSourceDetailStatusAnim",
-        ) {
-            SettingsTonalGroupCard(
-                palette = palette,
-                contentPadding = PaddingValues(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            AnimatedVisibility(
+                visible = !activeBanner.isNullOrBlank(),
+                enter = squartorDirectoryExpandEnter(),
+                exit = squartorDirectoryExpandExit(),
+                label = "comicSourceDetailStatusAnim",
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Xs),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (busyMessage != null) {
-                        LiquidGlassActivityIndicator(
-                            color = accent,
-                            modifier = Modifier.size(14.dp),
-                        )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsTonalGroupCard(
+                        palette = palette,
+                        contentPadding = PaddingValues(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Xs),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (busyMessage != null) {
+                                LiquidGlassActivityIndicator(
+                                    color = accent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Text(
+                                text = activeBanner.orEmpty(),
+                                color = if (activeBannerIsError) dangerCol else settingsSecondaryTextColor(palette),
+                                style = SquartorTypography.Caption.copy(fontWeight = FontWeight.Medium),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
-                    Text(
-                        text = activeBanner.orEmpty(),
-                        color = if (activeBannerIsError) dangerCol else settingsSecondaryTextColor(palette),
-                        style = SquartorTypography.Caption.copy(fontWeight = FontWeight.Medium),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Spacer(modifier = Modifier.height(SquartorSpacing.SectionGap))
                 }
             }
-        }
 
-        if (source.settingsSchema.isNotEmpty()) {
+            if (source.settingsSchema.isNotEmpty()) {
             SettingsTonalSection(
                 header = "源设置",
                 palette = palette,
@@ -358,10 +365,14 @@ internal fun ComicSourceDetailChildPageContent(
             }
         }
 
-        SettingsTonalSection(
-            header = "账号与维护",
-            palette = palette,
-        ) {
+            if (source.settingsSchema.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(SquartorSpacing.SectionGap))
+            }
+
+            SettingsTonalSection(
+                header = "账号与维护",
+                palette = palette,
+            ) {
             SettingsToggleRow(
                 title = "启用此书源",
                 checked = source.enabled,
@@ -397,11 +408,40 @@ internal fun ComicSourceDetailChildPageContent(
                 )
                 if (source.isLoggedIn) {
                     SettingsRowDivider(palette)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+                            .settingsSolidRowPressFeedback(
+                                enabled = busyMessage == null && !reLoginBusy,
+                                palette = palette,
+                                scaleOnPress = false,
+                                tintOnPress = true,
+                                onClick = { onReLoginSource(source) },
+                            )
+                            .padding(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+                    ) {
+                        Text(
+                            text = if (reLoginBusy) "正在重新登录…" else "重新登录",
+                            color = accent,
+                            style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (reLoginBusy) {
+                            LiquidGlassActivityIndicator(
+                                color = accent,
+                                modifier = Modifier.size(SquartorIconSizes.Inline),
+                            )
+                        }
+                    }
+                    SettingsRowDivider(palette)
                     SettingsActionRow(
                         title = "清除登录态",
                         destructive = true,
                         showChevron = false,
-                        enabled = busyMessage == null,
+                        enabled = busyMessage == null && !reLoginBusy,
                         palette = palette,
                         onClick = { onLogoutSource(source) },
                     )
@@ -505,6 +545,7 @@ internal fun ComicSourceDetailChildPageContent(
                 )
             }
         }
+        }
 
         SettingsTonalSection(palette = palette) {
             SettingsActionRow(
@@ -527,18 +568,24 @@ internal fun NovelSourceDetailChildPageContent(
     repo: LegadoSourceRepository,
     loginStateVersion: Int,
     palette: AppPalette,
+    busyMessage: String?,
+    reLoginBusy: Boolean,
     statusMessage: String?,
     statusIsError: Boolean,
     onOpenLogin: (LegadoBookSource) -> Unit,
+    onReLoginSource: (LegadoBookSource) -> Unit,
     onClearLoginState: (LegadoBookSource) -> Unit,
     onEditUrl: (LegadoBookSource) -> Unit,
     onRemoveSource: (LegadoBookSource) -> Unit,
     onBack: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val accent = resolveAppleCrispAccentInk(palette, !palette.isLight)
     val emeraldCol = SquartorSurfaces.success(palette.isLight)
     val dangerCol = SquartorSurfaces.danger(palette.isLight)
     var confirmRemove by remember(source.bookSourceUrl) { mutableStateOf(false) }
+    val activeBanner = busyMessage ?: statusMessage?.takeIf { statusIsError && it.isNotBlank() }
+    val activeBannerIsError = busyMessage == null && statusIsError
 
     val isLoggedIn = remember(source.bookSourceUrl, loginStateVersion) {
         repo.hasSavedLoginState(source.bookSourceUrl)
@@ -566,30 +613,45 @@ internal fun NovelSourceDetailChildPageContent(
             )
         },
     ) {
-        AnimatedVisibility(
-            visible = statusIsError && !statusMessage.isNullOrBlank(),
-            enter = squartorDirectoryExpandEnter(),
-            exit = squartorDirectoryExpandExit(),
-            label = "novelSourceDetailStatusAnim",
-        ) {
-            SettingsTonalGroupCard(
-                palette = palette,
-                contentPadding = PaddingValues(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            AnimatedVisibility(
+                visible = !activeBanner.isNullOrBlank(),
+                enter = squartorDirectoryExpandEnter(),
+                exit = squartorDirectoryExpandExit(),
+                label = "novelSourceDetailStatusAnim",
             ) {
-                Text(
-                    text = statusMessage.orEmpty(),
-                    color = dangerCol,
-                    style = SquartorTypography.Caption.copy(fontWeight = FontWeight.Medium),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsTonalGroupCard(
+                        palette = palette,
+                        contentPadding = PaddingValues(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
+                        ) {
+                            if (busyMessage != null) {
+                                LiquidGlassActivityIndicator(
+                                    color = accent,
+                                    modifier = Modifier.size(SquartorIconSizes.Inline),
+                                )
+                            }
+                            Text(
+                                text = activeBanner.orEmpty(),
+                                color = if (activeBannerIsError) dangerCol else settingsSecondaryTextColor(palette),
+                                style = SquartorTypography.Caption.copy(fontWeight = FontWeight.Medium),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(SquartorSpacing.SectionGap))
+                }
             }
-        }
 
-        SettingsTonalSection(
-            header = "书源与账号",
-            palette = palette,
-        ) {
+            SettingsTonalSection(
+                header = "书源与账号",
+                palette = palette,
+            ) {
             SettingsToggleRow(
                 title = "启用此书源",
                 checked = source.enabled,
@@ -620,10 +682,40 @@ internal fun NovelSourceDetailChildPageContent(
             )
             if (isLoggedIn) {
                 SettingsRowDivider(palette)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+                        .settingsSolidRowPressFeedback(
+                            enabled = busyMessage == null && !reLoginBusy,
+                            palette = palette,
+                            scaleOnPress = false,
+                            tintOnPress = true,
+                            onClick = { onReLoginSource(source) },
+                        )
+                        .padding(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+                ) {
+                    Text(
+                        text = if (reLoginBusy) "正在重新登录…" else "重新登录",
+                        color = accent,
+                        style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (reLoginBusy) {
+                        LiquidGlassActivityIndicator(
+                            color = accent,
+                            modifier = Modifier.size(SquartorIconSizes.Inline),
+                        )
+                    }
+                }
+                SettingsRowDivider(palette)
                 SettingsActionRow(
                     title = "清除登录态",
                     destructive = true,
                     showChevron = false,
+                    enabled = busyMessage == null && !reLoginBusy,
                     palette = palette,
                     onClick = { onClearLoginState(source) },
                 )
@@ -636,6 +728,7 @@ internal fun NovelSourceDetailChildPageContent(
                 palette = palette,
                 onClick = { onEditUrl(source) },
             )
+        }
         }
 
         SettingsTonalSection(palette = palette) {

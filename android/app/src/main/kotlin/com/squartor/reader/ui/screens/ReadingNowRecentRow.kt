@@ -137,7 +137,6 @@ internal fun RecentVerticalBookCard(
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val interactionSource = remember(book.id) { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
-    val coverRimColor = if (isLight) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val cardDensity = LocalDensity.current
     val lipFeatherPx = with(cardDensity) { 6.dp.toPx().coerceAtLeast(1f) }
@@ -187,11 +186,6 @@ internal fun RecentVerticalBookCard(
                 height = coverH,
                 cornerRadius = coverCorner,
                 coverVersionTick = coverVersionTick,
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .border(width = 0.5.dp, color = coverRimColor, shape = coverShape),
             )
             // Tight lip overhang dim restricted strictly to sliding cover bounds when passing upper stage lip
             Box(

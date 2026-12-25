@@ -57,6 +57,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,6 +150,7 @@ private class ShelfChromeUiState {
     var editingBook by mutableStateOf<BookEntry?>(null)
     var showMoveShelfSheet by mutableStateOf(false)
     var showGroupSeriesDialog by mutableStateOf(false)
+    var showReadingStatusSheet by mutableStateOf(false)
 
     val createShelfRendered: Boolean
         get() = createShelfVisibleState.currentState || createShelfVisibleState.targetState
@@ -158,7 +160,8 @@ private class ShelfChromeUiState {
             createShelfRendered ||
             shelfPendingDelete != null ||
             showMoveShelfSheet ||
-            showGroupSeriesDialog
+            showGroupSeriesDialog ||
+            showReadingStatusSheet
 }
 
 @Stable
@@ -193,7 +196,10 @@ fun ShelfScreen(
     onReorderSeriesBooks: (List<String>) -> Unit = {},
     onRemoveFromSeries: (String) -> Unit,
     onRestartReading: (String) -> Unit = {},
+    onRestartReadingBooks: (Set<String>) -> Unit = { ids -> ids.forEach(onRestartReading) },
     onMarkBookFinished: (String) -> Unit = {},
+    onMarkBooksFinished: (Set<String>) -> Unit = { ids -> ids.forEach(onMarkBookFinished) },
+    onSetBooksShelved: (Set<String>, Boolean) -> Unit = { _, _ -> },
     onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     onAddShelf: (String) -> Unit,
     onRenameShelf: (String, String) -> Unit = { _, _ -> },
@@ -215,6 +221,7 @@ fun ShelfScreen(
     externalEnterBatchToken: Int = 0,
     isActive: Boolean = true,
     isActiveState: State<Boolean>? = null,
+    isSettledActiveTabState: State<Boolean>? = null,
     isVisible: Boolean = true,
     isVisibleState: State<Boolean>? = null,
     sharedBackdrop: GlassSceneBackdrop? = null,
@@ -231,6 +238,8 @@ fun ShelfScreen(
     onGridModeChanged: (Boolean) -> Unit = {},
     onPersistViewMode: (String) -> Unit = {},
     onPersistBrowseMode: (String) -> Unit = {},
+    onPersistSort: (String, Boolean) -> Unit = { _, _ -> },
+    onPersistManualOrder: (String, List<String>) -> Unit = { _, _ -> },
     seriesDrawerGridModeState: State<Boolean>? = null,
     onPersistSeriesDrawerGridMode: (Boolean) -> Unit = {},
 ) {
@@ -249,6 +258,9 @@ fun ShelfScreen(
     val latestIsActiveParam = rememberUpdatedState(isActive)
     val resolvedIsActiveState = remember(isActiveState) {
         isActiveState ?: latestIsActiveParam
+    }
+    val resolvedIsSettledActiveTabState = remember(isSettledActiveTabState, resolvedIsActiveState) {
+        isSettledActiveTabState ?: resolvedIsActiveState
     }
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
@@ -299,7 +311,26 @@ fun ShelfScreen(
     val browseMode = remember(browseModeName) {
         ShelfBrowseMode.entries.firstOrNull { it.name == browseModeName } ?: ShelfBrowseMode.ContinuousScroll
     }
-    var sortMode by rememberSaveable { mutableStateOf(ShelfSortMode.Recent) }
+    var sortModeName by rememberSaveable { mutableStateOf(readingStyle.shelfSortMode) }
+    LaunchedEffect(readingStyle.shelfSortMode) {
+        if (ShelfSortMode.entries.any { it.name == readingStyle.shelfSortMode } &&
+            sortModeName != readingStyle.shelfSortMode
+        ) {
+            sortModeName = readingStyle.shelfSortMode
+        }
+    }
+    val sortMode = remember(sortModeName) {
+        ShelfSortMode.entries.firstOrNull { it.name == sortModeName } ?: ShelfSortMode.Recent
+    }
+    var sortAscending by rememberSaveable { mutableStateOf(readingStyle.shelfSortAscending) }
+    LaunchedEffect(readingStyle.shelfSortAscending) {
+        if (sortAscending != readingStyle.shelfSortAscending) {
+            sortAscending = readingStyle.shelfSortAscending
+        }
+    }
+    val activeShelfManualOrder = readingStyle.shelfManualOrders[selectedShelf].orEmpty()
+    var isManualReorderMode by remember { mutableStateOf(false) }
+    var manualReorderOriginSnapshot by remember { mutableStateOf<List<String>?>(null) }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -307,6 +338,34 @@ fun ShelfScreen(
     var forceSelectionMode by remember { mutableStateOf(false) }
     var batchDeleteArmed by remember { mutableStateOf(false) }
     val isSelectionMode = forceSelectionMode || selectedBookIds.isNotEmpty()
+    LaunchedEffect(sortMode, selectedShelf, isSelectionMode, searchExpanded) {
+        if (isManualReorderMode && (sortMode != ShelfSortMode.Manual || isSelectionMode || searchExpanded)) {
+            isManualReorderMode = false
+            manualReorderOriginSnapshot = null
+        }
+    }
+    var prevReorderShelf by remember { mutableStateOf(selectedShelf) }
+    LaunchedEffect(selectedShelf) {
+        if (prevReorderShelf != selectedShelf) {
+            prevReorderShelf = selectedShelf
+            if (isManualReorderMode) {
+                isManualReorderMode = false
+                manualReorderOriginSnapshot = null
+            }
+        }
+    }
+    fun finishManualReorderMode() {
+        manualReorderOriginSnapshot = null
+        isManualReorderMode = false
+    }
+    fun cancelManualReorderMode() {
+        val origin = manualReorderOriginSnapshot
+        if (origin != null && origin != activeShelfManualOrder) {
+            onPersistManualOrder(selectedShelf, origin)
+        }
+        manualReorderOriginSnapshot = null
+        isManualReorderMode = false
+    }
     val searchSlotHeightDp = 56.dp
     val targetSearchVisible = searchExpanded && !isSelectionMode
     val searchExpandAnim = remember { Animatable(if (targetSearchVisible) 1f else 0f) }
@@ -409,6 +468,27 @@ fun ShelfScreen(
             seriesUi.retainedSeriesBlockState.value?.books?.firstOrNull() ?: seriesUi.seriesLiveState.activeLeadBook
         }
         onDispose { }
+    }
+
+    val shelfHomeSearchFlipHost = LocalHomeSearchFlipHost.current
+    LaunchedEffect(shelfHomeSearchFlipHost) {
+        if (shelfHomeSearchFlipHost == null) return@LaunchedEffect
+        snapshotFlow {
+            shelfHomeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                shelfHomeSearchFlipHost.standaloneDetailLaunchState.value != null
+        }.distinctUntilChanged().collect { detailOpen ->
+            if (detailOpen && (chromeUi.showShelfMenu || chromeUi.showSortMenu || chromeUi.showMoreMenu)) {
+                chromeUi.showShelfMenu = false
+                chromeUi.showSortMenu = false
+                chromeUi.showMoreMenu = false
+                chromeUi.shelfPopoverPresenting = false
+                chromeUi.sortPopoverPresenting = false
+                chromeUi.morePopoverPresenting = false
+                chromeUi.shelfOrbVisibility = 1f
+                chromeUi.sortOrbVisibility = 1f
+                chromeUi.moreOrbVisibility = 1f
+            }
+        }
     }
 
     LaunchedEffect(resolvedIsActiveState) {
@@ -564,6 +644,8 @@ fun ShelfScreen(
                 selectedBookIds = emptySet()
             }
         },
+        isManualReorderMode = isManualReorderMode,
+        onBackManualReorderMode = { finishManualReorderMode() },
         searchExpanded = searchExpanded,
         onBackSearch = {
             searchQuery = ""
@@ -615,7 +697,8 @@ fun ShelfScreen(
                 it != "全部" &&
                 it != "在读" &&
                 it != "未读" &&
-                it != "已读"
+                it != "已读" &&
+                it != "搁置"
         }.distinct()
     }
 
@@ -632,9 +715,9 @@ fun ShelfScreen(
         if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf
     }
 
-    // 底部筛选胶囊固定展示当前所在书架的三个状态属性：在读 / 未读 / 全部（默认在读）
+    // 底部筛选胶囊固定展示当前所在书架的四个状态属性：在读 / 未读 / 全部 / 搁置（默认在读）
     val tabs = remember {
-        listOf("在读", "未读", DEFAULT_SHELF_NAME)
+        listOf("在读", "未读", DEFAULT_SHELF_NAME, "搁置")
     }
 
     LaunchedEffect(tabs, selectedTab) {
@@ -654,8 +737,9 @@ fun ShelfScreen(
     val tabFilteredBooks = remember(shelfScopedBooks, selectedTab) {
         when (selectedTab) {
             DEFAULT_SHELF_NAME, DEFAULT_SHELF_LABEL -> shelfScopedBooks
-            "在读" -> shelfScopedBooks.filter { (it.progress > 0.0 || it.lastReadAtMillis != null) && !it.isFinished }
-            "未读" -> shelfScopedBooks.filter { it.progress <= 0.0 && it.lastReadAtMillis == null && !it.isFinished }
+            "在读" -> shelfScopedBooks.filter { !it.isShelved && (it.progress > 0.0 || it.lastReadAtMillis != null) && !it.isFinished }
+            "未读" -> shelfScopedBooks.filter { !it.isShelved && it.progress <= 0.0 && it.lastReadAtMillis == null && !it.isFinished }
+            "搁置" -> shelfScopedBooks.filter { it.isShelved }
             else -> shelfScopedBooks
         }
     }
@@ -693,7 +777,15 @@ fun ShelfScreen(
     val frozenOuterOrderKeysRef = remember { arrayOfNulls<List<String>>(1) }
     val isSeriesOverlayActiveForOrderFreeze = seriesUi.activeSeriesBlockKeyState.value != null ||
         seriesUi.retainedSeriesBlockState.value != null
-    val sortedBlocks = remember(allBlocks, filteredBooks, books, sortMode, isSeriesOverlayActiveForOrderFreeze) {
+    val sortedBlocks = remember(
+        allBlocks,
+        filteredBooks,
+        books,
+        sortMode,
+        sortAscending,
+        activeShelfManualOrder,
+        isSeriesOverlayActiveForOrderFreeze,
+    ) {
         val rawBlocks = if (filteredBooks === books) {
             allBlocks
         } else {
@@ -707,14 +799,12 @@ fun ShelfScreen(
             cachedFilteredBlocksRef[0] = filteredBooks to blocks
             blocks
         }
-        val naturallySorted = when (sortMode) {
-            ShelfSortMode.Recent -> rawBlocks.sortedByDescending {
-                it.lastReadAtMillis ?: it.importedAtMillis
-            }
-            ShelfSortMode.Title -> rawBlocks.sortedBy { it.title }
-            ShelfSortMode.Imported -> rawBlocks.sortedByDescending { it.importedAtMillis }
-            ShelfSortMode.Progress -> rawBlocks.sortedByDescending { it.progress }
-        }
+        val naturallySorted = sortShelfBlocks(
+            rawBlocks = rawBlocks,
+            sortMode = sortMode,
+            sortAscending = sortAscending,
+            manualOrderKeys = activeShelfManualOrder,
+        )
         if (isSeriesOverlayActiveForOrderFreeze) {
             val frozenKeys = frozenOuterOrderKeysRef[0]
             if (frozenKeys != null) {
@@ -861,6 +951,14 @@ fun ShelfScreen(
         if (batchDeleteArmed && (!isSelectionMode || selectedBookIds.isEmpty())) {
             batchDeleteArmed = false
         }
+        if (isSelectionMode) {
+            chromeUi.showShelfMenu = false
+            chromeUi.showSortMenu = false
+            chromeUi.showMoreMenu = false
+        }
+        if (chromeUi.showReadingStatusSheet && (!isSelectionMode || selectedBookIds.isEmpty())) {
+            chromeUi.showReadingStatusSheet = false
+        }
     }
     LaunchedEffect(isSelectionMode, batchAllSelected, batchHasSelection, batchSingleSelected, batchDeleteArmed) {
         currentOnSelectionModeChanged(isSelectionMode)
@@ -886,6 +984,13 @@ fun ShelfScreen(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         batchDeleteArmed = false
                         chromeUi.showMoveShelfSheet = true
+                    }
+                },
+                onOpenReadingStatus = {
+                    if (currentSelectedBookIds.isNotEmpty()) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        batchDeleteArmed = false
+                        chromeUi.showReadingStatusSheet = true
                     }
                 },
                 onEditSingleBook = {
@@ -1012,22 +1117,26 @@ fun ShelfScreen(
     val bottomClearanceDp = dockPillTopFromBottom + 16.dp
     val accentOnGlass = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
 
-    // Omit sortMode from ShelfTabSwitchKey so switching sort order updates the active pager IN-PLACE
-    // with smooth synchronous slot glide animations instead of tearing down/crossfading duplicate-order pages.
-    val shelfSwitchKey = remember(tabs, selectedTab, viewMode, browseMode, selectedShelf) {
+    // Include sortMode & sortAscending so switching sort mode or toggling ascending/descending
+    // reuses the app-wide unified Shelf Mini-Dock AnimatedContent transition (fadeIn 190ms + scaleIn 0.985f / fadeOut 130ms).
+    val effectiveBrowseMode = if (isManualReorderMode) ShelfBrowseMode.ContinuousScroll else browseMode
+    val shelfSwitchKey = remember(tabs, selectedTab, viewMode, effectiveBrowseMode, selectedShelf, sortMode, sortAscending) {
         ShelfTabSwitchKey(
             tabIndex = tabs.indexOf(selectedTab).coerceAtLeast(0),
             selectedTab = selectedTab,
             viewMode = viewMode,
-            browseMode = browseMode,
+            browseMode = effectiveBrowseMode,
             selectedShelf = selectedShelf,
+            sortMode = sortMode,
+            sortAscending = sortAscending,
         )
     }
-    val blocksByTabCache = remember { HashMap<String, List<ShelfBookBlock>>(8) }
+    val currentBlocksCacheKey = "$selectedShelf::$selectedTab::${sortMode.name}::$sortAscending"
+    val blocksByTabCache = remember { HashMap<String, List<ShelfBookBlock>>(12) }
     if (filteredBooks.isNotEmpty()) {
-        blocksByTabCache[currentTabCacheKey] = sortedBlocks
+        blocksByTabCache[currentBlocksCacheKey] = sortedBlocks
     } else {
-        blocksByTabCache.remove(currentTabCacheKey)
+        blocksByTabCache.remove(currentBlocksCacheKey)
     }
     val latestSortedBlocksState = rememberUpdatedState(sortedBlocks)
     val latestShelfSwitchKeyState = rememberUpdatedState(shelfSwitchKey)
@@ -1066,8 +1175,12 @@ fun ShelfScreen(
             return@LaunchedEffect
         }
         delay(120L)
-        while (suspendShelfChromeBlurState.value || latestIsScrolled) {
-            delay(120L)
+        while (!resolvedIsVisibleState.value ||
+            suspendShelfChromeBlurState.value ||
+            latestIsScrolled ||
+            com.squartor.reader.AppInteractionQuietGate.isInteractionBusy()
+        ) {
+            delay(160L)
         }
         lastPrewarmedSignature = prewarmIdentitySignature
         val candidates = latestPrewarmSeriesBooks
@@ -1194,18 +1307,23 @@ fun ShelfScreen(
         )
         // 书架瀑布流取色始终锚定当前书架「在读」列表的第一本书（不跳过无封面书：无封面时回落主题色，与在读页 1:1 一致；
         // 仅在切换书架时变化，切换 在读/未读/全部 不变色）
-        val shelfAccentSeedBook = remember(shelfScopedBooks, sortMode, readingStyle.hideR18InWaterfall) {
+        val shelfAccentSeedBook = remember(
+            shelfScopedBooks,
+            sortMode,
+            sortAscending,
+            activeShelfManualOrder,
+            readingStyle.hideR18InWaterfall,
+        ) {
             val readingBooks = shelfScopedBooks.filter {
-                (it.progress > 0.0 || it.lastReadAtMillis != null) && !it.isFinished
+                !it.isShelved && (it.progress > 0.0 || it.lastReadAtMillis != null) && !it.isFinished
             }
             val readingBlocks = if (readingBooks.isNotEmpty()) {
-                val raw = buildShelfBookBlocks(readingBooks)
-                when (sortMode) {
-                    ShelfSortMode.Recent -> raw.sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
-                    ShelfSortMode.Title -> raw.sortedBy { it.title }
-                    ShelfSortMode.Imported -> raw.sortedByDescending { it.importedAtMillis }
-                    ShelfSortMode.Progress -> raw.sortedByDescending { it.progress }
-                }
+                sortShelfBlocks(
+                    rawBlocks = buildShelfBookBlocks(readingBooks),
+                    sortMode = sortMode,
+                    sortAscending = sortAscending,
+                    manualOrderKeys = activeShelfManualOrder,
+                )
             } else {
                 emptyList()
             }
@@ -1217,19 +1335,17 @@ fun ShelfScreen(
         }
         // Pre-extract cover color for the active sort-leader book immediately, and warm top visible books
         // plus every custom shelf's seed book so sort & shelf switches land on Frame 0 with zero lag.
-        LaunchedEffect(shelfAccentSeedBook?.id, shelfAccentSeedBook?.coverPath) {
+        val followReadingNowColor = readingStyle.shelfWaterfallFollowReadingNowColor
+        LaunchedEffect(followReadingNowColor, shelfAccentSeedBook?.id, shelfAccentSeedBook?.coverPath) {
+            if (followReadingNowColor) return@LaunchedEffect
             val seedBook = shelfAccentSeedBook ?: return@LaunchedEffect
             if (CoverAssetCache.getExtractedCoverColor(seedBook) == null) {
                 CoverAssetCache.ensureColorLoaded(seedBook)
             }
         }
-        LaunchedEffect(books, customShelves, sortedBlocks, readingStyle.hideR18InWaterfall) {
+        LaunchedEffect(followReadingNowColor, books, customShelves, readingStyle.hideR18InWaterfall) {
+            if (followReadingNowColor) return@LaunchedEffect
             val allShelfSeeds = buildList {
-                sortedBlocks.asSequence()
-                    .flatMap { it.books.asSequence() }
-                    .filter { !it.coverPath.isNullOrBlank() && (!readingStyle.hideR18InWaterfall || !isLikelyR18Book(it)) }
-                    .take(6)
-                    .forEach { add(it) }
                 pickShelfHeaderAccentSeedBook(books, readingStyle.hideR18InWaterfall)?.let { add(it) }
                 for (shelf in customShelves) {
                     pickShelfHeaderAccentSeedBook(
@@ -1244,7 +1360,11 @@ fun ShelfScreen(
                 }
             }
         }
-        val extractedShelfSeed = CoverAssetCache.getExtractedCoverColor(shelfAccentSeedBook)
+        val extractedShelfSeed = if (followReadingNowColor) {
+            null
+        } else {
+            CoverAssetCache.getExtractedCoverColor(shelfAccentSeedBook)
+        }
         val rawShelfPalette = remember(hasWaterfallHeader, extractedShelfSeed, palette) {
             if (hasWaterfallHeader && extractedShelfSeed != null) {
                 com.squartor.reader.model.buildPaletteFromSeed(
@@ -1258,24 +1378,32 @@ fun ShelfScreen(
             }
         }
         val rawShelfSeedColor = rawShelfPalette.primary
-        val shelfWaterfallSeedColor by animateColorAsState(
+        val shelfWaterfallSeedColorState = animateColorAsState(
             targetValue = rawShelfSeedColor,
             animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
             label = "shelfWaterfallSeedColor",
         )
-        val shelfPrimarySoftAnimated by animateColorAsState(
+        val shelfPrimarySoftAnimatedState = animateColorAsState(
             targetValue = rawShelfPalette.primarySoft,
             animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
             label = "shelfPrimarySoftAnimated",
         )
-        val shelfAccentPalette = remember(rawShelfPalette, shelfWaterfallSeedColor, shelfPrimarySoftAnimated) {
-            rawShelfPalette.copy(
-                primary = shelfWaterfallSeedColor,
-                primarySoft = shelfPrimarySoftAnimated,
-            )
+        val shelfAccentPaletteState = remember(
+            rawShelfPalette,
+            shelfWaterfallSeedColorState,
+            shelfPrimarySoftAnimatedState,
+        ) {
+            derivedStateOf {
+                rawShelfPalette.copy(
+                    primary = shelfWaterfallSeedColorState.value,
+                    primarySoft = shelfPrimarySoftAnimatedState.value,
+                )
+            }
         }
-        val shelfAccentOnGlass = remember(shelfAccentPalette) {
-            com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(shelfAccentPalette)
+        val shelfAccentOnGlassState = remember(shelfAccentPaletteState) {
+            derivedStateOf {
+                com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(shelfAccentPaletteState.value)
+            }
         }
         val hasWaterfallHeaderFracState = animateFloatAsState(
             targetValue = if (hasWaterfallHeader) 1f else 0f,
@@ -1307,10 +1435,11 @@ fun ShelfScreen(
             collapseDistancePx,
             searchExpanded,
             isSelectionMode,
+            isManualReorderMode,
         ) {
             derivedStateOf {
-                if (searchExpanded || isSelectionMode) return@derivedStateOf false
-                val liveScrollPx = (headerScrollState.activeScrollPxProvider?.invoke() ?: 0f).coerceAtLeast(0f)
+                if (searchExpanded || isSelectionMode || isManualReorderMode) return@derivedStateOf false
+                val liveScrollPx = ((headerScrollState.activeRealScrollPxProvider ?: headerScrollState.activeScrollPxProvider)?.invoke() ?: 0f).coerceAtLeast(0f)
                 liveScrollPx >= collapseDistancePx.coerceAtLeast(1f) * 0.92f
             }
         }
@@ -1445,18 +1574,20 @@ fun ShelfScreen(
                 resolvedAccelerateSeriesCloseState = resolvedAccelerateSeriesCloseState,
                 resolvedIsReaderOverlayActiveState = resolvedIsReaderOverlayActiveState,
                 activeScreenBackdrop = modalBackdrop,
-                palette = palette,
-                accentOnGlass = accentOnGlass,
+                palette = shelfAccentPaletteState.value,
+                accentOnGlass = shelfAccentOnGlassState.value,
                 topInset = topInset,
                 bottomInset = bottomInset,
                 onReorderSeriesBooks = mergedReorderSeriesBooks,
                 onRemoveFromSeries = onRemoveFromSeries,
                 onRestartReading = onRestartReading,
+                onRestartReadingBooks = onRestartReadingBooks,
                 onGroupSeries = mergedGroupSeries,
                 onLaunchBook = { b, r, k -> launchBook(b, r, k) },
                 onEditBook = { chromeUi.editingBook = it },
                 onUpdateBookMeta = onUpdateBookMeta,
-                onMarkBookFinished = onMarkBookFinished,
+                onMarkBooksFinished = onMarkBooksFinished,
+                onSetBooksShelved = onSetBooksShelved,
                 seriesDrawerGridModeState = seriesDrawerGridModeState,
                 onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
             )
@@ -1480,6 +1611,8 @@ fun ShelfScreen(
                 onShowMoveShelfSheetChange = { chromeUi.showMoveShelfSheet = it },
                 showGroupSeriesDialog = chromeUi.showGroupSeriesDialog,
                 onShowGroupSeriesDialogChange = { chromeUi.showGroupSeriesDialog = it },
+                showReadingStatusSheet = chromeUi.showReadingStatusSheet,
+                onShowReadingStatusSheetChange = { chromeUi.showReadingStatusSheet = it },
                 selectedTab = selectedShelf,
                 onSelectedTabChange = { selectedShelf = it },
                 selectedBookIds = selectedBookIds,
@@ -1491,8 +1624,8 @@ fun ShelfScreen(
                 books = books,
                 displayBlocks = sortedBlocks,
                 customShelves = customShelves,
-                palette = palette,
-                accentOnGlass = accentOnGlass,
+                palette = shelfAccentPaletteState.value,
+                accentOnGlass = shelfAccentOnGlassState.value,
                 activeScreenBackdrop = modalBackdrop,
                 onUpdateBookMeta = onUpdateBookMeta,
                 onAddShelf = onAddShelf,
@@ -1501,8 +1634,9 @@ fun ShelfScreen(
                 onMoveBooksToShelves = onMoveBooksToShelves,
                 onGroupSeries = onGroupSeries,
                 onDeleteBooks = onDeleteBooks,
-                onRestartReading = onRestartReading,
-                onMarkBookFinished = onMarkBookFinished,
+                onRestartReadingBooks = onRestartReadingBooks,
+                onMarkBooksFinished = onMarkBooksFinished,
+                onSetBooksShelved = onSetBooksShelved,
             )
         }
         Box(
@@ -1610,6 +1744,10 @@ fun ShelfScreen(
                     hasWaterfallHeader &&
                     !hideStraddleForBottomDock &&
                     !effectiveStraddleFlightFromBottomActive &&
+                    // At scrollY <= 1px, Row 0 sits 22dp BELOW the straddling Mini-Dock so zero covers
+                    // overlap the pill; skipping coversRelayLayer avoids a full-screen 1080x2400
+                    // cover-stage record+replay on every 144Hz reorder frame at top of Shelf!
+                    headerScrollState.readScrollYPx(straddlePillCollapseSpanPx) > 1f &&
                     isStraddlePillVisibleOnScroll()
             }
             val coversRelayLayer = rememberGraphicsLayer()
@@ -1685,7 +1823,7 @@ fun ShelfScreen(
                                 val topSig = ((((((((if (palette.isLight) 1L else 0L) * 31L +
                                     (if (hasWaterfallHeader) 1L else 0L)) * 31L +
                                     palette.primary.toArgb().toLong()) * 31L +
-                                    shelfWaterfallSeedColor.toArgb().toLong()) * 31L +
+                                    shelfWaterfallSeedColorState.value.toArgb().toLong()) * 31L +
                                     (shelfPreBlurDp * 100f).roundToInt().toLong()) * 31L +
                                     (topRegionFraction * 100f).roundToInt().toLong()) * 31L +
                                     (if (searchBackdropActive) 1L else 0L)) * 31L +
@@ -1843,7 +1981,7 @@ fun ShelfScreen(
                                 val wfSig = ((((((((if (palette.isLight) 1L else 0L) * 31L +
                                     (if (hasWaterfallHeader) 1L else 0L)) * 31L +
                                     palette.primary.toArgb().toLong()) * 31L +
-                                    shelfWaterfallSeedColor.toArgb().toLong()) * 31L +
+                                    shelfWaterfallSeedColorState.value.toArgb().toLong()) * 31L +
                                     (shelfPreBlurDp * 100f).roundToInt().toLong()) * 31L +
                                     (wfRegionFraction * 100f).roundToInt().toLong()) * 31L +
                                     (if (searchBackdropActive) 1L else 0L)) * 31L +
@@ -1948,57 +2086,86 @@ fun ShelfScreen(
                             }
                         },
                 ) {
-                    ShelfBooksContentStage(
-                        shelfSwitchTransition = shelfSwitchTransition,
-                        shelfSwitchKey = shelfSwitchKey,
-                        books = books,
-                        currentPagerHandle = currentPagerHandle,
-                        resolvedIsVisibleState = resolvedIsVisibleState,
-                        shelfHomeMorphState = shelfHomeMorphState,
-                        shelfDensity = shelfDensity,
-                        isLightTheme = isLightTheme,
-                        tabPagerHandles = tabPagerHandles,
-                        tabListPagerHandles = tabListPagerHandles,
-                        latestShelfSwitchKeyState = latestShelfSwitchKeyState,
-                        latestSortedBlocksState = latestSortedBlocksState,
-                        blocksByTabCache = blocksByTabCache,
-                        isBooksLoading = isBooksLoading,
-                        palette = palette,
-                        searchQuery = searchQuery,
-                        onClearSearch = { searchQuery = "" },
-                        onImportFilesClick = onImportFilesClick,
-                        onImportFolderClick = onImportFolderClick,
-                        shelfScopedBooks = shelfScopedBooks,
-                        onSwitchToAllTab = { selectedTab = DEFAULT_SHELF_NAME },
-                        topEdgeClearance = topEdgeClearance,
-                        bottomClearanceDp = effectiveBottomClearanceDp,
-                        searchSlotHeightDp = searchSlotHeightDp,
-                        searchExpandAnim = searchExpandAnim,
-                        shelfRootWidthDp = shelfRootWidthDp,
-                        shelfRootHeightDp = shelfRootHeightDp,
-                        shelfRootTopInRootPx = shelfRootTopInRootPx,
-                        topInset = topInset,
-                        bottomInset = bottomInset,
-                        dockPillTopFromBottom = effectiveDockPillTopFromBottom,
-                        isSelectionMode = isSelectionMode,
-                        selectedBookIds = selectedBookIds,
-                        activeSeriesOverlayKeyState = seriesUi.seriesLiveState.activeOverlayKeyState,
-                        readSeriesSlotAlpha = readSeriesSlotAlpha,
-                        gridOnBlockPlaced = gridOnBlockPlaced,
-                        gridOnBlockClick = gridOnBlockClick,
-                        gridOnBlockLongClick = gridOnBlockLongClick,
-                        recentImportArrival = recentImportArrival,
-                        onEditMeta = { book -> chromeUi.editingBook = book },
-                        onVisualStateChanged = onVisualStateChanged,
-                        sortResetKey = sortMode to searchQuery,
-                        headerScrollState = headerScrollState,
-                        headerSpacerHeightDp = headerBookTopSpacerDp,
-                        collapseDistancePx = collapseDistancePx,
-                        stickyTopEdgeClearance = stickyTopEdgeClearance,
-                        hasWaterfallHeader = hasWaterfallHeader,
-                        collapsedBookTopSpacerDp = collapsedBookTopSpacerDp,
-                        allowStickyAutoTuck = false,
-                    )
+                    CompositionLocalProvider(
+                        LocalShelfAccentPalette provides shelfAccentPaletteState,
+                    ) {
+                        ShelfBooksContentStage(
+                            shelfSwitchTransition = shelfSwitchTransition,
+                            shelfSwitchKey = shelfSwitchKey,
+                            books = books,
+                            currentPagerHandle = currentPagerHandle,
+                            resolvedIsVisibleState = resolvedIsVisibleState,
+                            resolvedIsSettledActiveTabState = resolvedIsSettledActiveTabState,
+                            shelfHomeMorphState = shelfHomeMorphState,
+                            shelfDensity = shelfDensity,
+                            isLightTheme = isLightTheme,
+                            tabPagerHandles = tabPagerHandles,
+                            tabListPagerHandles = tabListPagerHandles,
+                            latestShelfSwitchKeyState = latestShelfSwitchKeyState,
+                            latestSortedBlocksState = latestSortedBlocksState,
+                            blocksByTabCache = blocksByTabCache,
+                            isBooksLoading = isBooksLoading,
+                            palette = palette,
+                            searchQuery = searchQuery,
+                            onClearSearch = { searchQuery = "" },
+                            onImportFilesClick = onImportFilesClick,
+                            onImportFolderClick = onImportFolderClick,
+                            shelfScopedBooks = shelfScopedBooks,
+                            onSwitchToAllTab = { selectedTab = DEFAULT_SHELF_NAME },
+                            topEdgeClearance = topEdgeClearance,
+                            bottomClearanceDp = effectiveBottomClearanceDp,
+                            searchSlotHeightDp = searchSlotHeightDp,
+                            searchExpandAnim = searchExpandAnim,
+                            shelfRootWidthDp = shelfRootWidthDp,
+                            shelfRootHeightDp = shelfRootHeightDp,
+                            shelfRootTopInRootPx = shelfRootTopInRootPx,
+                            topInset = topInset,
+                            bottomInset = bottomInset,
+                            dockPillTopFromBottom = effectiveDockPillTopFromBottom,
+                            isSelectionMode = isSelectionMode,
+                            selectedBookIds = selectedBookIds,
+                            activeSeriesOverlayKeyState = seriesUi.seriesLiveState.activeOverlayKeyState,
+                            readSeriesSlotAlpha = readSeriesSlotAlpha,
+                            gridOnBlockPlaced = gridOnBlockPlaced,
+                            gridOnBlockClick = gridOnBlockClick,
+                            gridOnBlockLongClick = gridOnBlockLongClick,
+                            recentImportArrival = recentImportArrival,
+                            onEditMeta = { book -> chromeUi.editingBook = book },
+                            onVisualStateChanged = onVisualStateChanged,
+                            sortResetKey = Triple(sortMode, sortAscending, searchQuery),
+                            headerScrollState = headerScrollState,
+                            headerSpacerHeightDp = headerBookTopSpacerDp,
+                            collapseDistancePx = collapseDistancePx,
+                            stickyTopEdgeClearance = stickyTopEdgeClearance,
+                            hasWaterfallHeader = hasWaterfallHeader,
+                            collapsedBookTopSpacerDp = collapsedBookTopSpacerDp,
+                            allowStickyAutoTuck = false,
+                            isManualReorderEnabled = isManualReorderMode && sortMode == ShelfSortMode.Manual && !isSelectionMode && searchQuery.isBlank(),
+                            onCommitManualOrder = { reorderedVisibleKeys ->
+                                val fullShelfBlocks = buildShelfBookBlocks(shelfScopedBooks)
+                                val currentFullKeys = sortShelfBlocks(
+                                    rawBlocks = fullShelfBlocks,
+                                    sortMode = ShelfSortMode.Manual,
+                                    sortAscending = false,
+                                    manualOrderKeys = activeShelfManualOrder,
+                                ).map { it.key }
+                                val mergedKeys = if (reorderedVisibleKeys.size >= currentFullKeys.size) {
+                                    reorderedVisibleKeys
+                                } else {
+                                    val visibleSet = reorderedVisibleKeys.toHashSet()
+                                    var cursor = 0
+                                    currentFullKeys.map { k ->
+                                        if (k in visibleSet && cursor < reorderedVisibleKeys.size) {
+                                            reorderedVisibleKeys[cursor++]
+                                        } else {
+                                            k
+                                        }
+                                    }
+                                }
+                                onPersistManualOrder(selectedShelf, mergedKeys)
+                            },
+                        )
+                    }
                 }
 
                 // Layer 2.5 (z = 0.30f): Straddling Liquid Glass Filter Mini-Dock + Ink Pet
@@ -2033,47 +2200,51 @@ fun ShelfScreen(
                                     !resolvedIsReaderOverlayActiveState.value
                             }
                         }
-                        ShelfStraddlingStickyFilterPill(
-                            tabs = tabs,
-                            selectedTab = selectedTab,
-                            onSelectTab = { tab ->
-                                selectedTab = tab
-                                if (!isSelectionMode) {
-                                    forceSelectionMode = false
-                                    selectedBookIds = emptySet()
-                                }
-                            },
-                            displayedBookCount = tabFilteredBooks.size,
-                            maxShelfBookCount = shelfScopedBooks.size,
-                            palette = shelfAccentPalette,
-                            washSeedColor = shelfWaterfallSeedColor,
-                            headerBackdrop = waterfallChromeVitroBackdrop,
-                            suspendBlurState = shelfEffectiveSuspendBlurState,
-                            headerScrollState = headerScrollState,
-                            expandedTopDp = expandedFilterPillTopDp,
-                            expandedTopDpProvider = { animatedFilterExpandedTopState.value },
-                            stickyTopDp = stickyFilterTopDp,
-                            topBarBottomDp = topBarBottomDp,
-                            searchSlotHeightDp = searchSlotHeightDp,
-                            searchExpandAnim = searchExpandAnim,
-                            isHidden = hideStraddleForBottomDock,
-                            snapVisibility = true,
-                            isPetHanging = !hasWaterfallHeader && sharedTopChromeHost == null,
-                            petReactionKey = Triple(selectedShelf, selectedTab, sortMode),
-                            petRelocationEpoch = straddleFlightFromBottomEpoch,
-                            flightFromBottomEpoch = straddleFlightFromBottomEpoch,
-                            flightFromBottomStartOffsetYPx = (-straddleToBottomDeltaYPx).coerceAtLeast(0f),
-                            onFlightFromBottomActiveChanged = { active ->
-                                straddleFlightFromBottomActive = active
-                            },
-                            onStraddleCapsuleTopInRoot = { topPx ->
-                                if (kotlin.math.abs(measuredStraddleTopInRootPx - topPx) > 0.25f) {
-                                    measuredStraddleTopInRootPx = topPx
-                                }
-                            },
-                            petTickActiveState = straddlePetTickActiveState,
-                            modifier = Modifier.align(Alignment.TopCenter),
-                        )
+                        // Isolate 144Hz shelf color-crossfade state reads so switching shelves or
+                        // sort order NEVER recomposes the entire 2800-line ShelfScreen body!
+                        IsolatedRecomposeScope {
+                            ShelfStraddlingStickyFilterPill(
+                                tabs = tabs,
+                                selectedTab = selectedTab,
+                                onSelectTab = { tab ->
+                                    selectedTab = tab
+                                    if (!isSelectionMode) {
+                                        forceSelectionMode = false
+                                        selectedBookIds = emptySet()
+                                    }
+                                },
+                                displayedBookCount = tabFilteredBooks.size,
+                                maxShelfBookCount = shelfScopedBooks.size,
+                                palette = shelfAccentPaletteState.value,
+                                washSeedColor = shelfWaterfallSeedColorState.value,
+                                headerBackdrop = waterfallChromeVitroBackdrop,
+                                suspendBlurState = shelfEffectiveSuspendBlurState,
+                                headerScrollState = headerScrollState,
+                                expandedTopDp = expandedFilterPillTopDp,
+                                expandedTopDpProvider = { animatedFilterExpandedTopState.value },
+                                stickyTopDp = stickyFilterTopDp,
+                                topBarBottomDp = topBarBottomDp,
+                                searchSlotHeightDp = searchSlotHeightDp,
+                                searchExpandAnim = searchExpandAnim,
+                                isHidden = hideStraddleForBottomDock,
+                                snapVisibility = true,
+                                isPetHanging = !hasWaterfallHeader && sharedTopChromeHost == null,
+                                petReactionKey = Triple(selectedShelf, selectedTab, sortMode),
+                                petRelocationEpoch = straddleFlightFromBottomEpoch,
+                                flightFromBottomEpoch = straddleFlightFromBottomEpoch,
+                                flightFromBottomStartOffsetYPx = (-straddleToBottomDeltaYPx).coerceAtLeast(0f),
+                                onFlightFromBottomActiveChanged = { active ->
+                                    straddleFlightFromBottomActive = active
+                                },
+                                onStraddleCapsuleTopInRoot = { topPx ->
+                                    if (kotlin.math.abs(measuredStraddleTopInRootPx - topPx) > 0.25f) {
+                                        measuredStraddleTopInRootPx = topPx
+                                    }
+                                },
+                                petTickActiveState = straddlePetTickActiveState,
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
+                        }
                     }
                 }
             }
@@ -2125,13 +2296,17 @@ fun ShelfScreen(
                 shelfHomeMorphState = shelfHomeMorphState,
                 palette = palette,
                 readingStyle = readingStyle,
-                shelfAccentOnGlass = shelfAccentOnGlass,
-                shelfWaterfallSeedColor = shelfWaterfallSeedColor,
+                shelfAccentPaletteState = shelfAccentPaletteState,
+                shelfAccentOnGlassState = shelfAccentOnGlassState,
+                shelfWaterfallSeedColorState = shelfWaterfallSeedColorState,
                 isShelfWaterfallTopActive = isShelfWaterfallTopActive,
                 readShelfWaterfallTopFrac = readShelfWaterfallTopFrac,
                 isShelfScrollToTopReady = isShelfScrollToTopReady,
                 headerScrollState = headerScrollState,
                 isSelectionMode = isSelectionMode,
+                isManualReorderMode = isManualReorderMode,
+                onFinishManualReorder = { finishManualReorderMode() },
+                onCancelManualReorder = { cancelManualReorderMode() },
                 selectedBookIdsCount = selectedBookIds.size,
                 onClearSelection = {
                     batchDeleteArmed = false
@@ -2167,10 +2342,71 @@ fun ShelfScreen(
                 renderShelfDialogs = renderShelfDialogs,
             )
 
+            fun enterManualReorderMode() {
+                val existingManual = readingStyle.shelfManualOrders[selectedShelf].orEmpty()
+                val snapshotKeys = if (existingManual.isNotEmpty()) {
+                    existingManual
+                } else {
+                    sortShelfBlocks(
+                        rawBlocks = buildShelfBookBlocks(shelfScopedBooks),
+                        sortMode = sortMode,
+                        sortAscending = sortAscending,
+                        manualOrderKeys = emptyList(),
+                    ).map { it.key }.also { initialKeys ->
+                        if (initialKeys.isNotEmpty()) {
+                            onPersistManualOrder(selectedShelf, initialKeys)
+                        }
+                    }
+                }
+                batchDeleteArmed = false
+                forceSelectionMode = false
+                selectedBookIds = emptySet()
+                searchQuery = ""
+                searchExpanded = false
+                sortModeName = ShelfSortMode.Manual.name
+                onPersistSort(ShelfSortMode.Manual.name, sortAscending)
+                manualReorderOriginSnapshot = snapshotKeys
+                isManualReorderMode = true
+            }
+
             ShelfHeaderMenusHost(
                 chromeUi = chromeUi,
                 sortMode = sortMode,
-                onSelectSortMode = { sortMode = it },
+                onSelectSortMode = { nextMode ->
+                    if (nextMode == ShelfSortMode.Manual) {
+                        val existingManual = readingStyle.shelfManualOrders[selectedShelf].orEmpty()
+                        if (existingManual.isEmpty()) {
+                            val initialKeys = sortShelfBlocks(
+                                rawBlocks = buildShelfBookBlocks(shelfScopedBooks),
+                                sortMode = sortMode,
+                                sortAscending = sortAscending,
+                                manualOrderKeys = emptyList(),
+                            ).map { it.key }
+                            if (initialKeys.isNotEmpty()) {
+                                onPersistManualOrder(selectedShelf, initialKeys)
+                            }
+                        }
+                        sortModeName = ShelfSortMode.Manual.name
+                        onPersistSort(ShelfSortMode.Manual.name, sortAscending)
+                    } else {
+                        finishManualReorderMode()
+                        val nextAsc = if (nextMode != sortMode) {
+                            nextMode == ShelfSortMode.Title
+                        } else {
+                            sortAscending
+                        }
+                        sortModeName = nextMode.name
+                        sortAscending = nextAsc
+                        onPersistSort(nextMode.name, nextAsc)
+                    }
+                },
+                sortAscending = sortAscending,
+                onSelectSortAscending = { asc ->
+                    sortAscending = asc
+                    onPersistSort(sortMode.name, asc)
+                },
+                isManualReorderMode = isManualReorderMode,
+                onEnterManualReorderMode = { enterManualReorderMode() },
                 viewMode = viewMode,
                 onSelectViewMode = {
                     viewModeName = it.name
@@ -2196,9 +2432,19 @@ fun ShelfScreen(
                     selectedBookIds = emptySet()
                 },
                 onAddShelf = onAddShelf,
-                onRenameShelf = onRenameShelf,
+                onRenameShelf = { oldName, newName ->
+                    val existingManual = readingStyle.shelfManualOrders[oldName]
+                    if (!existingManual.isNullOrEmpty() && oldName != newName) {
+                        onPersistManualOrder(newName, existingManual)
+                        onPersistManualOrder(oldName, emptyList())
+                    }
+                    onRenameShelf(oldName, newName)
+                },
                 customShelves = customShelves,
                 onRequestDeleteShelf = { targetShelf ->
+                    if (!readingStyle.shelfManualOrders[targetShelf].isNullOrEmpty()) {
+                        onPersistManualOrder(targetShelf, emptyList())
+                    }
                     onDeleteShelf(targetShelf)
                     if (selectedShelf == targetShelf) {
                         selectedShelf = DEFAULT_SHELF_NAME
@@ -2207,12 +2453,13 @@ fun ShelfScreen(
                         selectedTab = DEFAULT_SHELF_NAME
                     }
                 },
-                shelfAccentOnGlass = shelfAccentOnGlass,
-                palette = palette,
+                shelfAccentOnGlassState = shelfAccentOnGlassState,
+                shelfAccentPaletteState = shelfAccentPaletteState,
+                fallbackPalette = palette,
                 activeScreenBackdrop = rootVitroBackdrop ?: activeScreenBackdrop,
                 readingStyle = readingStyle,
                 isShelfWaterfallTopActive = isShelfWaterfallTopActive,
-                shelfWaterfallSeedColor = shelfWaterfallSeedColor,
+                shelfWaterfallSeedColorState = shelfWaterfallSeedColorState,
             )
         }
 
@@ -2222,6 +2469,8 @@ fun ShelfScreen(
         }
     }
 }
+
+internal val LocalShelfAccentPalette = staticCompositionLocalOf<State<AppPalette>?> { null }
 
 @Composable
 private fun ShelfTopBarOverlaySection(
@@ -2240,13 +2489,17 @@ private fun ShelfTopBarOverlaySection(
     shelfHomeMorphState: com.squartor.reader.HomeShelfMorphState?,
     palette: AppPalette,
     readingStyle: com.squartor.reader.model.ReadingStyle,
-    shelfAccentOnGlass: Color,
-    shelfWaterfallSeedColor: Color,
+    shelfAccentPaletteState: State<AppPalette>,
+    shelfAccentOnGlassState: State<Color>,
+    shelfWaterfallSeedColorState: State<Color>,
     isShelfWaterfallTopActive: Boolean,
     readShelfWaterfallTopFrac: () -> Float,
     isShelfScrollToTopReady: Boolean,
     headerScrollState: ShelfHeaderScrollState,
     isSelectionMode: Boolean,
+    isManualReorderMode: Boolean = false,
+    onFinishManualReorder: () -> Unit = {},
+    onCancelManualReorder: () -> Unit = {},
     selectedBookIdsCount: Int,
     onClearSelection: () -> Unit,
     selectedShelf: String,
@@ -2282,6 +2535,11 @@ private fun ShelfTopBarOverlaySection(
     val latestOnSearchExpandedChange by rememberUpdatedState(onSearchExpandedChange)
     val latestOnSearchQueryChange by rememberUpdatedState(onSearchQueryChange)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+    val latestOnFinishManualReorder by rememberUpdatedState(onFinishManualReorder)
+    val latestOnCancelManualReorder by rememberUpdatedState(onCancelManualReorder)
+    val shelfAccentPalette = shelfAccentPaletteState.value
+    val shelfAccentOnGlass = shelfAccentOnGlassState.value
+    val shelfWaterfallSeedColor = shelfWaterfallSeedColorState.value
     CompositionLocalProvider(
         LocalKyantBackdrop provides effectiveShelfKyantBackdrop,
     ) {
@@ -2295,11 +2553,17 @@ private fun ShelfTopBarOverlaySection(
                     latestOnClearSelection()
                 }
             }
+            val selectionRightPillAlphaState = animateFloatAsState(
+                targetValue = if (isSelectionMode) 0f else 1f,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                label = "shelfSelectionRightPillAlpha",
+            )
+            val latestSelectionModeState = rememberUpdatedState(isSelectionMode)
             val wholeActionPillVisibilityProvider = remember(chromeUi) {
                 {
                     val sortVis = if (chromeUi.showSortMenu) 0f else chromeUi.sortOrbVisibility
                     val moreVis = if (chromeUi.showMoreMenu) 0f else chromeUi.moreOrbVisibility
-                    minOf(sortVis, moreVis)
+                    minOf(sortVis, moreVis) * selectionRightPillAlphaState.value.coerceIn(0f, 1f)
                 }
             }
             val leftShelfPillVisibilityProvider = remember(chromeUi) {
@@ -2419,43 +2683,65 @@ private fun ShelfTopBarOverlaySection(
                 }
             }
             val searchIconAccentActive = searchExpanded || searchQuery.isNotBlank()
-            val actionPillItems = buildList {
-                if (!isSelectionMode) {
-                    add(
-                        ShelfActionPillItem(
-                            key = "search",
-                            icon = if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search,
-                            contentDescription = if (searchExpanded) "收起搜索" else "搜索书架",
-                            tint = if (searchIconAccentActive) shelfAccentOnGlass else restingTopIconFallbackTint,
-                            liveTintProvider = if (searchIconAccentActive) null else restingTopIconTintProvider,
-                            animateIconChange = true,
-                            onClick = onSearchButtonClick,
-                        ),
-                    )
-                    add(
-                        ShelfActionPillItem(
-                            key = "sort",
-                            icon = SquartorIcons.Sort,
-                            contentDescription = "排序方式",
-                            tint = restingTopIconFallbackTint,
-                            liveTintProvider = restingTopIconTintProvider,
-                            onClick = onSortButtonClick,
-                        ),
-                    )
-                }
-                add(
+            val actionPillItems = if (isManualReorderMode) {
+                listOf(
+                    ShelfActionPillItem(
+                        key = "reorder_cancel",
+                        icon = SquartorIcons.Close,
+                        contentDescription = "取消调整顺序",
+                        tint = restingTopIconFallbackTint,
+                        liveTintProvider = restingTopIconTintProvider,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnCancelManualReorder()
+                        },
+                    ),
+                    ShelfActionPillItem(
+                        key = "reorder_done",
+                        icon = SquartorIcons.Check,
+                        contentDescription = "完成调整顺序",
+                        tint = shelfAccentOnGlass,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnFinishManualReorder()
+                        },
+                    ),
+                )
+            } else {
+                listOf(
+                    ShelfActionPillItem(
+                        key = "search",
+                        icon = if (searchExpanded) SquartorIcons.Close else SquartorIcons.Search,
+                        contentDescription = if (searchExpanded) "收起搜索" else "搜索书架",
+                        tint = if (searchIconAccentActive) shelfAccentOnGlass else restingTopIconFallbackTint,
+                        liveTintProvider = if (searchIconAccentActive) null else restingTopIconTintProvider,
+                        animateIconChange = true,
+                        onClick = { if (!latestSelectionModeState.value) onSearchButtonClick() },
+                    ),
+                    ShelfActionPillItem(
+                        key = "sort",
+                        icon = SquartorIcons.Sort,
+                        contentDescription = "排序方式",
+                        tint = restingTopIconFallbackTint,
+                        liveTintProvider = restingTopIconTintProvider,
+                        onClick = { if (!latestSelectionModeState.value) onSortButtonClick() },
+                    ),
                     ShelfActionPillItem(
                         key = "more",
                         icon = SquartorIcons.MoreHoriz,
                         contentDescription = "更多操作",
                         tint = restingTopIconFallbackTint,
                         liveTintProvider = restingTopIconTintProvider,
-                        onClick = onMoreButtonClick,
+                        onClick = { if (!latestSelectionModeState.value) onMoreButtonClick() },
                     ),
                 )
             }
             val leftShelfPillHidden = chromeUi.showShelfMenu || chromeUi.showCreateShelfDialog || chromeUi.shelfPopoverPresenting
-            val actionPillHidden = chromeUi.showSortMenu || chromeUi.sortPopoverPresenting || chromeUi.showMoreMenu || chromeUi.morePopoverPresenting
+            val actionPillHidden = isSelectionMode ||
+                chromeUi.showSortMenu ||
+                chromeUi.sortPopoverPresenting ||
+                chromeUi.showMoreMenu ||
+                chromeUi.morePopoverPresenting
             val renderSecondaryChrome: @Composable (GlassSceneBackdrop?, com.squartor.reader.ui.glass.GlassLayerBackdrop?) -> Unit = { vitroBg, kyantBg ->
                 CompositionLocalProvider(
                     LocalKyantBackdrop provides kyantBg,
@@ -2469,7 +2755,7 @@ private fun ShelfTopBarOverlaySection(
                             searchQuery = searchQuery,
                             onSearchQueryChange = onSearchQueryChange,
                             focusRequester = focusRequester,
-                            palette = palette,
+                            palette = shelfAccentPalette,
                             accentOnGlass = shelfAccentOnGlass,
                             headerBackdrop = vitroBg,
                             suspendBlurState = shelfEffectiveSuspendBlurState,
@@ -2491,6 +2777,8 @@ private fun ShelfTopBarOverlaySection(
                     onRequestDeleteShelf = { tab -> chromeUi.shelfPendingDelete = tab },
                     shelfScopedBooks = shelfScopedBooks,
                     accentOnGlass = shelfAccentOnGlass,
+                    shelfAccentPalette = shelfAccentPalette,
+                    shelfAccentPaletteState = shelfAccentPaletteState,
                     shelfPreBlurredHolders = shelfPreBlurredHolders,
                     shelfPreBlurredLayers = shelfPreBlurredLayers,
                     rootKyantBackdropForChrome = rootKyantBackdropForChrome,
@@ -2500,6 +2788,7 @@ private fun ShelfTopBarOverlaySection(
                     searchSlotHeightDp = searchSlotHeightDp,
                     hasActiveShelfDialog = hasActiveShelfDialog,
                     isSelectionMode = isSelectionMode,
+                    isManualReorderMode = isManualReorderMode,
                     hasWaterfallHeader = hasWaterfallHeader,
                     straddleDeltaYPx = straddleToBottomDeltaYPx,
                     straddleTopInRootPx = straddleTopInRootPx,
@@ -2542,6 +2831,7 @@ private fun ShelfTopBarOverlaySection(
                     titleHorizPad = titleHorizPad,
                     titleFontSp = titleFontSp,
                     isSelectionMode = isSelectionMode,
+                    isManualReorderMode = isManualReorderMode,
                     selectedBookIdsCount = selectedBookIdsCount,
                     selectedShelfLabel = selectedShelfLabel,
                     accentOnGlass = shelfAccentOnGlass,
@@ -2566,11 +2856,67 @@ private fun ShelfTopBarOverlaySection(
     }
 }
 
+private fun sortShelfBlocks(
+    rawBlocks: List<ShelfBookBlock>,
+    sortMode: ShelfSortMode,
+    sortAscending: Boolean,
+    manualOrderKeys: List<String>,
+): List<ShelfBookBlock> {
+    return when (sortMode) {
+        ShelfSortMode.Manual -> {
+            if (manualOrderKeys.isEmpty()) {
+                rawBlocks.sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
+            } else {
+                val indexByKey = HashMap<String, Int>(manualOrderKeys.size * 2)
+                manualOrderKeys.forEachIndexed { idx, key ->
+                    if (key !in indexByKey) indexByKey[key] = idx
+                }
+                val newBlocks = ArrayList<ShelfBookBlock>()
+                val knownBlocks = ArrayList<ShelfBookBlock>(rawBlocks.size)
+                for (block in rawBlocks) {
+                    if (block.key in indexByKey) {
+                        knownBlocks.add(block)
+                    } else {
+                        newBlocks.add(block)
+                    }
+                }
+                newBlocks.sortByDescending { it.importedAtMillis }
+                knownBlocks.sortBy { indexByKey[it.key] ?: Int.MAX_VALUE }
+                if (newBlocks.isEmpty()) knownBlocks else newBlocks + knownBlocks
+            }
+        }
+        ShelfSortMode.Recent -> if (sortAscending) {
+            rawBlocks.sortedBy { it.lastReadAtMillis ?: it.importedAtMillis }
+        } else {
+            rawBlocks.sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
+        }
+        ShelfSortMode.Title -> if (sortAscending) {
+            rawBlocks.sortedBy { it.title }
+        } else {
+            rawBlocks.sortedByDescending { it.title }
+        }
+        ShelfSortMode.Imported -> if (sortAscending) {
+            rawBlocks.sortedBy { it.importedAtMillis }
+        } else {
+            rawBlocks.sortedByDescending { it.importedAtMillis }
+        }
+        ShelfSortMode.Progress -> if (sortAscending) {
+            rawBlocks.sortedBy { it.progress }
+        } else {
+            rawBlocks.sortedByDescending { it.progress }
+        }
+    }
+}
+
 @Composable
 private fun ShelfHeaderMenusHost(
     chromeUi: ShelfChromeUiState,
     sortMode: ShelfSortMode,
     onSelectSortMode: (ShelfSortMode) -> Unit,
+    sortAscending: Boolean,
+    onSelectSortAscending: (Boolean) -> Unit,
+    isManualReorderMode: Boolean = false,
+    onEnterManualReorderMode: () -> Unit = {},
     viewMode: ShelfViewMode,
     onSelectViewMode: (ShelfViewMode) -> Unit,
     browseMode: ShelfBrowseMode,
@@ -2584,16 +2930,35 @@ private fun ShelfHeaderMenusHost(
     onRenameShelf: (String, String) -> Unit,
     customShelves: List<String>,
     onRequestDeleteShelf: (String) -> Unit,
-    shelfAccentOnGlass: Color,
-    palette: AppPalette,
+    shelfAccentOnGlassState: State<Color>,
+    shelfAccentPaletteState: State<AppPalette>,
+    fallbackPalette: AppPalette,
     activeScreenBackdrop: GlassSceneBackdrop,
     readingStyle: com.squartor.reader.model.ReadingStyle,
     isShelfWaterfallTopActive: Boolean,
-    shelfWaterfallSeedColor: Color,
+    shelfWaterfallSeedColorState: State<Color>,
 ) {
+    val anyMenuActive = chromeUi.showSortMenu ||
+        chromeUi.sortPopoverPresenting ||
+        chromeUi.showMoreMenu ||
+        chromeUi.morePopoverPresenting ||
+        chromeUi.showShelfMenu ||
+        chromeUi.shelfPopoverPresenting ||
+        chromeUi.showCreateShelfDialog
+    val activePalette = if (anyMenuActive) shelfAccentPaletteState.value else fallbackPalette
+    val activeAccentOnGlass = if (anyMenuActive) {
+        shelfAccentOnGlassState.value
+    } else {
+        com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(fallbackPalette)
+    }
+    val activeWashSeedColor = if (anyMenuActive) shelfWaterfallSeedColorState.value else fallbackPalette.primary
     ShelfHeaderMenus(
         sortMode = sortMode,
         onSelectSortMode = onSelectSortMode,
+        sortAscending = sortAscending,
+        onSelectSortAscending = onSelectSortAscending,
+        isManualReorderMode = isManualReorderMode,
+        onEnterManualReorderMode = onEnterManualReorderMode,
         showSortMenu = chromeUi.showSortMenu,
         onDismissSortMenu = { chromeUi.showSortMenu = false },
         sortAnchorRect = chromeUi.actionExactAnchorRect ?: chromeUi.sortAnchorRect,
@@ -2632,14 +2997,14 @@ private fun ShelfHeaderMenusHost(
         moreAnchorRect = chromeUi.actionExactAnchorRect ?: chromeUi.moreAnchorRect,
         onMorePresentingChanged = { chromeUi.morePopoverPresenting = it },
         onMoreOrbVisibilityChanged = { chromeUi.moreOrbVisibility = it },
-        accentOnGlass = shelfAccentOnGlass,
-        palette = palette,
+        accentOnGlass = activeAccentOnGlass,
+        palette = activePalette,
         activeScreenBackdrop = activeScreenBackdrop,
-        useWashInk = palette.isLight &&
+        useWashInk = activePalette.isLight &&
             readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
             com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
             isShelfWaterfallTopActive,
-        washSeedColor = shelfWaterfallSeedColor,
+        washSeedColor = activeWashSeedColor,
     )
 }

@@ -610,6 +610,42 @@ internal class VeneraCookieStore(private val storageFile: File?) {
         arr
     }
 
+    /**
+     * Seeds stored domain cookies into Android's system [android.webkit.CookieManager] so that
+     * opening an in-app WebView login page on a freshly synced device immediately reflects the
+     * synced authenticated session without requiring a manual re-login.
+     */
+    fun seedToAndroidWebViewCookieManager() {
+        if ("robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) return
+        val snapshot = synchronized(lock) {
+            val nowMillis = System.currentTimeMillis()
+            cookies.filter { it.expiresAtMillis == null || it.expiresAtMillis > nowMillis }
+        }
+        if (snapshot.isEmpty()) return
+        runCatching {
+            val cm = android.webkit.CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            for (c in snapshot) {
+                val domain = normalizeDomain(c.domain)
+                if (domain.isEmpty() || c.name.isBlank()) continue
+                val path = normalizePath(c.path)
+                val targetUrl = "https://$domain/"
+                val header = buildString {
+                    append(c.name).append('=').append(c.value)
+                    append("; Path=").append(path)
+                    if (!c.hostOnly) {
+                        append("; Domain=").append(domain)
+                    }
+                    if (c.secure) {
+                        append("; Secure")
+                    }
+                }
+                runCatching { cm.setCookie(targetUrl, header) }
+            }
+            cm.flush()
+        }
+    }
+
     fun mergeCookiesJson(arr: JSONArray?, overwriteExisting: Boolean = true): Int {
         if (arr == null || arr.length() == 0) return 0
         var changed = 0

@@ -714,6 +714,7 @@ internal fun rememberReaderPaginationPipeline(
         )
     }
     val scrollListState = rememberLazyListState()
+    var previousFlowMode by remember(book.id) { mutableStateOf(style.readingFlow) }
     val curlController = rememberReaderCurlController(bookId = book.id, pagerState = pagerState)
     curlController.onNeedChapterJump = { forward ->
         if (forward && contentState.currentChapterIndex < chapterCount - 1) {
@@ -813,10 +814,16 @@ internal fun rememberReaderPaginationPipeline(
     LaunchedEffect(
         book.id,
         style.readingFlow,
+        previousFlowMode.isPaged,
         useCurlStage,
         bypassForCustomViewport,
     ) {
-        if (!style.readingFlow.isPaged || bypassForCustomViewport) return@LaunchedEffect
+        if (!style.readingFlow.isPaged ||
+            bypassForCustomViewport ||
+            previousFlowMode.isPaged != style.readingFlow.isPaged
+        ) {
+            return@LaunchedEffect
+        }
         var pendingSnapFromTo: Pair<Int, Int>? = null
         suspend fun applyWindowAndSnap(
             nextWindow: PagerWindowState,
@@ -1290,6 +1297,7 @@ internal fun rememberReaderPaginationPipeline(
     // Uses snapshotFlow for scrollListState.isScrollInProgress so scrolling NEVER recomposes ReaderScreen.
     LaunchedEffect(
         style.readingFlow,
+        previousFlowMode.isPaged,
         scrollStreamItems,
         useDirectMangaScrollStream,
         chapterCount,
@@ -1297,6 +1305,7 @@ internal fun rememberReaderPaginationPipeline(
         contentState.pendingReflowTarget,
     ) {
         if (style.readingFlow.isPaged ||
+            previousFlowMode.isPaged != style.readingFlow.isPaged ||
             (!useDirectMangaScrollStream && scrollStreamItems.isEmpty()) ||
             (useDirectMangaScrollStream && chapterCount <= 0)
         ) {
@@ -1330,9 +1339,14 @@ internal fun rememberReaderPaginationPipeline(
                     scrollStreamItems.indexOfFirst { it.key == targetKey }
                 }
                 if (targetIdx >= 0) {
-                    scrollListState.scrollToItem(targetIdx, 0)
+                    val targetOffset = if (contentState.pendingTargetPage >= 99999 && detectedImageBook) {
+                        100_000
+                    } else {
+                        0
+                    }
+                    scrollListState.scrollToItem(targetIdx, targetOffset)
                     scrollAnchorHolder.key = targetKey
-                    scrollAnchorHolder.offset = 0
+                    scrollAnchorHolder.offset = if (targetOffset > 0) scrollListState.firstVisibleItemScrollOffset else 0
                     contentState.pendingTargetPage = resolvedPage
                     contentState.handledScrollJumpEpoch = contentState.externalJumpEpoch
                     contentState.pendingReflowTarget = null
@@ -1384,6 +1398,14 @@ internal fun rememberReaderPaginationPipeline(
 
         snapshotFlow { scrollListState.isScrollInProgress }.collect { scrolling ->
             if (scrolling) return@collect
+            // Never overwrite chapter/page state while an explicit jump (e.g. pull-to-prev/next chapter)
+            // or reflow is still pending — otherwise the old stream's idle frame snaps currentChapterIndex
+            // right back to the previous chapter on the very first pull!
+            if (contentState.handledScrollJumpEpoch != contentState.externalJumpEpoch ||
+                contentState.pendingReflowTarget != null
+            ) {
+                return@collect
+            }
 
             if (!useDirectMangaScrollStream && appliedScrollStream !== scrollStreamItems) {
                 val liveIdx = scrollListState.firstVisibleItemIndex
@@ -1435,7 +1457,12 @@ internal fun rememberReaderPaginationPipeline(
                         0
                     }
                     contentState.pendingTargetPage = visibleItem.pageIndexInChapter
-                    if (visibleItem.chapterIndex != contentState.currentChapterIndex) {
+                    // WebComic scroll mode isolates a single chapter per stream and steps chapters strictly
+                    // via explicit pull-overscroll / TOC / external jumps — never let a stale scroll item
+                    // revert `contentState.currentChapterIndex` back to the prior chapter.
+                    if (book.format != com.squartor.reader.model.BookFormat.webComic &&
+                        visibleItem.chapterIndex != contentState.currentChapterIndex
+                    ) {
                         contentState.currentChapterIndex = visibleItem.chapterIndex
                     }
                     if (!useDirectMangaScrollStream) {
@@ -1483,6 +1510,7 @@ internal fun rememberReaderPaginationPipeline(
     }
     LaunchedEffect(
         style.readingFlow.isPaged,
+        previousFlowMode.isPaged,
         useDirectMangaScrollStream,
         scrollStreamItems,
         chapterCount,
@@ -1492,6 +1520,7 @@ internal fun rememberReaderPaginationPipeline(
         contentState.pendingReflowTarget,
     ) {
         if (style.readingFlow.isPaged ||
+            previousFlowMode.isPaged != style.readingFlow.isPaged ||
             (!useDirectMangaScrollStream && appliedScrollStream !== scrollStreamItems) ||
             contentState.handledScrollJumpEpoch != contentState.externalJumpEpoch ||
             contentState.pendingReflowTarget != null
@@ -1533,7 +1562,6 @@ internal fun rememberReaderPaginationPipeline(
     }
 
     // Sync target position cleanly when switching ReadingFlowMode (cover / slide / curl / scroll)
-    var previousFlowMode by remember { mutableStateOf(style.readingFlow) }
     LaunchedEffect(style.readingFlow) {
         val prevFlow = previousFlowMode
         previousFlowMode = style.readingFlow
@@ -1932,9 +1960,16 @@ internal fun rememberReaderPaginationPipeline(
             ?: chapterPagesMap[displayChapterIndex]?.getOrNull(currentPageIndex)
             ?: composedPages.getOrNull(currentPageIndex)
     }
-    if (currentActivePageObj != null &&
-        (!style.readingFlow.isPaged || activePagerSlot?.isPlaceholder != true) &&
+    val flowModeSwitching = previousFlowMode.isPaged != style.readingFlow.isPaged
+    val activeJumpSettled = if (style.readingFlow.isPaged) {
         contentState.handledJumpEpoch == contentState.externalJumpEpoch
+    } else {
+        contentState.handledScrollJumpEpoch == contentState.externalJumpEpoch
+    }
+    if (currentActivePageObj != null &&
+        !flowModeSwitching &&
+        (!style.readingFlow.isPaged || activePagerSlot?.isPlaceholder != true) &&
+        activeJumpSettled
     ) {
         val isImageOnly = currentActivePageObj.elements.isNotEmpty() &&
             currentActivePageObj.elements.all { it is PageElement.ImageSlice }

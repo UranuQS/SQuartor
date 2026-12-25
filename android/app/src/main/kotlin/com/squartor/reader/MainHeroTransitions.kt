@@ -113,7 +113,6 @@ private class HeroReaderSessionCallbacks(
     val onUpdateColorSemantic: (Int, String) -> Unit,
     val onExportAnnotationsMarkdown: () -> String,
     val onRestartReading: () -> Unit,
-    val onMarkBookFinished: () -> Unit,
 )
 
 @Composable
@@ -230,9 +229,6 @@ private fun rememberHeroReaderSessionCallbacks(
                 }
                 viewModel.restartReadingBook(bookId)
             },
-            onMarkBookFinished = {
-                viewModel.markBookFinished(bookId)
-            },
         )
     }
 }
@@ -281,6 +277,7 @@ internal fun MainReaderHeroOverlay(
     heroMountReaderState: State<Boolean>,
     readerFirstContentReadyState: MutableState<Boolean>,
     doubleBackRetargetAnim: Animatable<Float, AnimationVector1D>,
+    heroOffscreenCloseAlpha: Animatable<Float, AnimationVector1D> = remember { Animatable(1f) },
     onSaveImageToGallery: (ByteArray, String) -> Unit,
     onImportFontClick: () -> Unit = {},
     isFadeClosingToDetailState: State<Boolean> = remember { mutableStateOf(false) },
@@ -340,8 +337,10 @@ internal fun MainReaderHeroOverlay(
     val totalReadSeconds = remember(readingStats, readerBook.id) {
         viewModel.readingSecondsForBook(readerBook.id)
     }
-    val effectiveReaderStyle = remember(style, readerBook.readingOverride) {
-        style.applyOverride(readerBook.readingOverride)
+    val effectiveReaderStyle = remember(style, readerBook.id, readerBook.format, readerBook.readingOverride) {
+        val isManga = readerBook.format == com.squartor.reader.model.BookFormat.pdf ||
+            com.squartor.reader.data.BookMangaDetector.isMangaBook(readerBook)
+        style.effectiveStyleForMedia(isManga = isManga, override = readerBook.readingOverride)
     }
     val callbacks = rememberHeroReaderSessionCallbacks(
         readerBook = readerBook,
@@ -505,9 +504,7 @@ internal fun MainReaderHeroOverlay(
                 onUpdateColorSemantic = callbacks.onUpdateColorSemantic,
                 onExportAnnotationsMarkdown = callbacks.onExportAnnotationsMarkdown,
                 onRestartReading = callbacks.onRestartReading,
-                onMarkBookFinished = callbacks.onMarkBookFinished,
                 initialAnchorCharOffset = initialAnchorCharOffset,
-                suppressRecapCard = launchSlotKindState.value == HeroLandingSlotKind.AnnotationCard,
             )
         }
         if (showMissingSourceInsideHero) {
@@ -544,7 +541,8 @@ internal fun MainReaderHeroOverlay(
                     )
                     val settledOnOtherTab = !tabCoord.isTransitioningState.value &&
                         tabCoord.settledTabState.intValue != originTab
-                    alpha = if (settledOnOtherTab) 0f else doubleBackDetailFadeAlpha
+                    val offscreenFade = heroOffscreenCloseAlpha.value.coerceIn(0f, 1f)
+                    alpha = if (settledOnOtherTab) 0f else (doubleBackDetailFadeAlpha * offscreenFade)
                 } else {
                     translationX = 0f
                     alpha = 1f
@@ -606,8 +604,12 @@ internal fun MainReaderHeroOverlay(
             val measured = maxOf(tl, tr, br)
             if (measured >= 8f) measured.coerceIn(minDeviceCornerPx, maxDeviceCornerPx) else fallbackDeviceCornerPx
         }
+        val homeFlipHostForClose = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+        val lastKnownShelfRectRef = remember(readerBook.id, startRect) { arrayOf(startRect) }
         val resolveLiveStartRect: () -> Rect = {
             val closingId = retainedReaderBookIdState.value
+            val scrollableListActive = homeFlipHostForClose?.isScrollableBookListActive(selectedTabState.intValue)
+                ?: (selectedTabState.intValue == 1)
             if (
                 activeReaderBookIdState.value == null &&
                 closingId != null &&
@@ -624,21 +626,34 @@ internal fun MainReaderHeroOverlay(
             } else if (
                 activeReaderBookIdState.value == null &&
                 closingId != null &&
-                selectedTabState.intValue == 1 &&
+                scrollableListActive &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value &&
                 !isOnlineComicDetailOpenProvider()
             ) {
-                val targetRect = shelfBookBoundsResolverState.value?.invoke(closingId)
-                    ?.takeIf { it.width >= 8f && it.height >= 8f }
+                val targetRect = if (homeFlipHostForClose != null) {
+                    homeFlipHostForClose.resolveActiveBookBounds(
+                        bookId = closingId,
+                        selectedTab = selectedTabState.intValue,
+                        fallbackShelfResolver = shelfBookBoundsResolverState.value,
+                    )
+                } else {
+                    shelfBookBoundsResolverState.value?.invoke(closingId)
+                        ?.takeIf { it.width >= 8f && it.height >= 8f }
+                }
+                if (targetRect != null) {
+                    lastKnownShelfRectRef[0] = targetRect
+                }
                 if (launchedFromSeriesSheetState.value && !shelfSeriesSheetOpenState.value) {
                     if (targetRect != null) {
                         lerpHeroRect(startRect, targetRect, doubleBackRetargetAnim.value)
                     } else {
-                        startRect
+                        lastKnownShelfRectRef[0]
                     }
                 } else {
-                    targetRect ?: startRect
+                    // Hold the last live scrolled Shelf/Recent/Updates rect when the row scrolls off-screen
+                    // so the closing cover fades cleanly at the viewport edge instead of teleporting back!
+                    targetRect ?: lastKnownShelfRectRef[0]
                 }
             } else {
                 startRect
@@ -1030,6 +1045,7 @@ internal fun MainReaderHeroOverlay(
                     showcaseCornerPx = showcaseCornerPx,
                     resolveLiveStartRect = resolveLiveStartRect,
                     resolveEffectiveStartCornerPx = resolveEffectiveStartCornerPx,
+                    flushCardFillCoverOnOpen = readerBook.format == com.squartor.reader.model.BookFormat.webComic,
                 )
             }
             val latestResolveCoverBoxState = rememberUpdatedState(resolveCoverBoxState)
@@ -1395,6 +1411,7 @@ internal fun MainReaderHeroOverlay(
                         hasHeroCoverOverlay = hasHeroCoverOverlay,
                         isBitmapOnlyReader = readerBook.format == com.squartor.reader.model.BookFormat.pdf ||
                             com.squartor.reader.data.BookMangaDetector.isMangaBook(readerBook),
+                        isScrollViewport = !effectiveReaderStyle.readingFlow.isPaged,
                         isAnnotationCardLaunch = isAnnotationCardLaunch,
                         hasAnnotationHeroSpec = annotationHeroSpec != null,
                         screenW = screenW,

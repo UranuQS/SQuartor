@@ -61,7 +61,7 @@ fun SettingsScreen(
     onUpdateStyle: (ReadingStyle) -> Unit,
     onToggleBrightness: (Offset) -> Unit,
     themeRevealButtonProgress: Float = 1f,
-    @Suppress("UNUSED_PARAMETER") onImportFontClick: () -> Unit,
+    onImportFontClick: () -> Unit,
     onDeleteFont: (ImportedFont) -> Unit,
     onUpdateCloudSync: (CloudSyncSettings) -> Unit,
     onSyncSmart: (() -> Unit)? = null,
@@ -133,12 +133,6 @@ fun SettingsScreen(
     val resolvedAvailableTtsVoices = hostBridge?.availableTtsVoices ?: emptyList()
     val resolvedOnUpdateTtsSettings: (TtsSettings) -> Unit = hostBridge?.onUpdateTtsSettings ?: {}
     val resolvedOnEnsureTtsVoicesLoaded: () -> Unit = hostBridge?.onEnsureTtsVoicesLoaded ?: {}
-
-    // Keep unused resolved setters referenced cleanly if future subpages bind directly
-    @Suppress("UNUSED_VARIABLE")
-    val keepScreenOnHandler = resolvedSetKeepScreenOn
-    @Suppress("UNUSED_VARIABLE")
-    val trackReadingStatsHandler = resolvedSetTrackReadingStats
 
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
@@ -390,6 +384,20 @@ fun SettingsScreen(
                                 )
                             }
 
+                            SettingsSubPage.Reading -> {
+                                ReadingAndTypographySubPage(
+                                    style = style,
+                                    fonts = fonts,
+                                    palette = palette,
+                                    onUpdateStyle = onUpdateStyle,
+                                    onSetKeepScreenOn = resolvedSetKeepScreenOn,
+                                    onSetTrackReadingStats = resolvedSetTrackReadingStats,
+                                    onImportFontClick = onImportFontClick,
+                                    onDeleteFont = onDeleteFont,
+                                    onBack = { popSubPage() },
+                                )
+                            }
+
                             SettingsSubPage.RenderPerfLab -> {
                                 RenderPerfLabSubPage(
                                     style = style,
@@ -416,6 +424,15 @@ fun SettingsScreen(
                                     palette = palette,
                                     onBack = { popSubPage() },
                                     onNestedChildActiveChanged = { nestedChildOpen = it },
+                                )
+                            }
+
+                            SettingsSubPage.ContentBlocking -> {
+                                ContentBlockingSubPage(
+                                    style = style,
+                                    palette = palette,
+                                    onUpdateStyle = onUpdateStyle,
+                                    onBack = { popSubPage() },
                                 )
                             }
 
@@ -448,6 +465,7 @@ fun SettingsScreen(
                                     onSyncSmart = onSyncSmart,
                                     onSyncUpload = onSyncUpload,
                                     onSyncDownload = onSyncDownload,
+                                    books = resolvedBooks,
                                     onBack = { popSubPage() },
                                 )
                             }
@@ -467,7 +485,7 @@ fun SettingsScreen(
             }
         }
 
-        WebDavConfigBottomSheet(
+        CloudSyncConfigBottomSheet(
             visible = showWebDavConfigSheet,
             cloudSync = cloudSync,
             palette = palette,

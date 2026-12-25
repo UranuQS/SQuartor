@@ -917,14 +917,70 @@ internal fun DualFaceBackSheetTransitTopBar(
                                 (if (isStatsBack) 2L else 0L)) * 31L + rev
                             val effectiveRootCoords = hostCoordsRef[0]?.takeIf { it.isAttached }
                                 ?: fallbackRootCoordsProvider()?.takeIf { it.isAttached }
+                            val veilColor = if (isLight) {
+                                if (isStatsBack) palette.background else androidx.compose.ui.graphics.Color.White
+                            } else {
+                                androidx.compose.ui.graphics.Color(0xFF0C0C11)
+                            }
+                            val veilPeakAlpha = if (isLight) {
+                                com.squartor.reader.ui.glass.VITRO_LIGHT_SCROLL_EDGE_STRENGTH
+                            } else if (isStatsBack) {
+                                0.72f
+                            } else {
+                                0.38f
+                            }
+                            val veilExtraDp = if (isLight) {
+                                com.squartor.reader.ui.glass.VITRO_LIGHT_TOP_BAR_EXTRA_DP
+                            } else if (isStatsBack) {
+                                16f
+                            } else {
+                                36f
+                            }
+                            val veilTotalPx = (topInset.toPx() + veilExtraDp.dp.toPx()).coerceAtLeast(1f)
+                            val veilBrush = if (isLight) {
+                                val positions = com.squartor.reader.ui.glass.VITRO_LIGHT_SCROLL_EDGE_POSITIONS
+                                val ease = com.squartor.reader.ui.glass.VITRO_LIGHT_TOP_SCROLL_EDGE_EASE
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colorStops = Array(positions.size) { i ->
+                                        positions[i] to veilColor.copy(alpha = veilPeakAlpha * ease[i])
+                                    },
+                                    startY = 0f,
+                                    endY = veilTotalPx,
+                                )
+                            } else {
+                                val positions = floatArrayOf(0.00f, 0.22f, 0.42f, 0.60f, 0.76f, 0.90f, 1.00f)
+                                val weights = floatArrayOf(1.00f, 0.86f, 0.62f, 0.36f, 0.16f, 0.045f, 0.00f)
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colorStops = Array(positions.size) { i ->
+                                        positions[i] to veilColor.copy(alpha = veilPeakAlpha * weights[i])
+                                    },
+                                    startY = 0f,
+                                    endY = veilTotalPx,
+                                )
+                            }
+                            val resolvedTopBandPx = if (isStatsBack) 156.dp.toPx() else 224.dp.toPx()
+                            // Capture full-res dimensions BEFORE entering recordBlurredBand's scaled DrawScope
+                            // (inside midHalfResLayer/downsampleLayer `this.size` is downsampled, which previously
+                            // clipped veilBrush to only 25–50% of the screen width and missed the right capsule!).
+                            val fullResVeilW = size.width
+                            val fullResVeilH = veilTotalPx.coerceAtMost(resolvedTopBandPx)
                             backTopPreBlur.bakeTopBandFromLayer(
                                 drawScope = this,
                                 sourceLayer = backLayer,
                                 fullResBlurPx = blurFullResDp.dp.toPx(),
                                 downsampleScale = blurDownsampleScale,
-                                topBandPx = if (isStatsBack) 156.dp.toPx() else 224.dp.toPx(),
+                                topBandPx = resolvedTopBandPx,
                                 sourceCoords = effectiveRootCoords,
                                 contentSignature = sig,
+                                bandOverlay = {
+                                    // Match MainUnifiedStatusBarEdgeVeilHost 1:1 inside backTopPreBlur across the
+                                    // FULL width & height so transit top capsules and settled SharedTopChromeBar
+                                    // have 0.00 RGB handoff parity on both left and right capsules!
+                                    drawRect(
+                                        brush = veilBrush,
+                                        size = androidx.compose.ui.geometry.Size(fullResVeilW, fullResVeilH),
+                                    )
+                                },
                             )
                         }
                     }

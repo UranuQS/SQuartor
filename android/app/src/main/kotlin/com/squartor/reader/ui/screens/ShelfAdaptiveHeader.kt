@@ -32,8 +32,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -152,7 +154,7 @@ internal fun pickShelfHeaderAccentSeedBook(
         !it.coverPath.isNullOrBlank() && (!hideR18 || !isLikelyR18Book(it))
     }
     if (covered.isEmpty()) return null
-    val activeReading = covered.filter { !it.isFinished && (it.lastReadAtMillis != null || it.progress > 0.0) }
+    val activeReading = covered.filter { !it.isShelved && !it.isFinished && (it.lastReadAtMillis != null || it.progress > 0.0) }
     val latestActiveReading = activeReading.filter { it.lastReadAtMillis != null }.maxByOrNull { it.lastReadAtMillis!! }
         ?: activeReading.maxByOrNull { it.importedAtMillis }
     if (latestActiveReading != null) return latestActiveReading
@@ -183,8 +185,11 @@ internal fun pickShelfWaterfallSeedBookFromSortedBlocks(
  */
 @Stable
 internal class ShelfHeaderScrollState {
-    /** Live draw/layout-phase scroll offset provider (0-frame lag during 120Hz/144Hz scroll). */
+    /** Live draw/layout-phase scroll offset provider (includes upward overscroll for 1:1 visual sync). */
     var activeScrollPxProvider: (() -> Float)? by mutableStateOf(null)
+
+    /** True scrollable offset provider (excludes elastic overscroll; used for scroll-to-top `+ -> ↑` threshold). */
+    var activeRealScrollPxProvider: (() -> Float)? by mutableStateOf(null)
 
     /** Active scroll-to-top handler registered by the current Shelf list/grid/pager body. */
     var activeScrollToTopAction: (() -> Unit)? = null
@@ -651,6 +656,15 @@ internal fun ShelfAdaptiveHeaderBackdrop(
         minFrameIntervalNanos = 27_000_000L,
         ignoreShared = true,
     )
+    val sharedTopChromeForFlow = com.squartor.reader.LocalSharedTopChromeHost.current
+    SideEffect {
+        sharedTopChromeForFlow?.tab1WaterfallFlowSecProvider = { shelfFlowSecondsState.floatValue }
+    }
+    DisposableEffect(sharedTopChromeForFlow) {
+        onDispose {
+            sharedTopChromeForFlow?.tab1WaterfallFlowSecProvider = null
+        }
+    }
     LaunchedEffect(shelfFlowSecondsState, effectiveFlowActiveState, onFlowBucketChanged) {
         if (onFlowBucketChanged == null) return@LaunchedEffect
         snapshotFlow {

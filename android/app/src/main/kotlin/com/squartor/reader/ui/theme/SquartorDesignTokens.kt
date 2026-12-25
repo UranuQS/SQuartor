@@ -317,10 +317,10 @@ object SquartorZLayer {
     const val SeriesInner: Float = 24f
     const val Subpage: Float = 28f
     const val ReaderFootnote: Float = 30f
-    const val FolderImport: Float = 45f
     const val OnlineDetail: Float = 65f
     const val ReaderHeroBook: Float = 65.5f
     const val MainDock: Float = 66f
+    const val FolderImport: Float = 67.5f
     const val AnnotationZoom: Float = 68f
     const val Popover: Float = 69f
     const val PopoverConfirm: Float = 69.5f

@@ -18,7 +18,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -27,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -48,7 +51,13 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.node.invalidateSemantics
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +73,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.model.formatReadingProgressPercent
 import com.squartor.reader.ui.glass.FusedGlassCapsuleDefaults
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassPopupDriver
@@ -80,6 +90,7 @@ import com.squartor.reader.ui.glass.ios27ChromeTint
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberLiquidGlassPopupDriver
+import com.squartor.reader.ui.glass.resolveGlassOrbAnchorTint
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.abs
@@ -415,6 +426,7 @@ private fun ReaderMorphGlassShell(
     topCapsuleExtraWashAlpha: Float,
     postVitroVeilAlpha: Float,
     targetOpen: Boolean,
+    isSheetVisible: Boolean = true,
     sheetGeom: ReaderSheetPanelGeometry,
     style: ReadingStyle,
     isPaperDark: Boolean,
@@ -456,6 +468,11 @@ private fun ReaderMorphGlassShell(
     Box(
         modifier = Modifier
             .graphicsLayer {
+                if (!isSheetVisible) {
+                    alpha = 0f
+                    clip = false
+                    return@graphicsLayer
+                }
                 val fadeAlpha = computeSheetSurfaceAlpha(
                     morph = morph,
                     targetOpen = targetOpen,
@@ -471,10 +488,12 @@ private fun ReaderMorphGlassShell(
                     isTopCapsuleOrigin -> {
                         Modifier
                             .drawBehind {
-                                syncVitroBackdropCoordinates(
-                                    from = readerBackdrop,
-                                    to = isolatedSheetBackdrop,
-                                )
+                                if (isSheetVisible) {
+                                    syncVitroBackdropCoordinates(
+                                        from = readerBackdrop,
+                                        to = isolatedSheetBackdrop,
+                                    )
+                                }
                             }
                             .ios27GlassSurface(
                                 shape = stableEndShape,
@@ -485,11 +504,12 @@ private fun ReaderMorphGlassShell(
                                 tintOverride = readerHudLightTint,
                                 showContrastBorder = false,
                                 darkPaperOverride = isPaperDark,
-                                isHidden = false,
+                                isHidden = !isSheetVisible,
                                 disableAcrossBlur = isMorphingBounds,
                                 showFingerHighlight = false,
                             )
                             .drawWithContent {
+                                if (!isSheetVisible) return@drawWithContent
                                 drawContent()
                                 val curBoundsT = morph.boundsT
                                 // On close, finish clearing extra sheet wash by boundsT=0.14 so the shrinking
@@ -510,7 +530,7 @@ private fun ReaderMorphGlassShell(
                     }
                     else -> {
                         val skipVitroAtRestSolid = effectiveIsSolid && !isMorphingBounds
-                        val skipVitroGlass = skipVitroAtRestSolid || isGhostedInvisible
+                        val skipVitroGlass = !isSheetVisible || skipVitroAtRestSolid || isGhostedInvisible
                         Modifier
                             .drawBehind {
                                 if (!skipVitroGlass) {
@@ -534,6 +554,7 @@ private fun ReaderMorphGlassShell(
                                 showFingerHighlight = false,
                             )
                             .drawWithContent {
+                                if (!isSheetVisible) return@drawWithContent
                                 drawContent()
                                 val r = sheetGeom.curCornerPx.coerceIn(0f, minOf(size.width, size.height) * 0.5f)
                                 // Smoothly bridge Vitro's 0.85x tint alpha ceiling up to 1.00 so 90%->95%->100% is C¹-continuous
@@ -572,13 +593,14 @@ private fun ReaderMorphGlassShell(
                 },
             )
             .clickable(
-                enabled = targetOpen,
+                enabled = isSheetVisible && targetOpen,
                 interactionSource = sheetConsumeInteraction,
                 indication = null,
             ) {},
     )
 }
 
+@Stable
 internal class MorphSheetHostEnv(
     val safeTopDp: Dp,
     val rootCoordsHolder: Array<LayoutCoordinates?>,
@@ -589,7 +611,6 @@ internal class MorphSheetHostEnv(
     val effectiveGlassPalette: AppPalette,
     val sheetBaseTint: Color,
     val dockOrbChromeTint: Color,
-    val isWebComic: Boolean = false,
 )
 
 @Composable
@@ -604,6 +625,7 @@ internal fun MorphSheetZLayeredHost(
     endCornerDp: Dp = Dp.Unspecified,
     hasBookOverride: Boolean = false,
     targetOpen: Boolean,
+    isSheetVisible: Boolean = true,
     morph: ReaderSheetMorphValues,
     restingOriginBoundsInRoot: Rect?,
     tapOriginBoundsInRoot: Rect?,
@@ -611,11 +633,12 @@ internal fun MorphSheetZLayeredHost(
     originSubLabelColor: Color,
     originInactiveIconColor: Color = originIconColor,
     hasActiveSearchSession: Boolean = false,
+    showTopSearchAction: Boolean = true,
+    showTopGalleryAction: Boolean = true,
     sheetGhostAlphaProvider: () -> Float = MorphSheetDefaultGhostAlphaProvider,
     externalDragOffsetYProvider: () -> Float = MorphSheetDefaultDragOffsetProvider,
     bookInfoPreviewBook: BookEntry? = null,
     bookInfoPreviewProgress: Float = 0f,
-    isWebComic: Boolean = false,
     panelContent: @Composable () -> Unit,
 ) {
     Box(
@@ -633,6 +656,7 @@ internal fun MorphSheetZLayeredHost(
             safeTopDp = env.safeTopDp,
             hasBookOverride = hasBookOverride,
             targetOpen = targetOpen,
+            isSheetVisible = isSheetVisible,
             morph = morph,
             restingOriginBoundsInRoot = restingOriginBoundsInRoot,
             tapOriginBoundsInRoot = tapOriginBoundsInRoot,
@@ -648,11 +672,12 @@ internal fun MorphSheetZLayeredHost(
             originSubLabelColor = originSubLabelColor,
             originInactiveIconColor = originInactiveIconColor,
             hasActiveSearchSession = hasActiveSearchSession,
+            showTopSearchAction = showTopSearchAction,
+            showTopGalleryAction = showTopGalleryAction,
             sheetGhostAlphaProvider = sheetGhostAlphaProvider,
             externalDragOffsetYProvider = externalDragOffsetYProvider,
             bookInfoPreviewBook = bookInfoPreviewBook,
             bookInfoPreviewProgress = bookInfoPreviewProgress,
-            isWebComic = env.isWebComic,
             panelContent = panelContent,
         )
     }
@@ -669,6 +694,7 @@ internal fun ReaderMorphingSheetHost(
     safeTopDp: Dp = 0.dp,
     hasBookOverride: Boolean = false,
     targetOpen: Boolean,
+    isSheetVisible: Boolean = true,
     morph: ReaderSheetMorphValues,
     restingOriginBoundsInRoot: Rect?,
     tapOriginBoundsInRoot: Rect?,
@@ -684,11 +710,12 @@ internal fun ReaderMorphingSheetHost(
     originSubLabelColor: Color,
     originInactiveIconColor: Color = originIconColor,
     hasActiveSearchSession: Boolean = false,
+    showTopSearchAction: Boolean = true,
+    showTopGalleryAction: Boolean = true,
     sheetGhostAlphaProvider: () -> Float = MorphSheetDefaultGhostAlphaProvider,
     externalDragOffsetYProvider: () -> Float = MorphSheetDefaultDragOffsetProvider,
     bookInfoPreviewBook: BookEntry? = null,
     bookInfoPreviewProgress: Float = 0f,
-    isWebComic: Boolean = false,
     panelContent: @Composable () -> Unit,
 ) {
     val composeDensity = LocalDensity.current
@@ -700,6 +727,7 @@ internal fun ReaderMorphingSheetHost(
     val sheetGeom = remember { ReaderSheetPanelGeometry() }
     val contentClipPath = remember { Path() }
     val contentBlurCache = remember { PopoverBlurEffectCache() }
+    val halfContentBlurCache = remember { PopoverBlurEffectCache() }
     val originBlurCache = remember { PopoverBlurEffectCache() }
     val originUnionClipPath = remember { Path() }
     remember { PrebakedOuterShadow.getBitmap() }
@@ -803,26 +831,46 @@ internal fun ReaderMorphingSheetHost(
         return if (targetOpen) rawDrag else rawDrag * morph.boundsT
     }
 
-    // 1-frame deferred panelContent mount: opening Frames 0..4 have contentAlpha == 0f (invisible),
-    // so deferring heavy TOC/Aa/BookInfo composition by 1 vsync (~7ms) guarantees <2ms Frame-0 liftoff.
-    var contentMounted by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        contentMounted = true
-    }
-
     val sheetConsumeInteraction = remember { MutableInteractionSource() }
     val sheetContentFreezeLayer = rememberGraphicsLayer()
+    val sheetContentHalfLayer = rememberGraphicsLayer()
+    val sheetContentHalfBlurLayer = rememberGraphicsLayer()
     val sheetContentFreezeState = remember {
         object {
             var recorded = false
             var size = IntSize.Zero
             var targetOpen = false
+            var freezeGeneration = 0
+            var halfGeneration = -1
+            var halfSize = IntSize.Zero
+            var halfBlurRecordedGen = -1
         }
     }
-    androidx.compose.runtime.DisposableEffect(sheetContentFreezeLayer) {
+    SideEffect {
+        // Mark freeze snapshot dirty on close so any mid-close reopen or warm-retained reopen
+        // captures fresh live sheet state on Frame 0 instead of reusing a stale frame.
+        if (!targetOpen) {
+            sheetContentFreezeState.targetOpen = false
+        }
+    }
+    LaunchedEffect(isSheetVisible) {
+        if (!isSheetVisible) {
+            sheetContentFreezeState.recorded = false
+            sheetContentFreezeState.targetOpen = false
+            sheetContentFreezeState.size = IntSize.Zero
+            sheetContentFreezeState.halfGeneration = -1
+            sheetContentFreezeState.halfSize = IntSize.Zero
+            sheetContentFreezeState.halfBlurRecordedGen = -1
+            sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            sheetContentHalfLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            sheetContentHalfBlurLayer.renderEffect = null
+        }
+    }
+    DisposableEffect(sheetContentFreezeLayer, sheetContentHalfLayer, sheetContentHalfBlurLayer) {
         onDispose {
             sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            sheetContentHalfLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            sheetContentHalfBlurLayer.renderEffect = null
         }
     }
 
@@ -833,7 +881,7 @@ internal fun ReaderMorphingSheetHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        if (useSinglePassAgsl) return@drawBehind
+                        if (!isSheetVisible || useSinglePassAgsl) return@drawBehind
                         val curBoundsT = morph.boundsT
                         val curSurfaceA = computeSheetSurfaceAlpha(
                             morph = morph,
@@ -867,17 +915,21 @@ internal fun ReaderMorphingSheetHost(
                     snapshotProvider = { evaluateSheetSnapshot() },
                     dragPullProvider = { Offset(0f, resolveEffectiveDragY() * 0.85f) },
                     surfaceAlphaProvider = {
-                        computeSheetSurfaceAlpha(
-                            morph = morph,
-                            targetOpen = targetOpen,
-                            isSettledClosed = morph.isSettledClosed,
-                        ) * sheetGhostAlphaProvider().coerceIn(0f, 1f)
+                        if (!isSheetVisible) {
+                            0f
+                        } else {
+                            computeSheetSurfaceAlpha(
+                                morph = morph,
+                                targetOpen = targetOpen,
+                                isSettledClosed = morph.isSettledClosed,
+                            ) * sheetGhostAlphaProvider().coerceIn(0f, 1f)
+                        }
                     },
                     isDark = isPaperDark,
                     blurLevel = style.glassBlurLevel,
                     isDockOrbAnchor = false,
                     panelTintOverride = agslPanelTint,
-                    anchorTintOverride = Color.Unspecified,
+                    anchorTintOverride = resolveGlassOrbAnchorTint(readerHudLightTint),
                     reserveRectProvider = { morph.targetRectRef[0] },
                 )
             } else {
@@ -890,6 +942,7 @@ internal fun ReaderMorphingSheetHost(
                     topCapsuleExtraWashAlpha = topCapsuleExtraWashAlpha,
                     postVitroVeilAlpha = hostOpacityMix.postVitroVeilAlpha,
                     targetOpen = targetOpen,
+                    isSheetVisible = isSheetVisible,
                     sheetGeom = sheetGeom,
                     style = style,
                     isPaperDark = isPaperDark,
@@ -915,6 +968,7 @@ internal fun ReaderMorphingSheetHost(
             Box(
                 modifier = Modifier
                     .drawWithContent {
+                        if (!isSheetVisible) return@drawWithContent
                         val snap = evaluateSheetSnapshot()
                         val target = morph.targetRectRef[0]
                         // Do NOT multiply slot [2] by sheetGhostAlphaProvider: settings typography drag
@@ -965,6 +1019,11 @@ internal fun ReaderMorphingSheetHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            if (!isSheetVisible) {
+                                alpha = 0f
+                                renderEffect = null
+                                return@graphicsLayer
+                            }
                             val snap = evaluateSheetSnapshot()
                             val target = morph.targetRectRef[0]
                             val dragShiftY = resolveEffectiveDragY() * 0.85f
@@ -992,12 +1051,20 @@ internal fun ReaderMorphingSheetHost(
                                 translationX = localL + (curW - fullW * liveScaleX) * 0.5f
                                 translationY = localT + (curH - fullH * liveScaleY) * 0.5f + dragShiftY
                                 alpha = snap.contentAlpha.coerceIn(0f, 1f)
-                                renderEffect = contentBlurCache.resolveBlurEffect(
-                                    blurDp = snap.contentBlurDp,
-                                    densityVal = this.density,
-                                    enabled = true,
-                                    clampEdges = true,
-                                )
+                                val useHalfResBlur = !isPageWheel &&
+                                    snap.contentBlurDp > 1.2f &&
+                                    sheetContentFreezeState.recorded &&
+                                    (if (targetOpen) snap.openProgress in 0.01f..0.985f else true)
+                                renderEffect = if (useHalfResBlur) {
+                                    null
+                                } else {
+                                    contentBlurCache.resolveBlurEffect(
+                                        blurDp = snap.contentBlurDp,
+                                        densityVal = this.density,
+                                        enabled = true,
+                                        clampEdges = true,
+                                    )
+                                }
                             } else {
                                 transformOrigin = TransformOrigin.Center
                                 translationY = dragShiftY
@@ -1010,6 +1077,7 @@ internal fun ReaderMorphingSheetHost(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawBehind {
+                                if (!isSheetVisible) return@drawBehind
                                 if (!targetOpen && sheetContentFreezeState.recorded) {
                                     // Promote frozen sheet content to a single-raster Offscreen
                                     // texture strictly during close flight so full-res illustrations
@@ -1017,21 +1085,75 @@ internal fun ReaderMorphingSheetHost(
                                     if (sheetContentFreezeLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
                                         sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                                     }
-                                    drawLayer(sheetContentFreezeLayer)
+                                    val snap = evaluateSheetSnapshot()
+                                    val blurDp = snap?.contentBlurDp ?: 0f
+                                    val fullSz = sheetContentFreezeState.size
+                                    if (!isPageWheel && blurDp > 1.2f && fullSz.width > 2 && fullSz.height > 2) {
+                                        val halfW = (fullSz.width / 2).coerceAtLeast(1)
+                                        val halfH = (fullSz.height / 2).coerceAtLeast(1)
+                                        val halfSz = IntSize(halfW, halfH)
+                                        if (sheetContentFreezeState.halfGeneration != sheetContentFreezeState.freezeGeneration ||
+                                            sheetContentFreezeState.halfSize != halfSz
+                                        ) {
+                                            sheetContentHalfLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                            sheetContentHalfLayer.clip = true
+                                            sheetContentHalfLayer.renderEffect = null
+                                            sheetContentHalfLayer.record(size = halfSz) {
+                                                scale(
+                                                    scaleX = halfW.toFloat() / fullSz.width.toFloat(),
+                                                    scaleY = halfH.toFloat() / fullSz.height.toFloat(),
+                                                    pivot = Offset.Zero,
+                                                ) {
+                                                    drawLayer(sheetContentFreezeLayer)
+                                                }
+                                            }
+                                            sheetContentFreezeState.halfGeneration = sheetContentFreezeState.freezeGeneration
+                                            sheetContentFreezeState.halfSize = halfSz
+                                            sheetContentFreezeState.halfBlurRecordedGen = -1
+                                        }
+                                        sheetContentHalfBlurLayer.renderEffect = halfContentBlurCache.resolveBlurEffect(
+                                            blurDp = blurDp * 0.5f,
+                                            densityVal = this.density,
+                                            enabled = true,
+                                            clampEdges = true,
+                                        )
+                                        if (sheetContentFreezeState.halfBlurRecordedGen != sheetContentFreezeState.halfGeneration) {
+                                            sheetContentHalfBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                            sheetContentHalfBlurLayer.clip = true
+                                            sheetContentHalfBlurLayer.record(size = halfSz) {
+                                                drawLayer(sheetContentHalfLayer)
+                                            }
+                                            sheetContentFreezeState.halfBlurRecordedGen = sheetContentFreezeState.halfGeneration
+                                        }
+                                        scale(
+                                            scaleX = fullSz.width.toFloat() / halfW.toFloat(),
+                                            scaleY = fullSz.height.toFloat() / halfH.toFloat(),
+                                            pivot = Offset.Zero,
+                                        ) {
+                                            drawLayer(sheetContentHalfBlurLayer)
+                                        }
+                                    } else {
+                                        drawLayer(sheetContentFreezeLayer)
+                                    }
                                 }
                             },
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(
+                                ClearInactiveSheetSemanticsElement(
+                                    cleared = !isSheetVisible || !targetOpen,
+                                ),
+                            )
                             .graphicsLayer {
-                                if (!targetOpen && sheetContentFreezeState.recorded) {
+                                if (!isSheetVisible || (!targetOpen && sheetContentFreezeState.recorded)) {
                                     translationX = -100_000f
                                     alpha = 0f
                                 }
                             }
                             .then(
-                                if (targetOpen) {
+                                if (isSheetVisible && targetOpen) {
                                     Modifier.clickable(
                                         interactionSource = sheetConsumeInteraction,
                                         indication = null,
@@ -1041,15 +1163,14 @@ internal fun ReaderMorphingSheetHost(
                                 },
                             )
                             .drawWithContent {
+                                if (!isSheetVisible) return@drawWithContent
                                 val snap = evaluateSheetSnapshot()
                                 val openP = snap?.openProgress ?: morph.boundsT
                                 val wPx = size.width.roundToInt()
                                 val hPx = size.height.roundToInt()
-                                if (contentMounted && wPx > 0 && hPx > 0) {
+                                if (wPx > 0 && hPx > 0) {
                                     val sizeInt = IntSize(wPx, hPx)
                                     if (!targetOpen) {
-                                        // Replay the warm Auto DisplayList recorded during resting open
-                                        // with zero Frame-0 Offscreen FBO allocation or state flip.
                                         if (sheetContentFreezeState.recorded && sheetContentFreezeState.size == sizeInt) {
                                             drawLayer(sheetContentFreezeLayer)
                                             return@drawWithContent
@@ -1057,8 +1178,8 @@ internal fun ReaderMorphingSheetHost(
                                         this@drawWithContent.drawContent()
                                         return@drawWithContent
                                     }
-                                    val reuseDuringOpenFlight = !isPageWheel &&
-                                        openP in 0.01f..0.985f &&
+                                    val shouldFreezeOpenFlight = !isPageWheel && openP in 0.01f..0.985f
+                                    val reuseDuringOpenFlight = shouldFreezeOpenFlight &&
                                         sheetContentFreezeState.recorded &&
                                         sheetContentFreezeState.size == sizeInt &&
                                         sheetContentFreezeState.targetOpen
@@ -1073,20 +1194,77 @@ internal fun ReaderMorphingSheetHost(
                                         sheetContentFreezeState.recorded = true
                                         sheetContentFreezeState.size = sizeInt
                                         sheetContentFreezeState.targetOpen = true
+                                        sheetContentFreezeState.freezeGeneration++
                                     }
-                                    drawLayer(sheetContentFreezeLayer)
+                                    // Promote recorded sheet content to a single-raster Offscreen GPU texture
+                                    // strictly during the opening scale/blur spring (0.01..0.985), restoring
+                                    // crisp native Auto compositing immediately once settled open.
+                                    val desiredOpenStrategy = if (shouldFreezeOpenFlight) {
+                                        LayerCompositingStrategy.Offscreen
+                                    } else {
+                                        LayerCompositingStrategy.Auto
+                                    }
+                                    if (sheetContentFreezeLayer.compositingStrategy != desiredOpenStrategy) {
+                                        sheetContentFreezeLayer.compositingStrategy = desiredOpenStrategy
+                                    }
+                                    val blurDp = snap?.contentBlurDp ?: 0f
+                                    if (shouldFreezeOpenFlight && blurDp > 1.2f && wPx > 2 && hPx > 2) {
+                                        val halfW = (wPx / 2).coerceAtLeast(1)
+                                        val halfH = (hPx / 2).coerceAtLeast(1)
+                                        val halfSz = IntSize(halfW, halfH)
+                                        if (sheetContentFreezeState.halfGeneration != sheetContentFreezeState.freezeGeneration ||
+                                            sheetContentFreezeState.halfSize != halfSz
+                                        ) {
+                                            sheetContentHalfLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                            sheetContentHalfLayer.clip = true
+                                            sheetContentHalfLayer.renderEffect = null
+                                            sheetContentHalfLayer.record(size = halfSz) {
+                                                scale(
+                                                    scaleX = halfW.toFloat() / wPx.toFloat(),
+                                                    scaleY = halfH.toFloat() / hPx.toFloat(),
+                                                    pivot = Offset.Zero,
+                                                ) {
+                                                    drawLayer(sheetContentFreezeLayer)
+                                                }
+                                            }
+                                            sheetContentFreezeState.halfGeneration = sheetContentFreezeState.freezeGeneration
+                                            sheetContentFreezeState.halfSize = halfSz
+                                            sheetContentFreezeState.halfBlurRecordedGen = -1
+                                        }
+                                        sheetContentHalfBlurLayer.renderEffect = halfContentBlurCache.resolveBlurEffect(
+                                            blurDp = blurDp * 0.5f,
+                                            densityVal = this.density,
+                                            enabled = true,
+                                            clampEdges = true,
+                                        )
+                                        if (sheetContentFreezeState.halfBlurRecordedGen != sheetContentFreezeState.halfGeneration) {
+                                            sheetContentHalfBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                            sheetContentHalfBlurLayer.clip = true
+                                            sheetContentHalfBlurLayer.record(size = halfSz) {
+                                                drawLayer(sheetContentHalfLayer)
+                                            }
+                                            sheetContentFreezeState.halfBlurRecordedGen = sheetContentFreezeState.halfGeneration
+                                        }
+                                        scale(
+                                            scaleX = wPx.toFloat() / halfW.toFloat(),
+                                            scaleY = hPx.toFloat() / halfH.toFloat(),
+                                            pivot = Offset.Zero,
+                                        ) {
+                                            drawLayer(sheetContentHalfBlurLayer)
+                                        }
+                                    } else {
+                                        drawLayer(sheetContentFreezeLayer)
+                                    }
                                     return@drawWithContent
                                 }
                                 this@drawWithContent.drawContent()
                             },
                     ) {
-                        if (contentMounted) {
-                            CompositionLocalProvider(
-                                LocalVitroBackdrop provides null,
-                                LocalKyantBackdrop provides null,
-                            ) {
-                                panelContent()
-                            }
+                        CompositionLocalProvider(
+                            LocalVitroBackdrop provides null,
+                            LocalKyantBackdrop provides null,
+                        ) {
+                            panelContent()
                         }
                     }
                 }
@@ -1098,6 +1276,7 @@ internal fun ReaderMorphingSheetHost(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .drawWithContent {
+                        if (!isSheetVisible) return@drawWithContent
                         val snap = evaluateSheetSnapshot()
                         val baseAnchor = morph.anchorRectRef[0]
                         if (snap != null && baseAnchor != null && snap.anchorLabelAlpha > 0.002f) {
@@ -1135,6 +1314,11 @@ internal fun ReaderMorphingSheetHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            if (!isSheetVisible) {
+                                alpha = 0f
+                                renderEffect = null
+                                return@graphicsLayer
+                            }
                             val snap = evaluateSheetSnapshot()
                             val baseAnchor = morph.anchorRectRef[0]
                             val surfaceA = computeSheetSurfaceAlpha(
@@ -1205,11 +1389,18 @@ internal fun ReaderMorphingSheetHost(
                     ReaderMorphOrigin.ImagesGallery,
                     ReaderMorphOrigin.PageWheel,
                     -> {
-                        // Exact 1:1 geometry parity with resting FusedGlassCapsule (132x44dp, 4dp horiz pad, 40x38dp cells, 2dp gap)
+                        val topActionCount = (if (showTopSearchAction) 1 else 0) +
+                            (if (showTopGalleryAction) 1 else 0) + 1
+                        val capsuleHorizPad = if (topActionCount <= 1) {
+                            FusedGlassCapsuleDefaults.SingleItemHorizontalPadding
+                        } else {
+                            FusedGlassCapsuleDefaults.HorizontalPadding
+                        }
+                        // Exact 1:1 geometry parity with resting FusedGlassCapsule (4dp/2dp horiz pad, 40x38dp cells, 2dp gap)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.size(
-                                width = FusedGlassCapsuleDefaults.capsuleWidth(3),
+                                width = FusedGlassCapsuleDefaults.capsuleWidth(topActionCount),
                                 height = FusedGlassCapsuleDefaults.Height,
                             ),
                         ) {
@@ -1221,7 +1412,7 @@ internal fun ReaderMorphingSheetHost(
                                 ),
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = FusedGlassCapsuleDefaults.HorizontalPadding),
+                                    .padding(horizontal = capsuleHorizPad),
                             ) {
                                 // On collapse (!targetOpen), match resting ink so Gallery/PageWheel never flash accent->black
                                 val searchTint = if ((targetOpen && morphOrigin == ReaderMorphOrigin.Search) || hasActiveSearchSession) {
@@ -1239,11 +1430,16 @@ internal fun ReaderMorphingSheetHost(
                                 } else {
                                     originInactiveIconColor
                                 }
-                                listOf(
-                                    SquartorIcons.Search to searchTint,
-                                    (if (isWebComic) SquartorIcons.ViewList else SquartorIcons.Collections) to galleryTint,
-                                    SquartorIcons.AutoAwesomeMotion to pageWheelTint,
-                                ).forEach { (icon, tint) ->
+                                val originIcons = buildList(topActionCount) {
+                                    if (showTopSearchAction) {
+                                        add(SquartorIcons.Search to searchTint)
+                                    }
+                                    if (showTopGalleryAction) {
+                                        add(SquartorIcons.Collections to galleryTint)
+                                    }
+                                    add(SquartorIcons.AutoAwesomeMotion to pageWheelTint)
+                                }
+                                originIcons.forEach { (icon, tint) ->
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier.size(
@@ -1264,24 +1460,35 @@ internal fun ReaderMorphingSheetHost(
                     }
                     ReaderMorphOrigin.BookInfo -> {
                         bookInfoPreviewBook?.let { previewBook ->
-                            val previewTitle = remember(previewBook.id, previewBook.title) {
-                                cleanBookTitle(previewBook.title)
+                            val previewTitle = remember(
+                                previewBook.id,
+                                previewBook.title,
+                                style.convertAppTraditionalToSimplified,
+                            ) {
+                                com.squartor.reader.ui.glass.displayAppZh(
+                                    cleanBookTitle(previewBook.title),
+                                    style.convertAppTraditionalToSimplified,
+                                )
                             }
-                            val previewPercent = (bookInfoPreviewProgress.coerceIn(0f, 1f) * 100f)
-                                .roundToInt()
-                                .coerceIn(0, 100)
+                            val clampedPreviewProg = bookInfoPreviewProgress.coerceIn(0f, 1f)
+                            val previewPercent = formatReadingProgressPercent(
+                                clampedPreviewProg,
+                                previewBook.isFinished && clampedPreviewProg >= 0.9999f,
+                            )
                             val previewIsLight = !isPaperDark
                             val previewInk = if (previewIsLight) Color(0xFF1E1D23) else Color(0xFFF2F4FA)
+                            val previewActiveTint = resolveReaderCrispAccent(effectiveGlassPalette, isPaperDark)
                             ReaderBookCapsuleInterior(
                                 book = previewBook,
                                 bookTitle = previewTitle,
                                 percent = previewPercent,
-                                progress = bookInfoPreviewProgress.coerceIn(0f, 1f),
+                                progress = clampedPreviewProg,
                                 pillShape = RoundedCornerShape(27.dp),
                                 palette = effectiveGlassPalette,
-                                activeTint = originIconColor,
+                                activeTint = previewActiveTint,
                                 chapterTitleInk = previewInk,
                                 isLight = previewIsLight,
+                                isMarqueeActive = false,
                                 isRtlProgress = style.verticalWriting || (LocalReaderMangaMode.current && style.mangaRtlEnabled),
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -1322,8 +1529,10 @@ internal fun ReaderMorphingSheetHost(
         } else {
             tapOriginBoundsInRoot ?: restingOriginBoundsInRoot
         }
+        val fallbackTopActionCount = (if (showTopSearchAction) 1 else 0) +
+            (if (showTopGalleryAction) 1 else 0) + 1
         val fallbackStartW = with(composeDensity) {
-            (if (isTopCapsuleOrigin) FusedGlassCapsuleDefaults.capsuleWidth(3) else 54.dp).toPx()
+            (if (isTopCapsuleOrigin) FusedGlassCapsuleDefaults.capsuleWidth(fallbackTopActionCount) else 54.dp).toPx()
         }
         val fallbackStartH = with(composeDensity) {
             (if (isTopCapsuleOrigin) FusedGlassCapsuleDefaults.Height else 54.dp).toPx()
@@ -1403,17 +1612,54 @@ internal fun ReaderMorphingSheetHost(
 
             if (useSinglePassAgsl) {
                 glassPlaceable.placeRelative(0, 0)
-            } else {
+            } else if (isSheetVisible) {
                 glassPlaceable.placeRelative(glassLeft.roundToInt(), glassTop.roundToInt())
+            } else {
+                glassPlaceable.placeRelative(-100_000, 0)
             }
 
-            contentPlaceable.placeRelative(endLeft.roundToInt(), endTop.roundToInt())
+            if (isSheetVisible) {
+                contentPlaceable.placeRelative(endLeft.roundToInt(), endTop.roundToInt())
+            } else {
+                // Keep warm-retained sheet measured at target bounds while parked offscreen so it
+                // can never intercept touches or hit-tests while closed.
+                contentPlaceable.placeRelative(-100_000, 0)
+            }
 
             iconPlaceable?.let {
-                val iconX = (anchorRect.center.x - startW * 0.5f).roundToInt()
-                val iconY = (anchorRect.center.y - startH * 0.5f).roundToInt()
-                it.placeRelative(iconX, iconY)
+                if (isSheetVisible) {
+                    val iconX = (anchorRect.center.x - startW * 0.5f).roundToInt()
+                    val iconY = (anchorRect.center.y - startH * 0.5f).roundToInt()
+                    it.placeRelative(iconX, iconY)
+                } else {
+                    it.placeRelative(-100_000, 0)
+                }
             }
         }
+    }
+}
+
+private data class ClearInactiveSheetSemanticsElement(
+    val cleared: Boolean,
+) : ModifierNodeElement<ClearInactiveSheetSemanticsNode>() {
+    override fun create() = ClearInactiveSheetSemanticsNode(cleared)
+    override fun update(node: ClearInactiveSheetSemanticsNode) {
+        if (node.cleared != cleared) {
+            node.cleared = cleared
+            node.invalidateSemantics()
+        }
+    }
+    override fun InspectorInfo.inspectableProperties() {
+        name = "clearInactiveSheetSemantics"
+        properties["cleared"] = cleared
+    }
+}
+
+private class ClearInactiveSheetSemanticsNode(
+    var cleared: Boolean,
+) : Modifier.Node(), SemanticsModifierNode {
+    override val shouldClearDescendantSemantics: Boolean get() = cleared
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        if (cleared) hideFromAccessibility()
     }
 }

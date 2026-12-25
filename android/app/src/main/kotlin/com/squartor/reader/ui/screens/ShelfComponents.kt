@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,6 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,10 +66,16 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.VectorPainter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -196,6 +204,8 @@ internal object SpineCreaseBitmapCache {
 
 internal val SHELF_GRID_MAIN_SHAPE = RoundedCornerShape(12.dp)
 
+internal val SHELF_GRID3_COVER_SHAPE = RoundedCornerShape(10.dp)
+
 internal val SHELF_LIST_COVER_SHAPE = RoundedCornerShape(8.dp)
 
 internal val SERIES_TILE_COVER_SHAPE = RoundedCornerShape(12.dp)
@@ -254,8 +264,11 @@ fun BookCover(
     width: Dp = 96.dp,
     height: Dp = 136.dp,
     cornerRadius: Dp = 12.dp,
+    clipToShape: Boolean = true,
+    showCloudBadge: Boolean = true,
 ) {
     val coverPath = book.coverPath?.takeIf { it.isNotBlank() }
+    val allowCloudBadge = showCloudBadge && width >= 52.dp && height >= 70.dp && book.isLocalFileFormat
     val fastCached = remember(book.id, coverPath) {
         CoverAssetCache.getThumb(book.id) ?: coverPath?.let { CoverBitmapCache.get(it) }
     }
@@ -275,6 +288,7 @@ fun BookCover(
             width = width,
             height = height,
             cornerRadius = cornerRadius,
+            clipToShape = clipToShape,
             showPlaceholderBacking = true,
         ) {
             TypographicCoverPlaceholder(
@@ -282,6 +296,14 @@ fun BookCover(
                 palette = palette,
                 isCompact = width < 72.dp || height < 96.dp,
             )
+            if (allowCloudBadge) {
+                CloudBookCoverBadge(
+                    bookId = book.id,
+                    isCloudOnly = book.isCloudOnly,
+                    palette = palette,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
+            }
         }
         return
     }
@@ -293,15 +315,24 @@ fun BookCover(
             width = width,
             height = height,
             cornerRadius = cornerRadius,
+            clipToShape = clipToShape,
             showPlaceholderBacking = false,
         ) {
             Image(
                 bitmap = initialCached,
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.High,
+                filterQuality = FilterQuality.Medium,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (allowCloudBadge) {
+                CloudBookCoverBadge(
+                    bookId = book.id,
+                    isCloudOnly = book.isCloudOnly,
+                    palette = palette,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
+            }
         }
         return
     }
@@ -314,7 +345,273 @@ fun BookCover(
         width = width,
         height = height,
         cornerRadius = cornerRadius,
+        clipToShape = clipToShape,
+        allowCloudBadge = allowCloudBadge,
     )
+}
+
+@Composable
+private fun CloudBookCoverBadge(
+    bookId: String,
+    isCloudOnly: Boolean,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+) {
+    val transferStateMap = com.squartor.reader.ui.glass.LocalCloudBookTransferProgressState.current?.value
+    val activeTransfer = transferStateMap?.get(bookId)
+    val shouldShow = isCloudOnly || activeTransfer != null
+    // Zero allocation / animation overhead for ordinary local books that have never entered a cloud state.
+    // Track whether the badge initially composed hidden so dynamic `false -> true` transitions (sync,
+    // upload start, local eviction) animate smoothly from 0f -> 1f instead of snapping to 1f on mount,
+    // while already-cloud-only covers scrolling into view start immediately settled at 1f.
+    var wasComposedHidden by remember(bookId) { mutableStateOf(!shouldShow) }
+    var everShown by remember(bookId) { mutableStateOf(shouldShow) }
+    if (shouldShow && !everShown) {
+        everShown = true
+    }
+    if (!shouldShow && !everShown) return
+
+    var retainedKind by remember(bookId) {
+        mutableStateOf(activeTransfer?.kind ?: com.squartor.reader.data.CloudBookTransferKind.DOWNLOADING)
+    }
+    var retainedWasTransferring by remember(bookId) { mutableStateOf(activeTransfer != null) }
+    var retainedProgress by remember(bookId) { mutableStateOf(activeTransfer?.progress ?: 0f) }
+    if (activeTransfer != null) {
+        retainedKind = activeTransfer.kind
+        retainedWasTransferring = true
+        retainedProgress = activeTransfer.progress
+    } else if (isCloudOnly) {
+        retainedKind = com.squartor.reader.data.CloudBookTransferKind.DOWNLOADING
+        retainedWasTransferring = false
+        retainedProgress = 0f
+    } else if (retainedWasTransferring) {
+        // Complete the ring cleanly to 100% while dissolving out after an upload/download finishes.
+        retainedProgress = 1f
+    }
+
+    val visibilityAnim = remember(bookId) { Animatable(if (wasComposedHidden) 0f else 1f) }
+    LaunchedEffect(bookId, shouldShow) {
+        if (shouldShow) {
+            visibilityAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+            )
+            wasComposedHidden = false
+        } else {
+            visibilityAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            )
+            wasComposedHidden = true
+        }
+    }
+    val visibilityProgress = visibilityAnim.value
+    if (!shouldShow && visibilityProgress <= 0.005f) return
+
+    val showRing = if (shouldShow) activeTransfer != null else retainedWasTransferring
+    val ringAlpha by animateFloatAsState(
+        targetValue = if (showRing) 1f else 0f,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "cloudBadgeRingAlpha",
+    )
+    val animatedBadgeSize by animateDpAsState(
+        targetValue = if (showRing) 25.dp else 22.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 460f),
+        label = "cloudBadgeSize",
+    )
+    val animatedIconSize by animateDpAsState(
+        targetValue = if (showRing) 11.5.dp else 12.5.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 460f),
+        label = "cloudBadgeIconSize",
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = retainedProgress.coerceIn(0.06f, 1f),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "cloudBadgeProgress",
+    )
+    val iconKind = if (shouldShow) {
+        activeTransfer?.kind ?: com.squartor.reader.data.CloudBookTransferKind.DOWNLOADING
+    } else {
+        retainedKind
+    }
+    val visualAlpha = visibilityProgress.coerceIn(0f, 1f)
+    val visualScale = 0.64f + 0.36f * visualAlpha
+    val isLight = palette.isLight
+    // Strict DESIGN.md §1.5 Zero-Borders compliance: opaque solid L1-Inset pill + soft diffused
+    // PrebakedOuterShadow (1:1 parity with Shelf reorder drag handle, zero outer stroke/border).
+    val solidBadgeBg = if (isLight) {
+        com.squartor.reader.ui.theme.SquartorSurfaces.InsetCardLight
+    } else {
+        com.squartor.reader.ui.theme.SquartorSurfaces.InsetOrbDark
+    }
+    val solidIconTint = if (isLight) Color(0xFF1C1C1E) else Color.White
+    val ringTrackColor = if (isLight) Color(0xFF1C1C1E).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.18f)
+    val ringAccentColor = if (isLight) palette.primary else palette.primarySoft
+
+    Box(
+        modifier = modifier
+            .padding(5.dp)
+            .size(animatedBadgeSize)
+            .graphicsLayer {
+                alpha = visualAlpha
+                scaleX = visualScale
+                scaleY = visualScale
+                transformOrigin = TransformOrigin.Center
+            }
+            .drawBehind {
+                com.squartor.reader.PrebakedOuterShadow.draw(
+                    scope = this,
+                    left = 0f,
+                    top = 0f,
+                    width = size.width,
+                    height = size.height,
+                    spreadPx = 3.5.dp.toPx(),
+                    tint = Color(0xFF0A0D18),
+                    alpha = if (isLight) 0.16f else 0.34f,
+                    cornerRadiusPx = size.minDimension * 0.5f,
+                )
+            }
+            .background(
+                color = solidBadgeBg,
+                shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (ringAlpha > 0.01f) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+                val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawArc(
+                    color = ringTrackColor.copy(alpha = ringTrackColor.alpha * ringAlpha),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = stroke,
+                )
+                drawArc(
+                    color = ringAccentColor.copy(alpha = ringAlpha),
+                    startAngle = -90f,
+                    sweepAngle = 360f * animatedProgress,
+                    useCenter = false,
+                    style = stroke,
+                )
+            }
+        }
+        AnimatedContent(
+            targetState = iconKind,
+            transitionSpec = {
+                (fadeIn(tween(160, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.80f, animationSpec = tween(160, easing = FastOutSlowInEasing)))
+                    .togetherWith(
+                        fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 0.80f, animationSpec = tween(120, easing = FastOutSlowInEasing)),
+                    )
+            },
+            label = "cloudBadgeIconCrossfade",
+        ) { kind ->
+            val icon = when (kind) {
+                com.squartor.reader.data.CloudBookTransferKind.UPLOADING -> com.squartor.reader.ui.icons.SquartorIcons.CloudUpload
+                com.squartor.reader.data.CloudBookTransferKind.DOWNLOADING -> com.squartor.reader.ui.icons.SquartorIcons.CloudDownload
+            }
+            Icon(
+                imageVector = icon,
+                contentDescription = if (showRing) "云端传输中" else "仅保存在云端",
+                tint = solidIconTint,
+                modifier = Modifier.size(animatedIconSize),
+            )
+        }
+    }
+}
+
+/**
+ * Pixel-identical Canvas counterpart to [CloudBookCoverBadge] for one-shot Hero / Series flight
+ * overlays (`ShelfSeriesModal` `[child 3]`), ensuring cloud-only covers carry their solid borderless
+ * bottom-right badge continuously across open & close flights with zero vanish or pop-in on settle.
+ */
+internal fun DrawScope.drawCloudBookCoverBadgeCanvas(
+    coverLeft: Float,
+    coverTop: Float,
+    coverWidth: Float,
+    coverHeight: Float,
+    isLight: Boolean,
+    palette: AppPalette,
+    activeTransfer: com.squartor.reader.data.CloudBookTransferState?,
+    downloadPainter: VectorPainter,
+    uploadPainter: VectorPainter,
+    alpha: Float,
+) {
+    val a = alpha.coerceIn(0f, 1f)
+    if (a <= 0.004f) return
+    val showRing = activeTransfer != null
+    val padPx = 5.dp.toPx()
+    val badgeSizePx = (if (showRing) 25.dp else 22.dp).toPx()
+    val iconSizePx = (if (showRing) 11.5.dp else 12.5.dp).toPx()
+    val left = coverLeft + coverWidth - padPx - badgeSizePx
+    val top = coverTop + coverHeight - padPx - badgeSizePx
+    val radius = badgeSizePx * 0.5f
+    val center = Offset(left + radius, top + radius)
+    val solidBadgeBg = if (isLight) {
+        com.squartor.reader.ui.theme.SquartorSurfaces.InsetCardLight
+    } else {
+        com.squartor.reader.ui.theme.SquartorSurfaces.InsetOrbDark
+    }
+    val solidIconTint = if (isLight) Color(0xFF1C1C1E) else Color.White
+    com.squartor.reader.PrebakedOuterShadow.draw(
+        scope = this,
+        left = left,
+        top = top,
+        width = badgeSizePx,
+        height = badgeSizePx,
+        spreadPx = 3.5.dp.toPx(),
+        tint = Color(0xFF0A0D18),
+        alpha = (if (isLight) 0.16f else 0.34f) * a,
+        cornerRadiusPx = radius,
+    )
+    drawCircle(
+        color = solidBadgeBg.copy(alpha = solidBadgeBg.alpha * a),
+        radius = radius,
+        center = center,
+    )
+    if (activeTransfer != null) {
+        val inset = 2.dp.toPx()
+        val arcSize = (badgeSizePx - inset * 2f).coerceAtLeast(2f)
+        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        val ringTrackColor = if (isLight) Color(0xFF1C1C1E).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.18f)
+        val ringAccentColor = if (isLight) palette.primary else palette.primarySoft
+        drawArc(
+            color = ringTrackColor.copy(alpha = ringTrackColor.alpha * a),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(left + inset, top + inset),
+            size = androidx.compose.ui.geometry.Size(arcSize, arcSize),
+            style = stroke,
+        )
+        drawArc(
+            color = ringAccentColor.copy(alpha = a),
+            startAngle = -90f,
+            sweepAngle = 360f * activeTransfer.progress.coerceIn(0.06f, 1f),
+            useCenter = false,
+            topLeft = Offset(left + inset, top + inset),
+            size = androidx.compose.ui.geometry.Size(arcSize, arcSize),
+            style = stroke,
+        )
+    }
+    val painter = if (activeTransfer?.kind == com.squartor.reader.data.CloudBookTransferKind.UPLOADING) {
+        uploadPainter
+    } else {
+        downloadPainter
+    }
+    val iconLeft = center.x - iconSizePx * 0.5f
+    val iconTop = center.y - iconSizePx * 0.5f
+    translate(left = iconLeft, top = iconTop) {
+        with(painter) {
+            draw(
+                size = androidx.compose.ui.geometry.Size(iconSizePx, iconSizePx),
+                alpha = a,
+                colorFilter = ColorFilter.tint(solidIconTint),
+            )
+        }
+    }
 }
 
 @Composable
@@ -325,10 +622,11 @@ internal fun BookCoverFrame(
     height: Dp,
     cornerRadius: Dp,
     showPlaceholderBacking: Boolean,
+    clipToShape: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val isLight = palette.isLight
-    val clipModifier = if (cornerRadius > 0.dp) {
+    val clipModifier = if (clipToShape && cornerRadius > 0.dp) {
         val shape = when (cornerRadius) {
             12.dp -> SHELF_GRID_MAIN_SHAPE
             8.dp -> SHELF_LIST_COVER_SHAPE
@@ -380,6 +678,8 @@ internal fun AsyncBookCoverContent(
     width: Dp,
     height: Dp,
     cornerRadius: Dp,
+    clipToShape: Boolean = true,
+    allowCloudBadge: Boolean = false,
 ) {
     val density = LocalDensity.current
     val targetWidthPx = with(density) { width.roundToPx().coerceIn(360, 720) }
@@ -486,6 +786,7 @@ internal fun AsyncBookCoverContent(
         width = width,
         height = height,
         cornerRadius = cornerRadius,
+        clipToShape = clipToShape,
         showPlaceholderBacking = showPlaceholderBacking,
     ) {
         if (loadFailed) {
@@ -503,7 +804,7 @@ internal fun AsyncBookCoverContent(
                     bitmap = bmp,
                     contentDescription = book.title,
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.High,
+                    filterQuality = FilterQuality.Medium,
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
@@ -515,6 +816,14 @@ internal fun AsyncBookCoverContent(
                         ),
                 )
             }
+        }
+        if (allowCloudBadge) {
+            CloudBookCoverBadge(
+                bookId = book.id,
+                isCloudOnly = book.isCloudOnly,
+                palette = palette,
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
         }
     }
 }
@@ -559,6 +868,23 @@ private fun resolveTypographicFormatEyebrow(book: BookEntry): String = when {
     else -> book.format.name.uppercase()
 }
 
+/**
+ * Extracts the first meaningful letter/ideograph/digit from a book title for the typographic cover
+ * corner watermark, skipping leading brackets, quotes, punctuation, and symbols (e.g. `【完结】...` -> `完`).
+ */
+internal fun resolveTypographicWatermarkGlyph(title: String): String {
+    var i = 0
+    val len = title.length
+    while (i < len) {
+        val cp = Character.codePointAt(title, i)
+        if (Character.isLetterOrDigit(cp)) {
+            return String(Character.toChars(cp))
+        }
+        i += Character.charCount(cp)
+    }
+    return ""
+}
+
 @Composable
 internal fun UnifiedTypographicBookCover(
     title: String,
@@ -572,6 +898,8 @@ internal fun UnifiedTypographicBookCover(
     isDarkOverride: Boolean? = null,
     formatLabel: String = "",
     bookId: String = "",
+    contentAlphaProvider: (() -> Float)? = null,
+    innerContentScaleProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isDark = isDarkOverride ?: !palette.isLight
@@ -614,7 +942,7 @@ internal fun UnifiedTypographicBookCover(
         palette.primary.copy(alpha = if (isDark) 0.18f else 0.11f)
     }
     val watermarkChar = remember(displayTitle) {
-        displayTitle.firstOrNull { !it.isWhitespace() }?.toString().orEmpty()
+        resolveTypographicWatermarkGlyph(displayTitle)
     }
     val watermarkColor = if (isDark) {
         Color.White.copy(alpha = 0.07f)
@@ -631,7 +959,6 @@ internal fun UnifiedTypographicBookCover(
     } else {
         lerpColor(Color(0xFF3E4656), palette.primary, 0.10f).copy(alpha = 0.72f)
     }
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.06f)
     val resolvedFontSize = fontSize ?: if (isCompact) 10.sp else 12.sp
     val resolvedLineHeight = lineHeight ?: if (isCompact) 13.5.sp else 16.sp
     val resolvedPad = contentPadding ?: if (isCompact) 6.dp else 10.dp
@@ -650,13 +977,27 @@ internal fun UnifiedTypographicBookCover(
                         radius = size.width * 0.90f,
                     ),
                 )
-                drawRect(
-                    color = rimColor,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.75.dp.toPx()),
-                )
             }
             .clipToBounds(),
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (contentAlphaProvider != null || innerContentScaleProvider != null) {
+                        Modifier.graphicsLayer {
+                            contentAlphaProvider?.let { alpha = it().coerceIn(0f, 1f) }
+                            innerContentScaleProvider?.let {
+                                val s = it().coerceAtLeast(0.05f)
+                                scaleX = s
+                                scaleY = s
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
         // Style B watermark: giant subtle serif first character anchored bottom-right
         if (watermarkChar.isNotEmpty()) {
             Text(
@@ -686,7 +1027,7 @@ internal fun UnifiedTypographicBookCover(
                     Box(
                         modifier = Modifier
                             .width(2.dp)
-                            .height(18.dp)
+                            .height(15.dp)
                             .clip(CircleShape)
                             .background(accentCol),
                     )
@@ -696,7 +1037,7 @@ internal fun UnifiedTypographicBookCover(
                         color = accentCol,
                         fontSize = 7.5.sp,
                         lineHeight = 9.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.6.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -712,7 +1053,7 @@ internal fun UnifiedTypographicBookCover(
                 color = inkColor,
                 fontSize = resolvedFontSize,
                 lineHeight = resolvedLineHeight,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
                 maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
@@ -732,6 +1073,7 @@ internal fun UnifiedTypographicBookCover(
                 )
             }
             Spacer(modifier = Modifier.weight(0.65f))
+        }
         }
     }
 }
@@ -784,6 +1126,8 @@ internal fun TypographicCoverPlaceholder(
     palette: AppPalette,
     isCompact: Boolean,
     isLarge: Boolean = false,
+    contentAlphaProvider: (() -> Float)? = null,
+    innerContentScaleProvider: (() -> Float)? = null,
 ) {
     UnifiedTypographicBookCover(
         title = book.title,
@@ -792,12 +1136,12 @@ internal fun TypographicCoverPlaceholder(
         isCompact = isCompact,
         fontSize = when {
             isCompact -> 10.sp
-            isLarge -> 14.sp
+            isLarge -> 13.sp
             else -> 12.sp
         },
         lineHeight = when {
             isCompact -> 13.5.sp
-            isLarge -> 19.sp
+            isLarge -> 18.sp
             else -> 16.sp
         },
         maxLines = when {
@@ -807,11 +1151,13 @@ internal fun TypographicCoverPlaceholder(
         },
         contentPadding = when {
             isCompact -> 6.dp
-            isLarge -> 12.dp
+            isLarge -> 10.dp
             else -> 9.dp
         },
         formatLabel = resolveTypographicFormatEyebrow(book),
         bookId = book.id,
+        contentAlphaProvider = contentAlphaProvider,
+        innerContentScaleProvider = innerContentScaleProvider,
     )
 }
 

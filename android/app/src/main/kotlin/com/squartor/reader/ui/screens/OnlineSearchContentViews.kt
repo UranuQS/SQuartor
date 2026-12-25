@@ -364,12 +364,13 @@ internal fun OnlineGroupedSearchResultsView(
     val orderedVisibleSections = remember(nonEmptySections, pendingSections) {
         (nonEmptySections + pendingSections).distinctBy { it.sourceKey }
     }
-    // Pin scroll to top anchor whenever a faster source completes and prepends while user is still at top.
-    val orderedKeysSignature = remember(orderedVisibleSections) {
-        orderedVisibleSections.joinToString("|") { "${it.sourceKey}:${it.comics.size}" }
-    }
-    LaunchedEffect(orderedKeysSignature) {
-        if (!groupedListState.isScrollInProgress &&
+    // Pin scroll to top anchor ONLY when a faster non-empty source completes and prepends at index 0;
+    // NEVER call scrollToItem(0) when a pending skeleton finishes empty or fails, which would cancel
+    // LazyColumn's animateItem(fadeOutSpec) and cause empty/failed skeletons to snap-disappear in 1 frame.
+    val firstNonEmptySourceKey = nonEmptySections.firstOrNull()?.sourceKey
+    LaunchedEffect(firstNonEmptySourceKey) {
+        if (firstNonEmptySourceKey != null &&
+            !groupedListState.isScrollInProgress &&
             groupedListState.firstVisibleItemIndex <= 1 &&
             groupedListState.firstVisibleItemScrollOffset == 0
         ) {
@@ -412,111 +413,82 @@ internal fun OnlineGroupedSearchResultsView(
                 item(key = "grouped_search_top_anchor") {
                     Spacer(modifier = Modifier.height(0.dp))
                 }
-                if (allFinishedEmpty) {
-                    item(key = "grouped_search_empty") {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 56.dp, horizontal = 24.dp),
-                        ) {
-                            AppleEmptyStateView(
-                                icon = SquartorIcons.Search,
-                                headline = if (isNovelBrowseMode) "未找到相关轻小说" else "未找到相关漫画",
-                                subtitle = if (failedSections.isNotEmpty()) {
-                                    "部分书源请求异常，可检查下方失败原因，或更换关键词重试。"
-                                } else {
-                                    "试试简化书名、搜索作者原名，或检查已启用的书源。"
-                                },
-                                palette = palette,
-                            )
-                            if (failedSections.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(22.dp))
-                                OnlineSearchFailedSourcesList(
-                                    failedSections = failedSections,
-                                    listRowDividerColor = listRowDividerColor,
+                // Always keep `lazyItems(orderedVisibleSections)` mounted unconditionally (never split
+                // inside `if (allFinishedEmpty) ... else ...`) so when the final pending source finishes
+                // empty or fails, its skeleton smoothly fades out via `animateItem(fadeOutSpec)` while
+                // the empty state / failure bar smoothly fades & glides into place!
+                lazyItems(
+                    items = orderedVisibleSections,
+                    key = { "sec_${it.sourceKey}" },
+                ) { section ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                fadeOutSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                placementSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                            ),
+                    ) {
+                        AnimatedContent(
+                            targetState = section.comics.isNotEmpty(),
+                            transitionSpec = {
+                                fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+                            },
+                            label = "searchSourceSkeletonToResult",
+                        ) { hasResults ->
+                            if (!hasResults) {
+                                OnlineComicSearchPendingSourceSkeletonSection(
+                                    sourceName = section.sourceName,
                                     palette = palette,
-                                    modifier = Modifier.fillMaxWidth(),
                                 )
-                            }
-                        }
-                    }
-                } else {
-                    // Unified stable key per source (`sec_${sourceKey}`) with smooth
-                    // AnimatedContent crossfade (skeleton -> results) and LazyColumn
-                    // animateItem fadeOut + placement spring when empty sources dismiss!
-                    lazyItems(
-                        items = orderedVisibleSections,
-                        key = { "sec_${it.sourceKey}" },
-                    ) { section ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateItem(
-                                    fadeInSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                                    fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                                ),
-                        ) {
-                            AnimatedContent(
-                                targetState = section.comics.isNotEmpty(),
-                                transitionSpec = {
-                                    fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) togetherWith
-                                        fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
-                                },
-                                label = "searchSourceSkeletonToResult",
-                            ) { hasResults ->
-                                if (!hasResults) {
-                                    OnlineComicSearchPendingSourceSkeletonSection(
-                                        sourceName = section.sourceName,
-                                        palette = palette,
-                                    )
-                                } else {
-                                    val isCoverlessSection = isNovelBrowseMode &&
-                                        section.comics.isNotEmpty() &&
-                                        section.comics.count { it.cover.isNotBlank() } * 4 < section.comics.size
-                                    val canDrillDown = isCoverlessSection || section.comics.size > 3 || section.hasMore
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .then(
-                                                    if (canDrillDown) {
-                                                        Modifier.clickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = null,
-                                                        ) {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            onExpandSource(section.sourceKey)
-                                                        }
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                )
-                                                .padding(
-                                                    horizontal = 16.dp,
-                                                    vertical = if (isCoverlessSection) 10.dp else 2.dp,
-                                                ),
-                                        ) {
-                                            Text(
-                                                text = section.sourceName.displayAppZh(),
-                                                color = palette.text,
-                                                fontSize = 17.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                            } else {
+                                val isCoverlessSection = isNovelBrowseMode &&
+                                    section.comics.isNotEmpty() &&
+                                    section.comics.count { it.cover.isNotBlank() } * 4 < section.comics.size
+                                val canDrillDown = isCoverlessSection || section.comics.size > 3 || section.hasMore
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (canDrillDown) {
+                                                    Modifier.clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                    ) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onExpandSource(section.sourceKey)
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                },
                                             )
-                                            Spacer(modifier = Modifier.weight(1f))
-                                            if (canDrillDown) {
-                                                Icon(
-                                                    imageVector = SquartorIcons.ChevronRight,
-                                                    contentDescription = "查看全部",
-                                                    tint = palette.muted.copy(alpha = 0.80f),
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
+                                            .padding(
+                                                horizontal = 16.dp,
+                                                vertical = if (isCoverlessSection) 10.dp else 2.dp,
+                                            ),
+                                    ) {
+                                        Text(
+                                            text = section.sourceName.displayAppZh(),
+                                            color = palette.text,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        if (canDrillDown) {
+                                            Icon(
+                                                imageVector = SquartorIcons.ChevronRight,
+                                                contentDescription = "查看全部",
+                                                tint = palette.muted.copy(alpha = 0.80f),
+                                                modifier = Modifier.size(20.dp),
+                                            )
                                         }
+                                    }
 
                                         if (isCoverlessSection) {
                                             Box(
@@ -585,20 +557,59 @@ internal fun OnlineGroupedSearchResultsView(
                                     }
                                 }
                             }
+                    }
+                }
+                if (allFinishedEmpty) {
+                    item(key = "grouped_search_empty") {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                    fadeOutSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                                )
+                                .padding(vertical = 56.dp, horizontal = 24.dp),
+                        ) {
+                            AppleEmptyStateView(
+                                icon = SquartorIcons.Search,
+                                headline = if (isNovelBrowseMode) "未找到相关轻小说" else "未找到相关漫画",
+                                subtitle = if (failedSections.isNotEmpty()) {
+                                    "部分书源请求异常，可检查下方失败原因，或更换关键词重试。"
+                                } else {
+                                    "试试简化书名、搜索作者原名，或检查已启用的书源。"
+                                },
+                                palette = palette,
+                            )
+                            if (failedSections.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(22.dp))
+                                OnlineSearchFailedSourcesList(
+                                    failedSections = failedSections,
+                                    listRowDividerColor = listRowDividerColor,
+                                    palette = palette,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
-                    if (failedSections.isNotEmpty()) {
-                        item(key = "grouped_search_failed_summary") {
-                            val chevronRotation by animateFloatAsState(
-                                targetValue = if (failedExpanded) 90f else 0f,
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                label = "failedSourcesChevron",
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                            ) {
+                } else if (failedSections.isNotEmpty()) {
+                    item(key = "grouped_search_failed_summary") {
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (failedExpanded) 90f else 0f,
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                            label = "failedSourcesChevron",
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                    fadeOutSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                                )
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -649,7 +660,6 @@ internal fun OnlineGroupedSearchResultsView(
                     }
                 }
             }
-        }
         val groupedFadeAlpha by animateFloatAsState(
             targetValue = if (groupedScrolled) 1f else 0f,
             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),

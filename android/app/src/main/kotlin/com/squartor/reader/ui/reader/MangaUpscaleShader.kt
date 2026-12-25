@@ -1,5 +1,7 @@
 package com.squartor.reader.ui.reader
 
+import android.content.Context
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.BlendMode
@@ -18,10 +20,12 @@ import android.os.Build
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
@@ -35,10 +39,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -46,7 +53,10 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 /**
- * Real-time manga line-art enhancement presets for [Modifier.mangaRealtimeEnhance].
+ * Manga super-resolution presets:
+ * - [Off]: original decoded manga bitmap with zero extra GPU work.
+ * - [Performance]: 2x neural super-resolution via MIT-licensed ArtCNN `C4F16_DS` (GLES 3.1 compute).
+ * - [Quality]: 2x high-detail neural super-resolution via MIT-licensed ArtCNN `C4F32_DS`.
  */
 enum class MangaEnhancePreset(
     val label: String,
@@ -54,17 +64,19 @@ enum class MangaEnhancePreset(
     val storageKey: String,
 ) {
     Off("关", 0f, "off"),
-    Subtle("轻柔", 0.45f, "subtle"),
-    Standard("标准", 0.72f, "standard"),
-    Crisp("锐利", 0.95f, "crisp"),
+    Performance("性能", 0.72f, "performance"),
+    Quality("质量", 1.0f, "quality"),
     ;
 
     companion object {
         fun fromStorageKey(key: String?): MangaEnhancePreset {
-            val norm = key?.trim()?.lowercase() ?: return Standard
-            return entries.firstOrNull {
-                it.storageKey == norm || it.name.lowercase() == norm
-            } ?: Standard
+            val norm = key?.trim()?.lowercase() ?: return Performance
+            return when (norm) {
+                "off" -> Off
+                "performance", "subtle", "standard" -> Performance
+                "quality", "crisp" -> Quality
+                else -> Performance
+            }
         }
     }
 }
@@ -268,8 +280,8 @@ internal fun buildEnhancedMangaCacheKey(
 internal object MangaHardwareEnhancer {
     private val isRobolectricRuntime: Boolean = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
     private val cacheMaxKb: Int = minOf(
-        64 * 1024,
-        (Runtime.getRuntime().maxMemory() / 1024L / 6L).toInt().coerceAtLeast(24 * 1024),
+        96 * 1024,
+        (Runtime.getRuntime().maxMemory() / 1024L / 5L).toInt().coerceAtLeast(32 * 1024),
     )
     private val enhancedCache = object : LruCache<String, ImageBitmap>(cacheMaxKb) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
@@ -285,8 +297,95 @@ internal object MangaHardwareEnhancer {
         }
     }.asCoroutineDispatcher()
 
+    @Volatile
+    private var appAssets: AssetManager? = null
+    private val activeSessionGen = AtomicLong(0L)
+    private val interactionPaused = AtomicBoolean(false)
+    private val touchActive = AtomicBoolean(false)
+    private val quietUntilUptimeMs = AtomicLong(0L)
+
     // Owned strictly by `gpuDispatcher`'s single worker thread (reused to avoid per-page EGL init).
     private var workerRenderer: HardwareRenderer? = null
+    private val artCnnUpscaler = ArtCnnGles31Upscaler()
+
+    fun initAssets(context: Context) {
+        if (appAssets == null) {
+            appAssets = context.applicationContext.assets
+        }
+    }
+
+    suspend fun prewarmShadersOnIdle(
+        context: Context,
+        preset: MangaEnhancePreset,
+    ) {
+        if (preset == MangaEnhancePreset.Off || isRobolectricRuntime) return
+        initAssets(context)
+        val assets = appAssets ?: return
+        if (isGpuYieldRequested()) return
+        runCatching {
+            withContext(gpuDispatcher) {
+                if (isGpuYieldRequested()) return@withContext
+                artCnnUpscaler.prewarmModel(
+                    preset = preset,
+                    assets = assets,
+                    isPaused = { isGpuYieldRequested() },
+                )
+            }
+        }
+    }
+
+    fun isGpuYieldRequested(): Boolean {
+        if (interactionPaused.get() || touchActive.get()) return true
+        return android.os.SystemClock.uptimeMillis() < quietUntilUptimeMs.get()
+    }
+
+    fun extendQuietWindowMs(durationMs: Long) {
+        val target = android.os.SystemClock.uptimeMillis() + durationMs
+        while (true) {
+            val cur = quietUntilUptimeMs.get()
+            if (cur >= target) break
+            if (quietUntilUptimeMs.compareAndSet(cur, target)) break
+        }
+    }
+
+    /**
+     * Pauses new ArtCNN micro-strip submissions during active scroll/fling gestures so 144Hz
+     * HWUI rendering owns 100% of the Adreno GPU, then seamlessly resumes when scroll settles.
+     */
+    fun setInteractionPaused(paused: Boolean) {
+        interactionPaused.set(paused)
+        if (!paused) {
+            extendQuietWindowMs(140L)
+        }
+    }
+
+    /**
+     * Zero-latency touch guard: pauses ArtCNN at ACTION_DOWN (microsecond 0, before touch slop or
+     * HUD click dispatch) and holds a 900ms animation quiet window on ACTION_UP so HUD capsules,
+     * Aa/TOC/BookInfo/Gallery sheets, and SR segmented-pill springs settle completely at 144Hz
+     * without mid-flight Adreno GPU contention.
+     */
+    fun notifyUserTouchState(anyPointerDown: Boolean) {
+        touchActive.set(anyPointerDown)
+        if (!anyPointerDown) {
+            extendQuietWindowMs(900L)
+        }
+    }
+
+    /**
+     * Immediately aborts any in-flight ArtCNN micro-strips and clears queued bake completions so
+     * exiting the reader or switching presets never leaks background GPU work into lists/menus.
+     */
+    fun cancelAllPending(quietWindowMs: Long = 0L) {
+        interactionPaused.set(false)
+        touchActive.set(false)
+        if (quietWindowMs > 0L) {
+            extendQuietWindowMs(quietWindowMs)
+        }
+        activeSessionGen.incrementAndGet()
+        inFlight.values.forEach { it.complete(null) }
+        inFlight.clear()
+    }
 
     fun isRobolectric(): Boolean = isRobolectricRuntime
 
@@ -315,6 +414,9 @@ internal object MangaHardwareEnhancer {
 
     fun trimMemory(level: Int) {
         if (level < 10) return
+        if (level >= 20) {
+            artCnnUpscaler.requestReleaseScratchTextures()
+        }
         when {
             level >= 40 -> {
                 enhancedCache.evictAll()
@@ -353,6 +455,7 @@ internal object MangaHardwareEnhancer {
         getOrBake(
             cacheKey = cacheKey,
             sourceBitmap = sourceBitmap,
+            preset = preset,
             params = params,
         )
     }
@@ -360,9 +463,10 @@ internal object MangaHardwareEnhancer {
     suspend fun getOrBake(
         cacheKey: String,
         sourceBitmap: ImageBitmap,
+        preset: MangaEnhancePreset = MangaEnhancePreset.Performance,
         params: MangaUpscaleParams,
     ): ImageBitmap? {
-        if (!params.active || isRobolectricRuntime) return null
+        if (!params.active || preset == MangaEnhancePreset.Off || isRobolectricRuntime) return null
         enhancedCache.get(cacheKey)?.let { return it }
         if (failedKeys.contains(cacheKey)) return null
         val owned = CompletableDeferred<ImageBitmap?>()
@@ -371,12 +475,28 @@ internal object MangaHardwareEnhancer {
             return existing.await() ?: enhancedCache.get(cacheKey)
         }
         var baked: ImageBitmap? = null
+        val startGen = activeSessionGen.get()
         return try {
             baked = withContext(gpuDispatcher) {
+                artCnnUpscaler.releaseScratchOnWorkerIfNeeded()
+                if (activeSessionGen.get() != startGen) return@withContext null
                 enhancedCache.get(cacheKey)?.let { return@withContext it }
                 val androidBmp = runCatching { sourceBitmap.asAndroidBitmap() }.getOrNull()
                     ?: return@withContext null
-                val out = bakeSinglePageOnGpuWorker(androidBmp, params)
+                val assets = appAssets
+                val artCnnOut = if (assets != null) {
+                    artCnnUpscaler.upscale2x(
+                        sourceBitmap = androidBmp,
+                        preset = preset,
+                        assets = assets,
+                        shouldCancel = { activeSessionGen.get() != startGen },
+                        isPaused = { isGpuYieldRequested() },
+                    )?.asImageBitmap()
+                } else {
+                    null
+                }
+                if (activeSessionGen.get() != startGen) return@withContext null
+                val out = artCnnOut ?: bakeSinglePageOnGpuWorker(androidBmp, params)
                 if (out != null) {
                     enhancedCache.put(cacheKey, out)
                 } else {
@@ -486,6 +606,11 @@ internal fun rememberEnhancedMangaBitmap(
     sourceBitmap: ImageBitmap?,
     preset: MangaEnhancePreset,
 ): ImageBitmap? {
+    val context = LocalContext.current
+    remember(context) {
+        MangaHardwareEnhancer.initAssets(context)
+        true
+    }
     val density = LocalDensity.current.density
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
     val params = remember(preset, density, isRobolectric) {
@@ -508,30 +633,31 @@ internal fun rememberEnhancedMangaBitmap(
             heightPx = sourceBitmap.height,
         )
     }
+    val suspendForTransition = LocalSuspendMangaEnhanceShader.current
     val syncCached = remember(cacheKey) {
         MangaHardwareEnhancer.peek(cacheKey)
     }
-    val baked by produceState<ImageBitmap?>(
-        initialValue = syncCached,
-        cacheKey,
-        sourceBitmap,
-        params,
-    ) {
+    if (suspendForTransition) {
+        return syncCached ?: sourceBitmap
+    }
+    var bakedState by remember(cacheKey) { mutableStateOf<ImageBitmap?>(syncCached) }
+    LaunchedEffect(cacheKey, sourceBitmap, preset, params) {
         val hit = MangaHardwareEnhancer.peek(cacheKey)
         if (hit != null) {
-            value = hit
-            return@produceState
+            bakedState = hit
+            return@LaunchedEffect
         }
         val result = MangaHardwareEnhancer.getOrBake(
             cacheKey = cacheKey,
             sourceBitmap = sourceBitmap,
+            preset = preset,
             params = params,
         )
         if (result != null) {
-            value = result
+            bakedState = result
         }
     }
-    return baked ?: sourceBitmap
+    return bakedState ?: sourceBitmap
 }
 
 private object SharedMangaUpscaleEffectPool {
@@ -595,7 +721,7 @@ internal val LocalSuspendMangaEnhanceShader = compositionLocalOf { false }
  */
 fun Modifier.mangaRealtimeEnhance(
     enabled: Boolean,
-    strength: Float = MangaEnhancePreset.Standard.strength,
+    strength: Float = MangaEnhancePreset.Performance.strength,
     cacheKey: Any? = null,
     alphaProvider: (() -> Float)? = null,
 ): Modifier = composed {

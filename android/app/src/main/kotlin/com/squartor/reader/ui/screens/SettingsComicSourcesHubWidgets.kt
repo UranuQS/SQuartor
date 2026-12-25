@@ -1,11 +1,16 @@
 package com.squartor.reader.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -65,8 +70,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.ui.glass.LiquidGlassToggle
 import com.squartor.reader.ui.glass.resolveAppleCrispAccentInk
 import com.squartor.reader.ui.glass.resolveAppleSolidAccentFill
 import com.squartor.reader.ui.icons.SquartorIcons
@@ -137,93 +140,6 @@ internal fun classifySourceSubscriptionPayload(
         return SourceSubscriptionKind.VeneraComicScript
     }
     return SourceSubscriptionKind.Unknown
-}
-
-@Composable
-internal fun OnlineExtensionsToggleSection(
-    style: ReadingStyle,
-    onUpdateStyle: (ReadingStyle) -> Unit,
-    palette: AppPalette,
-) {
-    SettingsTonalSection(
-        header = "在线扩展",
-        palette = palette,
-    ) {
-        CompactExtensionToggleRow(
-            title = "在线漫画扩展",
-            checked = style.onlineComicExtensionEnabled,
-            palette = palette,
-            onCheckedChange = { enabled ->
-                onUpdateStyle(style.copy(onlineComicExtensionEnabled = enabled))
-            },
-        )
-        SettingsRowDivider(palette)
-        CompactExtensionToggleRow(
-            title = "在线轻小说扩展",
-            checked = style.onlineNovelExtensionEnabled,
-            palette = palette,
-            onCheckedChange = { enabled ->
-                onUpdateStyle(style.copy(onlineNovelExtensionEnabled = enabled))
-            },
-        )
-    }
-}
-
-@Composable
-internal fun CompactExtensionToggleRow(
-    title: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    palette: AppPalette,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val haptics = LocalHapticFeedback.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
-            .padding(horizontal = SquartorSpacing.Md, vertical = 7.dp),
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(SquartorSpacing.Xs))
-                .settingsSolidRowPressFeedback(
-                    enabled = true,
-                    palette = palette,
-                    tintOnPress = false,
-                    onClick = { onCheckedChange(!checked) },
-                ),
-        ) {
-            Text(
-                text = title,
-                color = palette.text,
-                style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    color = palette.muted,
-                    style = SquartorTypography.Caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        LiquidGlassToggle(
-            checked = checked,
-            onCheckedChange = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(it)
-            },
-            palette = palette,
-        )
-    }
 }
 
 @Composable
@@ -669,13 +585,23 @@ internal fun ComicSourcesHubNavRow(
             modifier = Modifier.weight(1f),
         )
         if (trailingText.isNotEmpty()) {
-            Text(
-                text = trailingText,
-                color = settingsSecondaryTextColor(palette),
-                style = SquartorTypography.Subhead.tabularNumbers().copy(fontWeight = FontWeight.Normal),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            AnimatedContent(
+                targetState = trailingText,
+                transitionSpec = {
+                    fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(120, easing = FastOutSlowInEasing))
+                },
+                contentAlignment = Alignment.CenterEnd,
+                label = "hubNavRowTrailingText",
+            ) { animatedTrailing ->
+                Text(
+                    text = animatedTrailing,
+                    color = settingsSecondaryTextColor(palette),
+                    style = SquartorTypography.Subhead.tabularNumbers().copy(fontWeight = FontWeight.Normal),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (showChevron) {
             Icon(
@@ -831,7 +757,11 @@ internal fun SettingsCardInlineUrlInputRow(
         ) {
             Text(
                 text = submitLabel,
-                color = if (canSubmit) Color.White else palette.text.copy(alpha = SquartorSurfaces.DisabledAlpha),
+                color = if (canSubmit) {
+                    com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(solidAccentFill)
+                } else {
+                    palette.text.copy(alpha = SquartorSurfaces.DisabledAlpha)
+                },
                 style = SquartorTypography.Caption.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 softWrap = false,

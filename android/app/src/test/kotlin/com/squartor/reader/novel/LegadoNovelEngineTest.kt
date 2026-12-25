@@ -291,7 +291,11 @@ class LegadoNovelEngineTest {
             )
             val decoded = BookEntry.fromJson(book.toJson())
             assertEquals(BookFormat.webNovel, decoded.format)
-            assertEquals("在线轻小说", decoded.formatLabel)
+            assertEquals("JSON API 轻小说源", decoded.formatLabel)
+            assertEquals(
+                "在线轻小说",
+                decoded.copy(remoteNovelMeta = decoded.remoteNovelMeta?.copy(sourceName = "   ")).formatLabel,
+            )
             assertEquals(meta, decoded.remoteNovelMeta)
         } finally {
             tmpRoot.deleteRecursively()

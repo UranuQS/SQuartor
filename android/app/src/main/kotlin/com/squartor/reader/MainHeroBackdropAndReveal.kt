@@ -464,24 +464,131 @@ internal fun MainReaderPrewarmEffects(
         palette,
     ) {
         if (isRobolectric || !readyForInitialPrewarm || activeReaderBookIdState.value != null) return@LaunchedEffect
-        // First: cheaply pre-blur the top Hero online comic's Detail header off-thread (~3ms)
-        // right after launch settles so tapping the center Hero card immediately hits a warm blurred header!
-        val topOnlineMeta = ambientHeroBook?.remoteComicMeta
-        if (ambientHeroBook != null && topOnlineMeta != null) {
+        // First: cheaply pre-blur the top Hero + visible recent online comics' Detail headers
+        // off-thread (~3ms each using software raw covers -> 0 HWUI RenderThread copyHWBitmapInto!)
+        // right after launch settles, then pre-bake Detail's GPU waterfall backdrop on SquartorGpuBaker
+        // for the top 2 visible Home online books (using the exact `getThumb` bitmap identity passed
+        // by `onlineComicDetailFirstLaunchTracker`) so cold-tapping Home Hero / Recent #1 hits warm
+        // HardwareBitmaps with 0ms GPU queue contention during Hero takeoff!
+        val homeOnlineBlurTargets = buildList {
+            if (ambientHeroBook?.remoteComicMeta != null || ambientHeroBook?.remoteNovelMeta != null) {
+                add(ambientHeroBook)
+            }
+            AppViewModel.sortRecentBooks(books).take(4).forEach { b ->
+                if ((b.remoteComicMeta != null || b.remoteNovelMeta != null) && none { it.id == b.id }) add(b)
+            }
+        }
+        if (homeOnlineBlurTargets.isNotEmpty()) {
             delay(24L)
-            val prewarmKey = "${topOnlineMeta.sourceKey}::${topOnlineMeta.comicId}"
-            if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
-                val bmp = CoverAssetCache.getThumb(ambientHeroBook.id)?.asAndroidBitmap()
-                    ?: CoverAssetCache.getRawCoverBitmap(ambientHeroBook.id)
-                if (bmp != null && !bmp.isRecycled) {
-                    withContext(Dispatchers.Default) {
-                        com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, bmp)
+            withContext(Dispatchers.Default) {
+                for (onlineBook in homeOnlineBlurTargets) {
+                    if (AppInteractionQuietGate.isInteractionBusy()) break
+                    val comicMeta = onlineBook.remoteComicMeta
+                    val novelMeta = onlineBook.remoteNovelMeta
+                    val prewarmKey = when {
+                        comicMeta != null -> "${comicMeta.sourceKey}::${comicMeta.comicId}"
+                        novelMeta != null -> "${novelMeta.sourceUrl}::${novelMeta.bookUrl}"
+                        else -> continue
+                    }
+                    if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
+                        val bmp = CoverAssetCache.getRawCoverBitmap(onlineBook.id)
+                            ?: CoverAssetCache.getThumb(onlineBook.id)?.asAndroidBitmap()
+                        if (bmp != null && !bmp.isRecycled) {
+                            com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, bmp)
+                        }
+                    }
+                }
+            }
+            val (winWFloat, winHFloat) = resolveRootSizePx()
+            val winWPx = winWFloat.roundToInt()
+            val winHPx = winHFloat.roundToInt()
+            if (winWPx > 2 && winHPx > 2 && !AppInteractionQuietGate.isInteractionBusy()) {
+                val winWDp = with(rootDensity) { winWPx.toDp() }
+                val winHDp = with(rootDensity) { winHPx.toDp() }
+                val coverWDp = (winWDp * 0.347f).coerceIn(126.dp, 144.dp)
+                val metrics = com.squartor.reader.ui.screens.computeDetailLayout1HeaderMetrics(
+                    windowHeightDp = winHDp,
+                    topInset = preloadSafeTopDp,
+                    heroCoverWidthDp = coverWDp,
+                )
+                val backdropMetrics = com.squartor.reader.ui.screens.computeDetailBackdropAndWaveMetrics(
+                    windowHeightDp = winHDp,
+                    headerMetrics = metrics,
+                    heroCoverWidthDp = coverWDp,
+                )
+                val fixedHPx = with(rootDensity) { backdropMetrics.fixedBackdropHeightDp.roundToPx() }
+                val waveAnchorPx = with(rootDensity) { metrics.waterfallBackdropHeightDp.toPx() }
+                val waveLayerHPx = with(rootDensity) { backdropMetrics.waveCurtainHeightDp.roundToPx() }
+                val meltStartYPx = with(rootDensity) { backdropMetrics.meltStartYDp.toPx() }
+                val floorEndYPx = with(rootDensity) { backdropMetrics.floorEndYDp.toPx() }
+                val filterMode = glassReadingStyle.activeWaterfallFilter(palette.isLight)
+                val transitionStyle = glassReadingStyle.activeWaterfallTransitionStyle(palette.isLight)
+                for (onlineBook in homeOnlineBlurTargets.take(2)) {
+                    if (AppInteractionQuietGate.isInteractionBusy()) break
+                    val comicMeta = onlineBook.remoteComicMeta
+                    val novelMeta = onlineBook.remoteNovelMeta
+                    val prewarmKey = when {
+                        comicMeta != null -> "${comicMeta.sourceKey}::${comicMeta.comicId}"
+                        novelMeta != null -> "${novelMeta.sourceUrl}::${novelMeta.bookUrl}"
+                        else -> continue
+                    }
+                    val detailBmp = CoverAssetCache.getThumb(onlineBook.id)?.asAndroidBitmap()
+                        ?: onlineBook.coverPath?.takeIf { it.isNotBlank() }?.let {
+                            com.squartor.reader.ui.screens.CoverBitmapCache.get(it)?.asAndroidBitmap()
+                        }
+                        ?: CoverAssetCache.getRawCoverBitmap(onlineBook.id)
+                    if (detailBmp != null && !detailBmp.isRecycled) {
+                        val rawColor = com.squartor.reader.ui.screens.OnlineComicCoverAccentCache.peekOrSeed(
+                            key = prewarmKey,
+                            seedColor = CoverAssetCache.getExtractedCoverColor(onlineBook),
+                            bitmap = detailBmp,
+                        )
+                        val seedColor = com.squartor.reader.ui.screens.resolveOnlineComicAccentTokens(
+                            rawCoverColor = rawColor,
+                            palette = palette,
+                        ).primarySolidBg
+                        com.squartor.reader.ui.glass.prewarmDetailWaterfallBackdrop(
+                            coverBitmap = detailBmp,
+                            widthPx = winWPx,
+                            heightPx = fixedHPx,
+                            waveAnchorPx = waveAnchorPx,
+                            density = rootDensity.density,
+                            seedColor = seedColor,
+                            canvasBg = palette.unifiedCanvasBackground,
+                            isLight = palette.isLight,
+                            filterMode = filterMode,
+                            glassBlurLevel = glassReadingStyle.glassBlurLevel,
+                            waveLayerHeightPx = waveLayerHPx,
+                            meltStartYPx = meltStartYPx,
+                            floorEndYPx = floorEndYPx,
+                            glassDistortionLevel = glassReadingStyle.glassDistortionLevel,
+                            transitionStyle = transitionStyle,
+                        )
                     }
                 }
             }
         }
-        delay(900L)
+        delay(1_900L)
+        AppInteractionQuietGate.awaitQuiet(
+            extraReady = {
+                !isThemeRevealingState.value &&
+                    !isTabPagerTransitioningState.value &&
+                    activeReaderBookIdState.value == null
+            },
+        )
         if (isThemeRevealingState.value || isTabPagerTransitioningState.value || activeReaderBookIdState.value != null) return@LaunchedEffect
+        val activeArtCnnPreset = com.squartor.reader.ui.reader.MangaEnhancePreset.fromStorageKey(style.mangaEnhancePreset)
+        if (activeArtCnnPreset != com.squartor.reader.ui.reader.MangaEnhancePreset.Off) {
+            // Silently compile ArtCNN EGL14 compute shaders + upload small UBO weights while Home
+            // is idle so the very first manga entry + HUD pop has zero cold shader-compile stalls.
+            com.squartor.reader.ui.reader.MangaHardwareEnhancer.prewarmShadersOnIdle(
+                context = context,
+                preset = activeArtCnnPreset,
+            )
+            if (isThemeRevealingState.value || isTabPagerTransitioningState.value || activeReaderBookIdState.value != null) {
+                return@LaunchedEffect
+            }
+        }
         val recentCandidates = buildList {
             if (ambientHeroBook != null) add(ambientHeroBook)
             AppViewModel.sortRecentBooks(books).take(4).forEach { b ->
@@ -491,6 +598,13 @@ internal fun MainReaderPrewarmEffects(
         val (screenW, screenH) = resolveRootSizePx()
         val usesCoverTheme = style.themeColorSource == ThemeColorSource.bookCover
         for (candidate in recentCandidates) {
+            AppInteractionQuietGate.awaitQuiet(
+                extraReady = {
+                    activeReaderBookIdState.value == null &&
+                        !isThemeRevealingState.value &&
+                        !isTabPagerTransitioningState.value
+                },
+            )
             if (activeReaderBookIdState.value != null || isThemeRevealingState.value || isTabPagerTransitioningState.value) return@LaunchedEffect
             val chCount = candidate.chapters.size.coerceAtLeast(1)
             val chIdx = candidate.currentChapterIndex.coerceIn(0, chCount - 1)
@@ -529,7 +643,12 @@ internal fun MainReaderPrewarmEffects(
                 }
                 continue
             }
-            val effectiveCandidateStyle = style.applyOverride(candidate.readingOverride)
+            val candidateIsManga = candidate.format == BookFormat.pdf ||
+                com.squartor.reader.data.BookMangaDetector.isMangaBook(candidate)
+            val effectiveCandidateStyle = style.effectiveStyleForMedia(
+                isManga = candidateIsManga,
+                override = candidate.readingOverride,
+            )
             val effectiveReaderPalette = if (usesCoverTheme) {
                 val bookSeed = CoverAssetCache.getExtractedCoverColor(candidate)
                     ?: dynamicSeed
@@ -903,8 +1022,6 @@ internal fun HeroLandingChromeDecorationLayer(
     resolveHeroSeriesClipRect: () -> Rect?,
 ) {
     val seriesClipCornerPx = with(rootDensity) { 26.dp.toPx() }
-    val heroRimStrokeNormalPx = with(rootDensity) { 0.7.dp.toPx() }
-    val heroRimStrokeSeriesPx = with(rootDensity) { 0.5.dp.toPx() }
     val seriesClipPath = remember { Path() }
     val heroChromeClipPath = remember { Path() }
     val scratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
@@ -1037,35 +1154,6 @@ internal fun HeroLandingChromeDecorationLayer(
                             }
                         }
                     }
-                    val (rimColor, rimWidth) = when {
-                        isReadingNowRecentLanding -> (
-                            if (isLight) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
-                            ) to heroRimStrokeSeriesPx
-                        isRecentReadingLanding -> (
-                            if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
-                            ) to heroRimStrokeSeriesPx
-                        isSeriesGridLanding -> (
-                            if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
-                            ) to heroRimStrokeSeriesPx
-                        isSeriesListLanding -> (
-                            if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.16f)
-                            ) to with(rootDensity) { 0.6.dp.toPx() }
-                        else -> (
-                            if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.18f)
-                            ) to heroRimStrokeNormalPx
-                    }
-                    val rimHalf = rimWidth * 0.5f
-                    val innerCorner = (curCornerPx - rimHalf).coerceAtLeast(0f)
-                    drawRoundRect(
-                        color = rimColor.copy(alpha = rimColor.alpha * chromeReveal),
-                        topLeft = Offset(curLeft + rimHalf, curTop + rimHalf),
-                        size = Size(
-                            (curW - rimWidth).coerceAtLeast(1f),
-                            (curH - rimWidth).coerceAtLeast(1f),
-                        ),
-                        cornerRadius = CornerRadius(innerCorner, innerCorner),
-                        style = Stroke(width = rimWidth),
-                    )
                 }
 
                 val modalClipRect = resolveHeroSeriesClipRect()

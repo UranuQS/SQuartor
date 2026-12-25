@@ -339,9 +339,16 @@ object WebNovelStreamEngine {
     ): BookEntry {
         val bookId = existingBook?.id ?: stableBookId(details.summary.sourceUrl, details.summary.bookUrl)
         val bookDir = File(File(context.applicationContext.filesDir, "books"), bookId).apply { mkdirs() }
-        var resolvedCoverPath = existingBook?.coverPath?.takeIf { File(it).exists() }
+        val freshCoverUrl = details.coverUrl.ifBlank { details.summary.coverUrl }.trim()
+        val expectedCoverName = com.squartor.reader.ui.state.onlineCoverFileNameForUrl(freshCoverUrl)
+        val existingCoverFile = existingBook?.coverPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        val existingCoverStillValid = existingCoverFile != null &&
+            existingCoverFile.isFile &&
+            existingCoverFile.length() > 64L &&
+            (freshCoverUrl.isBlank() || existingCoverFile.name == expectedCoverName)
+        var resolvedCoverPath = if (existingCoverStillValid) existingCoverFile.absolutePath else null
         if (resolvedCoverPath == null && coverBitmap != null && !coverBitmap.isRecycled) {
-            val outFile = File(bookDir, "cover.jpg")
+            val outFile = File(bookDir, expectedCoverName)
             runCatching {
                 val sw = if (coverBitmap.config == Bitmap.Config.HARDWARE) {
                     coverBitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -351,9 +358,17 @@ object WebNovelStreamEngine {
                 if (sw != null) {
                     outFile.outputStream().use { os -> sw.compress(Bitmap.CompressFormat.JPEG, 90, os) }
                     if (sw !== coverBitmap) sw.recycle()
-                    if (outFile.exists() && outFile.length() > 64L) resolvedCoverPath = outFile.absolutePath
+                    if (outFile.exists() && outFile.length() > 64L) {
+                        if (existingCoverFile != null && existingCoverFile.absolutePath != outFile.absolutePath) {
+                            runCatching { existingCoverFile.delete() }
+                        }
+                        resolvedCoverPath = outFile.absolutePath
+                    }
                 }
             }
+        }
+        if (resolvedCoverPath == null) {
+            resolvedCoverPath = existingBook?.coverPath?.takeIf { File(it).isFile }
         }
         val readableChapters = details.chapters.filter { !it.isVolume && it.url.isNotBlank() }
         val hasVolumes = readableChapters.any { !it.volumeTitle.isNullOrBlank() }

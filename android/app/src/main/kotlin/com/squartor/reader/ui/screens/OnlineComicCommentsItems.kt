@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
+import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,10 +58,21 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.displayAppZh
 import kotlinx.coroutines.flow.first
 
+internal data class CommentRepliesThreadState(
+    val expanded: Boolean = false,
+    val loading: Boolean = false,
+    val loadingMore: Boolean = false,
+    val error: String? = null,
+    val replies: List<VeneraComicComment> = emptyList(),
+    val page: Int = 0,
+    val maxPage: Int = 1,
+)
+
 /**
  * Single virtualized comment row rendered directly inside Detail's `LazyColumn`:
  * preserves full-width edge-to-edge highlight between dividers, lazy avatar fetch,
- * collapsible quote block, and off-screen-capable jump-to-parent scroll.
+ * collapsible quote block, inline expandable nested reply thread (楼中楼),
+ * and off-screen-capable jump-to-parent scroll.
  */
 @Suppress("UNUSED_PARAMETER")
 @Composable
@@ -79,6 +93,9 @@ internal fun OnlineComicCommentRowItem(
     isDark: Boolean,
     dividerColor: Color,
     onJumpToParent: ((Int) -> Unit)?,
+    repliesThread: CommentRepliesThreadState? = null,
+    onToggleReplies: (() -> Unit)? = null,
+    onLoadMoreReplies: (() -> Unit)? = null,
     rowModifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -326,20 +343,317 @@ internal fun OnlineComicCommentRowItem(
                 )
             }
 
-            val footerMeta = buildList {
-                if (cm.score != null && cm.score > 0) add("♥ ${cm.score}")
-                if (cm.replyCount != null && cm.replyCount > 0) add("${cm.replyCount} 条回复")
-            }.joinToString("  ·  ")
-            if (footerMeta.isNotEmpty()) {
+            val hasScore = cm.score != null && cm.score > 0
+            val replyCount = cm.replyCount?.takeIf { it > 0 } ?: 0
+            val canExpandReplies = replyCount > 0 && onToggleReplies != null && cm.id.isNotBlank()
+            val repliesExpanded = repliesThread?.expanded == true
+            if (hasScore || replyCount > 0) {
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = footerMeta,
-                    color = palette.muted.copy(alpha = 0.85f),
-                    fontSize = 11.5.sp,
-                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(start = 4.dp),
+                ) {
+                    if (hasScore) {
+                        Text(
+                            text = "♥ ${cm.score}",
+                            color = palette.muted.copy(alpha = 0.85f),
+                            fontSize = 11.5.sp,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    if (hasScore && replyCount > 0) {
+                        Text(
+                            text = "·",
+                            color = palette.muted.copy(alpha = 0.52f),
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                    if (replyCount > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .then(
+                                    if (canExpandReplies) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleReplies.invoke()
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = if (repliesExpanded) "收起回复" else "$replyCount 条回复",
+                                color = if (canExpandReplies) accentOnGlass.copy(alpha = 0.90f) else palette.muted.copy(alpha = 0.85f),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (canExpandReplies) FontWeight.Medium else FontWeight.Normal,
+                                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                            if (canExpandReplies) {
+                                Icon(
+                                    imageVector = if (repliesExpanded) SquartorIcons.ChevronUp else SquartorIcons.ChevronDown,
+                                    contentDescription = if (repliesExpanded) "收起回复" else "展开回复",
+                                    tint = accentOnGlass.copy(alpha = 0.86f),
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (canExpandReplies) {
+                val railColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                        ),
+                ) {
+                    if (repliesThread != null && repliesThread.expanded) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .drawBehind {
+                                    val barW = 2.dp.toPx()
+                                    drawRoundRect(
+                                        color = railColor,
+                                        topLeft = Offset(3.dp.toPx(), 2.dp.toPx()),
+                                        size = Size(barW, (size.height - 4.dp.toPx()).coerceAtLeast(8.dp.toPx())),
+                                        cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f),
+                                    )
+                                }
+                                .padding(start = 13.dp, top = 2.dp, bottom = 2.dp),
+                        ) {
+                            when {
+                                repliesThread.loading && repliesThread.replies.isEmpty() -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        modifier = Modifier.padding(vertical = 4.dp),
+                                    ) {
+                                        LiquidGlassActivityIndicator(
+                                            color = accent,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "正在加载回复…",
+                                            color = palette.muted.copy(alpha = 0.84f),
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                                repliesThread.error != null && repliesThread.replies.isEmpty() -> {
+                                    Text(
+                                        text = "回复加载失败，轻点重试",
+                                        color = accentOnGlass,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onLoadMoreReplies?.invoke()
+                                            }
+                                            .padding(vertical = 4.dp),
+                                    )
+                                }
+                                repliesThread.replies.isEmpty() -> {
+                                    Text(
+                                        text = "暂无更多回复",
+                                        color = palette.muted.copy(alpha = 0.78f),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(vertical = 2.dp),
+                                    )
+                                }
+                                else -> {
+                                    repliesThread.replies.forEach { reply ->
+                                        OnlineComicSubReplyItem(
+                                            reply = reply,
+                                            sourceKey = sourceKey,
+                                            repo = repo,
+                                            palette = palette,
+                                            isDark = isDark,
+                                            authorTextColor = authorTextColor,
+                                            bubbleBg = bubbleBaseBg,
+                                        )
+                                    }
+                                    val hasMoreReplies = repliesThread.page < repliesThread.maxPage
+                                    if (repliesThread.loadingMore) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+                                        ) {
+                                            LiquidGlassActivityIndicator(
+                                                color = accent,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                            Text(
+                                                text = "正在加载更多回复…",
+                                                color = palette.muted.copy(alpha = 0.82f),
+                                                fontSize = 11.5.sp,
+                                            )
+                                        }
+                                    } else if (repliesThread.error != null) {
+                                        Text(
+                                            text = "加载更多失败，轻点重试",
+                                            color = accentOnGlass,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                ) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onLoadMoreReplies?.invoke()
+                                                }
+                                                .padding(vertical = 2.dp),
+                                        )
+                                    } else if (hasMoreReplies) {
+                                        Text(
+                                            text = "查看更多回复",
+                                            color = accentOnGlass.copy(alpha = 0.90f),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                ) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onLoadMoreReplies?.invoke()
+                                                }
+                                                .padding(vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineComicSubReplyItem(
+    reply: VeneraComicComment,
+    sourceKey: String,
+    repo: VeneraSourceRepository,
+    palette: AppPalette,
+    isDark: Boolean,
+    authorTextColor: Color,
+    bubbleBg: Color,
+) {
+    val avatarUrl = reply.avatar?.trim().orEmpty()
+    val cachedAvatar = remember(sourceKey, avatarUrl) {
+        if (avatarUrl.isEmpty()) null else repo.getCachedCoverBitmap(sourceKey, avatarUrl)
+    }
+    var loadedAvatar by remember(sourceKey, avatarUrl) { mutableStateOf(cachedAvatar) }
+    LaunchedEffect(sourceKey, avatarUrl) {
+        if (avatarUrl.isNotEmpty() && loadedAvatar == null) {
+            loadedAvatar = repo.loadCoverBitmap(sourceKey, avatarUrl)
+        }
+    }
+    val formattedTime = remember(reply.time) {
+        reply.time?.takeIf { it.isNotBlank() }?.let { formatComicCommentTime(it) }.orEmpty()
+    }
+    val subBubbleShape = remember {
+        RoundedCornerShape(topStart = 4.dp, topEnd = 12.dp, bottomEnd = 12.dp, bottomStart = 12.dp)
+    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)),
+            ) {
+                val bmp = loadedAvatar
+                if (bmp != null && !bmp.isRecycled) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        text = reply.userName.trim().take(1).ifEmpty { "读" },
+                        color = palette.text.copy(alpha = 0.78f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Text(
+                text = reply.userName.displayAppZh(),
+                color = authorTextColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (formattedTime.isNotEmpty()) {
+                Text(
+                    text = formattedTime,
+                    color = palette.muted.copy(alpha = 0.76f),
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
+        }
+        Box(
+            modifier = Modifier
+                .padding(start = 29.dp)
+                .clip(subBubbleShape)
+                .background(bubbleBg)
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+        ) {
+            Text(
+                text = reply.content.displayAppZh(),
+                color = palette.text,
+                fontSize = 13.5.sp,
+                lineHeight = 19.5.sp,
+            )
+        }
+        if (reply.score != null && reply.score > 0) {
+            Text(
+                text = "♥ ${reply.score}",
+                color = palette.muted.copy(alpha = 0.80f),
+                fontSize = 10.5.sp,
+                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier.padding(start = 33.dp),
+            )
         }
     }
 }

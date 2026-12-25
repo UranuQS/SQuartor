@@ -254,6 +254,7 @@ internal class LiquidGlassPopupDriver(
     private val glasmioMotion = GlasmioLiquidMenuMorphMotion()
     private var glasmioInitialOpen: Boolean = initiallyOpen
     private var glasmioRetargetedForGoal: Boolean = initiallyOpen
+    private var glasmioCloseAnchorHandoffApplied: Boolean = false
     // Stretch mode liquid-neck springs + recorded rewind buffer
     private val bridgeSpring = PopupSpring(0f, 0f)
     private val recoilSpring = PopupSpring(0f, 0f)
@@ -310,7 +311,11 @@ internal class LiquidGlassPopupDriver(
             LiquidGlassPopupOpening.DetachedPop -> openSpring.x.coerceIn(0f, 1f)
         }
 
-    fun requestGoal(goalOpen: Boolean, instant: Boolean = false) {
+    fun requestGoal(
+        goalOpen: Boolean,
+        instant: Boolean = false,
+        closeAnchorRect: Rect? = null,
+    ) {
         if (instant) {
             snapState(goalOpen)
             return
@@ -320,9 +325,19 @@ internal class LiquidGlassPopupDriver(
         if (goalChanged || needsStart) {
             lastGoal = goalOpen
             if (opening == LiquidGlassPopupOpening.Grow) {
+                if (goalOpen) {
+                    glasmioCloseAnchorHandoffApplied = false
+                }
                 if (!glasmioMotion.initialized) {
                     glasmioRetargetedForGoal = false
                 } else if (goalChanged || !glasmioRetargetedForGoal || glasmioMotion.isExpandedGoal != goalOpen) {
+                    if (!goalOpen && !glasmioCloseAnchorHandoffApplied) {
+                        val handoff = closeAnchorRect?.takeIf { !it.isEmpty }
+                        if (handoff != null && handoff != glasmioMotion.sourceBounds) {
+                            glasmioMotion.retargetCloseSource(handoff)
+                        }
+                        glasmioCloseAnchorHandoffApplied = true
+                    }
                     glasmioMotion.retarget(goalOpen)
                     glasmioRetargetedForGoal = true
                 }
@@ -369,6 +384,29 @@ internal class LiquidGlassPopupDriver(
     }
 
     /**
+     * Synchronously shifts the closing coordinate frame inside Layout on Frame N when an anchor's
+     * parent container scrolls, avoiding 1-frame draw lag without mutating Compose snapshot state.
+     */
+    fun syncClosingAnchorInLayout(
+        anchorRect: Rect?,
+        closeAnchorRect: Rect? = null,
+    ) {
+        if (opening != LiquidGlassPopupOpening.Grow || lastGoal || isSettledClosed) return
+        if (!glasmioMotion.initialized) return
+        val handoff = closeAnchorRect?.takeIf { !it.isEmpty }
+        if (handoff != null && !glasmioCloseAnchorHandoffApplied) {
+            if (handoff != glasmioMotion.sourceBounds) {
+                glasmioMotion.retargetCloseSource(handoff)
+            }
+            glasmioCloseAnchorHandoffApplied = true
+            return
+        }
+        val effectiveAnchor = handoff ?: anchorRect
+        if (effectiveAnchor == null || effectiveAnchor.isEmpty) return
+        glasmioMotion.updateSource(effectiveAnchor, through = effectiveAnchor, allowScrollSnap = false)
+    }
+
+    /**
      * Advance physics by [rawDtSec] seconds. Returns `true` if another frame is needed.
      */
     fun step(
@@ -380,6 +418,7 @@ internal class LiquidGlassPopupDriver(
         targetRect: Rect?,
         density: Float,
         panelRadiusPx: Float = 24f * density,
+        closeAnchorRect: Rect? = null,
     ): Boolean {
         if (instant) {
             snapState(goalOpen)
@@ -390,9 +429,18 @@ internal class LiquidGlassPopupDriver(
         if (goalOpen) {
             landedClosed = false
             isSettledClosed = false
+            glasmioCloseAnchorHandoffApplied = false
         }
         val stillMoving = when (opening) {
-            LiquidGlassPopupOpening.Grow -> stepGrow(dt, goalOpen, anchorRect, targetRect, panelRadiusPx, density)
+            LiquidGlassPopupOpening.Grow -> stepGrow(
+                dt = dt,
+                goalOpen = goalOpen,
+                anchorRect = anchorRect,
+                closeAnchorRect = closeAnchorRect,
+                targetRect = targetRect,
+                panelRadiusPx = panelRadiusPx,
+                density = density,
+            )
             LiquidGlassPopupOpening.Stretch -> stepStretch(dt, goalOpen, itemCount, anchorRect, targetRect, density)
             LiquidGlassPopupOpening.DetachedPop -> stepDetachedPop(dt, goalOpen)
         }
@@ -405,11 +453,17 @@ internal class LiquidGlassPopupDriver(
         dt: Float,
         goalOpen: Boolean,
         anchorRect: Rect?,
+        closeAnchorRect: Rect?,
         targetRect: Rect?,
         panelRadiusPx: Float,
         density: Float,
     ): Boolean {
-        if (anchorRect == null || targetRect == null || anchorRect.isEmpty || targetRect.isEmpty) {
+        val effectiveAnchor = if (!goalOpen) {
+            closeAnchorRect?.takeIf { !it.isEmpty } ?: anchorRect
+        } else {
+            anchorRect
+        }
+        if (effectiveAnchor == null || targetRect == null || effectiveAnchor.isEmpty || targetRect.isEmpty) {
             if (!goalOpen && !glasmioMotion.initialized) {
                 openSpring.snapTo(0f)
                 landedClosed = true
@@ -419,14 +473,14 @@ internal class LiquidGlassPopupDriver(
             return true
         }
         val d = density.coerceAtLeast(1f)
-        val opensAbove = targetRect.center.y < anchorRect.center.y
+        val opensAbove = targetRect.center.y < effectiveAnchor.center.y
         if (!glasmioMotion.initialized) {
             glasmioMotion.initialize(
-                source = anchorRect,
+                source = effectiveAnchor,
                 target = targetRect,
                 targetRadius = panelRadiusPx,
                 density = d,
-                through = anchorRect,
+                through = effectiveAnchor,
                 largeSheetMode = largeSheetMode,
             )
             glasmioMotion.setOpeningDirection(opensAbove)
@@ -443,7 +497,18 @@ internal class LiquidGlassPopupDriver(
                     glasmioMotion.updateTarget(targetRect, panelRadiusPx)
                 }
             } else {
-                glasmioMotion.updateSource(anchorRect, through = anchorRect)
+                val handoff = closeAnchorRect?.takeIf { !it.isEmpty }
+                if (handoff != null && !glasmioCloseAnchorHandoffApplied) {
+                    if (handoff != glasmioMotion.sourceBounds) {
+                        glasmioMotion.retargetCloseSource(handoff)
+                    }
+                    glasmioCloseAnchorHandoffApplied = true
+                } else if (glasmioMotion.updateSource(effectiveAnchor, through = effectiveAnchor, allowScrollSnap = true)) {
+                    openSpring.snapTo(0f)
+                    landedClosed = true
+                    isSettledClosed = true
+                    return false
+                }
             }
         }
         if (!glasmioRetargetedForGoal || glasmioMotion.isExpandedGoal != goalOpen) {
@@ -914,9 +979,8 @@ internal class LiquidGlassPopupDriver(
         } else {
             0f
         }
-        // Keep optical defocus restrained (<= 2.6dp) on large Reader sheets, while compact Grow menus
-        // restore native Glasmio additive `contentBlur + portalBlur` (4dp + 4dp = 8dp) liquid optical
-        // defocus on both opening emergence and closing absorption; clear source blur early before handoff.
+        // Reader sheets opt into native additive defocus (up to 8dp). The 2.6dp content cap
+        // applies only when native optics are disabled, independently of largeSheetMode.
         val portalBlurPx = f.portalBlur * transitionOptics
         val contentBlurDp = if (!enableNativeOptics) {
             (maxOf(f.contentBlur, portalBlurPx * 0.55f) / d).coerceIn(0f, 2.6f)
@@ -1107,6 +1171,7 @@ internal fun rememberLiquidGlassPopupDriver(
     itemCount: Int,
     anchorRectProvider: () -> Rect?,
     targetRectProvider: () -> Rect?,
+    closeAnchorRectProvider: (() -> Rect?)? = null,
     densityVal: Float,
     panelRadiusPx: Float = 24f * densityVal,
     largeSheetMode: Boolean = false,
@@ -1125,6 +1190,7 @@ internal fun rememberLiquidGlassPopupDriver(
     val latestInstant by rememberUpdatedState(instant)
     val latestItemCount by rememberUpdatedState(itemCount)
     val latestAnchorProvider by rememberUpdatedState(anchorRectProvider)
+    val latestCloseAnchorProvider by rememberUpdatedState(closeAnchorRectProvider)
     val latestTargetProvider by rememberUpdatedState(targetRectProvider)
     val latestDensity by rememberUpdatedState(densityVal)
     val latestPanelRadiusPx by rememberUpdatedState(panelRadiusPx)
@@ -1134,7 +1200,11 @@ internal fun rememberLiquidGlassPopupDriver(
     // live spring velocities without waiting for LaunchedEffect cancellation/relaunch.
     SideEffect {
         val wasSettledClosed = driver.isSettledClosed
-        driver.requestGoal(goalOpen = visible, instant = instant)
+        driver.requestGoal(
+            goalOpen = visible,
+            instant = instant,
+            closeAnchorRect = latestCloseAnchorProvider?.invoke(),
+        )
         if (!visible && !wasSettledClosed && driver.isSettledClosed) {
             latestOnSettledClosedSync?.invoke()
         }
@@ -1167,6 +1237,7 @@ internal fun rememberLiquidGlassPopupDriver(
                                 targetRect = latestTargetProvider(),
                                 density = latestDensity,
                                 panelRadiusPx = latestPanelRadiusPx,
+                                closeAnchorRect = latestCloseAnchorProvider?.invoke(),
                             )
                             if (!latestVisible && !wasSettledClosed && driver.isSettledClosed) {
                                 latestOnSettledClosedSync?.invoke()

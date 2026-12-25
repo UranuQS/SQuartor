@@ -153,11 +153,12 @@ internal fun SharedTopRightActionCapsule(
         }
     }
     val anyOnlineExtensionEnabled = homeSearchFlipHost?.anyOnlineExtensionEnabled == true
-    val useTab0WashInk = isLight &&
+    val tab0WashAllowed = isLight &&
         readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
-    val useTab1WashInk = useTab0WashInk && host.tab1WaterfallTopActive
+    val useTab0WashInk = tab0WashAllowed && host.tab0HasWaterfallCovers
+    val useTab1WashInk = tab0WashAllowed && host.tab1WaterfallTopActive
     val tab1FallbackWashFrac by animateFloatAsState(
         targetValue = if (useTab1WashInk) 1f else 0f,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -313,7 +314,8 @@ internal fun SharedTopRightActionCapsule(
             val orbHidden = when {
                 isTab0FrontNow -> webDavMenuOrbVisState.floatValue.coerceIn(0f, 1f) < 0.15f
                 isTab0SearchNow -> (homeSearchFlipHost.rightActionMenuOrbVisState.floatValue).coerceIn(0f, 1f) < 0.15f
-                tab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: if (host.tab1ActionPillHidden) 0f else 1f) < 0.15f
+                tab == 1 -> !host.tab1IsSelectionMode &&
+                    (host.tab1ActionPillVisibilityProvider?.invoke() ?: if (host.tab1ActionPillHidden) 0f else 1f) < 0.15f
                 tab == 2 -> {
                     val isAnnotNow = statsAdaptiveChrome?.wallFaceState?.value ==
                         com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
@@ -494,7 +496,8 @@ internal fun SharedTopRightActionCapsule(
                 (curTabNow == 0 && (homeFaceChanged || homeFlipT in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH || (isHomeSearchNow && !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) || (!isHomeSearchNow && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)))) ||
                     (curTabNow == 2 && (statsFaceChanged || wallFlipT in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH || (isStatsAnnotNow && !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipT)) || (!isStatsAnnotNow && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipT))))
                 )
-            if (isDualFaceFlipActive || isRightPagerChromeMorph() || isEnteringChromeFromSettings() || abs(springDriver.rightWidthPx.value - targetW) <= 1.0f) {
+            val isTab1HiddenSwap = curTabNow == 1 && host.tab1ActionPillHidden
+            if (isTab1HiddenSwap || isDualFaceFlipActive || isRightPagerChromeMorph() || isEnteringChromeFromSettings() || abs(springDriver.rightWidthPx.value - targetW) <= 1.0f) {
                 springDriver.rightWidthPx.snapTo(targetW)
                 syncedFaceBackRef[0] = tab0BackNow
                 syncedFaceBackRef[1] = tab2BackNow
@@ -545,7 +548,7 @@ internal fun SharedTopRightActionCapsule(
                 webDavAnchorBoundsState.value = exactRect
             }
         }
-        if (curTab == 1) {
+        if (curTab == 1 && !host.tab1ActionPillHidden) {
             val raw = coords.boundsInRoot()
             val exactW = targetW.coerceAtMost(raw.width)
             host.tab1OnActionAnchorBounds?.invoke(
@@ -585,7 +588,14 @@ internal fun SharedTopRightActionCapsule(
                 host.tab2OnExportAnchorBounds != null
             }
             val idleNow = !isTabPagerTransitioningState.value && abs(springDriver.rightWidthPx.value - targetW) <= 1.5f
-            listOf(tab, if (isAnnotNow) 1 else 0, if (hidden2) 1 else 0, if (idleNow) 1 else 0, if (hasTab2Cb) 1 else 0)
+            listOf(
+                tab,
+                if (isAnnotNow) 1 else 0,
+                if (hidden2) 1 else 0,
+                if (idleNow) 1 else 0,
+                if (hasTab2Cb) 1 else 0,
+                if (host.tab1ActionPillHidden) 1 else 0,
+            )
         }.collectLatest { state ->
             if (state[3] == 1) {
                 publishRightAnchorsIfReady()
@@ -593,10 +603,12 @@ internal fun SharedTopRightActionCapsule(
         }
     }
 
-    val stableRightPillClick = remember(host, capsuleScope, activeChromeTabState, visibleState, minPillPx) {
+    val stableRightPillClick = remember(host, capsuleScope, activeChromeTabState, visibleState, minPillPx, homeSearchFlipHost) {
         {
+            val detailOverlayOpen = homeSearchFlipHost?.detailPageOverlayContentState?.value != null ||
+                homeSearchFlipHost?.standaloneDetailLaunchState?.value != null
             val curTab = activeChromeTabState.value
-            if (curTab == 3 && visibleState.value) {
+            if (!detailOverlayOpen && curTab == 3 && visibleState.value) {
                 themeClickBounceJob?.cancel()
                 themeClickBounceJob = capsuleScope.launch {
                     themeClickScale.snapTo(0.86f)
@@ -642,9 +654,15 @@ internal fun SharedTopRightActionCapsule(
     val rightSpotIsDarkState = remember(activeChromeTabState, host, statsAdaptiveChrome, isLight) {
         derivedStateOf {
             if (activeChromeTabState.value == 2) {
-                val annWall = statsAdaptiveChrome?.wallFaceState?.value ==
-                    com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-                if (annWall) !isLight else !host.tab2TopIsLightState.value
+                val flipP = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                val annWall = if (flipP != null) {
+                    com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipP)
+                } else {
+                    statsAdaptiveChrome?.wallFaceState?.value ==
+                        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                }
+                val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+                if (annWall || !hasPoster) !isLight else !host.tab2TopIsLightState.value
             } else {
                 !isLight
             }
@@ -801,6 +819,7 @@ internal fun SharedTopRightActionCapsule(
                     backdrop = rightWideBackdrop,
                     isInteractive = false,
                     showContrastBorder = false,
+                    darkPaperOverride = rightSpotIsDarkState.value,
                     shadowScale = rightCapsuleShadowScale,
                     suspendVitroBlur = suspended || rightWideBackdrop == null,
                     showFingerHighlight = false,
@@ -851,6 +870,7 @@ internal fun SharedTopRightActionCapsule(
                     backdrop = rightOrbBackdrop,
                     isInteractive = false,
                     showContrastBorder = false,
+                    darkPaperOverride = rightSpotIsDarkState.value,
                     shadowScale = rightCapsuleShadowScale,
                     suspendVitroBlur = suspended || rightOrbBackdrop == null,
                     showFingerHighlight = false,
@@ -1014,6 +1034,7 @@ internal fun SharedTopRightActionCapsule(
                         onClick = {
                             if (activeChromeTabState.value == 0 && !isHomeSearchFace && resolveRightTabWeight(0) > 0.6f) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                homeSearchFlipHost?.comicUpdatesCountState?.intValue = 0
                                 homeSearchFlipHost?.showComicUpdatesPageState?.value = true
                             }
                         },
@@ -1142,7 +1163,9 @@ internal fun SharedTopRightActionCapsule(
             val homeAccentOnGlass = if (isLight) palette.accentText else palette.primarySoft
             val homeSearchRightClickable = visibleState.value &&
                 activeChromeTabState.value == 0 &&
-                isHomeSearchFace
+                isHomeSearchFace &&
+                homeSearchFlipHost.detailPageOverlayContentState.value == null &&
+                homeSearchFlipHost.standaloneDetailLaunchState.value == null
             // Keep per-button `hidden = false` / `orbVisibility = { 1f }` (1:1 identical to Shelf `ShelfScreen.kt:1817-1845`!)
             // because the outer `SharedTopRightActionCapsule` already drives whole-capsule alpha once (eliminates double-alpha fade bug!).
             val homeBrowseMode = homeSearchFlipHost?.browseModeState?.value
@@ -1263,7 +1286,17 @@ internal fun SharedTopRightActionCapsule(
                 }
             }
 
-            // 2. 「书架」页三合一图标组 [🔍 ≡ ⋯]：保持原点布局 (0,0) 并按激活态挂载 clickable，杜绝离屏停泊导致 Android 15 HWUI 渲染节点失活与跨页点击拦截
+            // 2. 「书架」页三合一图标组 [🔍 ≡ ⋯] <-> 手动排序 [× ✓]：
+            // 保持原点布局 (0,0) 并按激活态挂载 clickable，非隐藏态切换时以右对齐微缩放淡入淡出配合胶囊弹性伸缩。
+            var retainedTab1NormalItems by remember { mutableStateOf<List<ShelfActionPillItem>>(emptyList()) }
+            var retainedTab1ReorderItems by remember { mutableStateOf<List<ShelfActionPillItem>>(emptyList()) }
+            if (shelfItems.isNotEmpty()) {
+                if (host.tab1IsReorderMode) {
+                    retainedTab1ReorderItems = shelfItems
+                } else {
+                    retainedTab1NormalItems = shelfItems
+                }
+            }
             if (shelfItems.isNotEmpty()) {
                 val shelfItemsActiveState = remember(
                     springDriver,
@@ -1275,92 +1308,130 @@ internal fun SharedTopRightActionCapsule(
                 ) {
                     derivedStateOf { resolveRightTabWeight(1) > 0.04f }
                 }
-                val shelfItemsClickableState = remember(activeChromeTabState, shelfItemsActiveState) {
-                    derivedStateOf { activeChromeTabState.value == 1 && shelfItemsActiveState.value }
+                val shelfItemsClickableState = remember(activeChromeTabState, shelfItemsActiveState, host, homeSearchFlipHost) {
+                    derivedStateOf {
+                        activeChromeTabState.value == 1 &&
+                            shelfItemsActiveState.value &&
+                            !host.tab1IsSelectionMode &&
+                            homeSearchFlipHost?.detailPageOverlayContentState?.value == null &&
+                            homeSearchFlipHost?.standaloneDetailLaunchState?.value == null
+                    }
                 }
-                val horizPadDp = if (shelfItems.size <= 1) 2.dp else 4.dp
-                val totalItems = shelfItems.size.coerceAtLeast(1)
                 val fanSlidePx = with(rightDensity) { 16.dp.toPx() }
-                Row(
+                AnimatedContent(
+                    targetState = host.tab1IsReorderMode,
+                    contentAlignment = Alignment.CenterEnd,
+                    transitionSpec = {
+                        if (host.tab1ActionPillHidden) {
+                            androidx.compose.animation.EnterTransition.None togetherWith
+                                androidx.compose.animation.ExitTransition.None
+                        } else {
+                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                scaleIn(
+                                    initialScale = 0.76f,
+                                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 480f),
+                                )) togetherWith
+                                (fadeOut(tween(110, easing = FastOutSlowInEasing)) +
+                                    scaleOut(
+                                        targetScale = 0.76f,
+                                        animationSpec = tween(110, easing = FastOutSlowInEasing),
+                                    ))
+                        }
+                    },
                     modifier = Modifier
-                        .requiredWidth(shelfExpandedWidthDp)
+                        .align(Alignment.CenterEnd)
                         .fillMaxHeight()
-                        .padding(horizontal = horizPadDp)
                         .drawWithContent {
                             if (shelfItemsActiveState.value) {
                                 this@drawWithContent.drawContent()
                             }
                         },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
-                ) {
-                    shelfItems.forEachIndexed { idx, item ->
-                        val reverseIdx = (totalItems - 1 - idx).coerceAtLeast(0)
-                        val baseStartT = (0.14f + reverseIdx * 0.11f).coerceAtMost(0.45f)
-                        val startT = if (isHomeSearchFace) 0.50f else baseStartT
-                        val spanT = (1f - startT).coerceAtLeast(0.25f)
-                        key(item.key) {
-                            val itemClick = remember(item, host, activeChromeTabState, visibleState, springDriver) {
-                                {
-                                    if (visibleState.value && activeChromeTabState.value == 1 && resolveRightTabWeight(1) > 0.6f) {
-                                        item.onClick()
+                    label = "tab1RightCapsuleReorderMorph",
+                ) { isReorderModeNow ->
+                    val displayItems = if (isReorderModeNow) {
+                        retainedTab1ReorderItems.ifEmpty { shelfItems }
+                    } else {
+                        retainedTab1NormalItems.ifEmpty { shelfItems }
+                    }
+                    val totalItems = displayItems.size.coerceAtLeast(1)
+                    val horizPadDp = if (displayItems.size <= 1) 2.dp else 4.dp
+                    val rowWidthDp = if (totalItems <= 1) topPillHeight else (totalItems * 40 + (totalItems - 1) * 2 + 8).dp
+                    Row(
+                        modifier = Modifier
+                            .requiredWidth(rowWidthDp)
+                            .fillMaxHeight()
+                            .padding(horizontal = horizPadDp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                    ) {
+                        displayItems.forEachIndexed { idx, item ->
+                            val reverseIdx = (totalItems - 1 - idx).coerceAtLeast(0)
+                            val baseStartT = (0.14f + reverseIdx * 0.11f).coerceAtMost(0.45f)
+                            val startT = if (isHomeSearchFace) 0.50f else baseStartT
+                            val spanT = (1f - startT).coerceAtLeast(0.25f)
+                            key(item.key) {
+                                val itemClick = remember(item, host, activeChromeTabState, visibleState, springDriver) {
+                                    {
+                                        if (visibleState.value && activeChromeTabState.value == 1 && resolveRightTabWeight(1) > 0.6f) {
+                                            item.onClick()
+                                        }
                                     }
                                 }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .onPlaced { coords ->
-                                        val targetW = rightTargetWidthPxState.value
-                                        if (!isTabPagerTransitioningState.value && abs(springDriver.rightWidthPx.value - targetW) <= 1.5f) {
-                                            item.onPlaced?.invoke(coords)
+                                Box(
+                                    modifier = Modifier
+                                        .onPlaced { coords ->
+                                            val targetW = rightTargetWidthPxState.value
+                                            if (!isTabPagerTransitioningState.value && abs(springDriver.rightWidthPx.value - targetW) <= 1.5f) {
+                                                item.onPlaced?.invoke(coords)
+                                            }
                                         }
-                                    }
-                                    .graphicsLayer {
-                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                        val morphClamped = resolveRightTabWeight(1)
-                                        val rawItemP = ((morphClamped - startT) / spanT).coerceIn(0f, 1f)
-                                        alpha = rawItemP * rawItemP * (3f - 2f * rawItemP)
-                                    }
-                                    .drawWithContent {
-                                        val morphClamped = resolveRightTabWeight(1)
-                                        val rawItemP = ((morphClamped - startT) / spanT).coerceIn(0f, 1f)
-                                        val smoothItemP = rawItemP * rawItemP * (3f - 2f * rawItemP)
-                                        if (smoothItemP <= 0.005f) return@drawWithContent
-                                        val isSameWidthComicShelfSwap = (isHomeSearchFace || anyOnlineExtensionEnabled) && totalItems >= 3
-                                        val s = if (isSameWidthComicShelfSwap) {
-                                            if (idx == 1) 0.94f + 0.06f * smoothItemP else 1f
-                                        } else {
-                                            0.64f + 0.36f * smoothItemP
+                                        .graphicsLayer {
+                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                            val morphClamped = resolveRightTabWeight(1)
+                                            val rawItemP = ((morphClamped - startT) / spanT).coerceIn(0f, 1f)
+                                            alpha = rawItemP * rawItemP * (3f - 2f * rawItemP)
                                         }
-                                        val tx = if (isSameWidthComicShelfSwap) {
-                                            0f
-                                        } else {
-                                            (1f - smoothItemP) * fanSlidePx * (reverseIdx + 0.5f)
-                                        }
-                                        if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
-                                            withTransform({
-                                                translate(left = tx)
-                                                scale(scaleX = s, scaleY = s)
-                                            }) {
+                                        .drawWithContent {
+                                            val morphClamped = resolveRightTabWeight(1)
+                                            val rawItemP = ((morphClamped - startT) / spanT).coerceIn(0f, 1f)
+                                            val smoothItemP = rawItemP * rawItemP * (3f - 2f * rawItemP)
+                                            if (smoothItemP <= 0.005f) return@drawWithContent
+                                            val isSameWidthComicShelfSwap = (isHomeSearchFace || anyOnlineExtensionEnabled) && totalItems >= 3
+                                            val s = if (isSameWidthComicShelfSwap) {
+                                                if (idx == 1) 0.94f + 0.06f * smoothItemP else 1f
+                                            } else {
+                                                0.64f + 0.36f * smoothItemP
+                                            }
+                                            val tx = if (isSameWidthComicShelfSwap) {
+                                                0f
+                                            } else {
+                                                (1f - smoothItemP) * fanSlidePx * (reverseIdx + 0.5f)
+                                            }
+                                            if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
+                                                withTransform({
+                                                    translate(left = tx)
+                                                    scale(scaleX = s, scaleY = s)
+                                                }) {
+                                                    this@drawWithContent.drawContent()
+                                                }
+                                            } else {
                                                 this@drawWithContent.drawContent()
                                             }
-                                        } else {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                    },
-                            ) {
-                                ShelfUnifiedActionPillButton(
-                                    icon = item.icon,
-                                    contentDescription = item.contentDescription,
-                                    tint = item.tint,
-                                    liveTintProvider = item.liveTintProvider,
-                                    isLight = isLight && !useTab1WashInk,
-                                    hidden = item.hidden,
-                                    orbVisibility = item.orbVisibility,
-                                    animateIconChange = item.animateIconChange,
-                                    clickableEnabled = shelfItemsClickableState.value,
-                                    onClick = itemClick,
-                                )
+                                        },
+                                ) {
+                                    ShelfUnifiedActionPillButton(
+                                        icon = item.icon,
+                                        contentDescription = item.contentDescription,
+                                        tint = item.tint,
+                                        liveTintProvider = item.liveTintProvider,
+                                        isLight = isLight && !useTab1WashInk,
+                                        hidden = item.hidden,
+                                        orbVisibility = item.orbVisibility,
+                                        animateIconChange = item.animateIconChange,
+                                        clickableEnabled = shelfItemsClickableState.value && isReorderModeNow == host.tab1IsReorderMode,
+                                        onClick = itemClick,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1411,15 +1482,15 @@ internal fun SharedTopRightActionCapsule(
                         val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                             ?: if (isHomeSearchFace) 1f else 0f
                         val homeFrontWashFactor = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
-                        val w0Wash = w0 * homeFrontWashFactor
-                        val liveTab1WashFrac = if (!useTab0WashInk) {
+                        val w0Wash = if (host.tab0HasWaterfallCovers) w0 * homeFrontWashFactor else 0f
+                        val liveTab1WashFrac = if (!tab0WashAllowed) {
                             0f
                         } else {
                             (host.tab1WaterfallTopFracProvider?.invoke() ?: tab1FallbackWashFrac).coerceIn(0f, 1f)
                         }
                         val w1Wash = w1 * liveTab1WashFrac
                         val washWeight = (w0Wash + w1Wash).coerceIn(0f, 1f)
-                        if (useTab0WashInk && washWeight > 0.008f && size.height > 2f) {
+                        if (tab0WashAllowed && washWeight > 0.008f && size.height > 2f) {
                             val r = size.height * 0.5f
                             val activeFilter = readingStyle.activeWaterfallFilter(isLight)
                             val washTint0 = tab0Wash.glassTintForBlur(statsBlurLevel, activeFilter)
@@ -1448,12 +1519,14 @@ internal fun SharedTopRightActionCapsule(
                         val topLum = host.tab2TopLumState.floatValue
                         if (photoWallOverlayWeight > 0.008f && size.height > 2f) {
                             val r = size.height * 0.5f
+                            val rawBoost = if (!isLight) ((topLum - 0.28f) / 0.38f).coerceIn(0f, 1f) else 0f
+                            val smoothBoost = rawBoost * rawBoost * (3f - 2f * rawBoost)
                             val baseVeil = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
                                 appIsLight = isLight,
                                 blurLevel = statsBlurLevel,
                                 lightFrac = lf,
                                 luminance = topLum,
-                                standaloneNeutralVitro = false,
+                                standaloneBoostFrac = smoothBoost,
                             )
                             val veilA = (baseVeil.alpha * photoWallOverlayWeight).coerceIn(0f, 0.85f)
                             if (veilA > 0.005f) {

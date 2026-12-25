@@ -774,16 +774,86 @@ class SettingsAndStatsComposePart2Test {
         }
         composeRule.waitForIdle()
 
-        // First tap on WebDAV 同步 navigates directly into CloudSyncSubPage (no home modal sheet)
-        composeRule.onNodeWithText("WebDAV 同步").assertIsDisplayed().performClick()
+        // First tap on 云同步 navigates directly into CloudSyncSubPage (no home modal sheet)
+        composeRule.onNodeWithText("云同步").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
 
-        composeRule.onAllNodesWithText("配置 WebDAV").assertCountEquals(0)
+        composeRule.onAllNodesWithText("配置云同步").assertCountEquals(0)
         composeRule.onNodeWithText("WebDAV 服务器").assertIsDisplayed()
+        composeRule.onNodeWithText("测试连接").assertIsDisplayed()
         composeRule.onNodeWithText("保存并连接").assertIsDisplayed()
-        composeRule.onNodeWithText("同步进度、书签、书架、统计、设置与书源（不含本地书籍与批注）。")
-            .assertIsDisplayed()
+
+        // Switching to S3 对象存储 reveals preset picker (Cloudflare R2) and S3 fields inline
+        composeRule.onNodeWithText("S3 对象存储").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("服务商预设").assertIsDisplayed()
+        composeRule.onNodeWithText("Cloudflare R2").assertIsDisplayed()
+        composeRule.onNodeWithText("存储桶").assertIsDisplayed()
+        composeRule.onNodeWithText("Path-Style 访问").assertIsDisplayed()
+    }
+
+    @Test
+    fun cloudSyncConfigBottomSheet_liftedInRootModalHost_rendersS3PresetPopoverAboveSheet() {
+        val darkPalette = darkAppPalettes[AppThemeId.blue] ?: darkAppPalettes.values.first()
+        val s3Config = CloudSyncSettings(
+            enabled = true,
+            provider = com.squartor.reader.model.CloudSyncProvider.S3,
+            s3Preset = com.squartor.reader.model.S3ProviderPreset.CLOUDFLARE_R2,
+            s3Endpoint = "https://example.r2.cloudflarestorage.com",
+            s3Bucket = "demo-bucket",
+            s3Region = "auto",
+            s3AccessKeyId = "ak",
+            s3SecretAccessKey = "sk",
+            s3ForcePathStyle = true,
+        )
+        var saved: CloudSyncSettings? = null
+
+        composeRule.setContent {
+            val rootModalHost = com.squartor.reader.ui.glass.rememberRootModalHostState()
+            val globalPopoverHost = com.squartor.reader.ui.glass.rememberVitroPopoverHostState()
+            CompositionLocalProvider(
+                com.squartor.reader.ui.glass.LocalRootModalHost provides rootModalHost,
+                com.squartor.reader.ui.glass.LocalVitroPopoverHost provides globalPopoverHost,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    com.squartor.reader.ui.screens.CloudSyncConfigBottomSheet(
+                        visible = true,
+                        cloudSync = s3Config,
+                        palette = darkPalette,
+                        backdrop = null,
+                        isSyncing = false,
+                        onDismiss = {},
+                        onSave = { saved = it },
+                    )
+                    com.squartor.reader.ui.glass.VitroPopoverOverlayHost(hostState = globalPopoverHost)
+                    com.squartor.reader.ui.glass.RootModalOverlayHost(
+                        hostState = rootModalHost,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+
+        // Tap the S3 preset picker inside the z=85f lifted sheet
+        composeRule.onNodeWithText("服务商预设").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(350L)
+        composeRule.waitForIdle()
+
+        // Popover options must render above the sheet (not trapped behind it at z=69f) and remain selectable
+        composeRule.onNodeWithText("阿里云 OSS").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(350L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("阿里云 OSS").assertIsDisplayed()
+        composeRule.onNodeWithText("保存").performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.squartor.reader.model.S3ProviderPreset.ALIYUN_OSS, saved?.s3Preset)
+        assertEquals(false, saved?.s3ForcePathStyle)
     }
 
     @Test

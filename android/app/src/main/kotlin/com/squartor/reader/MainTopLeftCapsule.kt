@@ -175,7 +175,7 @@ internal fun SharedTopLeftTitlePill(
     val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
     val isSelectionMode by remember(activeChromeTabState, host, statsAdaptiveChrome) {
         derivedStateOf {
-            (activeChromeTabState.value == 1 && host.tab1IsSelectionMode) ||
+            (activeChromeTabState.value == 1 && (host.tab1IsSelectionMode || host.tab1IsReorderMode)) ||
                 (
                     activeChromeTabState.value == 2 &&
                         statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall &&
@@ -277,10 +277,11 @@ internal fun SharedTopLeftTitlePill(
         "轻小说"
     }
     val homeSearchSubtitle = homeSearchFlipHost?.selectedSourceLabelState?.value?.ifBlank { "全部书源" } ?: "全部书源"
-    val useTab0WashInk = isLight &&
+    val tab0WashAllowed = isLight &&
         readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
+    val useTab0WashInk = tab0WashAllowed && host.tab0HasWaterfallCovers
     val hasPosterWallContent = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
     val (tab2LightFrac, tab2AnnotFrac) = rememberTab2CompositionInkFractions(
         isLight = isLight,
@@ -305,13 +306,13 @@ internal fun SharedTopLeftTitlePill(
     val tab01SubInk = palette.text.copy(alpha = if (isLight) 0.84f else 0.82f)
     val tab01DividerColor = palette.text.copy(alpha = if (isLight) 0.20f else 0.22f)
     val tab01ChevronInk = palette.text.copy(alpha = if (isLight) 0.68f else 0.72f)
-    val useTab1WashInk = useTab0WashInk && host.tab1WaterfallTopActive
+    val useTab1WashInk = tab0WashAllowed && host.tab1WaterfallTopActive
     val tab1FallbackWashFrac by animateFloatAsState(
         targetValue = if (useTab1WashInk) 1f else 0f,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "tab1TopLeftWashFrac",
     )
-    val tab1WashFrac = if (!useTab0WashInk) {
+    val tab1WashFrac = if (!tab0WashAllowed) {
         0f
     } else {
         (host.tab1WaterfallTopFracProvider?.invoke() ?: tab1FallbackWashFrac).coerceIn(0f, 1f)
@@ -352,10 +353,16 @@ internal fun SharedTopLeftTitlePill(
     val defaultTab3VersionBadge = remember(capsuleContext) { "v${resolveAppVersionName(capsuleContext)}" }
     val tab3Badge = host.tab3VersionBadge.ifBlank { defaultTab3VersionBadge }
     val sameBadge = tab0Badge != null && tab0Badge == tab1Badge
+    val retainedTab1ModeTitleRef = remember { arrayOf("已选 0 本") }
+    if (host.tab1IsReorderMode) {
+        retainedTab1ModeTitleRef[0] = "调整顺序"
+    } else if (host.tab1IsSelectionMode) {
+        retainedTab1ModeTitleRef[0] = "已选 ${host.tab1SelectedCount} 本"
+    }
     val selectionTitle = if (activeChromeTabState.value == 2) {
         "已选 ${host.tab2AnnotSelectedCount} 条"
     } else {
-        "已选 ${host.tab1SelectedCount} 本"
+        retainedTab1ModeTitleRef[0]
     }
     val tab2PosterLabelState = resolveTab2TopLeftLabelState(
         isAnnotationsWall = false,
@@ -977,7 +984,7 @@ internal fun SharedTopLeftTitlePill(
         snapshotFlow {
             val tab = activeChromeTabState.value
             val vis = visibleState.value
-            val sel = (tab == 1 && host.tab1IsSelectionMode) ||
+            val sel = (tab == 1 && (host.tab1IsSelectionMode || host.tab1IsReorderMode)) ||
                 (tab == 2 && host.tab2AnnotIsSelectionMode)
             val ser = tab == 2 && host.tab2ActiveSeriesTitle != null
             val supportsPopover = (tab == 0) || (tab == 1 && !sel) || (tab == 2 && !ser && !sel)
@@ -1088,8 +1095,14 @@ internal fun SharedTopLeftTitlePill(
 
     val stableLeftPillClick = remember(host, scope, activeChromeTabState, visibleState, statsAdaptiveChrome, homeSearchFlipHost) {
         {
+            val detailOverlayOpen = homeSearchFlipHost?.detailPageOverlayContentState?.value != null ||
+                homeSearchFlipHost?.standaloneDetailLaunchState?.value != null
+            if (detailOverlayOpen) {
+                // Full-screen Detail overlay covers the top bar; never accept fall-through taps
+                // during Hero open/close before interactiveSwipeBack settles.
+            } else {
             val curTab = activeChromeTabState.value
-            val isSel = (curTab == 1 && host.tab1IsSelectionMode) ||
+            val isSel = (curTab == 1 && (host.tab1IsSelectionMode || host.tab1IsReorderMode)) ||
                 (curTab == 2 && host.tab2AnnotIsSelectionMode)
             val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
             val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
@@ -1128,12 +1141,13 @@ internal fun SharedTopLeftTitlePill(
                     3 -> Unit
                 }
             }
+            }
         }
     }
 
     fun resolveLeftPillVis(): Float {
         val curTab = activeChromeTabState.value
-        val isSel = (curTab == 1 && host.tab1IsSelectionMode) ||
+        val isSel = (curTab == 1 && (host.tab1IsSelectionMode || host.tab1IsReorderMode)) ||
             (curTab == 2 && host.tab2AnnotIsSelectionMode)
         val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
         val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
@@ -1158,9 +1172,15 @@ internal fun SharedTopLeftTitlePill(
     val leftSpotIsDarkState = remember(activeChromeTabState, host, statsAdaptiveChrome, isLight) {
         derivedStateOf {
             if (activeChromeTabState.value == 2) {
-                val annWall = statsAdaptiveChrome?.wallFaceState?.value ==
-                    com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-                if (annWall) !isLight else !host.tab2TopIsLightState.value
+                val flipP = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                val annWall = if (flipP != null) {
+                    com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipP)
+                } else {
+                    statsAdaptiveChrome?.wallFaceState?.value ==
+                        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                }
+                val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+                if (annWall || !hasPoster) !isLight else !host.tab2TopIsLightState.value
             } else {
                 !isLight
             }
@@ -1299,6 +1319,7 @@ internal fun SharedTopLeftTitlePill(
                     backdrop = leftCapsuleBackdrop,
                     isInteractive = false,
                     showContrastBorder = false,
+                    darkPaperOverride = leftSpotIsDarkState.value,
                     shadowScale = 1f,
                     suspendVitroBlur = suspended || leftCapsuleBackdrop == null,
                     showFingerHighlight = false,
@@ -1690,15 +1711,15 @@ internal fun SharedTopLeftTitlePill(
                         val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                             ?: if (isHomeSearchFace) 1f else 0f
                         val homeFrontWashFactor = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
-                        val w0Wash = w0 * homeFrontWashFactor
-                        val liveTab1WashFrac = if (!useTab0WashInk) {
+                        val w0Wash = if (host.tab0HasWaterfallCovers) w0 * homeFrontWashFactor else 0f
+                        val liveTab1WashFrac = if (!tab0WashAllowed) {
                             0f
                         } else {
                             (host.tab1WaterfallTopFracProvider?.invoke() ?: tab1FallbackWashFrac).coerceIn(0f, 1f)
                         }
                         val w1Wash = w1 * liveTab1WashFrac
                         val washWeight = (w0Wash + w1Wash).coerceIn(0f, 1f)
-                        if (useTab0WashInk && washWeight > 0.008f && size.height > 2f) {
+                        if (tab0WashAllowed && washWeight > 0.008f && size.height > 2f) {
                             val r = size.height * 0.5f
                             val activeFilter = readingStyle.activeWaterfallFilter(isLight)
                             val washTint0 = tab0Wash.glassTintForBlur(statsBlurLevel, activeFilter)
@@ -1727,12 +1748,14 @@ internal fun SharedTopLeftTitlePill(
                         val topLum = host.tab2TopLumState.floatValue
                         if (photoWallOverlayWeight > 0.008f && size.height > 2f) {
                             val r = size.height * 0.5f
+                            val rawBoost = if (!isLight) ((topLum - 0.28f) / 0.38f).coerceIn(0f, 1f) else 0f
+                            val smoothBoost = rawBoost * rawBoost * (3f - 2f * rawBoost)
                             val baseVeil = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
                                 appIsLight = isLight,
                                 blurLevel = statsBlurLevel,
                                 lightFrac = lf,
                                 luminance = topLum,
-                                standaloneNeutralVitro = false,
+                                standaloneBoostFrac = smoothBoost,
                             )
                             val veilA = (baseVeil.alpha * photoWallOverlayWeight).coerceIn(0f, 0.85f)
                             if (veilA > 0.005f) {

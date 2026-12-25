@@ -110,7 +110,9 @@ internal fun ContinueHeroCard(
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val labHeroTinted = com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode ==
         com.squartor.reader.ui.glass.LabHeroCardRenderMode.TintedTranslucent
+    val tab0HasWaterfallCovers = com.squartor.reader.LocalSharedTopChromeHost.current?.tab0HasWaterfallCovers ?: true
     val useWashGlassInk = isLight &&
+        tab0HasWaterfallCovers &&
         readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         labWaterfallVisible &&
         !labHeroTinted
@@ -146,14 +148,27 @@ internal fun ContinueHeroCard(
                 ctaContainerEnd = wash.inkPrimary.copy(alpha = 0.86f),
                 ctaContent = resolveVibrantDockActiveInk(palette.primary, isDark = false),
             )
-            isLight -> HeroActionPalette(
-                accent = palette.primary,
-                ringProgress = lerpColor(palette.primarySoft, Color.White, 0.35f),
-                ringUnreached = palette.primary.copy(alpha = 0.22f),
-                ctaContainer = palette.primary,
-                ctaContainerEnd = lerpColor(palette.primary, palette.accentText, 0.24f),
-                ctaContent = Color.White,
-            )
+            isLight -> {
+                val isSunlit = palette.primary.luminance() >= 0.40f
+                val lightCtaStart = if (isSunlit) {
+                    com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, isDark = false)
+                } else {
+                    palette.primary
+                }
+                val lightCtaEnd = if (isSunlit) {
+                    Color(0xFFC57800)
+                } else {
+                    lerpColor(palette.primary, palette.accentText, 0.24f)
+                }
+                HeroActionPalette(
+                    accent = if (isSunlit) palette.accentText else palette.primary,
+                    ringProgress = if (isSunlit) Color(0xFFE5A82B) else lerpColor(palette.primarySoft, Color.White, 0.35f),
+                    ringUnreached = palette.primary.copy(alpha = 0.22f),
+                    ctaContainer = lightCtaStart,
+                    ctaContainerEnd = lightCtaEnd,
+                    ctaContent = Color.White,
+                )
+            }
             else -> actionPalette
         }
     }
@@ -176,7 +191,7 @@ internal fun ContinueHeroCard(
             .onPlaced { coords -> restingCardCoords[0] = coords }
             .vitroInteractiveCard(
                 shape = heroCardShape,
-                variant = Ios27GlassVariant.Card,
+                variant = if (tab0HasWaterfallCovers) Ios27GlassVariant.Card else Ios27GlassVariant.Chrome,
                 palette = palette,
                 style = readingStyle,
                 backdrop = backdrop,
@@ -499,7 +514,9 @@ internal fun EmptyStageCard(
     modifier: Modifier = Modifier,
 ) {
     val readingStyle = LocalReadingStyle.current
+    val tab0HasWaterfallCovers = com.squartor.reader.LocalSharedTopChromeHost.current?.tab0HasWaterfallCovers ?: true
     val effectiveOnColorWash = onColorWash &&
+        tab0HasWaterfallCovers &&
         readingStyle.activeWaterfallFilter(true).usesLightColorWashStage &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
@@ -512,7 +529,7 @@ internal fun EmptyStageCard(
             .fillMaxWidth()
             .vitroInteractiveCard(
                 shape = emptyCardShape,
-                variant = Ios27GlassVariant.Card,
+                variant = if (tab0HasWaterfallCovers) Ios27GlassVariant.Card else Ios27GlassVariant.Chrome,
                 palette = palette,
                 style = readingStyle,
                 backdrop = backdrop,
@@ -604,6 +621,13 @@ internal fun deriveHeroAccentColor(rawColor: Color, isLight: Boolean): Color {
         return if (isLight) Color(0xFF4C5261) else Color(0xFFB5BBC9)
     }
     val (baseL, baseC, hueDeg) = refineHeroOklchSeed(rawColor)
+    if (com.squartor.reader.ui.glass.isCleanSunlitYellowOklch(baseL, baseC, hueDeg)) {
+        return if (isLight) {
+            OklabSpace.oklchToColor(l = 0.56, c = 0.135, hueDeg = 68.0)
+        } else {
+            OklabSpace.oklchToColor(l = 0.86, c = 0.148, hueDeg = hueDeg.coerceIn(82.0, 90.0))
+        }
+    }
     var targetL = if (isLight) baseL.coerceIn(0.40, 0.56) else (baseL + 0.16).coerceIn(0.68, 0.82)
     val targetC = if (isLight) baseC.coerceIn(0.080, 0.145) else (baseC * 0.86).coerceIn(0.070, 0.125)
     var candidate = OklabSpace.oklchToColor(targetL, targetC, hueDeg)
@@ -791,6 +815,35 @@ internal fun deriveHeroActionPalette(
     }
 
     val (seedL, seedC, hueDeg) = refineHeroOklchSeed(baseColor)
+    if (com.squartor.reader.ui.glass.isCleanSunlitYellowOklch(seedL, seedC, hueDeg)) {
+        return if (isLight) {
+            val ctaContainer = OklabSpace.oklchToColor(l = 0.69, c = 0.158, hueDeg = hueDeg.coerceIn(74.0, 78.0))
+            val ctaContainerEnd = OklabSpace.oklchToColor(l = 0.64, c = 0.155, hueDeg = (hueDeg - 5.0).coerceIn(69.0, 74.0))
+            val ringProgress = OklabSpace.oklchToColor(l = 0.77, c = 0.148, hueDeg = 80.0)
+            val ringUnreached = lerpColor(Color(0xFFDDDFE6), ringProgress, 0.14f).copy(alpha = 0.94f)
+            HeroActionPalette(
+                accent = accent,
+                ringProgress = ringProgress,
+                ringUnreached = ringUnreached,
+                ctaContainer = ctaContainer,
+                ctaContainerEnd = ctaContainerEnd,
+                ctaContent = Color.White,
+            )
+        } else {
+            val ctaContainer = OklabSpace.oklchToColor(l = 0.71, c = 0.158, hueDeg = hueDeg.coerceIn(74.0, 78.0))
+            val ctaContainerEnd = OklabSpace.oklchToColor(l = 0.66, c = 0.156, hueDeg = (hueDeg - 5.0).coerceIn(69.0, 74.0))
+            val ringProgress = OklabSpace.oklchToColor(l = 0.89, c = 0.130, hueDeg = 88.0)
+            val ringUnreached = lerpColor(Color(0xFF363842), ringProgress, 0.18f).copy(alpha = 0.56f)
+            HeroActionPalette(
+                accent = accent,
+                ringProgress = ringProgress,
+                ringUnreached = ringUnreached,
+                ctaContainer = ctaContainer,
+                ctaContainerEnd = ctaContainerEnd,
+                ctaContent = Color.White,
+            )
+        }
+    }
 
     if (isLight) {
         var capL = seedL

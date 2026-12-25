@@ -81,12 +81,49 @@ internal object BookRepositoryPersistence {
         style: ReadingStyle,
         updatedAtMillis: Long = System.currentTimeMillis(),
         touchTimestamp: Boolean = true,
+        fieldTimestampsOverride: Map<String, Long>? = null,
     ) {
-        val nextJson = style.toJson().toString()
+        val nextJsonObj = style.toJson()
+        val nextJson = nextJsonObj.toString()
         val prevJson = repo.prefs.getString(BookRepository.KEY_STYLE, null)
         val editor = repo.prefs.edit().putString(BookRepository.KEY_STYLE, nextJson)
-        if (touchTimestamp && (prevJson != nextJson || repo.prefs.getLong(BookRepository.KEY_STYLE_UPDATED_AT, 0L) <= 0L)) {
-            editor.putLong(BookRepository.KEY_STYLE_UPDATED_AT, updatedAtMillis.coerceAtLeast(1L))
+        val safeTs = updatedAtMillis.coerceAtLeast(1L)
+        if (fieldTimestampsOverride != null) {
+            val tsObj = JSONObject()
+            for ((k, v) in fieldTimestampsOverride) {
+                if (k.isNotBlank() && v > 0L) tsObj.put(k, v)
+            }
+            editor.putString(BookRepository.KEY_STYLE_FIELD_TIMESTAMPS, tsObj.toString())
+            val maxFieldTs = fieldTimestampsOverride.values.maxOrNull() ?: 0L
+            if (touchTimestamp) {
+                editor.putLong(BookRepository.KEY_STYLE_UPDATED_AT, maxOf(maxFieldTs, safeTs))
+            }
+        } else if (touchTimestamp) {
+            val prevObj = prevJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?: ReadingStyle().toJson()
+            val mergedFieldTs = LinkedHashMap<String, Long>(loadStyleFieldTimestamps(repo))
+            var anyFieldChanged = false
+            val keys = nextJsonObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k == "statsEchoCoverFilterSchemaVersion") continue
+                val prevVal = if (prevObj.has(k)) prevObj.opt(k)?.toString() else null
+                val nextVal = if (nextJsonObj.has(k)) nextJsonObj.opt(k)?.toString() else null
+                if (prevVal != nextVal) {
+                    mergedFieldTs[k] = safeTs
+                    anyFieldChanged = true
+                }
+            }
+            if (anyFieldChanged || prevJson != nextJson || repo.prefs.getLong(BookRepository.KEY_STYLE_UPDATED_AT, 0L) <= 0L) {
+                editor.putLong(BookRepository.KEY_STYLE_UPDATED_AT, safeTs)
+            }
+            if (mergedFieldTs.isNotEmpty()) {
+                val tsObj = JSONObject()
+                for ((k, v) in mergedFieldTs) {
+                    if (k.isNotBlank() && v > 0L) tsObj.put(k, v)
+                }
+                editor.putString(BookRepository.KEY_STYLE_FIELD_TIMESTAMPS, tsObj.toString())
+            }
         }
         editor.apply()
     }
@@ -101,6 +138,29 @@ internal object BookRepositoryPersistence {
         if (timestampMillis > 0L) {
             repo.prefs.edit().putLong(BookRepository.KEY_STYLE_UPDATED_AT, timestampMillis).apply()
         }
+    }
+
+    fun loadStyleFieldTimestamps(repo: BookRepository): Map<String, Long> {
+        val raw = repo.prefs.getString(BookRepository.KEY_STYLE_FIELD_TIMESTAMPS, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val result = LinkedHashMap<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next().trim()
+                val v = obj.optLong(k, 0L)
+                if (k.isNotEmpty() && v > 0L) result[k] = v
+            }
+            result
+        }.getOrElse { emptyMap() }
+    }
+
+    fun saveStyleFieldTimestamps(repo: BookRepository, timestamps: Map<String, Long>) {
+        val obj = JSONObject()
+        for ((k, v) in timestamps) {
+            if (k.isNotBlank() && v > 0L) obj.put(k, v)
+        }
+        repo.prefs.edit().putString(BookRepository.KEY_STYLE_FIELD_TIMESTAMPS, obj.toString()).apply()
     }
 
     fun loadFonts(repo: BookRepository, snapshot: Map<String, *>? = null): List<ImportedFont> {
@@ -237,11 +297,17 @@ internal object BookRepositoryPersistence {
             snapshot,
         ) ?: return CloudSyncSettings()
         val raw = CloudSyncSettings.fromJson(obj)
-        return raw.copy(password = decryptCloudPassword(raw.password))
+        return raw.copy(
+            password = decryptCloudPassword(raw.password),
+            s3SecretAccessKey = decryptCloudPassword(raw.s3SecretAccessKey),
+        )
     }
 
     fun saveCloudSyncSettings(repo: BookRepository, settings: CloudSyncSettings) {
-        val encrypted = settings.copy(password = encryptCloudPassword(settings.password))
+        val encrypted = settings.copy(
+            password = encryptCloudPassword(settings.password),
+            s3SecretAccessKey = encryptCloudPassword(settings.s3SecretAccessKey),
+        )
         repo.prefs.edit().putString(BookRepository.KEY_CLOUD_SYNC, encrypted.toJson().toString()).apply()
     }
 
@@ -287,65 +353,34 @@ internal object BookRepositoryPersistence {
     fun uploadCloudSync(
         settings: CloudSyncSettings,
         payload: JSONObject,
-    ) {
-        val folderUrl = resolveWebDavFolderUrl(settings)
-        val fileUrl = URL(folderUrl, BookRepository.SYNC_FILE_NAME)
+        ifMatchEtag: String? = null,
+    ): String? {
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
-
-        ensureRemoteWebDavFolder(folderUrl, settings)
-
-        val conn = (fileUrl.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12_000
-            readTimeout = 25_000
-            requestMethod = "PUT"
-            doOutput = true
-            setRequestProperty("Authorization", basicAuthHeader(settings))
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setFixedLengthStreamingMode(bytes.size)
-        }
-        try {
-            conn.outputStream.use { out ->
-                out.write(bytes)
-                out.flush()
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw buildHttpSyncException(conn, code, "上传失败")
-            }
-        } finally {
-            conn.disconnect()
-        }
+        return CloudSyncBackendFactory.create(settings).putObject(
+            relativePath = BookRepository.SYNC_FILE_NAME,
+            bytes = bytes,
+            contentType = "application/json",
+            ifMatchEtag = ifMatchEtag,
+        )
     }
 
-    fun downloadCloudSync(settings: CloudSyncSettings): JSONObject {
-        val folderUrl = resolveWebDavFolderUrl(settings)
-        val fileUrl = URL(folderUrl, BookRepository.SYNC_FILE_NAME)
-        val conn = (fileUrl.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12_000
-            readTimeout = 25_000
-            requestMethod = "GET"
-            setRequestProperty("Authorization", basicAuthHeader(settings))
-            setRequestProperty("Accept", "application/json")
+    fun downloadCloudSyncWithEtag(settings: CloudSyncSettings): CloudSyncDownloadResult {
+        val downloaded = CloudSyncBackendFactory.create(settings).getObject(BookRepository.SYNC_FILE_NAME)
+            ?: throw IllegalStateException("远端还没有同步数据，请先上传本机数据")
+        val body = downloaded.bytes.toString(Charsets.UTF_8)
+        val payload = try {
+            JSONObject(body)
+        } catch (_: Throwable) {
+            throw IllegalStateException("远端同步文件格式不正确")
         }
-        try {
-            val code = conn.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                throw IllegalStateException("远端还没有同步数据，请先上传本机数据")
-            }
-            if (code !in 200..299) {
-                throw buildHttpSyncException(conn, code, "下载失败")
-            }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            return try {
-                JSONObject(body)
-            } catch (_: Throwable) {
-                throw IllegalStateException("远端同步文件格式不正确")
-            }
-        } finally {
-            conn.disconnect()
-        }
+        return CloudSyncDownloadResult(payload = payload, etag = downloaded.etag)
     }
+
+    fun downloadCloudSync(settings: CloudSyncSettings): JSONObject =
+        downloadCloudSyncWithEtag(settings).payload
+
+    fun testCloudSyncConnection(settings: CloudSyncSettings): CloudConnectionTestResult =
+        CloudSyncBackendFactory.testConnection(settings)
 
     fun buildCloudSyncPayload(
         books: List<BookEntry>,
@@ -355,12 +390,18 @@ internal object BookRepositoryPersistence {
         style: ReadingStyle? = null,
         ttsSettings: TtsSettings? = null,
         styleUpdatedAtMillis: Long = 0L,
+        styleFieldTimestamps: Map<String, Long> = emptyMap(),
         ttsSettingsUpdatedAtMillis: Long = 0L,
         recentTransientBooks: List<BookEntry> = emptyList(),
         onlineBrowsePrefs: JSONObject? = null,
+        comicUpdatesSeenWatermarks: JSONObject? = null,
+        renderPerfLabPrefs: JSONObject? = null,
         veneraSourcesSnapshot: JSONObject? = null,
         legadoSourcesSnapshot: JSONObject? = null,
         pendingRemoteLocalBooks: List<JSONObject> = emptyList(),
+        deletedBookTombstones: Map<String, Long> = emptyMap(),
+        recentRemovedTombstones: Map<String, Long> = emptyMap(),
+        recentHiddenBeforeMillis: Long = 0L,
     ): JSONObject {
         val payload = JSONObject()
         payload.put("schema", 2)
@@ -374,6 +415,15 @@ internal object BookRepositoryPersistence {
         if (style != null) {
             payload.put("style", style.toJson())
             payload.put("styleUpdatedAtMillis", if (styleUpdatedAtMillis > 0L) styleUpdatedAtMillis else nowMillis)
+            if (styleFieldTimestamps.isNotEmpty()) {
+                val tsObj = JSONObject()
+                for ((k, v) in styleFieldTimestamps) {
+                    if (k.isNotBlank() && v > 0L) tsObj.put(k, v)
+                }
+                if (tsObj.length() > 0) {
+                    payload.put("styleFieldTimestamps", tsObj)
+                }
+            }
         }
         if (ttsSettings != null) {
             payload.put("ttsSettings", ttsSettings.toJson())
@@ -381,6 +431,12 @@ internal object BookRepositoryPersistence {
         }
         if (onlineBrowsePrefs != null && onlineBrowsePrefs.length() > 0) {
             payload.put("onlineBrowsePrefs", onlineBrowsePrefs)
+        }
+        if (comicUpdatesSeenWatermarks != null && comicUpdatesSeenWatermarks.length() > 0) {
+            payload.put("comicUpdatesSeenWatermarks", comicUpdatesSeenWatermarks)
+        }
+        if (renderPerfLabPrefs != null && renderPerfLabPrefs.length() > 0) {
+            payload.put("renderPerfLabPrefs", renderPerfLabPrefs)
         }
         if (veneraSourcesSnapshot != null) {
             payload.put("veneraSources", veneraSourcesSnapshot)
@@ -404,18 +460,42 @@ internal object BookRepositoryPersistence {
             booksArr.put(serializeBookForCloudSync(book, readingStats[book.id]))
         }
         // Preserve previously downloaded remote local books that have not been re-imported on this
-        // device yet, so syncing upward from a partially-restored device never wipes cloud history.
+        // device yet, so syncing upward from a partially-restored device never wipes cloud history,
+        // while still honoring newer local deletion tombstones.
         if (pendingRemoteLocalBooks.isNotEmpty()) {
             val liveIndex = indexRemoteBooks(booksArr)
             for (pending in pendingRemoteLocalBooks) {
-                val pendingKeys = matchKeysForRemote(pending)
-                val alreadyRepresented = pendingKeys.any { liveIndex.containsKey(it) }
-                if (!alreadyRepresented) {
+                val pendingKeys = deletionTombstoneKeysForRemote(pending)
+                val alreadyRepresented = matchKeysForRemote(pending).any { liveIndex.containsKey(it) }
+                val deletedAt = pendingKeys.mapNotNull { deletedBookTombstones[it] }.maxOrNull()
+                val shadowedByTombstone = deletedAt != null && deletedAt >= remoteBookActivityMillis(pending)
+                if (!alreadyRepresented && !shadowedByTombstone) {
                     booksArr.put(JSONObject(pending.toString()))
                 }
             }
         }
         payload.put("books", booksArr)
+
+        val prunedTombstones = pruneDeletedBookTombstones(deletedBookTombstones, nowMillis)
+        if (prunedTombstones.isNotEmpty()) {
+            val tombObj = JSONObject()
+            for ((k, ts) in prunedTombstones) {
+                tombObj.put(k, ts)
+            }
+            payload.put("deletedBooks", tombObj)
+        }
+
+        val prunedRecentRemoved = pruneDeletedBookTombstones(recentRemovedTombstones, nowMillis)
+        if (prunedRecentRemoved.isNotEmpty()) {
+            val recentRemovedObj = JSONObject()
+            for ((k, ts) in prunedRecentRemoved) {
+                recentRemovedObj.put(k, ts)
+            }
+            payload.put("recentRemovedBooks", recentRemovedObj)
+        }
+        if (recentHiddenBeforeMillis > 0L) {
+            payload.put("recentHiddenBeforeMillis", recentHiddenBeforeMillis)
+        }
 
         if (recentTransientBooks.isNotEmpty()) {
             val recentArr = JSONArray()
@@ -441,9 +521,32 @@ internal object BookRepositoryPersistence {
         localRecentTransientBooks: List<BookEntry> = emptyList(),
         booksRootDirForOnline: File? = null,
         localStyleUpdatedAtMillis: Long = 0L,
+        localStyleFieldTimestamps: Map<String, Long> = emptyMap(),
         localTtsUpdatedAtMillis: Long = 0L,
         preferRemoteSettings: Boolean = false,
+        localDeletedBookTombstones: Map<String, Long> = emptyMap(),
+        localRecentRemovedTombstones: Map<String, Long> = emptyMap(),
+        localRecentHiddenBookIds: Set<String> = emptySet(),
+        localRecentHiddenBeforeMillis: Long = 0L,
     ): CloudSyncMergeResult {
+        val remoteTombstones = LinkedHashMap<String, Long>()
+        payload.optJSONObject("deletedBooks")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next().trim()
+                val ts = obj.optLong(k, 0L)
+                if (k.isNotEmpty() && ts > 0L) {
+                    remoteTombstones[k] = ts
+                }
+            }
+        }
+        val mergedTombstones = LinkedHashMap<String, Long>(localDeletedBookTombstones)
+        for ((k, ts) in remoteTombstones) {
+            val existingTs = mergedTombstones[k] ?: 0L
+            if (ts > existingTs) {
+                mergedTombstones[k] = ts
+            }
+        }
         var shelves = localShelves
         var shelvesChanged = false
         val shelvesArr = payload.optJSONArray("shelves")
@@ -474,6 +577,7 @@ internal object BookRepositoryPersistence {
         var readingStatsChanged = false
         val unmatchedRemoteLocalBooks = mutableListOf<JSONObject>()
         val addedOnlineBookIds = LinkedHashSet<String>()
+        val addedCloudOnlyBookIds = LinkedHashSet<String>()
 
         val remoteBooksArr = payload.optJSONArray("books")
         if (remoteBooksArr != null) {
@@ -487,6 +591,19 @@ internal object BookRepositoryPersistence {
 
             for (book in localBooks) {
                 val remote = findRemoteForBook(book, remoteByKey)
+                val isLocalOnline = book.format == BookFormat.webComic || book.format == BookFormat.webNovel
+                val remoteDeletedAt = if ((isLocalOnline || book.isCloudOnly) && remoteTombstones.isNotEmpty()) {
+                    deletionTombstoneKeysForBook(book).mapNotNull { remoteTombstones[it] }.maxOrNull()
+                } else {
+                    null
+                }
+                if (remoteDeletedAt != null && remoteDeletedAt > localBookActivityMillis(book)) {
+                    // Propagate intentional cross-device online book removal when remote deletion
+                    // is strictly newer than this device's import/read/meta activity.
+                    if (remote != null) matchedRemoteSet.add(remote)
+                    booksChanged = true
+                    continue
+                }
                 if (remote != null) {
                     matchedRemoteSet.add(remote)
                     val (mergedBook, changed) = mergeSingleBook(
@@ -513,9 +630,17 @@ internal object BookRepositoryPersistence {
             }
 
             // Reconstruct missing online books (webComic / webNovel) directly, and stage unmatched
-            // local books (epub/txt/pdf/cbz/mobi) for automatic backfill upon future local import!
+            // local books (epub/txt/pdf/cbz/mobi) for automatic backfill upon future local import —
+            // skipping any entry shadowed by a newer local or remote deletion tombstone so deleted
+            // online comics/novels NEVER resurrect on cold-start WebDAV sync!
             for (remote in remoteList) {
                 if (matchedRemoteSet.contains(remote)) continue
+                val remoteDeletedAt = deletionTombstoneKeysForRemote(remote)
+                    .mapNotNull { mergedTombstones[it] }
+                    .maxOrNull()
+                if (remoteDeletedAt != null && remoteDeletedAt >= remoteBookActivityMillis(remote)) {
+                    continue
+                }
                 val remoteFormat = BookFormat.fromName(remote.optString("format", ""))
                 val isOnlineBook = remoteFormat == BookFormat.webComic || remoteFormat == BookFormat.webNovel
                 if (isOnlineBook) {
@@ -541,11 +666,47 @@ internal object BookRepositoryPersistence {
                         }
                     }
                 } else {
-                    unmatchedRemoteLocalBooks.add(normalizePendingRemoteBookRecord(remote, topLevelStats))
+                    val reconstructedCloudBook = reconstructCloudOnlyBookFromCloud(remote, booksRootDirForOnline)
+                    if (reconstructedCloudBook != null) {
+                        updatedBooks.add(reconstructedCloudBook)
+                        addedCloudOnlyBookIds.add(reconstructedCloudBook.id)
+                        booksChanged = true
+                        val remoteBookStats = extractRemoteBookStats(remote, topLevelStats)
+                        if (remoteBookStats.isNotEmpty()) {
+                            val existingBookStats = mergedStats[reconstructedCloudBook.id] ?: emptyMap()
+                            val combined = mergeDayStats(existingBookStats, remoteBookStats)
+                            if (combined != existingBookStats) {
+                                mergedStats[reconstructedCloudBook.id] = combined
+                                readingStatsChanged = true
+                            }
+                        }
+                        for (shelfName in reconstructedCloudBook.allCustomShelfNames) {
+                            if (shelfName !in shelves) {
+                                shelves = shelves + shelfName
+                                shelvesChanged = true
+                            }
+                        }
+                    } else {
+                        unmatchedRemoteLocalBooks.add(normalizePendingRemoteBookRecord(remote, topLevelStats))
+                    }
                 }
             }
             books = updatedBooks
         }
+
+        // Clear any stale tombstones for surviving live books that are newer than the tombstone
+        // (e.g. user intentionally re-added an online comic after previously removing it).
+        for (liveBook in books) {
+            val activityTs = localBookActivityMillis(liveBook)
+            for (k in deletionTombstoneKeysForBook(liveBook)) {
+                val tombTs = mergedTombstones[k]
+                if (tombTs != null && activityTs > tombTs) {
+                    mergedTombstones.remove(k)
+                }
+            }
+        }
+        val finalTombstones = pruneDeletedBookTombstones(mergedTombstones)
+        val tombstonesChanged = finalTombstones != localDeletedBookTombstones
 
         // Only merge top-level readingStats for book IDs that actually exist in the live book list
         // (avoids polluting StatsScreen with dead pre-reinstall UUIDs while remaining 100% compatible
@@ -571,16 +732,49 @@ internal object BookRepositoryPersistence {
         val remoteTtsUpdatedAtMillis = payload.optLong("ttsSettingsUpdatedAtMillis", 0L).takeIf { it > 0L }
             ?: remotePayloadUpdatedAtMillis
 
+        // Per-field Last-Write-Wins merge for ReadingStyle:
+        // Toggling one unrelated setting on device B never blocks or clobbers settings changed on device A.
+        val remoteFieldTimestamps = LinkedHashMap<String, Long>()
+        payload.optJSONObject("styleFieldTimestamps")?.let { tsObj ->
+            val tsKeys = tsObj.keys()
+            while (tsKeys.hasNext()) {
+                val k = tsKeys.next().trim()
+                val v = tsObj.optLong(k, 0L)
+                if (k.isNotEmpty() && v > 0L) remoteFieldTimestamps[k] = v
+            }
+        }
+        val resolvedFieldTimestamps = LinkedHashMap<String, Long>(localStyleFieldTimestamps)
         var mergedStyle = localStyle
         var styleChanged = false
         var resolvedStyleUpdatedAtMillis = localStyleUpdatedAtMillis
         val remoteStyleObj = payload.optJSONObject("style")
-        val remoteStyleIsNewer = preferRemoteSettings ||
-            localStyle == null ||
-            localStyleUpdatedAtMillis <= 0L ||
-            (remoteStyleUpdatedAtMillis > 0L && remoteStyleUpdatedAtMillis > localStyleUpdatedAtMillis)
-        if (remoteStyleObj != null && remoteStyleIsNewer) {
-            val parsedStyle = runCatching { ReadingStyle.fromJson(remoteStyleObj) }.getOrNull()
+        if (remoteStyleObj != null) {
+            val baseJson = localStyle?.toJson() ?: JSONObject()
+            val hasLocalFieldMap = localStyleFieldTimestamps.isNotEmpty()
+            val rKeys = remoteStyleObj.keys()
+            while (rKeys.hasNext()) {
+                val k = rKeys.next()
+                if (k == "statsEchoCoverFilterSchemaVersion") continue
+                val remoteVal = remoteStyleObj.opt(k) ?: JSONObject.NULL
+                val remoteTs = remoteFieldTimestamps[k] ?: remoteStyleUpdatedAtMillis
+                val localTs = localStyleFieldTimestamps[k]
+                    ?: if (hasLocalFieldMap) 0L else localStyleUpdatedAtMillis
+                val shouldTakeRemote = preferRemoteSettings ||
+                    localStyle == null ||
+                    localTs <= 0L ||
+                    (remoteTs > 0L && remoteTs > localTs)
+                if (shouldTakeRemote) {
+                    baseJson.put(k, remoteVal)
+                    val winnerTs = when {
+                        preferRemoteSettings && remoteTs > 0L -> remoteTs
+                        else -> maxOf(localTs, remoteTs)
+                    }
+                    if (winnerTs > 0L) resolvedFieldTimestamps[k] = winnerTs
+                } else if (localTs > 0L) {
+                    resolvedFieldTimestamps[k] = localTs
+                }
+            }
+            val parsedStyle = runCatching { ReadingStyle.fromJson(baseJson) }.getOrNull()
             if (parsedStyle != null) {
                 val remoteFont = parsedStyle.fontPath?.takeIf { it.isNotBlank() }
                 val safeFontPath = when {
@@ -616,9 +810,12 @@ internal object BookRepositoryPersistence {
                     mergedStyle = sanitized
                     styleChanged = true
                 }
-                if (remoteStyleUpdatedAtMillis > resolvedStyleUpdatedAtMillis) {
-                    resolvedStyleUpdatedAtMillis = remoteStyleUpdatedAtMillis
-                }
+                val maxResolvedTs = resolvedFieldTimestamps.values.maxOrNull() ?: 0L
+                resolvedStyleUpdatedAtMillis = maxOf(
+                    resolvedStyleUpdatedAtMillis,
+                    maxResolvedTs,
+                    if (styleChanged) remoteStyleUpdatedAtMillis else 0L,
+                )
             }
         }
 
@@ -648,34 +845,130 @@ internal object BookRepositoryPersistence {
                 }
             }
         }
-        val shouldApplyOnlineBrowsePrefs = preferRemoteSettings ||
-            localStyleUpdatedAtMillis <= 0L ||
-            (remotePayloadUpdatedAtMillis > 0L && remotePayloadUpdatedAtMillis > localStyleUpdatedAtMillis)
+        val shouldApplyOnlineBrowsePrefs = payload.optJSONObject("onlineBrowsePrefs") != null
 
-        // Restore recentTransientBooks (online browsing history not yet added to shelf)
+        // Merge recent-reading removal tombstones & "clear all recent" watermark
+        val remoteRecentRemoved = LinkedHashMap<String, Long>()
+        payload.optJSONObject("recentRemovedBooks")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next().trim()
+                val ts = obj.optLong(k, 0L)
+                if (k.isNotEmpty() && ts > 0L) {
+                    remoteRecentRemoved[k] = ts
+                }
+            }
+        }
+        val mergedRecentRemoved = LinkedHashMap<String, Long>(localRecentRemovedTombstones)
+        for ((k, ts) in remoteRecentRemoved) {
+            val existingTs = mergedRecentRemoved[k] ?: 0L
+            if (ts > existingTs) {
+                mergedRecentRemoved[k] = ts
+            }
+        }
+        val remoteRecentHiddenBeforeMillis = payload.optLong("recentHiddenBeforeMillis", 0L).coerceAtLeast(0L)
+        val mergedRecentHiddenBeforeMillis = maxOf(
+            localRecentHiddenBeforeMillis.coerceAtLeast(0L),
+            remoteRecentHiddenBeforeMillis,
+        )
+        val recentHiddenBeforeMillisChanged =
+            mergedRecentHiddenBeforeMillis != localRecentHiddenBeforeMillis.coerceAtLeast(0L)
+
+        // Restore & reconcile recentTransientBooks (online browsing history not yet added to shelf),
+        // respecting local & remote recent-removal tombstones and clear-all watermark so deleted items
+        // NEVER resurrect upon WebDAV download or bidirectional sync.
         var mergedTransient: List<BookEntry>? = null
         var transientChanged = false
         val remoteTransientArr = payload.optJSONArray("recentTransientBooks")
-        if (remoteTransientArr != null && remoteTransientArr.length() > 0) {
+        val shouldReconcileTransient = (remoteTransientArr != null && remoteTransientArr.length() > 0) ||
+            mergedRecentRemoved.isNotEmpty() ||
+            mergedRecentHiddenBeforeMillis > 0L
+        if (shouldReconcileTransient) {
             val byId = LinkedHashMap<String, BookEntry>()
             for (b in localRecentTransientBooks) {
-                if (b.id !in liveBookIds) byId[b.id] = b
+                if (b.id in liveBookIds) continue
+                val localActivity = recentTransientActivityMillis(b)
+                val removedAt = recentRemovedTombstoneKeysForBook(b)
+                    .mapNotNull { mergedRecentRemoved[it] }
+                    .maxOrNull()
+                if ((removedAt != null && removedAt >= localActivity) ||
+                    (mergedRecentHiddenBeforeMillis > 0L && mergedRecentHiddenBeforeMillis >= localActivity)
+                ) {
+                    continue
+                }
+                byId[b.id] = b
             }
-            for (i in 0 until remoteTransientArr.length()) {
-                val obj = remoteTransientArr.optJSONObject(i) ?: continue
-                val reconstructed = reconstructOnlineBookFromCloud(obj, booksRootDirForOnline) ?: continue
-                if (reconstructed.id in liveBookIds) continue
-                val existing = byId[reconstructed.id]
-                if (existing == null || (reconstructed.lastReadAtMillis ?: 0L) > (existing.lastReadAtMillis ?: 0L)) {
-                    byId[reconstructed.id] = reconstructed
+            if (remoteTransientArr != null && remoteTransientArr.length() > 0) {
+                for (i in 0 until remoteTransientArr.length()) {
+                    val obj = remoteTransientArr.optJSONObject(i) ?: continue
+                    val remoteActivity = remoteBookActivityMillis(obj)
+                    val removedAt = deletionTombstoneKeysForRemote(obj)
+                        .mapNotNull { mergedRecentRemoved[it] }
+                        .maxOrNull()
+                    if ((removedAt != null && removedAt >= remoteActivity) ||
+                        (mergedRecentHiddenBeforeMillis > 0L && mergedRecentHiddenBeforeMillis >= remoteActivity)
+                    ) {
+                        continue
+                    }
+                    val reconstructed = reconstructOnlineBookFromCloud(obj, booksRootDirForOnline) ?: continue
+                    if (reconstructed.id in liveBookIds) continue
+                    val reconstructedRemovedAt = recentRemovedTombstoneKeysForBook(reconstructed)
+                        .mapNotNull { mergedRecentRemoved[it] }
+                        .maxOrNull()
+                    if (reconstructedRemovedAt != null && reconstructedRemovedAt >= remoteActivity) {
+                        continue
+                    }
+                    val existing = byId[reconstructed.id]
+                    if (existing == null || (reconstructed.lastReadAtMillis ?: 0L) > (existing.lastReadAtMillis ?: 0L)) {
+                        byId[reconstructed.id] = reconstructed
+                    }
                 }
             }
             val nextTransient = byId.values.sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }.take(30)
+            for (tb in nextTransient) {
+                val activityTs = recentTransientActivityMillis(tb)
+                for (k in recentRemovedTombstoneKeysForBook(tb)) {
+                    val tombTs = mergedRecentRemoved[k]
+                    if (tombTs != null && activityTs > tombTs) {
+                        mergedRecentRemoved.remove(k)
+                    }
+                }
+            }
             if (nextTransient != localRecentTransientBooks) {
                 mergedTransient = nextTransient
                 transientChanged = true
             }
         }
+
+        // Reconcile shelf books hidden from "Recent Reading" across devices.
+        val localBooksById = localBooks.associateBy { it.id }
+        val nextHiddenBookIds = LinkedHashSet<String>()
+        for (book in books) {
+            val bookReadTs = book.lastReadAtMillis ?: 0L
+            val removedAt = recentRemovedTombstoneKeysForBook(book)
+                .mapNotNull { mergedRecentRemoved[it] }
+                .maxOrNull()
+            if (removedAt != null) {
+                if (removedAt > bookReadTs) {
+                    nextHiddenBookIds.add(book.id)
+                } else {
+                    for (k in recentRemovedTombstoneKeysForBook(book)) {
+                        val tombTs = mergedRecentRemoved[k]
+                        if (tombTs != null && bookReadTs >= tombTs) {
+                            mergedRecentRemoved.remove(k)
+                        }
+                    }
+                }
+            } else if (book.id in localRecentHiddenBookIds) {
+                val prevLocalReadTs = localBooksById[book.id]?.lastReadAtMillis ?: 0L
+                if (bookReadTs <= prevLocalReadTs) {
+                    nextHiddenBookIds.add(book.id)
+                }
+            }
+        }
+        val finalRecentRemoved = pruneDeletedBookTombstones(mergedRecentRemoved)
+        val recentRemovedChanged = finalRecentRemoved != localRecentRemovedTombstones
+        val hiddenBookIdsChanged = nextHiddenBookIds != localRecentHiddenBookIds
 
         return CloudSyncMergeResult(
             shelves = shelves,
@@ -687,6 +980,7 @@ internal object BookRepositoryPersistence {
             style = mergedStyle,
             styleChanged = styleChanged,
             styleUpdatedAtMillis = resolvedStyleUpdatedAtMillis,
+            styleFieldTimestamps = resolvedFieldTimestamps,
             ttsSettings = mergedTts,
             ttsSettingsChanged = ttsChanged,
             ttsSettingsUpdatedAtMillis = resolvedTtsUpdatedAtMillis,
@@ -694,11 +988,192 @@ internal object BookRepositoryPersistence {
             recentTransientBooksChanged = transientChanged,
             onlineBrowsePrefs = payload.optJSONObject("onlineBrowsePrefs"),
             shouldApplyOnlineBrowsePrefs = shouldApplyOnlineBrowsePrefs,
+            remotePayloadUpdatedAtMillis = remotePayloadUpdatedAtMillis,
+            comicUpdatesSeenWatermarks = payload.optJSONObject("comicUpdatesSeenWatermarks"),
+            renderPerfLabPrefs = payload.optJSONObject("renderPerfLabPrefs"),
             veneraSourcesSnapshot = payload.optJSONObject("veneraSources"),
             legadoSourcesSnapshot = payload.optJSONObject("legadoSources"),
             unmatchedRemoteLocalBooks = unmatchedRemoteLocalBooks,
             addedOnlineBookIds = addedOnlineBookIds,
+            addedCloudOnlyBookIds = addedCloudOnlyBookIds,
+            deletedBookTombstones = finalTombstones,
+            deletedBookTombstonesChanged = tombstonesChanged,
+            recentRemovedTombstones = finalRecentRemoved,
+            recentRemovedTombstonesChanged = recentRemovedChanged,
+            recentHiddenBookIds = if (hiddenBookIdsChanged) nextHiddenBookIds else null,
+            recentHiddenBookIdsChanged = hiddenBookIdsChanged,
+            recentHiddenBeforeMillis = mergedRecentHiddenBeforeMillis,
+            recentHiddenBeforeMillisChanged = recentHiddenBeforeMillisChanged,
         )
+    }
+
+    fun loadDeletedBookTombstones(repo: BookRepository): Map<String, Long> {
+        val file = File(repo.rootDir, BookRepository.DELETED_CLOUD_BOOKS_FILE_NAME)
+        if (!file.exists() || !file.isFile) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(file.readText(Charsets.UTF_8))
+            val raw = LinkedHashMap<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next().trim()
+                val ts = obj.optLong(k, 0L)
+                if (k.isNotEmpty() && ts > 0L) {
+                    raw[k] = ts
+                }
+            }
+            pruneDeletedBookTombstones(raw)
+        }.getOrElse { emptyMap() }
+    }
+
+    fun saveDeletedBookTombstones(repo: BookRepository, tombstones: Map<String, Long>) {
+        val file = File(repo.rootDir, BookRepository.DELETED_CLOUD_BOOKS_FILE_NAME)
+        val pruned = pruneDeletedBookTombstones(tombstones)
+        if (pruned.isEmpty()) {
+            runCatching { if (file.exists()) file.delete() }
+            return
+        }
+        val obj = JSONObject()
+        for ((k, ts) in pruned) {
+            obj.put(k, ts)
+        }
+        writeTextAtomically(file, obj.toString())
+    }
+
+    fun recordDeletedBookTombstones(
+        repo: BookRepository,
+        deletedBooks: List<BookEntry>,
+        deletedAtMillis: Long = System.currentTimeMillis(),
+    ): Map<String, Long> {
+        if (deletedBooks.isEmpty()) return loadDeletedBookTombstones(repo)
+        val merged = LinkedHashMap<String, Long>(loadDeletedBookTombstones(repo))
+        val newlyDeletedKeys = HashSet<String>()
+        for (book in deletedBooks) {
+            val effectiveTs = maxOf(deletedAtMillis, localBookActivityMillis(book) + 1L)
+            for (k in deletionTombstoneKeysForBook(book)) {
+                val prev = merged[k] ?: 0L
+                if (effectiveTs > prev) {
+                    merged[k] = effectiveTs
+                }
+                newlyDeletedKeys.add(k)
+            }
+        }
+        val pruned = pruneDeletedBookTombstones(merged, deletedAtMillis)
+        saveDeletedBookTombstones(repo, pruned)
+        if (newlyDeletedKeys.isNotEmpty()) {
+            val existingPending = loadPendingCloudBooks(repo)
+            if (existingPending.isNotEmpty()) {
+                val remainingPending = existingPending.filterNot { pending ->
+                    deletionTombstoneKeysForRemote(pending).any { it in newlyDeletedKeys }
+                }
+                if (remainingPending.size != existingPending.size) {
+                    savePendingCloudBooks(repo, remainingPending)
+                }
+            }
+        }
+        return pruned
+    }
+
+    fun clearDeletedBookTombstones(repo: BookRepository, restoredBooks: List<BookEntry>) {
+        if (restoredBooks.isEmpty()) return
+        val existing = LinkedHashMap<String, Long>(loadDeletedBookTombstones(repo))
+        if (existing.isEmpty()) return
+        var changed = false
+        for (book in restoredBooks) {
+            for (k in deletionTombstoneKeysForBook(book)) {
+                if (existing.remove(k) != null) {
+                    changed = true
+                }
+            }
+        }
+        if (changed) {
+            saveDeletedBookTombstones(repo, existing)
+        }
+    }
+
+    private val recentRemovedTombstonesLock = Any()
+
+    fun loadRecentRemovedTombstones(repo: BookRepository): Map<String, Long> {
+        return synchronized(recentRemovedTombstonesLock) {
+            val file = File(repo.rootDir, BookRepository.RECENT_REMOVED_CLOUD_BOOKS_FILE_NAME)
+            if (!file.exists() || !file.isFile) {
+                emptyMap()
+            } else {
+                runCatching {
+                    val obj = JSONObject(file.readText(Charsets.UTF_8))
+                    val raw = LinkedHashMap<String, Long>()
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next().trim()
+                        val ts = obj.optLong(k, 0L)
+                        if (k.isNotEmpty() && ts > 0L) {
+                            raw[k] = ts
+                        }
+                    }
+                    pruneDeletedBookTombstones(raw)
+                }.getOrElse { emptyMap() }
+            }
+        }
+    }
+
+    fun saveRecentRemovedTombstones(repo: BookRepository, tombstones: Map<String, Long>) {
+        synchronized(recentRemovedTombstonesLock) {
+            val file = File(repo.rootDir, BookRepository.RECENT_REMOVED_CLOUD_BOOKS_FILE_NAME)
+            val pruned = pruneDeletedBookTombstones(tombstones)
+            if (pruned.isEmpty()) {
+                runCatching { if (file.exists()) file.delete() }
+                return
+            }
+            val obj = JSONObject()
+            for ((k, ts) in pruned) {
+                obj.put(k, ts)
+            }
+            writeTextAtomically(file, obj.toString())
+        }
+    }
+
+    fun recordRecentRemovedTombstones(
+        repo: BookRepository,
+        removedBooks: List<BookEntry>,
+        removedAtMillis: Long = System.currentTimeMillis(),
+    ): Map<String, Long> {
+        return synchronized(recentRemovedTombstonesLock) {
+            if (removedBooks.isEmpty()) {
+                loadRecentRemovedTombstones(repo)
+            } else {
+                val merged = LinkedHashMap<String, Long>(loadRecentRemovedTombstones(repo))
+                for (book in removedBooks) {
+                    val effectiveTs = maxOf(removedAtMillis, recentTransientActivityMillis(book) + 1L)
+                    for (k in recentRemovedTombstoneKeysForBook(book)) {
+                        val prev = merged[k] ?: 0L
+                        if (effectiveTs > prev) {
+                            merged[k] = effectiveTs
+                        }
+                    }
+                }
+                val pruned = pruneDeletedBookTombstones(merged, removedAtMillis)
+                saveRecentRemovedTombstones(repo, pruned)
+                pruned
+            }
+        }
+    }
+
+    fun clearRecentRemovedTombstones(repo: BookRepository, restoredBooks: List<BookEntry>) {
+        synchronized(recentRemovedTombstonesLock) {
+            if (restoredBooks.isEmpty()) return
+            val existing = LinkedHashMap<String, Long>(loadRecentRemovedTombstones(repo))
+            if (existing.isEmpty()) return
+            var changed = false
+            for (book in restoredBooks) {
+                for (k in recentRemovedTombstoneKeysForBook(book)) {
+                    if (existing.remove(k) != null) {
+                        changed = true
+                    }
+                }
+            }
+            if (changed) {
+                saveRecentRemovedTombstones(repo, existing)
+            }
+        }
     }
 
     fun loadPendingCloudBooks(repo: BookRepository): List<JSONObject> {

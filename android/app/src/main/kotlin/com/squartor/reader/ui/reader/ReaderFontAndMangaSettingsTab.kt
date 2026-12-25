@@ -3,6 +3,12 @@ package com.squartor.reader.ui.reader
 import com.squartor.reader.ui.icons.SquartorIcons
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,12 +21,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,6 +47,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.data.ChineseScriptConversionMode
@@ -208,6 +218,7 @@ internal fun ReaderSettingsBookOverrideBanner(
 @Composable
 internal fun ReaderSettingsHomePage(
     isMangaMode: Boolean,
+    isFixedPageMode: Boolean = false,
     globalStyle: ReadingStyle,
     effectiveStyle: ReadingStyle,
     displayStyle: ReadingStyle,
@@ -262,7 +273,7 @@ internal fun ReaderSettingsHomePage(
                         maxLines = 1,
                     )
                     Text(
-                        text = "Anime4K 实时线条锐化",
+                        text = "ArtCNN 2× 神经网络超分",
                         color = glass.muted,
                         fontSize = 10.5.sp,
                         maxLines = 1,
@@ -271,9 +282,8 @@ internal fun ReaderSettingsHomePage(
                 ReaderLiquidSegmentedPill(
                     options = listOf(
                         MangaEnhancePreset.Off to "关",
-                        MangaEnhancePreset.Subtle to "轻柔",
-                        MangaEnhancePreset.Standard to "标准",
-                        MangaEnhancePreset.Crisp to "锐利",
+                        MangaEnhancePreset.Performance to "性能",
+                        MangaEnhancePreset.Quality to "质量",
                     ),
                     selected = enhancePreset,
                     onSelect = { preset ->
@@ -345,6 +355,42 @@ internal fun ReaderSettingsHomePage(
                 icon = SquartorIcons.Tune,
                 title = "纸张与操控偏好",
                 summary = "$paperLabel · $turnLabel · $opacityPct",
+                accentTint = accentTint,
+                glass = glass,
+                enabled = isInteractive,
+                onClick = { onNavigate(ReaderSettingsRoute.Prefs) },
+            )
+        } else if (isFixedPageMode) {
+            // Fixed-Layout EPUB Home: Paper/Night sync + 4-mode Page Flow + Controls & Screen subpage
+            // (hides non-applicable reflowable typography controls like font size/face/line-height).
+            ReaderPaperAndAutoNightCard(
+                effectiveStyle = effectiveStyle,
+                palette = palette,
+                themeSwatchColor = themeSwatchColor,
+                accentTint = accentTint,
+                glass = glass,
+                isInteractive = isInteractive,
+                updateOverridableStyle = updateOverridableStyle,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            ReaderPageTurnFlowStrip(
+                selectedFlow = effectiveStyle.readingFlow,
+                accentTint = accentTint,
+                glass = glass,
+                enabled = isInteractive,
+                cardHeight = 72.dp,
+                onSelectFlow = { mode ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    updateOverridableStyle { it.copy(readingFlow = mode) }
+                },
+            )
+
+            val turnLabel = if (globalStyle.tapPageTurnEnabled) "点击翻页" else "手势翻页"
+            ReaderSubpageNavRow(
+                icon = SquartorIcons.Tune,
+                title = "操控与环境",
+                summary = "$turnLabel · $opacityPct",
                 accentTint = accentTint,
                 glass = glass,
                 enabled = isInteractive,
@@ -701,10 +747,35 @@ private fun ReaderFontHorizontalStrip(
     val importBg = glass.solidCard
     val importInk = glass.text.copy(alpha = 0.88f)
     val chipShape = CircleShape
+    val listState = rememberLazyListState()
+    val knownFontPaths = remember { importedFonts.mapTo(mutableSetOf()) { it.path } }
+    var previousFontCount by remember { mutableIntStateOf(importedFonts.size) }
+    LaunchedEffect(importedFonts) {
+        val activePaths = importedFonts.mapTo(HashSet(importedFonts.size)) { it.path }
+        knownFontPaths.retainAll(activePaths)
+        if (importedFonts.size > previousFontCount) {
+            listState.animateScrollToItem(importedFonts.size)
+        }
+        previousFontCount = importedFonts.size
+    }
+    val placementSpec = remember {
+        spring<IntOffset>(
+            dampingRatio = 0.86f,
+            stiffness = 420f,
+            visibilityThreshold = IntOffset.VisibilityThreshold,
+        )
+    }
+    val fadeInSpec = remember {
+        tween<Float>(com.squartor.reader.ui.theme.SquartorMotion.CurtainFadeInMs, easing = FastOutSlowInEasing)
+    }
+    val fadeOutSpec = remember {
+        tween<Float>(com.squartor.reader.ui.theme.SquartorMotion.CurtainFadeOutMs, easing = FastOutSlowInEasing)
+    }
     @Suppress("UNUSED_EXPRESSION")
     accentTint
 
     LazyRow(
+        state = listState,
         modifier = modifier.height(38.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -712,9 +783,20 @@ private fun ReaderFontHorizontalStrip(
     ) {
         item(key = "font_system_default") {
             val selected = activeFontPath.isNullOrBlank()
+            val animatedBg by animateColorAsState(
+                targetValue = if (selected) selectedBg else pillBg,
+                animationSpec = tween(com.squartor.reader.ui.theme.SquartorMotion.CurtainFadeInMs, easing = FastOutSlowInEasing),
+                label = "readerStripDefaultBg",
+            )
+            val animatedInk by animateColorAsState(
+                targetValue = if (selected) selectedInk else glass.text.copy(alpha = 0.86f),
+                animationSpec = tween(com.squartor.reader.ui.theme.SquartorMotion.CurtainFadeInMs, easing = FastOutSlowInEasing),
+                label = "readerStripDefaultInk",
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .animateItem(placementSpec = placementSpec)
                     .height(34.dp)
                     .glassPressable(
                         onClick = onSelectSystemDefault,
@@ -726,13 +808,13 @@ private fun ReaderFontHorizontalStrip(
                         contentDescription = "系统默认字体",
                     )
                     .clip(chipShape)
-                    .background(if (selected) selectedBg else pillBg)
+                    .background(animatedBg)
                     .padding(horizontal = 14.dp),
             ) {
                 com.squartor.reader.ui.theme.WithSystemDefaultFont {
                     Text(
                         text = "系统默认",
-                        color = if (selected) selectedInk else glass.text.copy(alpha = 0.86f),
+                        color = animatedInk,
                         fontSize = 12.5.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
@@ -747,10 +829,40 @@ private fun ReaderFontHorizontalStrip(
                 com.squartor.reader.ui.theme.buildCustomUiFontFamilyOrNull(font.path)
                     ?: FontFamily.Default
             }
+            val isFreshlyAdded = remember(font.path) { font.path !in knownFontPaths }
+            val appearProgress = remember(font.path) { Animatable(if (isFreshlyAdded) 0f else 1f) }
+            LaunchedEffect(font.path) {
+                knownFontPaths.add(font.path)
+                if (appearProgress.value < 1f) {
+                    appearProgress.animateTo(1f, animationSpec = com.squartor.reader.ui.theme.SquartorMotion.ListReorder)
+                }
+            }
+            val animatedBg by animateColorAsState(
+                targetValue = if (selected) selectedBg else pillBg,
+                animationSpec = tween(com.squartor.reader.ui.theme.SquartorMotion.CurtainFadeInMs, easing = FastOutSlowInEasing),
+                label = "readerStripFontBg",
+            )
+            val animatedInk by animateColorAsState(
+                targetValue = if (selected) selectedInk else glass.text.copy(alpha = 0.88f),
+                animationSpec = tween(com.squartor.reader.ui.theme.SquartorMotion.CurtainFadeInMs, easing = FastOutSlowInEasing),
+                label = "readerStripFontInk",
+            )
+            val clampedAppear = appearProgress.value.coerceIn(0f, 1f)
+            val appearScale = 0.84f + 0.16f * clampedAppear
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .animateItem(
+                        fadeInSpec = fadeInSpec,
+                        placementSpec = placementSpec,
+                        fadeOutSpec = fadeOutSpec,
+                    )
                     .height(34.dp)
+                    .graphicsLayer {
+                        scaleX = appearScale
+                        scaleY = appearScale
+                        alpha = clampedAppear
+                    }
                     .glassPressable(
                         onClick = { onSelectFont(font) },
                         shape = chipShape,
@@ -761,12 +873,12 @@ private fun ReaderFontHorizontalStrip(
                         contentDescription = font.name,
                     )
                     .clip(chipShape)
-                    .background(if (selected) selectedBg else pillBg)
+                    .background(animatedBg)
                     .padding(horizontal = 14.dp),
             ) {
                 Text(
                     text = font.name,
-                    color = if (selected) selectedInk else glass.text.copy(alpha = 0.88f),
+                    color = animatedInk,
                     fontFamily = previewFamily,
                     fontSize = 12.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -782,6 +894,7 @@ private fun ReaderFontHorizontalStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
+                        .animateItem(placementSpec = placementSpec)
                         .height(34.dp)
                         .glassPressable(
                             onClick = onImportFontClick,

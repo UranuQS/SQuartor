@@ -165,6 +165,11 @@ internal fun rememberMainChromeAndDockState(
     val homeSearchFlipHost = remember(appContext) { HomeSearchFlipHost(appContext, deferDiskPrefsLoad = true) }
     LaunchedEffect(homeSearchFlipHost) {
         homeSearchFlipHost.hydrateSavedPrefsFromDisk()
+        com.squartor.reader.ui.screens.OnlineBrowsePrefsSyncBus.version.collect { ver ->
+            if (ver > 0L) {
+                homeSearchFlipHost.reloadSavedPrefsFromDisk()
+            }
+        }
     }
     val audiobookDockCompactState = remember { AudiobookDockCompactState() }
     SideEffect {
@@ -263,6 +268,7 @@ internal class MainWaterfallSlideCache {
     var sharedFilterOrd = -1
     var sharedTick = -1
     var sharedFlowSec = Float.NaN
+    var preBlurBakeVersion = -1L
     val sharedRecordTick = mutableIntStateOf(0)
 }
 
@@ -294,19 +300,24 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
     val isTabPagerTransitioningState = tabTransitionCoordinator.isTransitioningState
 
     val waterfallFlowCoolDownReadyState = remember { mutableStateOf(true) }
-    LaunchedEffect(tabTransitionCoordinator, retainedReaderBookIdState) {
+    LaunchedEffect(tabTransitionCoordinator, retainedReaderBookIdState, chromeState.homeSearchFlipHost) {
         snapshotFlow {
+            val detailHost = chromeState.homeSearchFlipHost
+            val detailActive = detailHost.detailPageOverlayContentState.value != null ||
+                detailHost.standaloneDetailLaunchState.value != null ||
+                detailHost.detailHeroBookIdState.value != null ||
+                detailHost.retiringDetailFlights.isNotEmpty()
             Triple(
                 tabTransitionCoordinator.isTransitioningState.value,
                 tabTransitionCoordinator.settledTabState.intValue,
-                retainedReaderBookIdState.value != null,
+                retainedReaderBookIdState.value != null || detailActive,
             )
-        }.collectLatest { (isTrans, settledTab, readerRetained) ->
-            if (isTrans || settledTab != 0 || readerRetained) {
+        }.collectLatest { (isTrans, settledTab, readerOrDetailRetained) ->
+            if (isTrans || settledTab != 0 || readerOrDetailRetained) {
                 waterfallFlowCoolDownReadyState.value = false
             } else if (!waterfallFlowCoolDownReadyState.value) {
-                // 切回 Tab 0 或 Hero 关书落位后错峰 96ms 再恢复瀑布流 60fps 漂移与预模糊，
-                // 避免关书最后一帧与全屏 Vitro 液态玻璃解冻同帧叠加触发 60ms 掉帧尖峰。
+                // 切回 Tab 0 或 Hero/详情页关书落位后错峰 96ms 再恢复瀑布流 60fps 漂移与预模糊，
+                // 避免关书最后一帧与全屏 Vitro 液态玻璃解冻同帧叠加触发掉帧尖峰。
                 delay(96L)
                 waterfallFlowCoolDownReadyState.value = true
             }
@@ -329,6 +340,8 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 !readerFullyOpaqueState.value &&
                 chromeState.homeSearchFlipHost.detailPageOverlayContentState.value == null &&
                 chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value == null &&
+                chromeState.homeSearchFlipHost.detailHeroBookIdState.value == null &&
+                chromeState.homeSearchFlipHost.retiringDetailFlights.isEmpty() &&
                 !isThemeRevealingState.value &&
                 !tabTransitionCoordinator.isTransitioningState.value &&
                 !chromeState.showAddBookMenuState.value &&
@@ -411,14 +424,22 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                     val isSearchFaceNow = chromeState.homeSearchFlipHost.isSearchFaceState.value
                     val tab0FlipT = chromeState.homeSearchFlipHost.flipProgressState.floatValue
                     val tab0MidFlip = tab0FlipT in 0.005f..0.995f
-                    // Keep Tab 0's frozen glass-card layer (`pageLayers[0]`) tightly synced to live
-                    // waterfall flow (`<= 0.45s`) ONLY on the Front waterfall face; on the settled Back
-                    // Discover face reuse the already-recorded Discover snapshot unless face/flip changed!
-                    val tab0FlowDrifted = fromTab == 0 && !isSearchFaceNow && (
+                    // Sync Tab 0's frozen glass-card layer (`pageLayers[0]`) with the exact
+                    // `waterfallPreBlur.bakeVersion` on BOTH exit and return so the big Hero / Footprint
+                    // cards never snap to an older blurred waterfall frame during Tab 0 <-> 1/2/3 slides.
+                    val isDynamicWaterfall =
+                        com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
+                            com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
+                    val curPreBlurVer = waterfallSlideCache.preBlurBakeVersion
+                    val tab0FlowDrifted = !isSearchFaceNow && isDynamicWaterfall && (
                         tab0Cache.recordedFlowSec.isNaN() ||
-                            abs(tab0Cache.recordedFlowSec - curFlow) > 0.45f ||
-                            (tab0Cache.bitmap != null &&
-                                (tab0Cache.bitmapFlowSec.isNaN() || abs(tab0Cache.bitmapFlowSec - curFlow) > 0.45f))
+                            (curPreBlurVer > 0L && tab0Cache.recordedWaterfallBakeVersion != curPreBlurVer) ||
+                            (curPreBlurVer <= 0L && abs(tab0Cache.recordedFlowSec - curFlow) > 0.02f) ||
+                            (tab0Cache.bitmap != null && (
+                                tab0Cache.bitmapFlowSec.isNaN() ||
+                                    (curPreBlurVer > 0L && tab0Cache.bitmapWaterfallBakeVersion != curPreBlurVer) ||
+                                    (curPreBlurVer <= 0L && abs(tab0Cache.bitmapFlowSec - curFlow) > 0.02f)
+                                ))
                         )
                     val tab0FaceMismatched = tab0Cache.recordedComicFace != isSearchFaceNow || tab0MidFlip
                     if (!tab0Cache.hasRecorded || tab0FlowDrifted || tab0FaceMismatched) {
@@ -433,6 +454,20 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                         waterfallSlideCache.slideFrameGen != waterfallSlideCache.sharedFrameGen
                     ) {
                         waterfallSlideCache.recorded = false
+                    }
+                }
+                if (fromTab == 1 || toTab == 1) {
+                    val curShelfFlow = chromeState.sharedTopChromeHost.tab1WaterfallFlowSecProvider?.invoke()
+                    if (curShelfFlow != null) {
+                        val tab1Cache = tabLayerCaches[1]
+                        val tab1FlowDrifted = tab1Cache.recordedFlowSec.isNaN() ||
+                            abs(tab1Cache.recordedFlowSec - curShelfFlow) > 0.02f ||
+                            (tab1Cache.bitmap != null &&
+                                (tab1Cache.bitmapFlowSec.isNaN() || abs(tab1Cache.bitmapFlowSec - curShelfFlow) > 0.02f))
+                        if (!tab1Cache.hasRecorded || tab1FlowDrifted) {
+                            tab1Cache.dirtyRevision++
+                            tab1Cache.bitmap = null
+                        }
                     }
                 }
                 if (fromTab in 0..3 && isTabInternalTransitionRunning(fromTab)) {
@@ -838,6 +873,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
     showSharedTopWaterfallState: State<Boolean>,
     readerFullyOpaqueState: State<Boolean>,
     retainedReaderBookIdState: State<String?>? = null,
+    isDetailActiveProvider: (() -> Boolean)? = null,
     isThemeRevealingState: State<Boolean>,
     onForceRefreshTab0LayerCache: (() -> Unit)? = null,
 ) {
@@ -859,6 +895,13 @@ internal fun MainSharedTopWaterfallAmbientProducer(
     val sharedWaterfallBookIds = remember(displayTabBooks, style.hideR18InWaterfall) {
         selectWaterfallBookIds(displayTabBooks, maxCount = 48, hideR18 = style.hideR18InWaterfall)
     }
+    val hasWaterfallCovers = sharedWaterfallBookIds.isNotEmpty()
+    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+    if (sharedTopChromeHost != null && sharedTopChromeHost.tab0HasWaterfallCovers != hasWaterfallCovers) {
+        androidx.compose.runtime.SideEffect {
+            sharedTopChromeHost.tab0HasWaterfallCovers = hasWaterfallCovers
+        }
+    }
     LaunchedEffect(sharedWaterfallBookIds) {
         waterfallSlideCache.recorded = false
         waterfallSlideCache.sharedRecorded = false
@@ -867,7 +910,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
         WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
         WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
     )
-    val lightWaterfallUsesWash = style.activeWaterfallFilter(true).usesLightColorWashStage
+    val lightWaterfallUsesWash = hasWaterfallCovers && style.activeWaterfallFilter(true).usesLightColorWashStage
     val sharedStatusScrimColor = remember(palette.isLight, palette.background, palette.primary, lightWaterfallUsesWash) {
         if (palette.isLight) {
             if (lightWaterfallUsesWash) computeLightColorWashPalette(palette.primary).shadow else Color.White
@@ -876,6 +919,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
         }
     }
     val sharedStatusScrimPeak = when {
+        !hasWaterfallCovers -> 0f
         !palette.isLight -> 0.72f
         lightWaterfallUsesWash -> 0.24f
         else -> 0.34f
@@ -889,8 +933,8 @@ internal fun MainSharedTopWaterfallAmbientProducer(
     }
 
     val homeStageSurfaceBg = palette.unifiedCanvasBackground
-    val darkTopCoolBlackBrush = remember(palette.isLight) {
-        if (palette.isLight) {
+    val darkTopCoolBlackBrush = remember(palette.isLight, hasWaterfallCovers) {
+        if (palette.isLight || !hasWaterfallCovers) {
             null
         } else {
             val coolBlack = Color(0xFF0C0C11)
@@ -942,10 +986,15 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         fallbackCoords = sharedWaterfallCoordsState.value,
                     )
                     if (!showSharedTopWaterfallState.value) {
+                        val labWaterfallOff = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
+                            com.squartor.reader.ui.glass.LabWaterfallMode.Off
                         if (waterfallSlideCache.recorded &&
-                            (readerFullyOpaqueState.value || isThemeRevealingState.value)
+                            (readerFullyOpaqueState.value || isThemeRevealingState.value || labWaterfallOff)
                         ) {
                             waterfallSlideCache.recorded = false
+                            if (labWaterfallOff) {
+                                waterfallSlideCache.sharedRecorded = false
+                            }
                             waterfallSlideLayer.compositingStrategy = LayerCompositingStrategy.Auto
                         }
                         return@drawWithContent
@@ -973,7 +1022,9 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         val expectedTick = waterfallSlideCache.frozenTickForTransition
                             .takeIf { it >= 0 }
                             ?: CoverAssetCache.waterfallVersionTick
-                        val curFlow = sharedFlowSecondsState.floatValue
+                        val curFlow = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                            sharedFlowSecondsState.floatValue
+                        }
                         val isLeavingHome = tabCoord.fromTabState.value == 0
                         val canReuse = waterfallSlideCache.recorded &&
                             waterfallSlideCache.slideFrameGen == waterfallSlideCache.sharedFrameGen &&
@@ -1053,6 +1104,9 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                                     minBakeIntervalMs = 0L,
                                     contentSignature = wfPrepSig,
                                 )
+                                if (waterfallPreBlur.hasBaked) {
+                                    waterfallSlideCache.preBlurBakeVersion = waterfallPreBlur.bakeVersion
+                                }
                             }
                             if (isLeavingHome) {
                                 drawLayer(waterfallSlideLayer)
@@ -1085,13 +1139,21 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                             waterfallSlideCache.sharedRecordTick.intValue++
                         }
                         val heroOrReaderActive = readerFullyOpaqueState.value ||
-                            retainedReaderBookIdState?.value != null
+                            retainedReaderBookIdState?.value != null ||
+                            (isDetailActiveProvider?.invoke() == true)
                         val heroFreezeCapturing = heroOrReaderActive && !isTabPagerTransitioningState.value
                         if (!heroFreezeCapturing) {
-                            val curSettledFlow = sharedFlowSecondsState.floatValue
+                            // Read flow clock without registering a Snapshot draw-scope dependency on
+                            // `sharedFlowSecondsState`: ReadingNowTopWaterfallAmbient already invalidates
+                            // this DrawScope once per newly delivered off-thread GPU HardwareBitmap (or
+                            // once per tick on live fallback), eliminating the redundant pre-bake MainActivity
+                            // full-screen draw that doubled Home idle RenderThread work (114 -> 37 FPS).
+                            val curSettledFlow = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                                sharedFlowSecondsState.floatValue
+                            }
                             waterfallSlideCache.sharedFlowSec = curSettledFlow
                             val flowNeedsImmediateSync = materialReentryTracker.lastBakedFlowSec.isNaN() ||
-                                abs(materialReentryTracker.lastBakedFlowSec - curSettledFlow) > 0.35f
+                                abs(materialReentryTracker.lastBakedFlowSec - curSettledFlow) > 0.02f
                             val forceFirstFrameBake = materialReentryTracker.pendingForceBakeOnTab0 ||
                                 (useSharedPreBlur && (!waterfallPreBlur.hasBaked || flowNeedsImmediateSync))
                             if (useSharedPreBlur && !isTabPagerTransitioningState.value) {
@@ -1100,6 +1162,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                                     waterfallSlideCache.sharedFilterOrd.toLong()) * 31L +
                                     waterfallSlideCache.sharedTick.toLong()) * 31L +
                                     (sharedPreBlurFullResDp * 100f).roundToInt().toLong()
+                                val prevBakeVer = waterfallPreBlur.bakeVersion
                                 waterfallPreBlur.bakeTopRegion(
                                     drawScope = this,
                                     sourceBackdrop = sharedWaterfallVitroBackdrop,
@@ -1111,7 +1174,10 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                                     contentSignature = wfStaticSig,
                                 )
                                 if (waterfallPreBlur.hasBaked) {
-                                    materialReentryTracker.lastBakedFlowSec = curSettledFlow
+                                    waterfallSlideCache.preBlurBakeVersion = waterfallPreBlur.bakeVersion
+                                    if (waterfallPreBlur.bakeVersion != prevBakeVer) {
+                                        materialReentryTracker.lastBakedFlowSec = curSettledFlow
+                                    }
                                 }
                                 if (materialReentryTracker.pendingForceBakeOnTab0 && waterfallPreBlur.hasBaked) {
                                     materialReentryTracker.pendingForceBakeOnTab0 = false
@@ -1137,6 +1203,9 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                                 minBakeIntervalMs = 0L,
                                 contentSignature = wfStaticSig,
                             )
+                            if (waterfallPreBlur.hasBaked) {
+                                waterfallSlideCache.preBlurBakeVersion = waterfallPreBlur.bakeVersion
+                            }
                         }
                     }
                 }
@@ -1157,6 +1226,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                 pauseFlowProvider = {
                     isTabPagerTransitioningState.value ||
                         (retainedReaderBookIdState?.value != null) ||
+                        (isDetailActiveProvider?.invoke() == true) ||
                         readerFullyOpaqueState.value ||
                         !showSharedTopWaterfallState.value
                 },

@@ -6,10 +6,18 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -36,6 +44,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -49,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +99,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.R
@@ -548,6 +559,17 @@ internal fun AppearanceAndGlassSubPage(
                     onUpdateStyle(currentStyle.copy(hideR18InWaterfall = enabled))
                 },
             )
+            SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
+            SettingsToggleRow(
+                title = "书架瀑布流跟随在读页取色",
+                checked = style.shelfWaterfallFollowReadingNowColor,
+                palette = palette,
+                openCanvas = false,
+                onCheckedChange = { enabled ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onUpdateStyle(currentStyle.copy(shelfWaterfallFollowReadingNowColor = enabled))
+                },
+            )
         }
     }
 }
@@ -714,8 +736,32 @@ private fun UiFontImportRow(
 ) {
     val pillBg = if (palette.isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
     val selectedBg = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !palette.isLight)
-    val selectedInk = Color.White
+    val selectedInk = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(selectedBg)
     val actionInk = palette.text.copy(alpha = 0.88f)
+    val listState = rememberLazyListState()
+    val knownFontPaths = remember { fonts.mapTo(mutableSetOf()) { it.path } }
+    var previousFontCount by remember { mutableIntStateOf(fonts.size) }
+    LaunchedEffect(fonts) {
+        val activePaths = fonts.mapTo(HashSet(fonts.size)) { it.path }
+        knownFontPaths.retainAll(activePaths)
+        if (fonts.size > previousFontCount) {
+            listState.animateScrollToItem(fonts.size)
+        }
+        previousFontCount = fonts.size
+    }
+    val placementSpec = remember {
+        spring<IntOffset>(
+            dampingRatio = 0.86f,
+            stiffness = 420f,
+            visibilityThreshold = IntOffset.VisibilityThreshold,
+        )
+    }
+    val fadeInSpec = remember {
+        tween<Float>(SquartorMotion.CurtainFadeInMs, easing = FastOutSlowInEasing)
+    }
+    val fadeOutSpec = remember {
+        tween<Float>(SquartorMotion.CurtainFadeOutMs, easing = FastOutSlowInEasing)
+    }
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
@@ -735,19 +781,30 @@ private fun UiFontImportRow(
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = when {
-                    isImporting -> "导入中…"
-                    fonts.isNotEmpty() -> "与阅读共享 · 长按删除"
-                    else -> "跟随系统默认"
+            val statusHint = when {
+                isImporting -> "导入中…"
+                fonts.isNotEmpty() -> "与阅读共享 · 长按删除"
+                else -> "跟随系统默认"
+            }
+            AnimatedContent(
+                targetState = statusHint,
+                transitionSpec = {
+                    fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(120, easing = FastOutSlowInEasing))
                 },
-                color = palette.muted,
-                style = SquartorTypography.Caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                label = "uiFontHintTransition",
+            ) { hint ->
+                Text(
+                    text = hint,
+                    color = palette.muted,
+                    style = SquartorTypography.Caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         LazyRow(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(36.dp),
@@ -767,6 +824,7 @@ private fun UiFontImportRow(
                     contentDescription = "使用默认界面字体",
                     onClick = onSelectDefault,
                     onLongClick = null,
+                    modifier = Modifier.animateItem(placementSpec = placementSpec),
                 )
             }
             items(fonts, key = { it.path }) { font ->
@@ -774,6 +832,14 @@ private fun UiFontImportRow(
                 val previewFamily = remember(font.path) {
                     com.squartor.reader.ui.theme.buildCustomUiFontFamilyOrNull(font.path)
                         ?: FontFamily.Default
+                }
+                val isFreshlyAdded = remember(font.path) { font.path !in knownFontPaths }
+                val appearProgress = remember(font.path) { Animatable(if (isFreshlyAdded) 0f else 1f) }
+                LaunchedEffect(font.path) {
+                    knownFontPaths.add(font.path)
+                    if (appearProgress.value < 1f) {
+                        appearProgress.animateTo(1f, animationSpec = SquartorMotion.ListReorder)
+                    }
                 }
                 UiFontChip(
                     label = font.name,
@@ -785,6 +851,12 @@ private fun UiFontImportRow(
                     contentDescription = "切换界面字体 ${font.name}",
                     onClick = { onSelectFont(font) },
                     onLongClick = { onRequestDeleteFont(font) },
+                    appearProgress = appearProgress.value,
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = fadeInSpec,
+                        placementSpec = placementSpec,
+                        fadeOutSpec = fadeOutSpec,
+                    ),
                 )
             }
             item(key = "ui_font_import_action") {
@@ -792,6 +864,7 @@ private fun UiFontImportRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
+                        .animateItem(placementSpec = placementSpec)
                         .height(34.dp)
                         .semantics { contentDescription = "导入本地字体" }
                         .settingsSolidRowPressFeedback(
@@ -848,6 +921,8 @@ private fun UiFontChip(
     contentDescription: String,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
+    appearProgress: Float = 1f,
+    modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -856,16 +931,29 @@ private fun UiFontChip(
         animationSpec = SquartorMotion.SegmentedSwitch,
         label = "uiFontChipPressScale",
     )
+    val animatedBg by animateColorAsState(
+        targetValue = if (selected) selectedBg else pillBg,
+        animationSpec = tween(SquartorMotion.CurtainFadeInMs, easing = FastOutSlowInEasing),
+        label = "uiFontChipBg",
+    )
+    val animatedTextColor by animateColorAsState(
+        targetValue = textColor,
+        animationSpec = tween(SquartorMotion.CurtainFadeInMs, easing = FastOutSlowInEasing),
+        label = "uiFontChipInk",
+    )
+    val clampedAppear = appearProgress.coerceIn(0f, 1f)
+    val appearScale = 0.84f + 0.16f * clampedAppear
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .height(34.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = scale * appearScale
+                scaleY = scale * appearScale
+                alpha = clampedAppear
             }
             .clip(CircleShape)
-            .background(if (selected) selectedBg else pillBg, CircleShape)
+            .background(animatedBg, CircleShape)
             .semantics { this.contentDescription = contentDescription }
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -878,7 +966,7 @@ private fun UiFontChip(
         val chipText: @Composable () -> Unit = {
             Text(
                 text = label,
-                color = textColor,
+                color = animatedTextColor,
                 fontFamily = fontFamily,
                 style = SquartorTypography.Caption.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,

@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.luminance
 import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
 import com.squartor.reader.ui.glass.performGlasmioFirstFrameFling
+import com.squartor.reader.ui.screens.hasUnseenUpdate
+import com.squartor.reader.ui.screens.updateWatermarkCount
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -2378,10 +2380,10 @@ class BugfixAndPerformanceRegressionPart3Test {
     @Test
     fun mangaSuperRes_usesOffThreadPreBakedBitmapWithoutLiveRenderEffectAndAnnotationsWallHasFlipReflow() {
         assertEquals(
-            "sq-cbz://vol1/p1.jpg#standard#1120x1600",
+            "sq-cbz://vol1/p1.jpg#performance#1120x1600",
             com.squartor.reader.ui.reader.buildEnhancedMangaCacheKey(
                 sourceKey = "sq-cbz://vol1/p1.jpg",
-                preset = com.squartor.reader.ui.reader.MangaEnhancePreset.Standard,
+                preset = com.squartor.reader.ui.reader.MangaEnhancePreset.Performance,
                 widthPx = 1120,
                 heightPx = 1600,
             ),
@@ -3736,8 +3738,8 @@ class BugfixAndPerformanceRegressionPart3Test {
         val morphHostSrc = java.io.File(srcRoot, "ui/reader/ReaderMorphingSheetHost.kt").readText()
         val inkPetSrc = java.io.File(srcRoot, "ui/screens/ShelfMiniDockInkPetRenderer.kt").readText()
         assertTrue(
-            "Round 4 GPU guards: FusedDock settled post-bake, Popover 0.25x thickMix + shadow early-out, Sheet close Offscreen freeze, and InkPet quiet-idle 27ms sync",
-            fusedDockSrc.contains("val canBakeDockPost = !liveSlideActive &&") &&
+            "GPU guards: FusedDock avoids redundant Offscreen post-copy, Popover 0.25x thickMix + shadow early-out, Sheet close Offscreen freeze, and InkPet quiet-idle 27ms sync",
+            !fusedDockSrc.contains("bakedPostLayer") &&
                 popoverSrc.contains("val useLowResMix = useDownsampledThickBlur &&") &&
                 popoverSrc.contains("sd < (uShadow.x * 4.5 + abs(uShadow.y) + 4.0)") &&
                 morphHostSrc.contains("sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen") &&
@@ -3775,12 +3777,12 @@ class BugfixAndPerformanceRegressionPart3Test {
             seriesModalSrc.contains("val needsCompositeRecord = forceFreshBake ||"),
         )
 
-        // 7. ShelfBookGridTiles must lazily allocate cardLayer and hoist stack draw metrics
+        // 7. ShelfBookGridTiles must lazily allocate cardLayer (series stacks only) and share density-cached stack draw metrics
         val gridTilesSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridTiles.kt").readText()
         assertTrue(
-            "ShelfBookGridTiles must lazily create GraphicsLayer and hoist stackDrawMetrics",
-            gridTilesSrc.contains("val lazyCardLayerRef = remember") &&
-                gridTilesSrc.contains("val stackDrawMetrics = remember(tileDensity)") &&
+            "ShelfBookGridTiles must lazily create GraphicsLayer and share density-cached stackDrawMetrics",
+            gridTilesSrc.contains("val lazyCardLayerRef = if (volumeCount > 1)") &&
+                gridTilesSrc.contains("val stackDrawMetrics = obtainShelfGridStackDrawMetrics(tileDensity.density)") &&
                 gridTilesSrc.contains("var everEnteredSelectionMode by remember"),
         )
 
@@ -3913,6 +3915,3040 @@ class BugfixAndPerformanceRegressionPart3Test {
                 popoverAgslSrc.contains("internal fun prewarmPopoverAgslShader()") &&
                 readerSrc.contains("prewarmPopoverAgslShader()") &&
                 gallerySrc.contains("val pendingThumbLoadCount = remember { mutableIntStateOf(0) }"),
+        )
+    }
+
+    @Test
+    fun battle2bVisualBugsAndColdBookPostIdleGuards() {
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+
+        val mainShellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val flipHostSrc = java.io.File(srcRoot, "ui/screens/HomeSearchFlipHost.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val detailBodySrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailBodyAndOverlays.kt").readText()
+        val subpagesSrc = java.io.File(srcRoot, "MainSubpagesLayer.kt").readText()
+        val tabsContentSrc = java.io.File(srcRoot, "MainTabsContent.kt").readText()
+        val statsChromeSrc = java.io.File(srcRoot, "ui/screens/UncroppedPosterCanvasLayout.kt").readText()
+        val heroTransSrc = java.io.File(srcRoot, "MainReaderHeroTransitions.kt").readText()
+        val gpuBakerSrc = java.io.File(srcRoot, "ui/glass/HardwareBitmapGpuBaker.kt").readText()
+        val searchFaceSrc = java.io.File(srcRoot, "ui/screens/ReadingNowOnlineComicSearchFace.kt").readText()
+        val tabsHostSrc = java.io.File(srcRoot, "MainTabsHost.kt").readText()
+
+        // Bug 1: Shelf Detail close must track live scrolled Shelf bounds, detect movement, and hand off/fade cleanly
+        assertTrue(
+            "Shelf Detail close & retiring flights must resolve live Shelf cover bounds",
+            flipHostSrc.contains("internal var shelfBookBoundsResolver:") &&
+                mainShellSrc.contains("chromeState.homeSearchFlipHost.shelfBookBoundsResolver =") &&
+                detailPageSrc.contains("fun resolveHostLiveCoverRect(") &&
+                detailPageSrc.contains("val movedThisFrame = liveNow != null") &&
+                subpagesSrc.contains("homeSearchFlipHost.shelfBookBoundsResolver?.invoke(sourceBookId)"),
+        )
+
+        // Bug 2: showSharedTopWaterfallState must not spuriously toggle on readerFullyOpaqueState, and
+        // StageWaterfallGpuBakeSession must keep a dedicated HardwareRenderer across Reader blur bakes
+        val showWfStart = mainShellSrc.indexOf("val showSharedTopWaterfallState = remember")
+        val showWfEnd = mainShellSrc.indexOf("val needRootBackdrop", startIndex = showWfStart.coerceAtLeast(0))
+        assertTrue("showSharedTopWaterfallState block must exist", showWfStart >= 0 && showWfEnd > showWfStart)
+        val showWfBlock = mainShellSrc.substring(showWfStart, showWfEnd)
+        assertTrue(
+            "showSharedTopWaterfallState must not drop Box(937) on readerFullyOpaqueState toggles",
+            !showWfBlock.contains("!readerFullyOpaqueState.value"),
+        )
+        assertTrue(
+            "StageWaterfallGpuBakeSession must own a dedicated HardwareRenderer",
+            gpuBakerSrc.contains("private var sessionRenderer: HardwareRenderer? = null") &&
+                !gpuBakerSrc.contains("HardwareBitmapGpuBaker.bindWorkerSurface(renderer, activeReader.surface)"),
+        )
+
+        // Bug 3: TabTransitionCoordinator must snap-settle lingering slide tails on immediate dual-face entry
+        assertTrue(
+            "TabTransitionCoordinator must snap-settle on Tab 2 AnnotationsWall / Tab 0 Discover entry",
+            tabsContentSrc.contains("fun snapSettleIfLandingInto(targetTab: Int): Boolean") &&
+                statsChromeSrc.contains("onBeforeToggleWallFace?.invoke()") &&
+                mainShellSrc.contains("chromeState.statsAdaptiveChromeHost.onBeforeToggleWallFace =") &&
+                mainShellSrc.contains("tabCoord.snapSettleIfLandingInto(snapTab)"),
+        )
+
+        // Bug 4: Rapid Detail re-tap must reuse warm backdrop freeze & never defer L1 at tAvg >= 0.02f
+        assertTrue(
+            "Rapid Detail re-launch must reuse warm freeze pyramid and avoid sharp Home flash",
+            heroTransSrc.contains("val isDetailToDetailReuse = hasActiveDetailDepth") &&
+                heroTransSrc.contains("var bakedLevelThisFrame = !canReuse && tAvg < 0.02f") &&
+                !heroTransSrc.contains("var bakedLevelThisFrame = !canReuse && tAvg < 0.18f"),
+        )
+
+        // Perf 5 & 6: Cold-book Frame-0 prebake, cold header glyph Offscreen, 1/4-res L2/L3 blur, and warm Shelf bitmap
+        assertTrue(
+            "Cold-book Detail open and post-idle Shelf/Home transitions must preserve zero-stall caches",
+            mainShellSrc.contains("com.squartor.reader.ui.glass.prewarmDetailWaterfallBackdrop(") &&
+                searchFaceSrc.contains("com.squartor.reader.ui.glass.prewarmDetailWaterfallBackdrop(") &&
+                detailBodySrc.contains("useHeaderOpenScaleCacheProvider:") &&
+                heroTransSrc.contains("val qW = (wPx / 4).coerceAtLeast(1)") &&
+                !tabsHostSrc.contains("if (settledTab == 1) {"),
+        )
+
+        // Round 2b follow-ups:
+        // 1. Detail close freeze stage must NEVER mutate closeFreezeReadyState inside drawWithContent
+        //    (otherwise Sibling B parks itself alpha=0f on Close Frame 0 while Sibling A is still alpha=0f).
+        val detailHostSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailHost.kt").readText()
+        val drawContentStart = detailHostSrc.indexOf("if (closingNow && (originContainer != null || suppressCloseHeroFlight))")
+        val drawContentEnd = detailHostSrc.indexOf("warmReq != detailTransitionFreezeState.lastHandledWarmTick", startIndex = drawContentStart.coerceAtLeast(0))
+        assertTrue("Detail close drawWithContent block must exist", drawContentStart >= 0 && drawContentEnd > drawContentStart)
+        val closeDrawBlock = detailHostSrc.substring(drawContentStart, drawContentEnd)
+            .lineSequence()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+        assertTrue(
+            "OnlineComicDetailCloseFreezeStage must not set closeFreezeReadyState.value = true inside drawWithContent",
+            !closeDrawBlock.contains("closeFreezeReadyState.value = true") &&
+                detailPageSrc.contains("var deferredSiblingAHandoff = false"),
+        )
+
+        // 2. Reader Hero close on Tab 1 Shelf must retain lastKnownShelfRectRef and run shelfScrollWatcher
+        val heroCoordSrc = java.io.File(srcRoot, "MainReaderHeroCoordinator.kt").readText()
+        val mainHeroSrc = java.io.File(srcRoot, "MainHeroTransitions.kt").readText()
+        assertTrue(
+            "Reader Hero close on Shelf must track lastKnownShelfRectRef and fade/hand off on fast scroll",
+            mainHeroSrc.contains("val lastKnownShelfRectRef = remember(readerBook.id, startRect)") &&
+                mainHeroSrc.contains("targetRect ?: lastKnownShelfRectRef[0]") &&
+                heroCoordSrc.contains("val shelfScrollWatcher = if (trackShelfScrollHandoff)") &&
+                heroCoordSrc.contains("heroOffscreenCloseAlpha.animateTo("),
+        )
+
+        // Round 2d (S61223-04164846):
+        // 1. Cross-book Detail switch (Book A -> Book B) must NEVER reuse Book A's hidden-slot freeze,
+        //    must key OnlineComicDetailFullScreenContent by canonical activeKey, must release Book A's
+        //    detailHeroBookIdState on switch, and retiring Detail flights must draw down to t=0f above Home.
+        val modelsCacheSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailModelsAndCache.kt").readText()
+        val retiringBlockStart = modelsCacheSrc.indexOf("internal fun RetiringOnlineComicDetailOverlayLayer(")
+        val retiringBlockEnd = modelsCacheSrc.indexOf("internal const val CHAPTER_RANGE_SIZE", startIndex = retiringBlockStart.coerceAtLeast(0))
+        assertTrue("RetiringOnlineComicDetailOverlayLayer must exist", retiringBlockStart >= 0 && retiringBlockEnd > retiringBlockStart)
+        val retiringCode = modelsCacheSrc.substring(retiringBlockStart, retiringBlockEnd)
+            .lineSequence()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+        assertTrue(
+            "Cross-book Detail switch must isolate Book A vs Book B freeze, key content by activeKey, and draw retiring flights to t=0f",
+            heroTransSrc.contains("heroUnifiedFreezeState.detailSourceKey == activeDetailSourceKey") &&
+                detailHostSrc.contains("androidx.compose.runtime.key(activeKey)") &&
+                flipHostSrc.contains("activeDetailSummaryKeyState.value = nextKey") &&
+                flipHostSrc.contains("detailHeroBookIdState.value = null") &&
+                searchFaceSrc.contains("flipHost.launchRootOnlineDetail(") &&
+                retiringCode.contains(".zIndex(64.5f)") &&
+                !retiringCode.contains("if (t <= 0.002f) return@drawBehind"),
+        )
+
+        // 2. Detail wave curtain height must be decoupled from synopsis height (zero wave bake churn),
+        //    and all idle toImageBitmap() promotions must serialize via IdleGpuPromoteGate with quarter-first pyramid.
+        val readingNowSrc = java.io.File(srcRoot, "ui/screens/ReadingNowScreen.kt").readText()
+        assertTrue(
+            "Detail wave height must be synopsis-independent and idle GPU promotions must serialize via IdleGpuPromoteGate",
+            detailBodySrc.contains("val waveCurtainHeightDp = floorEndYDp + 18.dp") &&
+                detailBodySrc.contains(".height(waveCurtainHeightDp)") &&
+                heroCoordSrc.contains("internal object IdleGpuPromoteGate") &&
+                heroTransSrc.contains("heroUnifiedSharpQuarterLayer.toImageBitmap()") &&
+                heroTransSrc.contains("IdleGpuPromoteGate.withLockYieldingFrame(") &&
+                detailPageSrc.contains("IdleGpuPromoteGate.withLockYieldingFrame(") &&
+                mainShellSrc.contains("IdleGpuPromoteGate.withLockYieldingFrame(") &&
+                tabsHostSrc.contains("IdleGpuPromoteGate.withLockYieldingFrame(") &&
+                readingNowSrc.contains("IdleGpuPromoteGate.withLockYieldingFrame("),
+        )
+    }
+
+    @Test
+    fun renderPerfFpsHud_batteryPowerHelpersNormalizeUnitsAndFormatAccurately() {
+        // Invalid / zero current -> 0 uA & null watts
+        assertEquals(0L, com.squartor.reader.ui.glass.normalizeBatteryCurrentMicroAmps(Int.MIN_VALUE))
+        assertEquals(0L, com.squartor.reader.ui.glass.normalizeBatteryCurrentMicroAmps(0))
+        assertEquals(null, com.squartor.reader.ui.glass.computeBatteryPowerWatts(0L, 4200))
+
+        // Qualcomm microamp negative discharge (-600,000 uA @ 4,100 mV = 2.46W)
+        val uA = com.squartor.reader.ui.glass.normalizeBatteryCurrentMicroAmps(-600_000)
+        assertEquals(600_000L, uA)
+        val w = com.squartor.reader.ui.glass.computeBatteryPowerWatts(uA, 4_100)!!
+        assertEquals(2.46, w, 0.001)
+        assertEquals("2.46W", com.squartor.reader.ui.glass.formatPowerHudBadge(w, isCharging = false))
+        assertEquals("⚡2.46W", com.squartor.reader.ui.glass.formatPowerHudBadge(w, isCharging = true))
+
+        // Legacy mA kernel (-550 mA -> 550,000 uA @ 4V scale -> 2.20W)
+        val mAToUa = com.squartor.reader.ui.glass.normalizeBatteryCurrentMicroAmps(-550)
+        assertEquals(550_000L, mAToUa)
+        val wVolt = com.squartor.reader.ui.glass.computeBatteryPowerWatts(mAToUa, 4)!!
+        assertEquals(2.20, wVolt, 0.001)
+
+        // High-watt fast charge (>= 10W formats to 1 decimal)
+        assertEquals("⚡18.5W", com.squartor.reader.ui.glass.formatPowerHudBadge(18.52, isCharging = true))
+
+        // Unrealistic spike rejected safely
+        assertEquals(null, com.squartor.reader.ui.glass.computeBatteryPowerWatts(99_000_000L, 4_200))
+    }
+
+    @Test
+    fun homeSearchFlipHost_resolveActiveBookBoundsPrioritizesOpenSubpagesOverShelf() {
+        val app = RuntimeEnvironment.getApplication()
+        val host = com.squartor.reader.ui.screens.HomeSearchFlipHost(app)
+        val shelfRect = androidx.compose.ui.geometry.Rect(10f, 20f, 110f, 160f)
+        val recentRect = androidx.compose.ui.geometry.Rect(30f, 40f, 130f, 180f)
+        val updatesRect = androidx.compose.ui.geometry.Rect(50f, 60f, 150f, 200f)
+        host.shelfBookBoundsResolver = { if (it == "b1") shelfRect else null }
+        host.recentReadingBookBoundsResolver = { if (it == "b1") recentRect else null }
+        host.updatesBookBoundsResolver = { if (it == "b1") updatesRect else null }
+
+        // Tab 0 idle -> inactive
+        assertFalse(host.isScrollableBookListActive(selectedTab = 0))
+        assertEquals(null, host.resolveActiveBookBounds("b1", selectedTab = 0))
+
+        // Tab 1 Shelf -> resolves Shelf rect
+        assertTrue(host.isScrollableBookListActive(selectedTab = 1))
+        assertEquals(shelfRect, host.resolveActiveBookBounds("b1", selectedTab = 1))
+
+        // Recent Reading subpage active over Tab 0 -> resolves Recent Reading rect
+        host.showRecentReadingPageState.value = true
+        assertTrue(host.isScrollableBookListActive(selectedTab = 0))
+        assertEquals(recentRect, host.resolveActiveBookBounds("b1", selectedTab = 0))
+        host.showRecentReadingPageState.value = false
+
+        // Updates subpage active over Tab 0 -> resolves Updates rect
+        host.showComicUpdatesPageState.value = true
+        assertTrue(host.isScrollableBookListActive(selectedTab = 0))
+        assertEquals(updatesRect, host.resolveActiveBookBounds("b1", selectedTab = 0))
+    }
+
+    @Test
+    fun round2e_shelfDoubleReorderStatsFocusResidueSubpageScrollGrid3AndPowerHudContractsHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val tabsContentSrc = java.io.File(srcRoot, "MainTabsContent.kt").readText()
+        val shelfPagerSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridPager.kt").readText()
+        val heroCoordSrc = java.io.File(srcRoot, "MainReaderHeroCoordinator.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val recentPageSrc = java.io.File(srcRoot, "ui/screens/RecentReadingFullScreenPage.kt").readText()
+        val recentCompSrc = java.io.File(srcRoot, "ui/screens/RecentReadingComponents.kt").readText()
+        val updatesCompSrc = java.io.File(srcRoot, "ui/screens/OnlineComicUpdatesComponents.kt").readText()
+        val updatesExtraSrc = java.io.File(srcRoot, "ui/screens/OnlineComicUpdatesExtras.kt").readText()
+        val heroTransSrc = java.io.File(srcRoot, "MainReaderHeroTransitions.kt").readText()
+        val shelfCompSrc = java.io.File(srcRoot, "ui/screens/ShelfComponents.kt").readText()
+        val shelfTilesSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridTiles.kt").readText()
+        val shelfRowsSrc = java.io.File(srcRoot, "ui/screens/ShelfComponentsRows.kt").readText()
+        val heroSpecSrc = java.io.File(srcRoot, "HeroMotionSpec.kt").readText()
+        val browseCardsSrc = java.io.File(srcRoot, "ui/screens/OnlineBrowseCards.kt").readText()
+        val perfLabSrc = java.io.File(srcRoot, "ui/glass/RenderPerfLab.kt").readText()
+
+        // 1. Shelf offscreen reorder must commit synchronously without staged dissolve or placement spring
+        assertTrue(
+            "Shelf must pass settled tab state and suppress offscreen staged/placement reorder animations",
+            tabsContentSrc.contains("tab1SettledForReorderState") &&
+                shelfPagerSrc.contains("if (sortChangedNow || !allowStagedReorderAnimation)") &&
+                shelfPagerSrc.contains("suppressPlacementAnim = sortChangedNow || !allowStagedReorderAnimation") &&
+                shelfPagerSrc.contains("latestOnReorderVisualChanged?.invoke()"),
+        )
+
+        // 2. Stats Poster Wall exit-focus residue guard in both Reader Hero and Detail Hero close
+        assertTrue(
+            "Reader Hero & Detail Hero close must hand off/fade immediately when tab2CameraFocused flips false",
+            heroCoordSrc.contains("if (launchSlotKindState.value == HeroLandingSlotKind.StatsPosterTile) {\n                                0.006f") &&
+                heroCoordSrc.contains("val statsFocusExitWatcher =") &&
+                heroCoordSrc.contains("chromeState.sharedTopChromeHost.tab2CameraFocused") &&
+                detailPageSrc.contains("wasStatsFocusedOnCloseStart && !sharedTopChromeForStats.tab2CameraFocused"),
+        )
+
+        // 3 & 4. Recent Reading & Updates live bounds, derivedStateOf recomposition fix, waterfall prewarm, occlusion skip
+        assertTrue(
+            "Recent Reading & Updates must register live bounds, eliminate 144Hz depth recomposition, prewarm Detail waterfall, and skip occluded root draw",
+            recentPageSrc.contains("recentFlipHost?.recentReadingBookBoundsResolver = resolver") &&
+                updatesCompSrc.contains("flipHost.updatesBookBoundsResolver = resolver") &&
+                updatesCompSrc.contains("val overlayObscuringUpdates by remember(flipHost)") &&
+                updatesCompSrc.contains("com.squartor.reader.ui.glass.prewarmDetailWaterfallBackdrop(") &&
+                !recentCompSrc.contains(".onGloballyPositioned") &&
+                !updatesExtraSrc.contains(".onGloballyPositioned") &&
+                heroTransSrc.contains("if (!isThemeRevealing && pushP >= 0.999f)"),
+        )
+
+        // 5. All 3-column Grid views: FilterQuality.Medium, skipInnerClip on opaque covers, single clip, gated color extraction, lazy onPlaced
+        assertTrue(
+            "Grid3 views must eliminate FilterQuality.High, opaque-cover ClipOp.Difference, double clip, and per-scroll matrix walks",
+            !shelfCompSrc.contains("FilterQuality.High") &&
+                shelfCompSrc.contains("clipToShape: Boolean = true") &&
+                heroSpecSrc.contains("skipInnerClip: Boolean = false") &&
+                shelfRowsSrc.contains("skipInnerClip = a >= 0.995f") &&
+                shelfTilesSrc.contains("if (volumeCount > 1)") &&
+                shelfTilesSrc.contains("clipToShape = false") &&
+                recentCompSrc.contains("if (everEnteredSelectionMode)") &&
+                browseCardsSrc.contains("flipHostForCoords.liveOnlineCoverCoords[comicKey] = rectToken to coords"),
+        )
+
+        // 6. FPS HUD live battery power display runs off UI thread while RESUMED
+        assertTrue(
+            "RenderPerfFpsHudOverlay must sample BatteryManager power off UI thread while RESUMED",
+            perfLabSrc.contains("BatteryManager.BATTERY_PROPERTY_CURRENT_NOW") &&
+                perfLabSrc.contains("lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED)") &&
+                perfLabSrc.contains("formatPowerHudBadge("),
+        )
+    }
+
+    @Test
+    fun renderPerfFpsHud_rootTelemetryAndProcStatParsersHandleRealKernelOutputs() {
+        // Real Meizu 20 KernelSU sysfs line (uA, uV, Discharging, kgsl gpubusy, clock_mhz)
+        val parsed = com.squartor.reader.ui.glass.parseRootTelemetryLine(
+            "SQ -438000|4244000|Discharging| 192200 1012728|220",
+        )!!
+        assertEquals(438_000L, parsed.currentMicroAmps)
+        assertEquals(4_244_000, parsed.voltageRaw)
+        assertFalse(parsed.isCharging)
+        assertEquals(19, parsed.gpuBusyPercent)
+        assertEquals(220, parsed.gpuClockMhz)
+        val wattsUv = com.squartor.reader.ui.glass.computeBatteryPowerWatts(parsed.currentMicroAmps, parsed.voltageRaw)!!
+        assertEquals(1.8588, wattsUv, 0.01)
+
+        // Charging + percentage-only gpu_busy_percentage fallback
+        val parsedCharging = com.squartor.reader.ui.glass.parseRootTelemetryLine(
+            "SQ 1500000|4300000|Charging|42 %|525",
+        )!!
+        assertTrue(parsedCharging.isCharging)
+        assertEquals(42, parsedCharging.gpuBusyPercent)
+        assertEquals(525, parsedCharging.gpuClockMhz)
+
+        // Malformed lines rejected cleanly
+        assertEquals(null, com.squartor.reader.ui.glass.parseRootTelemetryLine("permission denied"))
+        assertEquals(null, com.squartor.reader.ui.glass.parseRootTelemetryLine("SQ only|two"))
+
+        // /proc/self/stat parser handles process names with spaces & parens
+        val statLine = "12345 (com.squartor (ui)) R 100 100 0 0 -1 4194304 10 0 2 0 150 45 0 0 20 0 8 0 123456"
+        assertEquals(195L, com.squartor.reader.ui.glass.parseProcSelfStatCpuTicks(statLine))
+        assertEquals(
+            24,
+            com.squartor.reader.ui.glass.computeProcessCpuPercent(
+                prevTicks = 195L,
+                curTicks = 207L,
+                deltaWallMs = 500L,
+                ticksPerSec = 100L,
+            ),
+        )
+        assertEquals(
+            "144 FPS · max 6.9ms · 1.86W · GPU 19%@220M · CPU 24%",
+            com.squartor.reader.ui.glass.formatPerfHudSummary(
+                fps = 144,
+                maxMs = 6.9,
+                powerBadge = "1.86W",
+                gpuBusyPct = 19,
+                gpuClockMhz = 220,
+                cpuPct = 24,
+            ),
+        )
+        assertEquals(
+            "144 FPS · max 6.9ms · 1.02W · CPU 5%",
+            com.squartor.reader.ui.glass.formatPerfHudSummary(
+                fps = 144,
+                maxMs = 6.9,
+                powerBadge = "1.02W",
+                gpuBusyPct = null,
+                gpuClockMhz = null,
+                cpuPct = 5,
+            ),
+        )
+    }
+
+    @Test
+    fun round2f_zeroCoroutineScrollCardsAndPersistentRootTelemetryContractsHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val perfLabSrc = java.io.File(srcRoot, "ui/glass/RenderPerfLab.kt").readText()
+        val mediaSrc = java.io.File(srcRoot, "ui/screens/OnlineBrowseMediaAndSkeletons.kt").readText()
+        val cardsSrc = java.io.File(srcRoot, "ui/screens/OnlineBrowseCards.kt").readText()
+        val listRowsSrc = java.io.File(srcRoot, "ui/screens/OnlineBrowseListRows.kt").readText()
+        val recentCompSrc = java.io.File(srcRoot, "ui/screens/RecentReadingComponents.kt").readText()
+        val updatesExtraSrc = java.io.File(srcRoot, "ui/screens/OnlineComicUpdatesExtras.kt").readText()
+        val shelfTilesSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridTiles.kt").readText()
+
+        assertTrue(
+            "Root HUD telemetry must use a single persistent su shell with zero-fork read/printf and clean teardown",
+            perfLabSrc.contains("private class PersistentRootTelemetrySession") &&
+                perfLabSrc.contains("read -r c </sys/class/power_supply/battery/current_now") &&
+                perfLabSrc.contains("rootSession?.close()"),
+        )
+        assertTrue(
+            "OnlineComicCoverImage must fast-path already-cached covers and scrollable cards must use LazyPressScaleInteractionSource with zero onGloballyPositioned",
+            mediaSrc.contains("val syncCachedImg = remember(initiallyCached, imageBitmapState, liveBmp)") &&
+                mediaSrc.contains("internal class LazyPressScaleInteractionSource(") &&
+                cardsSrc.contains("rememberLazyPressScaleInteractionSource(") &&
+                !cardsSrc.contains(".onGloballyPositioned") &&
+                listRowsSrc.contains("rememberLazyPressScaleInteractionSource(") &&
+                !listRowsSrc.contains(".onGloballyPositioned") &&
+                recentCompSrc.contains("rememberLazyPressScaleInteractionSource(") &&
+                updatesExtraSrc.contains("rememberLazyPressScaleInteractionSource(") &&
+                shelfTilesSrc.contains("obtainShelfGridStackDrawMetrics(") &&
+                shelfTilesSrc.contains("interactionSource = null"),
+        )
+    }
+
+    @Test
+    fun round2g_webComicTocDisplaysChaptersAndGalleryDisplaysCurrentChapterPages() {
+        val palette = com.squartor.reader.model.darkAppPalettes[AppThemeId.blue]!!
+        val readerPaper = com.squartor.reader.model.ReaderPalette(
+            id = com.squartor.reader.model.ReaderBackgroundId.black,
+            label = "黑色",
+            background = androidx.compose.ui.graphics.Color(0xFF141519),
+            text = androidx.compose.ui.graphics.Color(0xFFE6E8F0),
+            muted = androidx.compose.ui.graphics.Color(0xFF969AA8),
+        )
+        val glass = com.squartor.reader.ui.reader.ReaderGlassColors.from(palette, readerPaper, 1f)
+        val webComic = BookEntry(
+            id = "webcomic_button_swap_test",
+            title = "妖怪与我",
+            author = "测试漫画家",
+            format = BookFormat.webComic,
+            bookDir = "",
+            sourcePath = "sq-webcomic-book://test/yokai",
+            importedAtMillis = 1000L,
+            chapters = listOf(
+                ReaderChapter(title = "卷01", href = "v1", filePath = ""),
+                ReaderChapter(title = "卷02", href = "v2", filePath = ""),
+            ),
+        )
+        var pickedChapter = -1
+        var pickedPage = -1
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReadingStyle provides ReadingStyle()) {
+                androidx.compose.foundation.layout.Column(modifier = Modifier.size(390.dp, 844.dp)) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        com.squartor.reader.ui.reader.ReaderTocFloatingPanel(
+                            book = webComic,
+                            currentChapterIndex = 0,
+                            showBookmarks = false,
+                            isInteractive = true,
+                            onToggleBookmarks = {},
+                            palette = palette,
+                            glass = glass,
+                            onClosePanel = {},
+                            onSelectChapter = { pickedChapter = it },
+                            onSelectBookmark = {},
+                            onRemoveBookmark = {},
+                            isMangaMode = true,
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        com.squartor.reader.ui.reader.ReaderWebComicPageGridSheet(
+                            bookTitle = webComic.title,
+                            chapterTitle = "卷01",
+                            pageImageSrcs = listOf("sq-webcomic-img://p1", "sq-webcomic-img://p2"),
+                            currentPageIndex = 0,
+                            isInteractive = true,
+                            palette = palette,
+                            readerPalette = readerPaper,
+                            onSelectPage = { pickedPage = it },
+                            onClose = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Bottom-left TOC sheet renders webComic chapters + sort pill (unified with Novel TOC!)
+        composeRule.onNodeWithText("正序").assertIsDisplayed()
+        composeRule.onNodeWithText("卷02").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Bottom-left TOC sheet in webComic mode must select chapter", 1, pickedChapter)
+
+        // Top-right middle gallery sheet renders current chapter page thumbnails (unified with Novel gallery!)
+        composeRule.onNodeWithText("本话图览").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 2 页").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Top-right gallery sheet in webComic mode must jump to page in current chapter", 1, pickedPage)
+    }
+
+    @Test
+    fun round2g_detailWaveGpuBakeSyncFence_mangaIcons_edgeFadeAndRecapRemovalContractsHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val bakerSrc = java.io.File(srcRoot, "ui/glass/HardwareBitmapGpuBaker.kt").readText()
+        val waveSrc = java.io.File(srcRoot, "ui/glass/WaterfallCoverBackdropEffect.kt").readText()
+        val mainShellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val topBarSrc = java.io.File(srcRoot, "ui/reader/ReaderChromeTopAndFooter.kt").readText()
+        val morphHostSrc = java.io.File(srcRoot, "ui/reader/ReaderMorphingSheetHost.kt").readText()
+        val readerScreenSrc = java.io.File(srcRoot, "ui/reader/ReaderScreen.kt").readText()
+        val dictCardSrc = java.io.File(srcRoot, "ui/reader/ReaderDictionaryAndCharacterCard.kt").readText()
+        val overlayLayerSrc = java.io.File(srcRoot, "ui/reader/ReaderOverlaysAndPreviewLayer.kt").readText()
+
+        val gallerySrc = java.io.File(srcRoot, "ui/reader/ReaderImagesGalleryPanel.kt").readText()
+        assertTrue(
+            "Detail GPU baker must hold live Image+ImageReader until eviction, fan-out concurrent waiters, and blur gpuHit.srcBitmap at 0.5x on main RenderThread matching Home SharedPreBlurredVitroBackdrop",
+            bakerSrc.contains("fence.await(Duration.ofMillis(250))") &&
+                bakerSrc.contains("bakeRenderNodeHoldingReaderOnWorkerThread") &&
+                bakerSrc.contains("inFlightBackdropWaiters") &&
+                bakerSrc.contains("oldValue.releaseAsync()") &&
+                bakerSrc.contains("val panPadPx: Int") &&
+                !bakerSrc.contains("AndroidRenderEffect.createChainEffect(blurEff, styleEffect)") &&
+                !bakerSrc.contains("AndroidRenderEffect.createChainEffect(eff, blurEff)") &&
+                !bakerSrc.contains("canvas.drawRenderNode(styledChild)") &&
+                waveSrc.contains("image = gpuHit.srcBitmap,") &&
+                !waveSrc.contains("hostState.blurPassLayer.record(") &&
+                waveSrc.contains("val fallbackFilter = if (useAgslGradientMap || useAgslObsidianSkylight)") &&
+                waveSrc.contains("val backdropTopY = scrollOffsetPx + panDrawTopY"),
+        )
+        val shelfGridSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridTiles.kt").readText()
+        val shelfRowSrc = java.io.File(srcRoot, "ui/screens/ShelfComponentsRows.kt").readText()
+        val recentRowSrc = java.io.File(srcRoot, "ui/screens/ReadingNowRecentRow.kt").readText()
+        val recentPageSrc = java.io.File(srcRoot, "ui/screens/RecentReadingComponents.kt").readText()
+        val browseCardsSrc = java.io.File(srcRoot, "ui/screens/OnlineBrowseCards.kt").readText()
+        val browseListSrc = java.io.File(srcRoot, "ui/screens/OnlineBrowseListRows.kt").readText()
+        val updatesSrc = java.io.File(srcRoot, "ui/screens/OnlineComicUpdatesExtras.kt").readText()
+        assertTrue(
+            "Resting book covers must have zero perimeter hairline borders across Shelf, ReadingNow, Recent, Discover, and Updates",
+            !shelfGridSrc.contains("val baseCoverRimColor") &&
+                !shelfRowSrc.contains("val baseCoverRimColor") &&
+                !recentRowSrc.contains("coverRimColor") &&
+                !recentPageSrc.contains("val rimColor") &&
+                !browseCardsSrc.contains(".border(0.7.dp, rimColor, coverShape)") &&
+                !browseListSrc.contains(".border(0.65.dp, rimColor, coverShape)") &&
+                !updatesSrc.contains(".border(0.6.dp, rimColor, coverShape)"),
+        )
+        assertTrue(
+            "ReaderWebComicPageGridSheet must use full-bleed grid under floating header matching ReaderImagesGallerySheet, and TOC chapter grid must use full-bleed ScrollEdgeTokens.TocSheet",
+            gallerySrc.contains("val topClearanceDp = 74.dp") &&
+                gallerySrc.contains("contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = topClearanceDp, bottom = 20.dp)") &&
+                gallerySrc.contains("spec = ScrollEdgeTokens.TocSheet") &&
+                gallerySrc.contains("topFadeEndOverride = if (hasSubHeaders) topClearanceDp else 64.dp"),
+        )
+        assertTrue(
+            "Top-right gallery slot icon must be unified to SquartorIcons.Collections across novel & manga",
+            topBarSrc.contains("icon = SquartorIcons.Collections") &&
+                topBarSrc.contains("if (isWebComic) \"本话图览\" else \"书内插图\"") &&
+                !topBarSrc.contains("if (isWebComic) SquartorIcons.ViewList") &&
+                !morphHostSrc.contains("if (isWebComic) SquartorIcons.ViewList"),
+        )
+        assertTrue(
+            "MainListBottomScrollEdgeFadeHost must stay active during heroUnifiedSharpLayer re-records while Reader is opaque",
+            mainShellSrc.contains("val edgeVeilNeverOpaqueState = remember { mutableStateOf(false) }") &&
+                mainShellSrc.indexOf("MainListBottomScrollEdgeFadeHost(").let { idx ->
+                    idx > 0 && mainShellSrc.substring(idx, (idx + 900).coerceAtMost(mainShellSrc.length))
+                        .contains("readerFullyOpaqueState = edgeVeilNeverOpaqueState")
+                },
+        )
+        assertTrue(
+            "3-day Reader recap popup must be completely removed from reader sources",
+            !readerScreenSrc.contains("showRecapCard") &&
+                !readerScreenSrc.contains("daysSinceLastRead") &&
+                !dictCardSrc.contains("ReaderRecapFloatingCard") &&
+                !dictCardSrc.contains("距上次阅读已过") &&
+                !overlayLayerSrc.contains("ReaderRecapFloatingCard") &&
+                !overlayLayerSrc.contains("recapDismissed"),
+        )
+    }
+
+    @Test
+    fun phase1_readerSheetsWarmRetainOpenOffscreenAndImageViewerPreBlurContractsHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val morphHostSrc = java.io.File(srcRoot, "ui/reader/ReaderMorphingSheetHost.kt").readText()
+        val chromeSrc = java.io.File(srcRoot, "ui/reader/ReaderOverlayChrome.kt").readText()
+        val popoverSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslPopoverGlass.kt").readText()
+        val viewerSrc = java.io.File(srcRoot, "ui/reader/ReaderImageViewerLayer.kt").readText()
+        val gallerySrc = java.io.File(srcRoot, "ui/reader/ReaderImagesGalleryPanel.kt").readText()
+        val searchSrc = java.io.File(srcRoot, "ui/reader/ReaderSearchPanel.kt").readText()
+        val bookInfoSrc = java.io.File(srcRoot, "ui/reader/ReaderBookInfoPanel.kt").readText()
+
+        // 1. ReaderMorphingSheetHost: zero mid-flight Frame-1 deferred mount, warm parked mode, and open-flight Offscreen promotion
+        assertTrue(
+            "ReaderMorphingSheetHost must eliminate Frame-1 deferred mount, support parked warm-retain, and promote open flight to single-raster Offscreen",
+            !morphHostSrc.contains("var contentMounted by remember") &&
+                morphHostSrc.contains("isSheetVisible: Boolean = true") &&
+                morphHostSrc.contains("val shouldFreezeOpenFlight = !isPageWheel && openP in 0.01f..0.985f") &&
+                morphHostSrc.contains("val desiredOpenStrategy = if (shouldFreezeOpenFlight)") &&
+                morphHostSrc.contains("contentPlaceable.placeRelative(-100_000, 0)"),
+        )
+
+        // 2. SinglePassAgslPopoverGlassLayer: alpha early-out BEFORE readyTickState read so parked sheets suffer 0 invalidations
+        val alphaCheckIdx = popoverSrc.indexOf("val alphaNow = latestSurfaceAlpha().coerceIn(0f, 1f)")
+        val readyTickIdx = popoverSrc.indexOf("h.readyTickState.intValue")
+        assertTrue(
+            "SinglePassAgslPopoverGlassLayer must early-out on alphaNow <= 0.002f BEFORE reading h.readyTickState.intValue",
+            alphaCheckIdx in 1 until readyTickIdx,
+        )
+
+        // 3. ReaderOverlayChrome: staggered idle warm-retain pool + parked counter freeze + BookInfo DisposableEffect gated on visibility
+        assertTrue(
+            "ReaderOverlayChrome must warm-retain TOC/Aa/BookInfo/Gallery/Search with parked counter freeze and gated BookInfo callbacks",
+            chromeSrc.contains("var tocWarmMounted by remember(book.id)") &&
+                chromeSrc.contains("var settingsWarmMounted by remember(book.id)") &&
+                chromeSrc.contains("var bookInfoWarmMounted by remember(book.id)") &&
+                chromeSrc.contains("var tocSyncedChapterIndex by remember(book.id)") &&
+                chromeSrc.contains("DisposableEffect(bookInfoSheetVisible, homeSearchFlipHost"),
+        )
+
+        // 4. Child panels: infinite animations, focus requests, and scroll state cleanly gated for parked warm-retain
+        assertTrue(
+            "Gallery shimmer, Search focus/pulse, and BookInfo scroll reset must be cleanly gated for parked warm-retain",
+            gallerySrc.contains("if (isInteractive && !isSheetRobolectric && pendingThumbLoadCount.intValue > 0)") &&
+                searchSrc.contains("if (isInteractive && query.isEmpty())") &&
+                searchSrc.contains("val pulseAlpha = if (isInteractive && isSearching)") &&
+                bookInfoSrc.contains("LaunchedEffect(isSheetVisible)"),
+        )
+
+        // 5. FullscreenReaderImageViewer: dual-band pre-blur backdrop gated on controls alpha, zero mid-flight controls mount, deferred neighbor decode
+        assertTrue(
+            "FullscreenReaderImageViewer must use pre-blurred dual-band backdrop, mount controls from Frame 0, skip invisible badge layout, and defer neighbor decodes",
+            viewerSrc.contains("rememberSubpageGlassPreBlurBundle(") &&
+                viewerSrc.contains("recordAndBakeEnabledProvider = { computeControlsAlpha() > 0.01f }") &&
+                !viewerSrc.contains("if (isGalleryMode && controlsVisible)") &&
+                !viewerSrc.contains("if (controlsVisible && (loadedBmp != null || isGalleryMode))") &&
+                viewerSrc.contains("if (clampedP >= 0.49f) {") &&
+                viewerSrc.contains("snapshotFlow { expandProgress.value }.first { it >= 0.92f }"),
+        )
+    }
+
+    @Test
+    fun phase2_localMangaUiAndReaderSheetAndDetailOpenCloseGpuGuardsHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val topBarSrc = java.io.File(srcRoot, "ui/reader/ReaderChromeTopAndFooter.kt").readText()
+        val morphHostSrc = java.io.File(srcRoot, "ui/reader/ReaderMorphingSheetHost.kt").readText()
+        val chromeSrc = java.io.File(srcRoot, "ui/reader/ReaderOverlayChrome.kt").readText()
+        val tocSrc = java.io.File(srcRoot, "ui/reader/ReaderTocPanel.kt").readText()
+        val popoverSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslPopoverGlass.kt").readText()
+        val detailBodySrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailBodyAndOverlays.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val heroTransSrc = java.io.File(srcRoot, "MainReaderHeroTransitions.kt").readText()
+
+        // 1. Local manga hides redundant top-right middle gallery button (TOC is already page grid),
+        //    and all image-only books (manga / webComic / PDF / fixed-layout) hide full-book Search & rename `标注` -> `书签`.
+        val posterRendererSrc = java.io.File(srcRoot, "ui/screens/StatsPosterWallRenderer.kt").readText()
+        assertTrue(
+            "Image-only reader books must hide Search, keep morphing parity, show 书签 tab, and lock poster tile label padding across zoom",
+            topBarSrc.contains("showSearchAction: Boolean = true") &&
+                topBarSrc.contains("if (showSearchAction) {") &&
+                topBarSrc.contains("showGalleryAction: Boolean = true") &&
+                topBarSrc.contains("if (showGalleryAction) {") &&
+                morphHostSrc.contains("showTopSearchAction: Boolean = true") &&
+                morphHostSrc.contains("showTopGalleryAction: Boolean = true") &&
+                morphHostSrc.contains("val topActionCount = (if (showTopSearchAction) 1 else 0)") &&
+                chromeSrc.contains("val showTopSearchAction = !isImageOnlyBook") &&
+                chromeSrc.contains("val showTopGalleryAction = !isMangaMode || isWebComicBook") &&
+                tocSrc.contains("val secondaryTabLabel = if (isImageOnlyBook) \"书签\" else \"标注\"") &&
+                tocSrc.contains("点右上角书签，即可添加当前页书签") &&
+                posterRendererSrc.contains("val padH = if (labels.padHPx > 0f) labels.padHPx") &&
+                !posterRendererSrc.contains("scale(scaleX = focusZoomScale") &&
+                !posterRendererSrc.contains("val padH = if (liveTileWDp >= 110f)"),
+        )
+
+        // 2. Local manga TOC thumbnail grid runs full-bleed behind floating header (0 dark bite on cards 1 & 2)
+        assertTrue(
+            "Local manga TOC grid must float header over full-bleed grid with TocSheet 64.dp veil and 62.dp top clearance",
+            tocSrc.contains("topFadeEndOverride = 64.dp") &&
+                tocSrc.contains("contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 62.dp, bottom = 18.dp)") &&
+                tocSrc.contains(".padding(top = 62.dp, bottom = 18.dp, end = 3.dp)"),
+        )
+
+        // 3. SinglePassAgslPopoverGlass: live dirty scissor clipRect + uDark uniform branch + solid interior skip + parked VRAM release
+        assertTrue(
+            "SinglePassAgslPopoverGlass must apply live scissor clipRect, uniform uDark branch, solid-tint interior fast-path, and parked FBO release",
+            popoverSrc.contains("clipRect(left = clipL, top = clipT, right = clipR, bottom = clipB)") &&
+                popoverSrc.contains("if (activeTint.a >= 0.998 && inset > max(uBevel, uMorphLens.x))") &&
+                popoverSrc.contains("if (uDark > 0.5)") &&
+                popoverSrc.contains("drawCache.thickBakedValid = false"),
+        )
+
+        // 4. OnlineComicDetailPage & MainHeroUnifiedBlurFreezeContainer: hoisted Wave sibling + RenderEffect-free LazyColumn Offscreen + paused Open backdrop bake + faster idle HardwareBitmap promotion
+        assertTrue(
+            "Detail Page must hoist Wave curtain behind RenderEffect-free LazyColumn Offscreen, pause Open subpage backdrop re-recording after Frame-0 bake, and promote close freeze/pyramid quickly",
+            detailBodySrc.contains("val useLazyOpenScaleLayer = isOpeningScaleCacheEligible &&") &&
+                detailPageSrc.contains("recordBackingColor = canvasBg") &&
+                detailPageSrc.contains("heroOpenSettled ||") &&
+                detailPageSrc.contains("delay(32L)") &&
+                heroTransSrc.contains("delay(50L)") &&
+                heroTransSrc.contains("delay(if (needsSlotHiddenRebake) 40L else 110L)") &&
+                heroTransSrc.contains("val idleHeroPyramid = remember {"),
+        )
+    }
+
+    @Test
+    fun wave20261223_readerDockRetreatPopoverGlareFolderSeriesUnifyCoverAndRecentSyncHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val chromeSrc = java.io.File(srcRoot, "ui/reader/ReaderOverlayChrome.kt").readText()
+        val topBarSrc = java.io.File(srcRoot, "ui/reader/ReaderChromeTopAndFooter.kt").readText()
+        val subMenuSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassPopoverMenuItems.kt").readText()
+        val popoverCompSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassPopoverComponents.kt").readText()
+        val morphCoreSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassPopoverMorphCore.kt").readText()
+        val footnoteSrc = java.io.File(srcRoot, "ui/reader/ReaderFootnotePopup.kt").readText()
+        val selectionSrc = java.io.File(srcRoot, "ui/reader/ReaderSelectionAndDictOverlay.kt").readText()
+        val tocSrc = java.io.File(srcRoot, "ui/reader/ReaderTocPanel.kt").readText()
+        val settingsSheetSrc = java.io.File(srcRoot, "ui/reader/ReaderSettingsSheets.kt").readText()
+        val folderSrc = java.io.File(srcRoot, "ui/screens/FolderImportSelectionModal.kt").readText()
+        val modalsSrc = java.io.File(srcRoot, "MainModalsAndHelpers.kt").readText()
+        val shelfCompSrc = java.io.File(srcRoot, "ui/screens/ShelfComponents.kt").readText()
+        val heroFlightSrc = java.io.File(srcRoot, "MainHeroCoverFlightState.kt").readText()
+        val readingNowSrc = java.io.File(srcRoot, "ui/screens/ReadingNowScreen.kt").readText()
+        val shellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val seriesItemsSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesItems.kt").readText()
+
+        // 1. Reader Chrome TopBar & Bottom Dock: never snap-hide TopBar on Chrome -> None, and unify exit with DockRetreatDown/Up
+        assertTrue(
+            "Reader Chrome must suppress TopBar only on direct bottom-sheet -> None dismiss and unify TopBar/Bottom Dock exit with SquartorMotion.DockRetreatDown/Up",
+            chromeSrc.contains("val cameDirectlyFromBottomSheet =") &&
+                chromeSrc.contains("cameDirectlyFromBottomSheet && anyBottomSheetVisible") &&
+                chromeSrc.contains("SquartorMotion.DockRetreatDown") &&
+                chromeSrc.contains("SquartorMotion.DockRetreatUp") &&
+                chromeSrc.contains("computeUnifiedBottomDockRetreatAlpha(slideT)") &&
+                topBarSrc.contains("SquartorMotion.DockRetreatDown") &&
+                topBarSrc.contains("SquartorMotion.DockRetreatUp") &&
+                topBarSrc.contains("computeUnifiedBottomDockRetreatAlpha(slideT)"),
+        )
+
+        // 2. Zero leftover finger-spotlight glare across L1/L2 popovers, morph panels, footnote/selection popups, and reader sheet controls
+        assertTrue(
+            "All popover submenus, fallback panes, morphing panels, footnote/selection popups, and reader sheet buttons must disable legacy finger spotlight glare",
+            !subMenuSrc.contains("showFingerHighlight = true") &&
+                !popoverCompSrc.contains("showFingerHighlight = true") &&
+                !morphCoreSrc.contains("showFingerHighlight = true") &&
+                !morphCoreSrc.contains("pointerPressedProvider = { isTouching }") &&
+                !footnoteSrc.contains("pointerPressedProvider = { isTouching }") &&
+                !selectionSrc.contains("pointerPressedProvider = { isTouching }") &&
+                !tocSrc.contains(".vitroFingerSpotlight(") &&
+                !settingsSheetSrc.contains(".vitroFingerSpotlight("),
+        )
+
+        // 3. FolderImportSelectionModal morphs from/to Dock `+` orb via 3-spring decoupled leap + FolderModalDynamicClipShape,
+        //    uses solid L1 pills, defers Dock-row LiquidGlassContactGroup (`[全选] [×]`) until after `+` leaps out, and drives Main Dock retreat
+        assertTrue(
+            "FolderImportSelectionModal must restore 3-spring + orb leap, use solid L1 pills, defer Dock-row LiquidGlassContactGroup, and drive Main Dock retreat",
+            folderSrc.contains("zIndex(SquartorZLayer.FolderImport)") &&
+                folderSrc.contains("LiquidGlassContactGroup(") &&
+                folderSrc.contains("FolderImportDockRowChrome(") &&
+                folderSrc.contains("SquartorSurfaces.InsetCardLight") &&
+                folderSrc.contains("SquartorSurfaces.InsetOrbDark") &&
+                folderSrc.contains("FolderModalDynamicClipShape") &&
+                folderSrc.contains("readAnchorPlusAlpha()") &&
+                !folderSrc.contains("gridContentMounted") &&
+                modalsSrc.contains("latestFolderScanOpen") &&
+                modalsSrc.contains("onCancelImport = { viewModel.cancelActiveImport() }"),
+        )
+
+        // 4. Generated no-cover books have zero resting perimeter border and dissolve tiny typography cleanly during Hero zoom
+        assertTrue(
+            "UnifiedTypographicBookCover must not draw perimeter rim border and Hero flight must fade typographic text cleanly during scale-up",
+            !shelfCompSrc.contains("drawRect(\n                    color = rimColor,") &&
+                shelfCompSrc.contains("contentAlphaProvider: (() -> Float)? = null") &&
+                heroFlightSrc.contains("1f - heroFlightSmoothstep01((t - 0.05f) / 0.25f)") &&
+                seriesItemsSrc.contains("resolveAppleSolidAccentFill(palette, !isLight)"),
+        )
+
+        // 5. Scheme A: Recent Reading deletions sync into ReadingNow & theme seed while preserving finished count / progress / stats
+        assertTrue(
+            "ReadingNowScreen and MainAppShell must filter recentHiddenBookIds & recentHiddenBeforeMillis via AppViewModel.filterVisibleRecentBooks",
+            readingNowSrc.contains("AppViewModel.filterVisibleRecentBooks(") &&
+                shellSrc.contains("AppViewModel.filterVisibleRecentBooks(") &&
+                shellSrc.contains("recentHiddenBookIdsState.value"),
+        )
+        val b1 = BookEntry(
+            id = "b1",
+            title = "书一",
+            author = "甲",
+            format = BookFormat.epub,
+            bookDir = "/tmp/b1",
+            sourcePath = "/tmp/b1.epub",
+            importedAtMillis = 1000L,
+            lastReadAtMillis = 5000L,
+            progress = 0.5,
+            chapters = emptyList(),
+        )
+        val b2 = b1.copy(id = "b2", title = "书二", lastReadAtMillis = 4000L)
+        val b3 = b1.copy(id = "b3", title = "书三", lastReadAtMillis = 2000L)
+        val filteredById = com.squartor.reader.ui.state.AppViewModel.filterVisibleRecentBooks(
+            books = listOf(b1, b2, b3),
+            hiddenBookIds = setOf("b1"),
+            hiddenBeforeMillis = 0L,
+        )
+        assertEquals(listOf("b2", "b3"), filteredById.map { it.id })
+        val filteredByWatermark = com.squartor.reader.ui.state.AppViewModel.filterVisibleRecentBooks(
+            books = listOf(b1, b2, b3),
+            hiddenBookIds = setOf("b1"),
+            hiddenBeforeMillis = 3000L,
+        )
+        assertEquals(listOf("b2"), filteredByWatermark.map { it.id })
+    }
+
+    @Test
+    fun wave20261223b_readerFirstTapAnimImportCancelOrbAndContentBlockingHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val chromeSrc = java.io.File(srcRoot, "ui/reader/ReaderOverlayChrome.kt").readText()
+        val topBarSrc = java.io.File(srcRoot, "ui/reader/ReaderChromeTopAndFooter.kt").readText()
+        val dockOrbsSrc = java.io.File(srcRoot, "ui/glass/LiquidDockOrbs.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val detailHeaderSrc = java.io.File(srcRoot, "ui/screens/OnlineDetailHeaderAndSynopsis.kt").readText()
+        val settingsCatSrc = java.io.File(srcRoot, "ui/screens/SettingsMainCatalog.kt").readText()
+
+        // 1. Reader first-tap lazy mount must start offscreen (Animatable(1f)) so capsules glide in smoothly
+        assertTrue(
+            "Reader dock & topBar retreat anims must initialize at 1f (offscreen) to prevent first-tap pop-in",
+            chromeSrc.contains("val dockRetreatAnim = remember { Animatable(1f) }") &&
+                topBarSrc.contains("val topBarRetreatAnim = remember { Animatable(1f) }"),
+        )
+
+        // 2. Import orb shows X (IMPORT_CANCEL) during import with tap-to-cancel, morphing to checkmark (IMPORT_COMPLETE) on finish
+        assertTrue(
+            "LiquidDockActionOrb must render IMPORT_CANCEL (Close) during import, cancel on tap, and morph to IMPORT_COMPLETE (Check)",
+            dockOrbsSrc.contains("DockOrbIconMode.IMPORT_CANCEL") &&
+                dockOrbsSrc.contains("latestOnCancelImport.value?.invoke()") &&
+                dockOrbsSrc.contains("contentDescription = \"取消导入\"") &&
+                dockOrbsSrc.contains("DockOrbIconMode.IMPORT_COMPLETE"),
+        )
+
+        // 3. Detail page tag tap opens inline footnote-style Liquid Glass bubble (block/copy); long-press searches directly; Settings has 内容屏蔽
+        assertTrue(
+            "Detail tag tap must open LiquidGlassInlineActionBubble, long-press search, and Settings catalog expose 内容屏蔽",
+            detailPageSrc.contains("LiquidGlassInlineActionBubble(") &&
+                detailHeaderSrc.contains("onTagTapMenu(") &&
+                settingsCatSrc.contains("title = \"内容屏蔽\""),
+        )
+
+        // 4. ContentBlockingFilter behavioral tests (case-insensitive, T2S Chinese, dedupe, toggle, title toggle, JSON roundtrip)
+        val added = com.squartor.reader.model.ContentBlockingFilter.addBlockedTags(emptyList(), "NTR, 純愛，重口\nntr")
+        assertEquals(listOf("NTR", "純愛", "重口"), added)
+        assertTrue(com.squartor.reader.model.ContentBlockingFilter.isTagBlocked("纯爱", added))
+        assertTrue(com.squartor.reader.model.ContentBlockingFilter.isTagBlocked("ntr", added))
+        assertTrue(
+            com.squartor.reader.model.ContentBlockingFilter.shouldBlockOnlineItem(
+                title = "普通校园日常",
+                tags = listOf("纯爱", "校园"),
+                blockedTags = added,
+                matchTitle = false,
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.model.ContentBlockingFilter.shouldBlockOnlineItem(
+                title = "重口冒险物语",
+                tags = listOf("奇幻"),
+                blockedTags = added,
+                matchTitle = true,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.model.ContentBlockingFilter.shouldBlockOnlineItem(
+                title = "重口冒险物语",
+                tags = listOf("奇幻"),
+                blockedTags = added,
+                matchTitle = false,
+            ),
+        )
+        val (afterToggleOff, blockedAfterOff) = com.squartor.reader.model.ContentBlockingFilter.toggleBlockedTag(added, "纯爱")
+        assertFalse(blockedAfterOff)
+        assertFalse(com.squartor.reader.model.ContentBlockingFilter.isTagBlocked("純愛", afterToggleOff))
+
+        val styleRoundTrip = ReadingStyle.fromJson(
+            ReadingStyle(blockedTags = listOf("重口", "NTR"), blockMatchTitle = false).toJson(),
+        )
+        assertEquals(listOf("重口", "NTR"), styleRoundTrip.blockedTags)
+        assertFalse(styleRoundTrip.blockMatchTitle)
+    }
+
+    @Test
+    fun wave20261223c_detailRemoveCloseGroupedSearchFadeSeriesPopoverAndShelfReorderHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val detailHostSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailHost.kt").readText()
+        val searchViewsSrc = java.io.File(srcRoot, "ui/screens/OnlineSearchContentViews.kt").readText()
+        val mainShellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val seriesModalSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesModal.kt").readText()
+        val seriesSubSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesSubModals.kt").readText()
+        val waterfallSrc = java.io.File(srcRoot, "ui/screens/ShelfAdaptiveHeaderCanvases.kt").readText()
+        val shelfScreenSrc = java.io.File(srcRoot, "ui/screens/ShelfScreen.kt").readText()
+        val shelfPagerSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridPager.kt").readText()
+
+        // 1. Removing a shelf-launched book inside Detail must trigger smooth clean zoom-fade close
+        //    (never an 80ms offscreen abort / flying cover ghost in the deleted Shelf slot).
+        assertTrue(
+            "OnlineComicDetailPage must detect removed origin shelf book and reuse frozen Sibling A for clean 220ms fade",
+            detailPageSrc.contains("val isOriginShelfBookRemoved =") &&
+                detailPageSrc.contains("isOriginShelfBookRemoved ||") &&
+                detailPageSrc.contains("durationMillis = 220") &&
+                detailHostSrc.contains("if (originContainer != null || suppressCloseHeroFlight)"),
+        )
+
+        // 2. Grouped online search must keep lazyItems mounted outside `if (allFinishedEmpty)` with
+        //    animateItem on empty & failed items, and only scrollToItem(0) when a new non-empty source prepends.
+        assertTrue(
+            "OnlineGroupedSearchResultsView must keep lazyItems mounted unconditionally and avoid scrollToItem on skeleton dismiss",
+            searchViewsSrc.contains("val firstNonEmptySourceKey = nonEmptySections.firstOrNull()?.sourceKey") &&
+                searchViewsSrc.contains("LaunchedEffect(firstNonEmptySourceKey)") &&
+                !searchViewsSrc.contains("LaunchedEffect(orderedKeysSignature)"),
+        )
+
+        // 3. Series Modal `···` popover must suppress orb synchronously on open, skip redundant rootPreBlur
+        //    rebakes while curSeriesRendered is true, keep seriesModalCaptureLayer Auto, and composite at 0.5x.
+        assertTrue(
+            "Series popover open must eliminate triple-capture cascade and use 0.5x composite",
+            seriesSubSrc.contains("headerMoreOrbVisibilityState.floatValue = 0f") &&
+                seriesModalSrc.contains("copyDirectFromScaledLayer(") &&
+                seriesModalSrc.contains("seriesModalCaptureLayer.compositingStrategy != LayerCompositingStrategy.Auto") &&
+                mainShellSrc.contains("val popoverCountTriggersRebake = curPopoverCount != modalOverlayBakeTracker.lastPopoverCount &&\n                                                        !curSeriesRendered"),
+        )
+
+        // 4. Shelf post-reader reorder must keep both wipe waterfalls on ping-pong off-thread GPU bake sessions,
+        //    skip coversRelayLayer at scrollY <= 1px, and isolate dissolve/jump effects strictly per promoted tile.
+        assertTrue(
+            "Shelf post-reader reorder optimizations must remain intact",
+            waterfallSrc.contains("externalStageGpuSession = bakeSessions[activeBakeSlot]") &&
+                waterfallSrc.contains("externalStageGpuSession = bakeSessions[1 - activeBakeSlot]") &&
+                !waterfallSrc.contains("enableOffThreadGpuBake = !wipeActive") &&
+                shelfScreenSrc.contains("headerScrollState.readScrollYPx(straddlePillCollapseSpanPx) > 1f") &&
+                shelfPagerSrc.contains("private val SHELF_REORDER_PLACEMENT_SPEC") &&
+                !shelfPagerSrc.contains("hasActiveGridReorderAnim"),
+        )
+    }
+
+    @Test
+    fun wave20261223d_tagPopupLiquidGlassFolderImportLeapAndDetailCloseHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val bubbleSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassInlineActionBubble.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val detailHeaderSrc = java.io.File(srcRoot, "ui/screens/OnlineDetailHeaderAndSynopsis.kt").readText()
+        val folderSrc = java.io.File(srcRoot, "ui/screens/FolderImportSelectionModal.kt").readText()
+
+        // 1. Tag popup must bake full-frame detailPreBlurBundle, delegate to the official VitroGlassMorphingPanel
+        //    (same Glasmio Grow + openGlowDriver + hasBorderlessAnchor engine as SettingsPickerRow), and hide/handoff
+        //    the tapped tag chip seamlessly with title above action buttons.
+        assertTrue(
+            "Tag popup must use full-frame Liquid Glass refraction via official VitroGlassMorphingPanel and tag chip hide/handoff",
+            detailPageSrc.contains("val detailPopoverHost = com.squartor.reader.ui.glass.rememberVitroPopoverHostState()") &&
+                detailPageSrc.contains("fullFrameBakeProvider = { showShelfSheet || tagMenuBackdropActive }") &&
+                detailHeaderSrc.contains("hiddenTagKey: String? = null") &&
+                bubbleSrc.contains("VitroGlassMorphingPanel(") &&
+                bubbleSrc.contains("opening = LiquidGlassPopupOpening.Grow") &&
+                bubbleSrc.contains("thickBlurScale = 0f"),
+        )
+
+        // 2. FolderImportSelectionModal restores 3-spring decoupled `+` leap-out morph + origin `+` glyph +
+        //    deferred Dock-row `[全选]`/`[×]` emergence + bottom pills gradient veil.
+        assertTrue(
+            "FolderImportSelectionModal must keep 3-spring leap-out, origin + glyph, deferred Dock-row chrome, and bottom gradient veil",
+            folderSrc.contains("centerTState = transition.animateFloat(") &&
+                folderSrc.contains("FolderModalDynamicClipShape") &&
+                folderSrc.contains("readAnchorPlusAlpha()") &&
+                folderSrc.contains("folderImportSmoothstep(0.46f, 0.94f, b)") &&
+                folderSrc.contains("bottomPillsFadeBrush"),
+        )
+
+        // 3. OnlineComicDetailPage prioritizes Shelf bounds resolver over Tab 0 Search rect and requires
+        //    consecutive live scroll motion + tight `0.025f` threshold before early scroll handoff.
+        val shelfResolverIdx = detailPageSrc.indexOf("host.shelfBookBoundsResolver?.invoke(srcBookId)")
+        val liveSearchResolverIdx = detailPageSrc.indexOf("host.liveComicCoverRectResolver?.invoke(summaryKey)")
+        assertTrue(
+            "OnlineComicDetailPage must resolve Shelf bounds before Tab 0 Search bounds and guard early scroll handoff",
+            shelfResolverIdx in 1 until liveSearchResolverIdx &&
+                detailPageSrc.contains("consecutiveLiveMoves >= 2 && totalMoved") &&
+                detailPageSrc.contains("val earlyScrollThreshold = 0.025f"),
+        )
+    }
+
+    @Test
+    fun wave20261223e_tagSchemeAFolderOneTakeReturnAndDeferredShelfRemovalReorderHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val bubbleSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassInlineActionBubble.kt").readText()
+        val folderSrc = java.io.File(srcRoot, "ui/screens/FolderImportSelectionModal.kt").readText()
+        val modalsSrc = java.io.File(srcRoot, "MainModalsAndHelpers.kt").readText()
+        val shellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val frozenSrc = java.io.File(srcRoot, "MainThemeAndAppearanceHost.kt").readText()
+        val heroTransSrc = java.io.File(srcRoot, "MainReaderHeroTransitions.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+
+        // 1. Tag popup Scheme A: compact IntrinsicSize.Max adaptive width + side-by-side equal action buttons
+        assertTrue(
+            "LiquidGlassInlineActionBubble must use compact IntrinsicSize.Max width and equal side-by-side action buttons",
+            bubbleSrc.contains(".width(IntrinsicSize.Max)") &&
+                bubbleSrc.contains(".widthIn(min = 156.dp, max = 224.dp)") &&
+                bubbleSrc.contains(".weight(1f)") &&
+                detailPageSrc.contains("if (isBlockedNow) \"取消屏蔽\" else \"屏蔽\""),
+        )
+
+        // 2. FolderImport red-ink cleanup (no redundant Dock X orb) + resting anchor guard + one-take handoff
+        assertTrue(
+            "FolderImport must remove redundant Dock X orb, guard resting + anchor against retreat coords, and wait for Dock handoff",
+            !folderSrc.contains("contentDescription = \"关闭\"") &&
+                folderSrc.contains("latchedRestingAnchorRef") &&
+                folderSrc.contains("readDockSettledForHandoff()") &&
+                modalsSrc.contains("unifiedDockRetreatAnim.value <= 0.004f") &&
+                modalsSrc.contains("dockRetreatSlideProvider = liveDockRetreatSlideProvider"),
+        )
+
+        // 3. Remove-from-Shelf defers displayTabBooks removal until after Detail unfreezes and refreshes clean backdrop;
+        //    only Shelf/Series slots belong to `isShelfOriginSlot` (never StatsPosterTile / ReadingNowHero), so
+        //    transient online books opened from Stats Poster Wall or Reading Now keep full Hero zoom-back & predictive back!
+        assertTrue(
+            "Shelf removal inside Detail must defer displayTabBooks removal and scope isShelfOriginSlot strictly to Shelf/Series slots",
+            frozenSrc.contains("deferRemovalWhileFrozenState: State<Boolean>? = null") &&
+                shellSrc.contains("deferDetailRemovalHoldState") &&
+                detailPageSrc.contains("launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3") &&
+                detailPageSrc.contains("launch.sourceSlotKind == HeroLandingSlotKind.SeriesList") &&
+                detailPageSrc.contains("effectiveLibraryBooks.none { it.id == launch.sourceBookId }") &&
+                detailPageSrc.contains("detailBackdropFreezeInvalidationTickState.intValue += 1") &&
+                heroTransSrc.contains("heroUnifiedFreezeState.detailInvalidationTick == curDetailInvalidationTick"),
+        )
+    }
+
+    @Test
+    fun wave20261223f_tagPopupGlasmioRecoilFolderImportElasticReboundAndWebDavTombstoneHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val bubbleSrc = java.io.File(srcRoot, "ui/glass/LiquidGlassInlineActionBubble.kt").readText()
+        val folderSrc = java.io.File(srcRoot, "ui/screens/FolderImportSelectionModal.kt").readText()
+        val persistSrc = java.io.File(srcRoot, "data/BookRepositoryPersistence.kt").readText()
+        val vmLibSrc = java.io.File(srcRoot, "ui/state/AppViewModelLibraryAndImport.kt").readText()
+
+        val dockOrbSrc = java.io.File(srcRoot, "ui/glass/LiquidDockOrbs.kt").readText()
+        val singleGlassSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslLiquidGlass.kt").readText()
+        val fusedDockSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslFusedDockGlass.kt").readText()
+        val modalsSrc = java.io.File(srcRoot, "MainModalsAndHelpers.kt").readText()
+
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val detailHeaderSrc = java.io.File(srcRoot, "ui/screens/OnlineDetailHeaderAndSynopsis.kt").readText()
+        val mainActivitySrc = java.io.File(srcRoot, "MainActivity.kt").readText()
+        val dockShadersSrc = java.io.File(srcRoot, "ui/glass/LiquidDockShaders.kt").readText()
+
+        // 1. Tag popup delegates 100% to official VitroGlassMorphingPanel (SettingsPickerRow Glasmio Grow engine)
+        //    with solid porcelain surface (`#FFFFFF` Light / `#23252E` Dark), local Detail VitroPopoverOverlayHost,
+        //    and bit-for-bit TagStripEdgeMask DstOut fade parity on returning chips; Dock import progress renders
+        //    exact iOS 26 `.glassProminent` chromatic jewel liquid optics inside TRUE_REFRACTION_FUSED_DUAL_AGSL
+        //    with crisp white submerged icon and intact resting Liquid Glass upper half.
+        assertTrue(
+            "Tag popup must use solid surface on official VitroGlassMorphingPanel with edge fade parity, and Dock orb must render .glassProminent jewel liquid fill",
+            bubbleSrc.contains("VitroGlassMorphingPanel(") &&
+                bubbleSrc.contains("wrapContentWidth = true") &&
+                bubbleSrc.contains("solidCardSurface") &&
+                bubbleSrc.contains("Color(0xFFFFFFFF)") &&
+                bubbleSrc.contains("BlendMode.DstOut") &&
+                detailHeaderSrc.contains("TagStripEdgeMask(") &&
+                detailPageSrc.contains("VitroPopoverOverlayHost(") &&
+                singleGlassSrc.contains("uniform float4 uOrbLiquid;") &&
+                singleGlassSrc.contains("float3 jewelColor = clamp(coreTint * transMod, 0.0, 1.0);") &&
+                fusedDockSrc.contains("var orbLiquidProgressProvider: (() -> Float)? = null") &&
+                dockOrbSrc.contains("resolveAppleSolidAccentFill(palette, !appIsLight)") &&
+                dockOrbSrc.contains("lerpColor(dryImportInk, submergedImportInk, submergeT)"),
+        )
+
+        // 2. FolderImport pairs Reader largeSheetMode calm cadence with continuous non-stalling close
+        //    springs (0.84/175 center, 0.88/225 width, 0.92/280 height), coupled 0.000px lockstep
+        //    handoff (`DockOrbLandingMotionHost` shared live `offsetYPx`/`scale` across proxy + real
+        //    Dock orb during simultaneous 38ms melt + C1 cushion — zero pause & zero ghosting!), and
+        //    zero-degradation open optimizations (atomic fast-folder scan `openFolderScanPreviewReady`,
+        //    Frame-0 synchronous state seeding, open-flight single-raster `Offscreen` layer, cold-cover
+        //    IO decode pacing, and Dock-row blurred-shadow title `Offscreen` emergence).
+        assertTrue(
+            "FolderImportSelectionModal must run continuous coupled-lockstep close handoff and zero-degradation open optimizations",
+            folderSrc.contains("dampingRatio = 0.84f, stiffness = 175f") &&
+                folderSrc.contains("dampingRatio = 0.92f, stiffness = 280f") &&
+                folderSrc.contains("handoffCoupledState.value = true") &&
+                folderSrc.contains("orbLandingMotionHost?.offsetYPxProvider?.invoke()") &&
+                folderSrc.contains("Color(0xFF1A1B21)") &&
+                folderSrc.contains("Color(0xFFF6F7FA)") &&
+                folderSrc.contains("durationMillis = 90") &&
+                folderSrc.contains("shouldFreezeOpenFlight") &&
+                folderSrc.contains("Snapshot.withoutReadObservation") &&
+                folderSrc.contains("snapshotFlow { readBoundsT() >= 0.88f || !latestTargetOpen }.first { it }") &&
+                folderSrc.contains("closingForImport = true") &&
+                folderSrc.contains("handoffMeltAnim.animateTo(") &&
+                folderSrc.contains("latestOnBindLiveOrbReveal") &&
+                dockShadersSrc.contains("class DockOrbLandingMotionHost") &&
+                modalsSrc.contains("folderImportOrbLandingMotionHost") &&
+                modalsSrc.contains("folderImportLiveOrbRevealProviderState") &&
+                dockOrbSrc.contains("initialVelocity = dipVelPxPerSec") &&
+                !dockOrbSrc.contains("orbLandOffsetY.snapTo(dipPx)") &&
+                fusedDockSrc.contains("var orbLandOffsetYPxProvider: (() -> Float)? = null") &&
+                mainActivitySrc.contains("viewModel.openFolderScanPreviewReady("),
+        )
+
+        // 3. WebDAV deletion tombstones recorded in deleteBooksImpl and honored in mergeCloudSyncPayload.
+        assertTrue(
+            "WebDAV sync must persist and enforce deletedBooks tombstones on deleteBooksImpl and cold-start merge",
+            vmLibSrc.contains("repository.recordDeletedBookTombstones(toDelete, deletedAtMillis)") &&
+                vmLibSrc.contains("localDeletedBookTombstones = localTombstones") &&
+                persistSrc.contains("payload.put(\"deletedBooks\", tombObj)") &&
+                persistSrc.contains("remoteDeletedAt >= remoteBookActivityMillis(remote)"),
+        )
+    }
+
+    @Test
+    fun wave20261223g_statsTopVeilOnlineCoverSyncTagSearchRoutingAndShelfWaterfallSyncHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val topLeftSrc = java.io.File(srcRoot, "MainTopLeftCapsule.kt").readText()
+        val topRightSrc = java.io.File(srcRoot, "MainTopRightCapsule.kt").readText()
+        val flipHostSrc = java.io.File(srcRoot, "ui/screens/HomeSearchFlipHost.kt").readText()
+        val shellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val vmOnlineSrc = java.io.File(srcRoot, "ui/state/AppViewModelOnlineAndStartup.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val shelfHeaderSrc = java.io.File(srcRoot, "ui/screens/ShelfAdaptiveHeader.kt").readText()
+        val chromeHostSrc = java.io.File(srcRoot, "MainChromeAndDockHost.kt").readText()
+        val tabsHostSrc = java.io.File(srcRoot, "MainTabsHost.kt").readText()
+
+        // 1. Stats Top Left/Right capsules share the exact dark-mode smoothBoost adaptive veil curve as Main Dock & Mini-Dock.
+        assertTrue(
+            "Stats top capsules must pass standaloneBoostFrac = smoothBoost matching Main Dock & Mini-Dock",
+            topLeftSrc.contains("standaloneBoostFrac = smoothBoost") &&
+                topRightSrc.contains("standaloneBoostFrac = smoothBoost"),
+        )
+
+        // 2. Online novel/comic cover sync hashes cover URL into filename and refreshes Shelf, Recent Reading, and Detail.
+        assertTrue(
+            "Online cover sync must detect URL/filename changes, refresh Shelf & transient covers, and invalidate caches",
+            vmOnlineSrc.contains("fun onlineCoverFileNameForUrl(") &&
+                vmOnlineSrc.contains("fun needsOnlineCoverRefresh(") &&
+                vmOnlineSrc.contains("CoverAssetCache.invalidateBook(") &&
+                detailPageSrc.contains("OnlineComicBlurredHeaderCache.invalidate(summaryKey)"),
+        )
+        assertTrue(
+            "onlineCoverFileNameForUrl produces distinct deterministic hashed names for different cover URLs",
+            com.squartor.reader.ui.state.onlineCoverFileNameForUrl("https://example.com/old.jpg") !=
+                com.squartor.reader.ui.state.onlineCoverFileNameForUrl("https://example.com/new.jpg") &&
+                com.squartor.reader.ui.state.onlineCoverFileNameForUrl("") == "cover.jpg",
+        )
+
+        // 3. Tag long-press search dismisses covering subpages (Recent Reading, Updates, Series, etc.) and switches to Tab 0.
+        assertTrue(
+            "triggerTagSearch must dismiss Recent Reading / Updates / subpages and switch to Tab 0 Search",
+            flipHostSrc.contains("showRecentReadingPageState.value = false") &&
+                flipHostSrc.contains("onPrepareNavigateToTagSearch?.invoke()") &&
+                shellSrc.contains("chromeState.homeSearchFlipHost.onPrepareNavigateToTagSearch = {"),
+        )
+
+        // 4. Bookshelf tab page cache tracks ShelfAdaptiveHeader's live waterfall flowSeconds to eliminate Tab 0 -> 1 jump.
+        assertTrue(
+            "Bookshelf TabPageLayerCache must track tab1WaterfallFlowSecProvider and invalidate on drift",
+            shelfHeaderSrc.contains("tab1WaterfallFlowSecProvider = { shelfFlowSecondsState.floatValue }") &&
+                tabsHostSrc.contains("tabLayerCaches[1].recordedFlowSec = sharedTopChromeForTab1Flow") &&
+                tabsHostSrc.contains("cache.bitmapFlowSec = expectedFlowSec") &&
+                chromeHostSrc.contains("val tab1FlowDrifted = tab1Cache.recordedFlowSec.isNaN()"),
+        )
+    }
+
+    @Test
+    fun wave20261223h_detailCoverSyncStatsDarkGlassSourceCardShadowAndLabWaterfallOffHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val mediaSrc = java.io.File(srcRoot, "ui/screens/OnlineBrowseMediaAndSkeletons.kt").readText()
+        val topLeftSrc = java.io.File(srcRoot, "MainTopLeftCapsule.kt").readText()
+        val topRightSrc = java.io.File(srcRoot, "MainTopRightCapsule.kt").readText()
+        val statsSrc = java.io.File(srcRoot, "ui/screens/StatsScreen.kt").readText()
+        val sourcesSrc = java.io.File(srcRoot, "ui/screens/SettingsComicSourcesSubPage.kt").readText()
+        val shellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val chromeHostSrc = java.io.File(srcRoot, "MainChromeAndDockHost.kt").readText()
+        val aboutSrc = java.io.File(srcRoot, "ui/screens/SettingsAboutSubPage.kt").readText()
+
+        // 1. OnlineComicCoverImage keys syncCachedImg on live `bitmapState.value` so Detail cover updates immediately.
+        assertTrue(
+            "OnlineComicCoverImage must key syncCachedImg on live bitmapState.value rather than State wrapper",
+            mediaSrc.contains("val liveBmp = bitmapState.value") &&
+                mediaSrc.contains("remember(initiallyCached, imageBitmapState, liveBmp)"),
+        )
+
+        // 2. Stats Top Left/Right capsules pass darkPaperOverride matching Bottom Dock/Mini-Dock dark polarity on Poster Wall.
+        assertTrue(
+            "Stats top capsules and export popover must use darkPaperOverride / effectiveTopIsLight polarity on Poster Wall",
+            topLeftSrc.contains("darkPaperOverride = leftSpotIsDarkState.value") &&
+                topRightSrc.contains("darkPaperOverride = rightSpotIsDarkState.value") &&
+                topLeftSrc.contains("if (annWall || !hasPoster) !isLight else !host.tab2TopIsLightState.value") &&
+                topRightSrc.contains("if (annWall || !hasPoster) !isLight else !host.tab2TopIsLightState.value") &&
+                statsSrc.contains("appIsLight = effectiveTopIsLight"),
+        )
+
+        // 3. Settings Comic/LightNovel source list keeps ONE persistent SettingsTonalSection card outside AnimatedContent
+        //    with SizeTransform(clip = false) and a vertical Column inside AnimatedContent so rows never stack.
+        val sectionIdx = sourcesSrc.indexOf("SettingsTonalSection(\n                                        header = null,\n                                        palette = palette,")
+        val animIdx = sourcesSrc.indexOf("label = \"sourcesSingleListSwitch\"")
+        assertTrue(
+            "SettingsComicSourcesSubPage must keep a single SettingsTonalSection outside AnimatedContent with clip = false and inner Column",
+            sectionIdx > 0 && animIdx > sectionIdx &&
+                sourcesSrc.contains("using SizeTransform(\n                                                    clip = false") &&
+                sourcesSrc.contains("Column(modifier = Modifier.fillMaxWidth()) {\n                                            when (activeTab)"),
+        )
+
+        // 4. RenderPerfLab P2 Waterfall Off releases stale waterfallPreBlur, nulls activeWaterfallGlassBackdrop,
+        //    and routes settled Tab 0 rootPreBlur through bakeDualBands instead of reusing stale waterfall FBO.
+        assertTrue(
+            "MainAppShell must release waterfallPreBlur and bypass tab0 waterfall reuse when LabWaterfallMode.Off",
+            shellSrc.contains("val labWaterfallEnabled = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=") &&
+                shellSrc.contains("!labWaterfallEnabled -> null") &&
+                shellSrc.contains("waterfallPreBlur.releaseOffscreen()\n                                rootPreBlur.requestGlassPaneRefresh()") &&
+                shellSrc.contains("!useSharedPreBlur || !labWaterfallEnabled || waterfallPreBlur.hasBaked") &&
+                chromeHostSrc.contains("val labWaterfallOff = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode =="),
+        )
+
+        // 5. Shared AppUpdateReleaseSheet stays on LiquidGlassSheet conforming to DESIGN.md with scroll-gated Footnote veil.
+        assertTrue(
+            "AppUpdateReleaseSheet must remain extracted on LiquidGlassSheet with scroll-gated Footnote edge veil",
+            aboutSrc.contains("internal fun AppUpdateReleaseSheet(") &&
+                aboutSrc.contains("LiquidGlassSheet(") &&
+                aboutSrc.contains("spec = ScrollEdgeTokens.Footnote") &&
+                aboutSrc.contains("enableTop = notesScrollState.canScrollBackward"),
+        )
+    }
+
+    @Test
+    fun wave20261223i_readerScrollLiquidGlassPillsChapterBugsFlowFadeTocHeaderInAppUpdateAndZeroBorderHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val canvasHelpersSrc = java.io.File(srcRoot, "ui/reader/ReaderCanvasAndImagesHelpers.kt").readText()
+        val footerSrc = java.io.File(srcRoot, "ui/reader/ReaderChromeTopAndFooter.kt").readText()
+        val prefetchSrc = java.io.File(srcRoot, "ui/reader/ReaderPaginationAndPrefetchHost.kt").readText()
+        val tocSrc = java.io.File(srcRoot, "ui/reader/ReaderTocPanel.kt").readText()
+        val gallerySrc = java.io.File(srcRoot, "ui/reader/ReaderImagesGalleryPanel.kt").readText()
+        val aboutSrc = java.io.File(srcRoot, "ui/screens/SettingsAboutSubPage.kt").readText()
+        val modalsSrc = java.io.File(srcRoot, "MainModalsAndHelpers.kt").readText()
+        val designMd = java.io.File("../../DESIGN.md").readText()
+
+        // 1. Flow mode switcher crossfades cleanly instead of hard-snapping.
+        assertTrue(
+            "ReaderPageViewport must crossfade readingFlow transitions cleanly",
+            canvasHelpersSrc.contains("label = \"readerFlowModeCrossfade\""),
+        )
+
+        // 2. Scroll chapter switching disables Android StretchOverscrollEffect, removes 150dp static bottom block,
+        //    never snaps chapterTransitionAlpha to 0f, and prevents idle scroll snapshot from reverting webComic chapter.
+        assertTrue(
+            "Scroll chapter switch must suppress stretch overscroll, remove static footer, avoid black alpha=0 snap, and guard webComic idle revert",
+            canvasHelpersSrc.contains("LocalOverscrollFactory provides overscrollOverride") &&
+                !canvasHelpersSrc.contains("webcomic-next-chapter-footer-") &&
+                !canvasHelpersSrc.contains("chapterTransitionAlpha.snapTo(0f)") &&
+                prefetchSrc.contains("contentState.handledScrollJumpEpoch != contentState.externalJumpEpoch") &&
+                prefetchSrc.contains("book.format != com.squartor.reader.model.BookFormat.webComic"),
+        )
+
+        // 3. Corner footer pills & floating pull-to-chapter capsules use borderless Liquid Glass (zero .border()),
+        //    each corner pill owns an independent ios27GlassSurface instance, and top pull pre-blur band covers 196.dp.
+        val readerScreenSrc = java.io.File(srcRoot, "ui/reader/ReaderScreen.kt").readText()
+        assertTrue(
+            "Reader footer corner pills and chapter pull capsules must use independent borderless Liquid Glass with full top pull band",
+            !footerSrc.contains(".border(") &&
+                !canvasHelpersSrc.contains(".border(") &&
+                footerSrc.contains("private fun ReaderFooterLiquidGlassPill(") &&
+                footerSrc.contains("internal fun BoxScope.ReaderChapterPullGlassOverlay(") &&
+                footerSrc.contains("showContrastBorder = false,") &&
+                footerSrc.contains("showRim = false,") &&
+                readerScreenSrc.contains("if (pullActiveNow) 196.dp.toPx() else 8.dp.toPx()"),
+        )
+
+        // 4. Reader TOC header uses unified 36.dp L1-Inset solid track and single-group webComic grid runs full-bleed behind header.
+        assertTrue(
+            "ReaderTocPanel must use glass.solidCard 36.dp track and full-bleed webComic grid",
+            tocSrc.contains("val trackBg = glass.solidCard") &&
+                tocSrc.contains("targetIsMangaGridActive || targetIsWebComicChapters") &&
+                gallerySrc.contains("val targetIdx = if (pos < 6) 0 else ((pos / 3 - 1) * 3).coerceAtLeast(0)"),
+        )
+
+        // 5. App update is 100% in-app (zero browser redirect in AppUpdateReleaseSheet) and DESIGN.md codifies Zero Borders.
+        assertTrue(
+            "App update must stay 100% in-app without browser fallback and DESIGN.md must codify Zero Borders",
+            aboutSrc.contains("internal fun rememberAppUpdateDownloadController(") &&
+                !aboutSrc.contains("onOpenExternalUrl") &&
+                !aboutSrc.contains("浏览器打开") &&
+                !modalsSrc.contains("FORCE_PREVIEW_APP_UPDATE_SHEET_ON_COLD_START") &&
+                modalsSrc.contains("fetchLatestGithubRelease(") &&
+                designMd.contains("全应用绝对零边界线红线"),
+        )
+        // 6. Wave 30b: Physical WebComic scroll chapter deck-swap (zero dark blank flash), non-seamless flush-fill
+        //    webComic Hero open/close, smooth overlapping Detail close crossfade, and animated update download card.
+        val heroFlightLayerSrc = java.io.File(srcRoot, "MainHeroCoverFlightLayer.kt").readText()
+        val heroFlightStateSrc = java.io.File(srcRoot, "MainHeroCoverFlightState.kt").readText()
+        val detailModelsSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailModelsAndCache.kt").readText()
+        val aboutCompSrc = java.io.File(srcRoot, "ui/screens/SettingsAboutComponents.kt").readText()
+        assertTrue(
+            "Wave 30b physical chapter deck-swap, webComic Hero non-seamless card-fill, smooth Detail close, and animated update sheet must hold",
+            canvasHelpersSrc.contains("fun triggerPhysicalChapterStep(") &&
+                canvasHelpersSrc.contains("val outgoingChapterLayer = rememberGraphicsLayer()") &&
+                heroFlightLayerSrc.contains("val seamlessSupported = readerBook.format != BookFormat.webComic") &&
+                heroFlightLayerSrc.contains("flushCardFillCoverOnOpen: Boolean = false") &&
+                heroFlightStateSrc.contains("val fillCardWidth = isAnnotationCardLaunch || (isBitmapOnlyReader && !isSeamless)") &&
+                detailModelsSrc.contains("heroFlightSmoothstep01(((c - 0.34f) / 0.48f).coerceIn(0f, 1f))") &&
+                aboutSrc.contains("label = \"updateDownloadProgressCard\"") &&
+                aboutCompSrc.contains("label = \"aboutSheetTrailingLabel\""),
+        )
+    }
+
+    @Test
+    fun wave31_artCnn2xSuperResAndIndependentReadingSettingsContracts() {
+        // 1. Genuine ArtCNN FP16 weight assets parse cleanly with exact trained parameter counts and finite weights.
+        val assetsDir = listOf(
+            java.io.File("src/main/assets/artcnn"),
+            java.io.File("app/src/main/assets/artcnn"),
+            java.io.File("android/app/src/main/assets/artcnn"),
+        ).first { it.isDirectory }
+        val perfPack = com.squartor.reader.ui.reader.ArtCnnWeightPack.parse(
+            java.io.File(assetsDir, "artcnn_c4f16_ds.bin").readBytes(),
+        )
+        assertEquals(4, perfPack.groups)
+        assertEquals(7, perfPack.layers.size)
+        assertEquals(12340, perfPack.totalParamCount)
+        assertTrue(perfPack.layers.all { l -> l.floats.all { it.isFinite() } })
+
+        val qualPack = com.squartor.reader.ui.reader.ArtCnnWeightPack.parse(
+            java.io.File(assetsDir, "artcnn_c4f32_ds.bin").readBytes(),
+        )
+        assertEquals(8, qualPack.groups)
+        assertEquals(7, qualPack.layers.size)
+        assertEquals(47716, qualPack.totalParamCount)
+        assertTrue(qualPack.layers.all { l -> l.floats.all { it.isFinite() } })
+
+        // 2. 3-tier MangaEnhancePreset + ArtCNN asset routing & size gating.
+        assertEquals(3, com.squartor.reader.ui.reader.MangaEnhancePreset.entries.size)
+        assertEquals(null, com.squartor.reader.ui.reader.resolveArtCnnAssetPath(com.squartor.reader.ui.reader.MangaEnhancePreset.Off))
+        assertEquals(
+            "artcnn/artcnn_c4f16_ds.bin",
+            com.squartor.reader.ui.reader.resolveArtCnnAssetPath(com.squartor.reader.ui.reader.MangaEnhancePreset.Performance),
+        )
+        assertEquals(
+            "artcnn/artcnn_c4f32_ds.bin",
+            com.squartor.reader.ui.reader.resolveArtCnnAssetPath(com.squartor.reader.ui.reader.MangaEnhancePreset.Quality),
+        )
+        assertTrue(com.squartor.reader.ui.reader.shouldRunArtCnn2x(800, 1200))
+        assertTrue(com.squartor.reader.ui.reader.shouldRunArtCnn2x(1080, 3600))
+        assertFalse(com.squartor.reader.ui.reader.shouldRunArtCnn2x(64, 64))
+        assertFalse(com.squartor.reader.ui.reader.shouldRunArtCnn2x(2200, 3000))
+
+        // 3. Scheme A: Manga and Novel global readingFlow & readerBackground are genuinely independent.
+        val style = ReadingStyle(
+            readingFlow = com.squartor.reader.model.ReadingFlowMode.curl,
+            readerBackground = com.squartor.reader.model.ReaderBackgroundId.paper,
+            mangaReadingFlow = com.squartor.reader.model.ReadingFlowMode.scroll,
+            mangaReaderBackground = com.squartor.reader.model.ReaderBackgroundId.black,
+            mangaEnhancePreset = "quality",
+        )
+        val novelEffective = style.effectiveStyleForMedia(isManga = false)
+        val mangaEffective = style.effectiveStyleForMedia(isManga = true)
+        assertEquals(com.squartor.reader.model.ReadingFlowMode.curl, novelEffective.readingFlow)
+        assertEquals(com.squartor.reader.model.ReaderBackgroundId.paper, novelEffective.readerBackground)
+        assertEquals(com.squartor.reader.model.ReadingFlowMode.scroll, mangaEffective.readingFlow)
+        assertEquals(com.squartor.reader.model.ReaderBackgroundId.black, mangaEffective.readerBackground)
+
+        // Updating manga global flow/background never mutates novel defaults
+        val updatedManga = style.updateGlobalForMedia(isManga = true) {
+            it.copy(
+                readingFlow = com.squartor.reader.model.ReadingFlowMode.slide,
+                readerBackground = com.squartor.reader.model.ReaderBackgroundId.theme,
+            )
+        }
+        assertEquals(com.squartor.reader.model.ReadingFlowMode.curl, updatedManga.readingFlow)
+        assertEquals(com.squartor.reader.model.ReaderBackgroundId.paper, updatedManga.readerBackground)
+        assertEquals(com.squartor.reader.model.ReadingFlowMode.slide, updatedManga.mangaReadingFlow)
+        assertEquals(com.squartor.reader.model.ReaderBackgroundId.theme, updatedManga.mangaReaderBackground)
+
+        // JSON round-trip & legacy JSON migration (missing manga keys inherit novel defaults)
+        val restored = ReadingStyle.fromJson(updatedManga.toJson())
+        assertEquals(com.squartor.reader.model.ReadingFlowMode.curl, restored.readingFlow)
+        assertEquals(com.squartor.reader.model.ReadingFlowMode.slide, restored.mangaReadingFlow)
+        assertEquals(com.squartor.reader.model.ReaderBackgroundId.theme, restored.mangaReaderBackground)
+        assertEquals("quality", restored.mangaEnhancePreset)
+
+        val legacyJson = org.json.JSONObject().apply {
+            put("readingFlow", "cover")
+            put("readerBackground", "warm")
+            put("mangaEnhancePreset", "crisp")
+        }
+        val migrated = ReadingStyle.fromJson(legacyJson)
+        assertEquals(com.squartor.reader.model.ReadingFlowMode.cover, migrated.mangaReadingFlow)
+        assertEquals(com.squartor.reader.model.ReaderBackgroundId.warm, migrated.mangaReaderBackground)
+        assertEquals("quality", migrated.mangaEnhancePreset)
+
+        // 4. Settings -> Reading & Typography subpage obeys Zero Borders and wires all 3 scope tabs + MIT ArtCNN credit.
+        val srcRoot = listOf(
+            java.io.File("src/main/kotlin/com/squartor/reader"),
+            java.io.File("app/src/main/kotlin/com/squartor/reader"),
+            java.io.File("android/app/src/main/kotlin/com/squartor/reader"),
+        ).first { it.isDirectory }
+        val readingSubPageSrc = java.io.File(srcRoot, "ui/screens/SettingsReadingSubPage.kt").readText()
+        val catalogSrc = java.io.File(srcRoot, "ui/screens/SettingsMainCatalog.kt").readText()
+        val aboutEngineSrc = java.io.File(srcRoot, "ui/screens/SettingsAboutUpdateEngine.kt").readText()
+        val artCnnSrc = java.io.File(srcRoot, "ui/reader/ArtCnnGles31Upscaler.kt").readText()
+        val aboutSubSrc = java.io.File(srcRoot, "ui/screens/SettingsAboutSubPage.kt").readText()
+        assertTrue(
+            "SettingsReadingSubPage must have zero .border() calls, 3 scope tabs, paper color swatches, clean minimal copy, and ArtCNN MIT credit",
+            !readingSubPageSrc.contains(".border(") &&
+                readingSubPageSrc.contains("General(\"通用\")") &&
+                readingSubPageSrc.contains("Novel(\"小说\")") &&
+                readingSubPageSrc.contains("Manga(\"漫画\")") &&
+                readingSubPageSrc.contains("NovelTypographyLivePreviewCard(") &&
+                readingSubPageSrc.contains("MangaLayoutLivePreviewCard(") &&
+                readingSubPageSrc.contains("optionSwatchProvider = { bg -> paperSwatchColor(bg, accentFill) }") &&
+                !readingSubPageSrc.contains("当前默认总览") &&
+                !readingSubPageSrc.contains("竖向条漫连续流") &&
+                catalogSrc.contains("SettingsSubPage.Reading") &&
+                aboutEngineSrc.contains("https://github.com/Artoriuz/ArtCNN"),
+        )
+        // 5. Wave 32: UBO constant-RAM FP16 ArtCNN (zero SSBO), low-priority EGL preemption, 192px micro-strips,
+        //    reader-exit cancellation, and constant-height AppUpdateReleaseSheet (zero outer sheet height jump).
+        val chunk0 = com.squartor.reader.ui.reader.ArtCnnGles31Upscaler.sliceMidLayerChunkWeights(
+            layerFloats = qualPack.layers[1].floats,
+            groups = 8,
+            ogStart = 0,
+            ogCount = 2,
+        )
+        val chunk3 = com.squartor.reader.ui.reader.ArtCnnGles31Upscaler.sliceMidLayerChunkWeights(
+            layerFloats = qualPack.layers[1].floats,
+            groups = 8,
+            ogStart = 6,
+            ogCount = 2,
+        )
+        assertEquals(2 * 4 + 2 * 8 * 36 * 4, chunk0.size)
+        assertEquals(chunk0.size, chunk3.size)
+        assertEquals(qualPack.layers[1].floats[6 * 4], chunk3[0], 1e-6f)
+        // Verify exact bit-for-bit FP16 weight packing round-trip across ALL 47,716 C4F32_DS weights
+        for (layer in qualPack.layers) {
+            for (f in layer.floats) {
+                val h = com.squartor.reader.ui.reader.ArtCnnWeightPack.floatToHalfBits(f)
+                val back = com.squartor.reader.ui.reader.ArtCnnWeightPack.halfBitsToFloat(h)
+                assertEquals(f, back, 1e-6f)
+            }
+        }
+        assertTrue(
+            "ArtCNN must use std140 UBOs (zero std430 SSBO), shared uvec2 tiles, gl_WorkGroupID.z og parallelism, L2-resident 2D micro-tiles, LOW GPU priority, and constant-height update sheet",
+            artCnnSrc.contains("layout(std140, binding = 1) uniform Weights { mediump vec4") &&
+                !artCnnSrc.contains("std430") &&
+                artCnnSrc.contains("shared highp uvec2 tile[") &&
+                artCnnSrc.contains("int localOg = int(gl_WorkGroupID.z);") &&
+                artCnnSrc.contains("val tileW = if (model.groups >= 8) 288 else 384") &&
+                artCnnSrc.contains("0x3100, 0x3103") &&
+                artCnnSrc.contains("isPaused: () -> Boolean") &&
+                aboutSubSrc.contains("val totalLowerStageDp = 268f"),
+        )
+        // Verify toChromeGlassStyle() preserves waterfall filter/transition + chrome fields while
+        // keeping LocalReadingStyle invariant across reader-only toggles (e.g. mangaEnhancePreset).
+        val baseChrome = ReadingStyle(
+            darkWaterfallFilter = com.squartor.reader.model.LightWaterfallFilter.cinema,
+            mangaEnhancePreset = "quality",
+            fontSize = 24f,
+        )
+        val switchedFilter = baseChrome.withActiveWaterfallFilter(
+            isLight = false,
+            filter = com.squartor.reader.model.LightWaterfallFilter.split,
+        )
+        val switchedPreset = baseChrome.copy(mangaEnhancePreset = "off", fontSize = 18f)
+        assertEquals(
+            com.squartor.reader.model.LightWaterfallFilter.split,
+            switchedFilter.toChromeGlassStyle().activeWaterfallFilter(isLight = false),
+        )
+        assertEquals(baseChrome.toChromeGlassStyle(), switchedPreset.toChromeGlassStyle())
+
+        // Verify GlasmioLiquidMenuMorphMotion rigidly tracks scrolled anchors during collapse
+        // (zero chase-lag collision onto neighboring rows) and snaps closed once folded on scroll.
+        val morph = com.squartor.reader.ui.glass.GlasmioLiquidMenuMorphMotion()
+        val src0 = androidx.compose.ui.geometry.Rect(700f, 1600f, 940f, 1684f)
+        val dst0 = androidx.compose.ui.geometry.Rect(420f, 900f, 980f, 1684f)
+        morph.initialize(source = src0, target = dst0, targetRadius = 60f, density = 3f)
+        morph.snapTo(true)
+        morph.retarget(false)
+        // Advance 90ms mid-collapse then scroll 180px down: sourceLobe must shift rigidly by +180px.
+        morph.advanceBy(0.09f)
+        val beforeShiftTop = morph.frame.sourceLobe!!.top
+        val srcScrolled = src0.translate(0f, 180f)
+        val snappedMid = morph.updateSource(srcScrolled, through = srcScrolled, allowScrollSnap = false)
+        assertFalse(snappedMid)
+        assertEquals(beforeShiftTop + 180f, morph.frame.sourceLobe!!.top, 1.5f)
+        // Advance until content has folded (< 0.08) then scroll again: compact menu snaps settled immediately.
+        morph.advanceBy(0.30f)
+        val srcScrolled2 = srcScrolled.translate(0f, -120f)
+        val snappedAfterFold = morph.updateSource(srcScrolled2, through = srcScrolled2, allowScrollSnap = true)
+        assertTrue(snappedAfterFold)
+        assertEquals(srcScrolled2.top, morph.frame.sourceLobe!!.top, 0.5f)
+
+        // Wave 33 regressions:
+        // 1. Update sheet must retain last non-null payload across visible=false slide-out.
+        // 2. Shelf list multi-select badge must overlay at TopEnd without inflating 14dp eyebrow row.
+        // 3. Detail origin rect sanitizer rejects NaN / off-screen / oversized coordinates.
+        // 4. Unified Hero blur pyramid guards every scratch draw by bakedL* with sharp fallback.
+        val shelfRowsSrc = java.io.File(srcRoot, "ui/screens/ShelfComponentsRows.kt").readText()
+        val heroFreezeSrc = java.io.File(srcRoot, "MainReaderHeroTransitions.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        assertTrue(aboutSubSrc.contains("val displayResult = updateResult ?: retainedResult"))
+        assertTrue(
+            shelfRowsSrc.contains(".align(Alignment.TopEnd)") &&
+                shelfRowsSrc.contains("eyebrowBadgeEndReserve") &&
+                !shelfRowsSrc.contains("AnimatedVisibility("),
+        )
+        assertTrue(
+            heroFreezeSrc.contains("} else if (heroUnifiedFreezeState.bakedL1) {") &&
+                heroFreezeSrc.contains("} else if (heroUnifiedFreezeState.bakedL2) {") &&
+                heroFreezeSrc.contains("} else if (heroUnifiedFreezeState.bakedL3) {"),
+        )
+        assertTrue(
+            detailPageSrc.contains("var activeBackGestureOwner by remember(summaryKey)") &&
+                detailPageSrc.contains("var committed = false"),
+        )
+        assertEquals(
+            null,
+            com.squartor.reader.ui.screens.sanitizeDetailOriginRect(
+                androidx.compose.ui.geometry.Rect(-1080f, 500f, -800f, 900f),
+                windowWidthPx = 1080f,
+                windowHeightPx = 2400f,
+            ),
+        )
+        assertEquals(
+            null,
+            com.squartor.reader.ui.screens.sanitizeDetailOriginRect(
+                androidx.compose.ui.geometry.Rect(Float.NaN, 500f, 300f, 900f),
+                windowWidthPx = 1080f,
+                windowHeightPx = 2400f,
+            ),
+        )
+        assertNotNull(
+            com.squartor.reader.ui.screens.sanitizeDetailOriginRect(
+                androidx.compose.ui.geometry.Rect(45f, 1513f, 333f, 1924f),
+                windowWidthPx = 1080f,
+                windowHeightPx = 2400f,
+            ),
+        )
+
+        // Wave 34 regressions:
+        // 1. ContentBlockingSubPage has zero nested boxes around input/chips, zero borders, zero verbose captions.
+        // 2. Shelf & Stats Annotations search bars drop redundant inner Close (×) button.
+        // 3. Venera engine supports generic single-flight auto re-login on 401/402/403(www-authenticate)
+        //    and single-flight episode URL refresh fallback.
+        // 4. Online comic comments forward replyTo end-to-end and render expandable inline nested replies (楼中楼).
+        val blockingSrc = java.io.File(srcRoot, "ui/screens/SettingsContentBlockingSubPage.kt").readText()
+        val shelfFilterSrc = java.io.File(srcRoot, "ui/screens/ShelfFilterBarComponents.kt").readText()
+        val annotWallCompSrc = java.io.File(srcRoot, "ui/screens/StatsAnnotationsWallComponents.kt").readText()
+        val veneraJsSrc = java.io.File(srcRoot, "comic/VeneraJsBootstrapRuntime.kt").readText()
+        val veneraRuntimeSrc = java.io.File(srcRoot, "comic/VeneraQuickJsRuntime.kt").readText()
+        val veneraRepoSrc = java.io.File(srcRoot, "comic/VeneraSourceRepository.kt").readText()
+        val webComicEngineSrc = java.io.File(srcRoot, "comic/WebComicStreamEngine.kt").readText()
+        val commentsItemsSrc = java.io.File(srcRoot, "ui/screens/OnlineComicCommentsItems.kt").readText()
+        assertTrue(
+            "ContentBlockingSubPage must use decoupled input+Add pills, fixed-height header, non-clipping empty/chip transitions, zero borders, and zero verbose captions",
+            !blockingSrc.contains(".border(") &&
+                !blockingSrc.contains("animateContentSize(") &&
+                !blockingSrc.contains("shrinkHorizontally(") &&
+                !blockingSrc.contains("在发现页、分类列表与在线搜索中自动隐藏") &&
+                !blockingSrc.contains("可在上方输入添加") &&
+                blockingSrc.contains("subtitle = \"\"") &&
+                blockingSrc.contains(".height(24.dp)") &&
+                blockingSrc.contains("animateColorAsState(") &&
+                blockingSrc.contains("MutableTransitionState("),
+        )
+        assertTrue(
+            "Shelf & Stats Annotations search bars must not render redundant inner Close button",
+            !shelfFilterSrc.contains("清除搜索词") &&
+                !annotWallCompSrc.contains("清空搜索"),
+        )
+        assertTrue(
+            "Venera runtime & repo must support generic auto re-login and expired episode URL refresh",
+            veneraJsSrc.contains("globalThis.__sqReLogin = async function(sourceKey)") &&
+                veneraRuntimeSrc.contains("suspend fun tryAutoReLogin(sourceKey: String): Boolean") &&
+                veneraRepoSrc.contains("internal suspend fun tryAutoReLoginOnce(") &&
+                veneraRepoSrc.contains("private fun isAuthChallengeImageResponse(") &&
+                webComicEngineSrc.contains("private suspend fun refreshEpisodeImageUrls("),
+        )
+        assertTrue(
+            "Online comic comments must forward replyTo and render inline nested replies (楼中楼)",
+            veneraJsSrc.contains("globalThis.__sqLoadComments = async function(sourceKey, comicId, subId, page, replyTo)") &&
+                veneraRuntimeSrc.contains("replyTo: String? = null") &&
+                veneraRepoSrc.contains("replyTo: String? = null") &&
+                commentsItemsSrc.contains("internal data class CommentRepliesThreadState(") &&
+                commentsItemsSrc.contains("private fun OnlineComicSubReplyItem(") &&
+                detailPageSrc.contains("fun toggleCommentReplies(cm: VeneraComicComment)"),
+        )
+
+        // Wave 35 + Wave 36 regressions: Fixed-Layout EPUB & PDF must support all 4 ReadingFlowModes
+        // (Cover + Slide + Curl + Scroll) via shared CustomPageFlowComponents, persist FXL rasterized pages
+        // to disk cache, prioritize all visible pages in scroll mode, align 460f spring, and have zero borders.
+        val fxlCtrlSrc = java.io.File(srcRoot, "ui/reader/FixedLayoutEpubControls.kt").readText()
+        val fxlVpSrc = java.io.File(srcRoot, "ui/reader/FixedLayoutEpubViewport.kt").readText()
+        val pdfVpSrc = java.io.File(srcRoot, "ui/reader/PdfReaderViewport.kt").readText()
+        val customFlowSrc = java.io.File(srcRoot, "ui/reader/CustomPageFlowComponents.kt").readText()
+        val settingsSheetsSrc = java.io.File(srcRoot, "ui/reader/ReaderSettingsSheets.kt").readText()
+        val fontTabSrc = java.io.File(srcRoot, "ui/reader/ReaderFontAndMangaSettingsTab.kt").readText()
+        val mangaUpscaleSrc = java.io.File(srcRoot, "ui/reader/MangaUpscaleShader.kt").readText()
+        val morphSheetHostSrc = java.io.File(srcRoot, "ui/reader/ReaderMorphingSheetHost.kt").readText()
+        val seriesSubModalsSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesSubModals.kt").readText()
+        val bookAndSeriesSheetsSrc = java.io.File(srcRoot, "ui/screens/ShelfBookAndSeriesSheets.kt").readText()
+        assertTrue(
+            "FixedLayoutEpub & PDF must wire Cover/Curl/Slide/Scroll, FXL disk cache, scroll visible priority, FXL Aa filtering, zero page borders, keyed Curl slots, cacheKey-scoped ArtCNN state, BookInfo capsule accent parity, and canonical bottom sheet for Series book edit",
+            customFlowSrc.contains("internal fun Modifier.customPagedCoverPageTurn(") &&
+                customFlowSrc.contains("internal fun CustomBitmapCurlPageStage(") &&
+                customFlowSrc.contains("key(activeFrontSlotIdx)") &&
+                customFlowSrc.contains("key(activeUnderSlotIdx)") &&
+                fxlCtrlSrc.contains("CustomBitmapCurlPageStage(") &&
+                fxlCtrlSrc.contains("animateFadeIn = false") &&
+                fxlCtrlSrc.contains("customPagedCoverPageTurn(") &&
+                fxlCtrlSrc.contains("FixedLayoutPageBitmapCache.tryLoadDiskPage(") &&
+                fxlCtrlSrc.contains("layoutInfo.visibleItemsInfo") &&
+                fxlCtrlSrc.contains("PagerDefaults.flingBehavior(") &&
+                !fxlCtrlSrc.contains(".border(") &&
+                fxlVpSrc.contains("persistDiskPageAsyncAndRecycle(") &&
+                fxlVpSrc.contains("stiffness = 460f") &&
+                fxlVpSrc.contains("abs(pagerState.currentPageOffsetFraction) <= 0.002f") &&
+                pdfVpSrc.contains("CustomBitmapCurlPageStage(") &&
+                pdfVpSrc.contains("customPagedCoverPageTurn(") &&
+                pdfVpSrc.contains("PagerDefaults.flingBehavior(") &&
+                !pdfVpSrc.contains(".border(") &&
+                settingsSheetsSrc.contains("LocalReaderFixedPageMode.current") &&
+                fontTabSrc.contains("else if (isFixedPageMode)") &&
+                mangaUpscaleSrc.contains("var bakedState by remember(cacheKey)") &&
+                !mangaUpscaleSrc.contains("val baked by produceState") &&
+                morphSheetHostSrc.contains("val previewActiveTint = resolveReaderCrispAccent(effectiveGlassPalette, isPaperDark)") &&
+                morphSheetHostSrc.contains("anchorTintOverride = resolveGlassOrbAnchorTint(readerHudLightTint)") &&
+                seriesSubModalsSrc.contains("BookMetaEditBottomSheet(") &&
+                !seriesSubModalsSrc.contains("BookMetaEditMorphingPanel(") &&
+                !bookAndSeriesSheetsSrc.contains(".border("),
+        )
+
+        // Wave 39 + Wave 40 regressions:
+        // - Shelved ("搁置") 4th shelf tab + 5-slot batch dock (`阅读状态`) + selection top-right capsule hidden
+        // - Unified borderless BatchReadingStatusBottomSheet (重读/已读完 + 加入搁置/移出搁置) shared by Shelf & Series
+        // - Pure metadata BookMetaEditBottomSheet (no bottom status buttons), symmetric 2-pill Series manage bar,
+        //   clean single-volume `···` popover (no `标记已读完`/`搁置本书`), and Series fast-scroll open cover handoff fix.
+        val miniDockHelpersSrc = java.io.File(srcRoot, "ui/screens/FloatingBottomMiniDockHelpers.kt").readText()
+        val miniDockSrc = java.io.File(srcRoot, "ui/screens/FloatingBottomMiniDock.kt").readText()
+        val straddlePillSrc = java.io.File(srcRoot, "ui/screens/ShelfStraddlingFilterPill.kt").readText()
+        val shelfScreenSrc = java.io.File(srcRoot, "ui/screens/ShelfScreen.kt").readText()
+        val shelfMenusSrc = java.io.File(srcRoot, "ui/screens/ShelfHeaderMenusAndSwitcher.kt").readText()
+        val shelfDialogsSrc = java.io.File(srcRoot, "ui/screens/ShelfDialogs.kt").readText()
+        val liquidDockExtrasSrc = java.io.File(srcRoot, "ui/glass/LiquidDockExtras.kt").readText()
+        val liquidNavDockSrc = java.io.File(srcRoot, "ui/glass/LiquidNavigationDock.kt").readText()
+        val topRightCapsuleSrc = java.io.File(srcRoot, "MainTopRightCapsule.kt").readText()
+        val seriesPhysicsSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesPhysicsAndHull.kt").readText()
+        val seriesModalSrc = java.io.File(srcRoot, "ui/screens/ShelfSeriesModal.kt").readText()
+        val readingNowSrc = java.io.File(srcRoot, "ui/screens/ReadingNowScreen.kt").readText()
+        val adaptiveHeaderSrc = java.io.File(srcRoot, "ui/screens/ShelfAdaptiveHeader.kt").readText()
+        val onlineUpdatesPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicUpdatesPage.kt").readText()
+        val onlineUpdatesCompSrc = java.io.File(srcRoot, "ui/screens/OnlineComicUpdatesComponents.kt").readText()
+        val dockOverlayLayersSrc = java.io.File(srcRoot, "ui/glass/LiquidNavigationDockOverlayLayers.kt").readText()
+        val dockOrbsSrc = java.io.File(srcRoot, "ui/glass/LiquidDockOrbs.kt").readText()
+        val sharedTopBarSrc = java.io.File(srcRoot, "MainSharedTopBar.kt").readText()
+        val iconsSrc = java.io.File(srcRoot, "ui/icons/SquartorIcons.kt").readText()
+        val shelfGridTilesSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridTiles.kt").readText()
+        val shelfPagerSrc = java.io.File(srcRoot, "ui/screens/ShelfBookGridPager.kt").readText()
+        assertTrue(
+            "Wave 39/40/41/42 Shelved, unified BatchReadingStatus sheet, hollow Flag batch icon, unclipped 4-tab MiniDock, Series scroll-open handoff, and Shelf-scoped accent transitions must keep all invariants",
+            miniDockHelpersSrc.contains("listOf(\"在读\", \"未读\", \"全部\", \"搁置\")") &&
+                miniDockHelpersSrc.contains("MINI_DOCK_SHELF_MAX_WIDTH") &&
+                miniDockSrc.contains("MINI_DOCK_SHELF_MAX_WIDTH") &&
+                miniDockSrc.contains("maxOf(MINI_DOCK_MAX_WIDTH.value, MINI_DOCK_SHELF_MAX_WIDTH.value)") &&
+                miniDockSrc.contains("shelfAccentPaletteProvider") &&
+                straddlePillSrc.contains("labels.size >= 4") &&
+                shelfScreenSrc.contains("selectionRightPillAlphaState") &&
+                !shelfScreenSrc.contains("val selectionRightPillAlpha by animateFloatAsState") &&
+                !shelfScreenSrc.contains("val shelfWaterfallSeedColor by animateColorAsState") &&
+                shelfScreenSrc.contains("onOpenReadingStatus") &&
+                shelfScreenSrc.contains("shelfAccentPaletteState = shelfAccentPaletteState") &&
+                shelfScreenSrc.contains("internal val LocalShelfAccentPalette") &&
+                shelfRowsSrc.contains("LocalShelfAccentPalette.current?.value") &&
+                shelfGridTilesSrc.contains("LocalShelfAccentPalette.current?.value") &&
+                shelfPagerSrc.contains("LocalShelfAccentPalette.current?.value") &&
+                sharedTopBarSrc.contains("var tab1AccentPalette by mutableStateOf<AppPalette?>(null)") &&
+                sharedTopBarSrc.contains("val resolvedTab1AccentPalette: AppPalette?") &&
+                !shelfMenusSrc.contains("标记为已读完") &&
+                !shelfMenusSrc.contains("移出搁置") &&
+                topRightCapsuleSrc.contains("!host.tab1IsSelectionMode") &&
+                liquidNavDockSrc.contains("5f") &&
+                liquidNavDockSrc.contains("shelfAccentFracAnim") &&
+                liquidNavDockSrc.contains("resolveEffectiveOrbAccentPalette") &&
+                dockOverlayLayersSrc.contains("activeTintResolver().toArgb()") &&
+                dockOrbsSrc.contains("accentPaletteProvider: (() -> AppPalette)? = null") &&
+                iconsSrc.contains("val Flag: ImageVector") &&
+                liquidDockExtrasSrc.contains("icon = SquartorIcons.Flag") &&
+                liquidDockExtrasSrc.contains("label = \"阅读状态\"") &&
+                seriesSubModalsSrc.contains("BatchReadingStatusBottomSheet(") &&
+                seriesSubModalsSrc.contains("text = \"阅读状态\"") &&
+                !seriesSubModalsSrc.contains("label = \"从头阅读\"") &&
+                !seriesSubModalsSrc.contains("label = \"标记已读完\"") &&
+                !seriesSubModalsSrc.contains("搁置本书") &&
+                !seriesSubModalsSrc.contains(".border(") &&
+                bookAndSeriesSheetsSrc.contains("internal fun BatchReadingStatusBottomSheet(") &&
+                bookAndSeriesSheetsSrc.contains("internal fun SelectedBooksCoverDeck(") &&
+                !bookAndSeriesSheetsSrc.contains("标注为已读完") &&
+                !bookAndSeriesSheetsSrc.contains(".border(") &&
+                shelfDialogsSrc.contains("BatchReadingStatusBottomSheet(") &&
+                shelfDialogsSrc.contains("SelectedBooksCoverDeck(") &&
+                !shelfDialogsSrc.contains(".border(") &&
+                seriesPhysicsSrc.contains("scrolledWhileOpening") &&
+                seriesPhysicsSrc.contains("isScrolledFromTopProvider") &&
+                seriesModalSrc.contains("morphState.isScrolledFromTopProvider") &&
+                readingNowSrc.contains("!it.isShelved && it.lastReadAtMillis != null") &&
+                adaptiveHeaderSrc.contains("!it.isShelved && !it.isFinished") &&
+                onlineUpdatesPageSrc.contains("!book.isShelved &&") &&
+                onlineUpdatesCompSrc.contains("!book.isShelved &&"),
+        )
+    }
+
+    @Test
+    fun wave44_video1Video2AndZeroDegradationPerfGuardsHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val topLeftCapsuleSrc = java.io.File(srcRoot, "MainTopLeftCapsule.kt").readText()
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val detailHeaderSrc = java.io.File(srcRoot, "ui/screens/OnlineDetailHeaderAndSynopsis.kt").readText()
+        val shelfChromeHostSrc = java.io.File(srcRoot, "ui/screens/ShelfScreenChromeHost.kt").readText()
+        val mainSubpagesSrc = java.io.File(srcRoot, "MainSubpagesLayer.kt").readText()
+        val mainAppShellSrc = java.io.File(srcRoot, "MainAppShell.kt").readText()
+        val mainTabsContentSrc = java.io.File(srcRoot, "MainTabsContent.kt").readText()
+        val mainChromeDockSrc = java.io.File(srcRoot, "MainChromeAndDockHost.kt").readText()
+        val mangaLayersSrc = java.io.File(srcRoot, "ui/reader/ReaderMangaAndImageLayers.kt").readText()
+        val mangaUpscaleSrc = java.io.File(srcRoot, "ui/reader/MangaUpscaleShader.kt").readText()
+        val readerScreenSrc = java.io.File(srcRoot, "ui/reader/ReaderScreen.kt").readText()
+        val readerOverlaySrc = java.io.File(srcRoot, "ui/reader/ReaderOverlayChrome.kt").readText()
+        assertTrue(
+            "Wave 44 Video1/Video2 fixes and zero-degradation performance optimizations must remain intact",
+            topLeftCapsuleSrc.contains("detailPageOverlayContentState?.value != null") &&
+                detailPageSrc.contains("rootPopoverHost?.dismissAndEvictAll()") &&
+                shelfChromeHostSrc.contains("frozenBottomClearanceDp") &&
+                mainSubpagesSrc.contains("readerFullyOpaqueState?.value == true") &&
+                mainAppShellSrc.contains("statsFlipActive || statsFocusAnimating -> 32L") &&
+                mainTabsContentSrc.contains("val warmTab0Bmp = if (") &&
+                mainChromeDockSrc.contains("Snapshot.withoutReadObservation") &&
+                mangaLayersSrc.contains("label = \"mangaPageBreathAlpha\"") &&
+                mangaLayersSrc.contains(".drawBehind {") &&
+                mangaUpscaleSrc.contains("extendQuietWindowMs(900L)") &&
+                readerScreenSrc.contains("delay(320L)") &&
+                readerScreenSrc.contains("settingsEnhancePreviewArmed") &&
+                readerOverlaySrc.contains("delay(450L)") &&
+                !detailHeaderSrc.contains("BoxWithConstraints("),
+        )
+    }
+
+    @Test
+    fun wave45_sunlitYellowA1DetailScrollAndVeneraInitRefreshGuardsHold() {
+        // 1. A1 Sunlit Yellow revival: bright yellow seed stays luminous honey-gold with adaptive #141416 ink
+        val rawSunlit = Color(0xFFF5DF36)
+        val refinedSunlit = com.squartor.reader.ui.glass.refineCoverOklchSeedColor(rawSunlit)
+        val yellowDark = buildPaletteFromSeed(refinedSunlit, isLight = false, label = "在读封面", id = AppThemeId.wallpaper)
+        val yellowLight = buildPaletteFromSeed(refinedSunlit, isLight = true, label = "在读封面", id = AppThemeId.wallpaper)
+
+        val darkFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(yellowDark, isDark = true)
+        val lightFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(yellowLight, isDark = false)
+        assertTrue("Dark sunlit honey-gold CTA must stay rich gold (lum in 0.28..0.42), got ${darkFill.luminance()}", darkFill.luminance() in 0.28f..0.42f)
+        assertTrue("Light sunlit honey-gold CTA must stay rich gold (lum in 0.26..0.40), got ${lightFill.luminance()}", lightFill.luminance() in 0.26f..0.40f)
+        assertEquals(Color.White, com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(darkFill))
+        assertEquals(Color.White, com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(lightFill))
+
+        val darkInk = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(yellowDark, isDark = true)
+        val lightInk = com.squartor.reader.ui.glass.resolveAppleCrispAccentInk(yellowLight, isDark = false)
+        assertTrue("Dark sunlit accent ink must glow warm gold, got $darkInk", darkInk.luminance() >= 0.55f && darkInk.red > darkInk.blue * 2f)
+        assertTrue("Light sunlit accent ink on #FFFFFF must stay WCAG-readable warm amber (lum <= 0.24f), got $lightInk", lightInk.luminance() <= 0.24f && lightInk.red > lightInk.blue * 2f)
+
+        val darkPaper = com.squartor.reader.model.ReaderPalette(
+            com.squartor.reader.model.ReaderBackgroundId.black, "纯黑", Color.Black, Color.White, Color.Gray,
+        )
+        val yellowReaderGlass = com.squartor.reader.ui.reader.ReaderGlassColors.from(yellowDark, darkPaper, 0.5f)
+        assertEquals(Color.White, yellowReaderGlass.solidSelectedInk)
+
+        // Murky dark brown/olive must still stay restrained to refined mocha + pure white ink
+        val murkyBrown = Color(0xFF8C7228)
+        val refinedBrown = com.squartor.reader.ui.glass.refineCoverOklchSeedColor(murkyBrown)
+        val brownDark = buildPaletteFromSeed(refinedBrown, isLight = false, label = "在读封面", id = AppThemeId.wallpaper)
+        val brownFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(brownDark, isDark = true)
+        assertEquals(Color.White, com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(brownFill))
+
+        // 2. Detail page scroll fix + Wave 46 Desktop Chrome UA, Detail slide chrome, and cover color prewarm guards
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val detailPageSrc = java.io.File(srcRoot, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val detailHeaderSrc = java.io.File(srcRoot, "ui/screens/OnlineDetailHeaderAndSynopsis.kt").readText()
+        val detailChromeSrc = java.io.File(srcRoot, "ui/screens/OnlineDetailFloatingChrome.kt").readText()
+        val coverHelpersSrc = java.io.File(srcRoot, "ui/glass/AmbientCoverColorCacheHelpers.kt").readText()
+        val veneraHttpSrc = java.io.File(srcRoot, "comic/VeneraHttpClientBridge.kt").readText()
+        val veneraBootSrc = java.io.File(srcRoot, "comic/VeneraJsBootstrap.kt").readText()
+        val veneraRuntimeSrc = java.io.File(srcRoot, "comic/VeneraJsBootstrapRuntime.kt").readText()
+        val veneraQuickJsSrc = java.io.File(srcRoot, "comic/VeneraQuickJsRuntime.kt").readText()
+        val uaLine = veneraHttpSrc.substringAfter("DEFAULT_USER_AGENT =").substringBefore("\n\n")
+        assertTrue(
+            "Wave 45/46 Detail scroll, white CTA ink, Desktop Chrome UA, Dock slide motion, and cover color prewarm guards must hold",
+            detailPageSrc.contains("PointerEventPass.Final") &&
+                detailHeaderSrc.contains("resolveAppleSolidAccentOnInk(primarySolidBg)") &&
+                detailChromeSrc.contains("SquartorMotion.DockRetreatUp") &&
+                detailChromeSrc.contains("SquartorMotion.DockRetreatDown") &&
+                detailChromeSrc.contains("computeUnifiedBottomDockRetreatAlpha") &&
+                coverHelpersSrc.contains("val needsColorNow = !colorCache.containsKey(cKey)") &&
+                !uaLine.contains("Mobile") &&
+                uaLine.contains("Windows NT 10.0") &&
+                veneraBootSrc.contains("globalThis.__sqRunSourceInit") &&
+                veneraBootSrc.contains("_activeInitHttpBucket") &&
+                veneraRuntimeSrc.contains("_runDeclaredRefreshHooks") &&
+                veneraRuntimeSrc.contains("__sqInitSettledPromise") &&
+                veneraQuickJsSrc.contains("__sqRunSourceInit(__inst"),
+        )
+    }
+
+    @Test
+    fun wave46_lightColorWashPopoverAccentTextStaysPureWhiteAndHueSafe() {
+        val baseLight = buildPaletteFromSeed(
+            seed = Color(0xFF14B8A6),
+            isLight = true,
+            label = "在读封面",
+            id = AppThemeId.wallpaper,
+        )
+        val washPopoverPalette = baseLight.copy(
+            primary = Color.White,
+            primarySoft = Color.White,
+            text = Color.White.copy(alpha = 0.80f),
+            muted = Color.White.copy(alpha = 0.74f),
+        )
+        assertEquals(
+            "Light-mode color-wash popover selected accent must stay pure luminous white, never brown 0xFFA76200",
+            Color.White,
+            washPopoverPalette.accentText,
+        )
+
+        val brightYellowOnWhiteCanvas = baseLight.copy(
+            primary = Color(0xFFEAB308),
+            text = Color(0xFF1C1C1E),
+        )
+        assertEquals(
+            "Bright yellow primary on dark-ink #FFFFFF canvas should darken to WCAG warm amber",
+            Color(0xFFA76200),
+            brightYellowOnWhiteCanvas.accentText,
+        )
+
+        val brightCyanOnWhiteCanvas = baseLight.copy(
+            primary = Color(0xFF22D3EE),
+            text = Color(0xFF1C1C1E),
+        )
+        val cyanInk = brightCyanOnWhiteCanvas.accentText
+        assertTrue(
+            "Bright cyan primary on #FFFFFF canvas must preserve cyan hue instead of collapsing to amber/brown, got $cyanInk",
+            cyanInk != Color(0xFFA76200) && cyanInk.blue > cyanInk.red && cyanInk.luminance() < 0.42f,
+        )
+
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val readingNowOverlays = java.io.File(srcRoot, "ui/screens/ReadingNowScreenOverlaysAndHelpers.kt").readText()
+        val shelfMenus = java.io.File(srcRoot, "ui/screens/ShelfHeaderMenusAndSwitcher.kt").readText()
+        val topRightSlots = java.io.File(srcRoot, "MainTopRightCapsuleSlots.kt").readText()
+        assertTrue(
+            "All three Light-mode color-wash popovers must pass white primary + primarySoft",
+            readingNowOverlays.contains("primary = Color.White,\n                primarySoft = Color.White,") &&
+                shelfMenus.contains("primary = Color.White,\n                        primarySoft = Color.White,") &&
+                topRightSlots.contains("primary = Color.White,\n                    primarySoft = Color.White,"),
+        )
+    }
+
+    @Test
+    fun wave46_miniDockDarkModeAnnotationsWallPolaritySyncGuardsHold() {
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val miniDockSrc = java.io.File(srcRoot, "ui/screens/FloatingBottomMiniDock.kt").readText()
+        val fusedDockSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslFusedDockGlass.kt").readText()
+        val singleAgslSrc = java.io.File(srcRoot, "ui/glass/SinglePassAgslLiquidGlass.kt").readText()
+        assertTrue(
+            "Mini-Dock must track appIsLight via reactive snapshot State and fused AGSL glass must invalidate + re-record on polarity flip with dedicated RuntimeShader",
+            miniDockSrc.contains("val latestAppIsLightState = rememberUpdatedState(appPalette.isLight)") &&
+                miniDockSrc.contains("val cleanDark = if (latestAppIsLightState.value) 0f else 1f") &&
+                fusedDockSrc.contains("val latestAppIsLight by rememberUpdatedState(appIsLight)") &&
+                fusedDockSrc.contains("val polarityRefreshTick = remember { mutableIntStateOf(0) }") &&
+                fusedDockSrc.contains("val darkPolarityCrossed = drawCache.uDark.isNaN() ||") &&
+                fusedDockSrc.contains("if (geoChanged || bakeChanged || darkPolarityCrossed)") &&
+                !singleAgslSrc.contains("private var fusedDualShader: RuntimeShader?"),
+        )
+    }
+
+    @Test
+    fun wave46_statsPosterCoverlessTypographicPrewarmAndZeroColorSnapHold() {
+        val teal = Color(0xFF14B8A6)
+        val (topGrad, botGrad) = com.squartor.reader.ui.screens.StatsTypographicCoverCache
+            .resolveBaseGradientColors("book-coverless-test", teal)
+        assertTrue(
+            "Coverless Stats fallback gradient must stay calm dark slate matching StatsTypographicCoverCache, got top=$topGrad bot=$botGrad",
+            topGrad.luminance() < 0.08f && botGrad.luminance() < 0.05f && topGrad.red < 0.25f,
+        )
+
+        val palette = buildPaletteFromSeed(teal, isLight = true, label = "在读封面", id = AppThemeId.wallpaper)
+        val txtBook = BookEntry(
+            id = "coverless-txt-1",
+            title = "测试无封面轻小说",
+            author = "测试作者",
+            format = BookFormat.txt,
+            bookDir = "/tmp",
+            sourcePath = "/tmp/test.txt",
+            importedAtMillis = 1_000L,
+            chapters = emptyList(),
+        )
+        com.squartor.reader.ui.screens.StatsTypographicCoverCache.clear()
+        val beforeTick = com.squartor.reader.ui.screens.StatsTypographicCoverCache.versionTick
+        val added = com.squartor.reader.ui.screens.StatsTypographicCoverCache.prewarmBatch(
+            books = listOf(txtBook),
+            palette = palette,
+            convertToSimplified = false,
+        )
+        assertTrue(added)
+        com.squartor.reader.ui.screens.StatsTypographicCoverCache.notifyCacheUpdated()
+        assertEquals(beforeTick + 1, com.squartor.reader.ui.screens.StatsTypographicCoverCache.versionTick)
+        assertNotNull(
+            com.squartor.reader.ui.screens.StatsTypographicCoverCache.getCached(txtBook, palette, false),
+        )
+
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader")
+        val tabsHostSrc = java.io.File(srcRoot, "MainTabsHost.kt").readText()
+        val posterCanvasSrc = java.io.File(srcRoot, "ui/screens/StatsPosterWallCanvas.kt").readText()
+        val posterRendererSrc = java.io.File(srcRoot, "ui/screens/StatsPosterWallRenderer.kt").readText()
+        assertTrue(
+            "Tab 2 prewarm/epoch must sync StatsTypographicCoverCache.versionTick and fallback renderer must match typographic slate gradient",
+            tabsHostSrc.contains("StatsTypographicCoverCache.versionTick") &&
+                tabsHostSrc.contains("prewarmStatsTypographicCoversForBooks(") &&
+                posterCanvasSrc.contains("val typoCoverTick = StatsTypographicCoverCache.versionTick") &&
+                posterCanvasSrc.contains("StatsTypographicCoverCache.notifyCacheUpdated()") &&
+                posterRendererSrc.contains("StatsTypographicCoverCache.resolveBaseGradientColors("),
+        )
+    }
+
+    @Test
+    fun wave46_detailPullDownOverscrollLockstepAndZeroWaveCurtainCutoffHold() {
+        for (winH in listOf(720.dp, 840.dp, 914.dp)) {
+            val coverW = 142.dp
+            val header = com.squartor.reader.ui.screens.computeDetailLayout1HeaderMetrics(
+                windowHeightDp = winH,
+                topInset = 38.dp,
+                heroCoverWidthDp = coverW,
+            )
+            val metrics = com.squartor.reader.ui.screens.computeDetailBackdropAndWaveMetrics(
+                windowHeightDp = winH,
+                headerMetrics = header,
+                heroCoverWidthDp = coverW,
+            )
+            assertTrue(
+                "fixedBackdropHeightDp (${metrics.fixedBackdropHeightDp}) must strictly exceed waveCurtainHeightDp (${metrics.waveCurtainHeightDp}) on $winH",
+                metrics.fixedBackdropHeightDp >= metrics.waveCurtainHeightDp + 4.dp,
+            )
+            assertTrue(
+                "waveCurtainHeightDp must preserve 18dp aurora headroom past floorEndYDp",
+                metrics.waveCurtainHeightDp >= metrics.floorEndYDp + 18.dp,
+            )
+        }
+
+        // Solid canvasBg sheet must start strictly at the 100% solid floor of the curved-wave
+        // curtain (never chopping synopsis-less headers whose topH < waveCurtainHeightPx) and
+        // track pull-down / pull-up overscroll 1:1 with the wave curtain & LazyColumn.
+        val waveH = 1480f
+        val viewportH = 2400f
+        val restSheetTop = com.squartor.reader.ui.screens.computeDetailCanvasSheetTopYPx(
+            waveCurtainHeightPx = waveH,
+            scrollOffsetPx = 0f,
+            overscrollPullPx = 0f,
+            viewportHeightPx = viewportH,
+        )
+        assertEquals(waveH - 2f, restSheetTop, 0.01f)
+        val pullDownSheetTop = com.squartor.reader.ui.screens.computeDetailCanvasSheetTopYPx(
+            waveCurtainHeightPx = waveH,
+            scrollOffsetPx = 0f,
+            overscrollPullPx = 120f,
+            viewportHeightPx = viewportH,
+        )
+        assertEquals(restSheetTop + 120f, pullDownSheetTop, 0.01f)
+        val pullUpSheetTop = com.squartor.reader.ui.screens.computeDetailCanvasSheetTopYPx(
+            waveCurtainHeightPx = waveH,
+            scrollOffsetPx = 0f,
+            overscrollPullPx = -90f,
+            viewportHeightPx = viewportH,
+        )
+        assertEquals(restSheetTop - 90f, pullUpSheetTop, 0.01f)
+
+        // Stretchy top portrait stays 1.0x at rest/pull-up and tracks waveAnchorPx 1:1 on pull-down.
+        assertEquals(1f, com.squartor.reader.ui.screens.computeDetailBackdropPullScale(0f, 745f), 1e-4f)
+        assertEquals(1f, com.squartor.reader.ui.screens.computeDetailBackdropPullScale(-80f, 745f), 1e-4f)
+        val pullScale = com.squartor.reader.ui.screens.computeDetailBackdropPullScale(120f, 745f)
+        assertEquals(745f, (745f + 120f) / pullScale, 0.01f)
+
+        // Effective scroll offset must stay C0 continuous past item 0 even when topH < waveCurtainHeightPx.
+        val topH = 1400f
+        val itemHeights = intArrayOf(1400, 0, 130, 130)
+        assertEquals(
+            1399f,
+            com.squartor.reader.ui.screens.computeDetailEffectiveScrollOffsetPx(0, 1399, topH, itemHeights, waveH),
+            0.01f,
+        )
+        assertEquals(
+            1400f,
+            com.squartor.reader.ui.screens.computeDetailEffectiveScrollOffsetPx(1, 0, topH, itemHeights, waveH),
+            0.01f,
+        )
+        assertEquals(
+            1460f,
+            com.squartor.reader.ui.screens.computeDetailEffectiveScrollOffsetPx(2, 60, topH, itemHeights, waveH),
+            0.01f,
+        )
+        assertTrue(
+            com.squartor.reader.ui.screens.computeDetailEffectiveScrollOffsetPx(5, 0, topH, itemHeights, waveH) > waveH,
+        )
+
+        val srcRoot = java.io.File("src/main/kotlin/com/squartor/reader/ui/screens")
+        val detailBodySrc = java.io.File(srcRoot, "OnlineComicDetailBodyAndOverlays.kt").readText()
+        val searchFaceSrc = java.io.File(srcRoot, "ReadingNowOnlineComicSearchFace.kt").readText()
+        val updatesSrc = java.io.File(srcRoot, "OnlineComicUpdatesComponents.kt").readText()
+        assertTrue(
+            "OnlineComicDetailMainBody must disable native StretchOverscrollEffect and lockstep all layers via rememberTanhVerticalOverscrollState",
+            detailBodySrc.contains("LocalOverscrollFactory provides null") &&
+                detailBodySrc.contains("rememberTanhVerticalOverscrollState(") &&
+                detailBodySrc.contains("computeDetailBackdropPullScale(") &&
+                detailBodySrc.contains("computeDetailCanvasSheetTopYPx(") &&
+                searchFaceSrc.contains("computeDetailBackdropAndWaveMetrics(") &&
+                updatesSrc.contains("computeDetailBackdropAndWaveMetrics("),
+        )
+    }
+
+    @Test
+    fun wave46_coldStartFirstTapQuietGateAndZeroRenderThreadHalftoneReadbackHold() {
+        com.squartor.reader.AppInteractionQuietGate.resetForTest()
+        assertFalse(com.squartor.reader.AppInteractionQuietGate.isInteractionBusy())
+
+        val sampleBmp = android.graphics.Bitmap.createBitmap(64, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        org.junit.Assert.assertNull(
+            "Off-screen coldSplashPrebake (allowStartBake=false) must NOT trigger halftone background bakes for uncached bitmaps",
+            com.squartor.reader.ui.screens.StatsMangaHalftoneCache.getOrRequest(
+                src = sampleBmp,
+                coverPath = null,
+                allowStartBake = false,
+                urgent = false,
+            ),
+        )
+        org.junit.Assert.assertNull(
+            com.squartor.reader.ui.screens.StatsMangaHalftoneCache.decodeBoundedSoftwareFromPath(null),
+        )
+        org.junit.Assert.assertNull(
+            com.squartor.reader.ui.screens.StatsMangaHalftoneCache.decodeBoundedSoftwareFromPath("/nonexistent/squartor_missing.jpg"),
+        )
+        sampleBmp.recycle()
+
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val mainActSrc = java.io.File(root, "MainActivity.kt").readText()
+        val coordSrc = java.io.File(root, "MainReaderHeroCoordinator.kt").readText()
+        val tabsHostSrc = java.io.File(root, "MainTabsHost.kt").readText()
+        val heroTransSrc = java.io.File(root, "MainReaderHeroTransitions.kt").readText()
+        val statsRendererSrc = java.io.File(root, "ui/screens/StatsPosterWallRenderer.kt").readText()
+        val statsCanvasSrc = java.io.File(root, "ui/screens/StatsPosterWallCanvas.kt").readText()
+        val readingNowSrc = java.io.File(root, "ui/screens/ReadingNowScreen.kt").readText()
+
+        assertTrue(
+            "MainActivity must feed microsecond-0 touch events into AppInteractionQuietGate and IdleGpuPromoteGate must abort during touch",
+            mainActSrc.contains("override fun dispatchTouchEvent(") &&
+                mainActSrc.contains("AppInteractionQuietGate.notifyTouchEvent(ev)") &&
+                coordSrc.contains("internal object AppInteractionQuietGate") &&
+                coordSrc.contains("if (AppInteractionQuietGate.isInteractionBusy() || !stillIdle()) return null"),
+        )
+        assertTrue(
+            "StatsMangaHalftoneCache must prefer disk software decode over HWUI copyHWBitmapInto and gate off-screen cold-start bakes",
+            statsRendererSrc.contains("decodeBoundedSoftwareFromPath(coverPath)") &&
+                statsRendererSrc.contains("allowStartBake: Boolean = true") &&
+                statsCanvasSrc.contains("isVisibleState: androidx.compose.runtime.State<Boolean>? = null") &&
+                statsCanvasSrc.contains("StatsMangaHalftoneCache.prewarmWithPaths(") &&
+                statsCanvasSrc.contains("allowHalftoneBake = allowBakeNow"),
+        )
+        assertTrue(
+            "Cold-start prebakes, idleHeroPyramid, and ReadingNow back-face mount must coordinate via coldSplashPrebakeDoneState and AppInteractionQuietGate",
+            tabsHostSrc.contains("coldSplashPrebakeDoneState: MutableState<Boolean>") &&
+                tabsHostSrc.contains("!AppInteractionQuietGate.isInteractionBusy()") &&
+                heroTransSrc.contains("coldSplashPrebakeDoneState: State<Boolean>? = null") &&
+                readingNowSrc.contains("canMountBackFaceQuietly()") &&
+                readingNowSrc.contains("WaterfallCoverAgslShaderPool.prewarmForStyle("),
+        )
+    }
+
+    @Test
+    fun wave46_coldStartExploreFlipAndRootDetailSlotIsolationHold() {
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val flipHostSrc = java.io.File(root, "ui/screens/HomeSearchFlipHost.kt").readText()
+        val subpagesSrc = java.io.File(root, "MainSubpagesLayer.kt").readText()
+        val mainShellSrc = java.io.File(root, "MainAppShell.kt").readText()
+        val prewarmSrc = java.io.File(root, "MainHeroBackdropAndReveal.kt").readText()
+        val readingHelpersSrc = java.io.File(root, "ui/screens/ReadingNowScreenOverlaysAndHelpers.kt").readText()
+        val searchFaceSrc = java.io.File(root, "ui/screens/ReadingNowOnlineComicSearchFace.kt").readText()
+
+        assertTrue(
+            "Online Detail launches from Home/Shelf/Recent/Stats/Updates must execute directly at MainOnlineComicDetailSlot without mounting Explore back face",
+            flipHostSrc.contains("internal val activeRootDetailLaunchState") &&
+                flipHostSrc.contains("internal fun launchRootOnlineDetail(") &&
+                flipHostSrc.contains("internal fun dismissActiveRootDetail()") &&
+                subpagesSrc.contains("val rootLaunch = homeSearchFlipHost.activeRootDetailLaunchState.value") &&
+                subpagesSrc.contains("homeSearchFlipHost.launchRootOnlineDetail(") &&
+                !readingHelpersSrc.contains("hasPendingComicDetailRequest") &&
+                mainShellSrc.contains("host.launchRootOnlineDetail("),
+        )
+        assertTrue(
+            "MainAppShell tap prewarm & Home idle prewarm must use single-source computeDetailBackdropAndWaveMetrics for 100% DetailWaterfallGpuBakeCache key parity",
+            mainShellSrc.contains("computeDetailBackdropAndWaveMetrics(") &&
+                prewarmSrc.contains("computeDetailBackdropAndWaveMetrics(") &&
+                prewarmSrc.contains("prewarmDetailWaterfallBackdrop("),
+        )
+        assertTrue(
+            "Explore cold first flip must yield 1 mount frame, keep isFaceVisible false until settled, show shimmer during glide, and lazy-mount closed popovers",
+            readingHelpersSrc.contains("val backFaceMountedBeforeToggle = remember(isSearchFace)") &&
+                searchFaceSrc.contains("flipHost.flipProgressState.floatValue >= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH") &&
+                searchFaceSrc.contains("val awaitingInitialExploreLoad =") &&
+                searchFaceSrc.contains("var hasEverOpenedBrowsePopover by remember"),
+        )
+    }
+
+    @Test
+    fun wave46_detailTopRightOriginalWebUrlOrbAndSafariViewerHold() {
+        // 1. Legado light novel: strips Legado URL options and resolves relative paths against source base URL
+        assertEquals(
+            "https://example.org/forum/12345.html",
+            com.squartor.reader.ui.screens.resolveOnlineDetailOriginalWebUrl(
+                isLightNovel = true,
+                sourceKey = "https://example.org",
+                bookId = "/forum/12345.html",
+                loadedDetailsUrl = null,
+                novelBookUrl = "/forum/12345.html,{\"webView\":true}",
+                resolvedNovelBaseUrl = "https://example.org",
+                sourceBookWebUrl = null,
+            ),
+        )
+        // 2. Legado mirror domain rewrite hook takes precedence when source switched domains
+        assertEquals(
+            "https://mirror.example.org/book/99",
+            com.squartor.reader.ui.screens.resolveOnlineDetailOriginalWebUrl(
+                isLightNovel = true,
+                sourceKey = "https://old.example.org",
+                bookId = "https://old.example.org/book/99",
+                loadedDetailsUrl = null,
+                novelBookUrl = "https://old.example.org/book/99",
+                resolvedNovelBaseUrl = "https://mirror.example.org",
+                sourceBookWebUrl = null,
+                rewriteNovelUrl = { it.replace("old.example.org", "mirror.example.org") },
+            ),
+        )
+        // 3. Online comic: prefers details.url, falls back to saved remoteComicMeta.comicUrl or full-URL id,
+        //    and returns null for opaque numeric IDs (zero hardcoded third-party domains!)
+        assertEquals(
+            "https://comics.example.test/title/42",
+            com.squartor.reader.ui.screens.resolveOnlineDetailOriginalWebUrl(
+                isLightNovel = false,
+                sourceKey = "demo_source",
+                bookId = "42",
+                loadedDetailsUrl = "https://comics.example.test/title/42",
+                novelBookUrl = null,
+                resolvedNovelBaseUrl = null,
+                sourceBookWebUrl = null,
+            ),
+        )
+        assertEquals(
+            "https://comics.example.test/cached/42",
+            com.squartor.reader.ui.screens.resolveOnlineDetailOriginalWebUrl(
+                isLightNovel = false,
+                sourceKey = "demo_source",
+                bookId = "42",
+                loadedDetailsUrl = null,
+                novelBookUrl = null,
+                resolvedNovelBaseUrl = null,
+                sourceBookWebUrl = "https://comics.example.test/cached/42",
+            ),
+        )
+        org.junit.Assert.assertNull(
+            com.squartor.reader.ui.screens.resolveOnlineDetailOriginalWebUrl(
+                isLightNovel = false,
+                sourceKey = "demo_source",
+                bookId = "123456",
+                loadedDetailsUrl = null,
+                novelBookUrl = null,
+                resolvedNovelBaseUrl = null,
+                sourceBookWebUrl = null,
+            ),
+        )
+        // 4. Rejects non-HTTP(S) schemes (javascript:, data:)
+        org.junit.Assert.assertNull(
+            com.squartor.reader.ui.screens.resolveOnlineDetailOriginalWebUrl(
+                isLightNovel = false,
+                sourceKey = "demo_source",
+                bookId = "javascript:alert(1)",
+                loadedDetailsUrl = "javascript:alert(1)",
+                novelBookUrl = null,
+                resolvedNovelBaseUrl = null,
+                sourceBookWebUrl = null,
+            ),
+        )
+
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val chromeSrc = java.io.File(root, "ui/screens/OnlineDetailFloatingChrome.kt").readText()
+        val detailSrc = java.io.File(root, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val safariSrc = java.io.File(root, "ui/screens/SafariImmersiveWebLoginOverlay.kt").readText()
+        assertTrue(
+            "Detail top-right orb must live inside fixed 44dp slot as multi-action MoreHoriz popover menu with copy & original webpage actions",
+            chromeSrc.contains("contentDescription = \"更多操作\"") &&
+                chromeSrc.contains("imageVector = SquartorIcons.MoreHoriz") &&
+                chromeSrc.contains("VitroGlassPopoverMenu(") &&
+                chromeSrc.contains("label = \"复制标题\"") &&
+                chromeSrc.contains("label = \"复制作者\"") &&
+                chromeSrc.contains("label = \"复制 ID\"") &&
+                chromeSrc.contains("label = \"打开原网页\"") &&
+                chromeSrc.contains("SquartorIcons.OpenInNew") &&
+                detailSrc.contains("if (mountOriginalWebOverlay)") &&
+                detailSrc.contains("SafariImmersiveBookWebOverlay(") &&
+                detailSrc.contains("if (showOriginalWebOverlay)") &&
+                safariSrc.contains("internal fun SafariImmersiveBookWebOverlay(") &&
+                safariSrc.contains("LiquidGlassFullScreenOverlay(") &&
+                safariSrc.contains("setLayerType(View.LAYER_TYPE_HARDWARE, null)"),
+        )
+    }
+
+    @Test
+    fun wave46_typographicWatermarkFlightOnlineSourceLabelAndStatsCameraSyncHold() {
+        // 1. Typographic cover watermark skips leading symbols/brackets/punctuation (Image 1)
+        assertEquals(
+            "完",
+            com.squartor.reader.ui.screens.resolveTypographicWatermarkGlyph("【完结】当选之后家人们后悔了"),
+        )
+        assertEquals(
+            "魔",
+            com.squartor.reader.ui.screens.resolveTypographicWatermarkGlyph("《魔女之旅》"),
+        )
+        assertEquals(
+            "1",
+            com.squartor.reader.ui.screens.resolveTypographicWatermarkGlyph("「...」123Test"),
+        )
+        assertEquals(
+            "H",
+            com.squartor.reader.ui.screens.resolveTypographicWatermarkGlyph("  -=(*★☆)  Hello"),
+        )
+        assertEquals(
+            "",
+            com.squartor.reader.ui.screens.resolveTypographicWatermarkGlyph("【】《》—…·  "),
+        )
+        assertEquals(
+            "轻",
+            com.squartor.reader.ui.screens.resolveTypographicWatermarkGlyph("轻浮的青梅竹马，只有我不行"),
+        )
+
+        // 2. Online book formatLabel prefers book source name and falls back when blank (Image 2)
+        val onlineComic = BookEntry(
+            id = "webcomic_demo_1",
+            title = "测试漫画",
+            author = "作者甲",
+            format = BookFormat.webComic,
+            bookDir = "",
+            sourcePath = "sq-webcomic-book://1",
+            importedAtMillis = 1L,
+            chapters = listOf(ReaderChapter(title = "第1话", href = "1", filePath = "sq-webcomic://1")),
+            remoteComicMeta = com.squartor.reader.comic.RemoteComicMeta(
+                sourceKey = "demo_comic",
+                sourceName = "DemoComicSrc",
+                comicId = "1",
+            ),
+        )
+        assertEquals("DemoComicSrc", onlineComic.formatLabel)
+        assertEquals(
+            "在线漫画",
+            onlineComic.copy(remoteComicMeta = onlineComic.remoteComicMeta?.copy(sourceName = "  ")).formatLabel,
+        )
+
+        val onlineNovel = BookEntry(
+            id = "webnovel_demo_1",
+            title = "测试轻小说",
+            author = "作者乙",
+            format = BookFormat.webNovel,
+            bookDir = "",
+            sourcePath = "sq-webnovel-book://1",
+            importedAtMillis = 1L,
+            chapters = listOf(ReaderChapter(title = "第1章", href = "1", filePath = "sq-webnovel://1")),
+            remoteNovelMeta = com.squartor.reader.novel.RemoteNovelMeta(
+                sourceUrl = "https://demo.novel.test",
+                sourceName = "DemoNovelSrc",
+                bookUrl = "https://demo.novel.test/1",
+                tocUrl = "https://demo.novel.test/1/toc",
+            ),
+        )
+        assertEquals("DemoNovelSrc", onlineNovel.formatLabel)
+        assertEquals(
+            "在线轻小说",
+            onlineNovel.copy(remoteNovelMeta = onlineNovel.remoteNovelMeta?.copy(sourceName = "")).formatLabel,
+        )
+
+        // 3. Typographic cover Hero flight keeps 1.0x at resting aspect & prevents horizontal crop on tall morph cards (Video 1)
+        val fitW = 1080f
+        val fitH = 1080f / (261f / 390f)
+        assertEquals(
+            1.0f,
+            com.squartor.reader.ui.screens.computeTypographicFlightInnerContentScale(
+                cardW = 261f,
+                cardH = 390f,
+                fitW = fitW,
+                fitH = fitH,
+            ),
+            0.002f,
+        )
+        val midFlightScale = com.squartor.reader.ui.screens.computeTypographicFlightInnerContentScale(
+            cardW = 540f,
+            cardH = 1200f,
+            fitW = fitW,
+            fitH = fitH,
+        )
+        val expectedMinOverMax = (540f / fitW) / (1200f / fitH)
+        assertEquals(expectedMinOverMax, midFlightScale, 0.002f)
+        assertTrue("Inner scale must keep typographic text strictly inside cardW", midFlightScale < 0.8f)
+
+        // 4. Stats Poster Wall synchronously re-latches Frame-0 camera on off-screen stats update within same view (Video 2)
+        val emptyLayout = com.squartor.reader.ui.screens.UncroppedPosterCanvasLayout.layout(
+            items = emptyList(),
+            granularity = com.squartor.reader.ui.screens.StatsGranularity.Week,
+            viewportWidth = 1080f,
+            viewportHeight = 2400f,
+        )
+        val physics = com.squartor.reader.ui.screens.StatsPosterWallPhysicsState(
+            initialLayout = emptyLayout,
+            initialUnitMap = emptyMap(),
+            initialThumbs = emptyMap(),
+            initialLabels = emptyMap(),
+            initialContextKey = "0:0:S:T:3|a=100",
+            initialStructuralViewKey = "0:0:S:T:0",
+        )
+        physics.syncFrame0CameraIfNeeded(
+            screenW = 1080f,
+            screenH = 2400f,
+            layoutContextKey = "0:0:S:T:3|a=100",
+            restingCamera = com.squartor.reader.ui.screens.RestingWallCamera(panX = 10f, panY = 20f, zoom = 0.85f),
+            structuralViewKey = "0:0:S:T:0",
+        )
+        assertTrue(physics.cameraInitialized)
+        assertEquals(10f, physics.panX, 0.001f)
+        assertEquals(0.85f, physics.userZoom, 0.001f)
+
+        // Returning to Tab 2 after reading a book updates layoutContextKey within same structuralViewKey -> synchronous snap!
+        physics.syncFrame0CameraIfNeeded(
+            screenW = 1080f,
+            screenH = 2400f,
+            layoutContextKey = "0:0:S:T:4|a=100|b=50",
+            restingCamera = com.squartor.reader.ui.screens.RestingWallCamera(panX = -42f, panY = 55f, zoom = 0.72f),
+            structuralViewKey = "0:0:S:T:0",
+        )
+        assertEquals(-42f, physics.panX, 0.001f)
+        assertEquals(55f, physics.panY, 0.001f)
+        assertEquals(0.72f, physics.userZoom, 0.001f)
+        assertEquals("0:0:S:T:4|a=100|b=50", physics.lastContextKey)
+
+        // Manual pan with unchanged context must be preserved
+        physics.hasUserMovedCamera = true
+        physics.panX = 123f
+        physics.syncFrame0CameraIfNeeded(
+            screenW = 1080f,
+            screenH = 2400f,
+            layoutContextKey = "0:0:S:T:4|a=100|b=50",
+            restingCamera = com.squartor.reader.ui.screens.RestingWallCamera(panX = -42f, panY = 55f, zoom = 0.72f),
+            structuralViewKey = "0:0:S:T:0",
+        )
+        assertEquals(123f, physics.panX, 0.001f)
+
+        // Structural view switch (e.g. Week -> Month) must NOT snap synchronously (preserves smooth spring/morph)
+        physics.syncFrame0CameraIfNeeded(
+            screenW = 1080f,
+            screenH = 2400f,
+            layoutContextKey = "1:0:S:T:10|a=200",
+            restingCamera = com.squartor.reader.ui.screens.RestingWallCamera(panX = 0f, panY = 0f, zoom = 0.55f),
+            structuralViewKey = "1:0:S:T:0",
+        )
+        assertEquals(123f, physics.panX, 0.001f)
+
+        // 5. Structural source guards across ShelfComponents, StatsTypographicCoverCache, FlightOverlays & MainTabsHost
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val shelfCompSrc = java.io.File(root, "ui/screens/ShelfComponents.kt").readText()
+        val statsCacheSrc = java.io.File(root, "ui/screens/StatsTypographicCoverCache.kt").readText()
+        val shelfRowsSrc = java.io.File(root, "ui/screens/ShelfComponentsRows.kt").readText()
+        val flightSrc = java.io.File(root, "ui/screens/OnlineComicDetailFlightOverlays.kt").readText()
+        val tabsHostSrc = java.io.File(root, "MainTabsHost.kt").readText()
+        assertTrue(
+            "Both ShelfComponents and StatsTypographicCoverCache must use resolveTypographicWatermarkGlyph",
+            shelfCompSrc.contains("resolveTypographicWatermarkGlyph(displayTitle)") &&
+                statsCacheSrc.contains("resolveTypographicWatermarkGlyph(title)"),
+        )
+        assertTrue(
+            "ShelfComponentsRows must not prepend 本地 to online source names",
+            shelfRowsSrc.contains("isOnlineLeadBook"),
+        )
+        assertTrue(
+            "OnlineComicDetailFlightOverlays must match online resting bookId and innerContentScaleProvider",
+            flightSrc.contains("val isLibraryBookCoverSlot = !isDetailCoverSlot && launch.sourceBookId != null") &&
+                flightSrc.contains("val typoBookId = if (isDetailCoverSlot || isLibraryBookCoverSlot) heroBookId else \"\"") &&
+                flightSrc.contains("innerContentScaleProvider = typoInnerScaleProvider"),
+        )
+        assertTrue(
+            "MainTabsHost liveTabEpochProvider must hash live Tab 2 state inputs directly",
+            tabsHostSrc.contains("System.identityHashCode(latestStatsBooks)") &&
+                tabsHostSrc.contains("System.identityHashCode(latestDailyTotals)") &&
+                tabsHostSrc.contains("System.identityHashCode(latestStats)"),
+        )
+    }
+
+    @Test
+    fun wave46_emptyLibraryPureCanvasAndWaterfallWaveBottomSeamHold() {
+        // 1. Empty first-launch Home library (0 waterfall covers) must use dark status icons in Light mode
+        //    and light status icons in Dark mode so icons are always legible over pure #FFFFFF / #000000!
+        val lightEmpty = com.squartor.reader.resolveEffectiveStatusBarPolarity(
+            settledTab = 0,
+            selectedTab = 0,
+            isTransitioning = false,
+            fromTab = -1,
+            toTab = -1,
+            transitionProgress = 1f,
+            isLight = true,
+            wallFace = com.squartor.reader.ui.screens.StatsWallFace.PosterWall,
+            wallFlipProgress = 0f,
+            statsStatusBarOverride = null,
+            statsDockOverride = null,
+            isMainOverlayClear = true,
+            tab0HasWaterfallCovers = false,
+            lightWaterfallUsesColorWash = true,
+        )
+        assertEquals(true to true, lightEmpty)
+
+        val darkEmpty = com.squartor.reader.resolveEffectiveStatusBarPolarity(
+            settledTab = 0,
+            selectedTab = 0,
+            isTransitioning = false,
+            fromTab = -1,
+            toTab = -1,
+            transitionProgress = 1f,
+            isLight = false,
+            wallFace = com.squartor.reader.ui.screens.StatsWallFace.PosterWall,
+            wallFlipProgress = 0f,
+            statsStatusBarOverride = null,
+            statsDockOverride = null,
+            isMainOverlayClear = true,
+            tab0HasWaterfallCovers = false,
+            lightWaterfallUsesColorWash = true,
+        )
+        assertEquals(false to false, darkEmpty)
+
+        // 2. Populated Light Color-Wash Home keeps white status icons (topLight = false)
+        val lightWithCovers = com.squartor.reader.resolveEffectiveStatusBarPolarity(
+            settledTab = 0,
+            selectedTab = 0,
+            isTransitioning = false,
+            fromTab = -1,
+            toTab = -1,
+            transitionProgress = 1f,
+            isLight = true,
+            wallFace = com.squartor.reader.ui.screens.StatsWallFace.PosterWall,
+            wallFlipProgress = 0f,
+            statsStatusBarOverride = null,
+            statsDockOverride = null,
+            isMainOverlayClear = true,
+            tab0HasWaterfallCovers = true,
+            lightWaterfallUsesColorWash = true,
+        )
+        assertEquals(false to true, lightWithCovers)
+
+        // 3. Structural guards: empty waterfall paints pure solid canvas and waveBottom overlaps 2px past yEnd <= 0.664h
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val backdropSrc = java.io.File(root, "ui/screens/ReadingNowBackdrop.kt").readText()
+        val chromeSrc = java.io.File(root, "MainChromeAndDockHost.kt").readText()
+        val topLeftSrc = java.io.File(root, "MainTopLeftCapsule.kt").readText()
+        val topRightSrc = java.io.File(root, "MainTopRightCapsule.kt").readText()
+        val heroCompSrc = java.io.File(root, "ui/screens/ReadingNowHeroCardComponents.kt").readText()
+        val heroCardsSrc = java.io.File(root, "ui/screens/ReadingNowHeroCards.kt").readText()
+        val overlayHelpersSrc = java.io.File(root, "ui/screens/ReadingNowScreenOverlaysAndHelpers.kt").readText()
+        assertTrue(
+            "ReadingNowTopWaterfallAmbient must paint pure solid canvas when bookIds is empty and overlap waveBottom by 2px",
+            backdropSrc.contains("if (bookIds.isEmpty())") &&
+                backdropSrc.contains("val solidFloorTop = (waveBottom - 2f)") &&
+                backdropSrc.contains(".coerceAtLeast(size.height * 0.665f)"),
+        )
+        assertTrue(
+            "Empty library must suppress light color-wash tint/ink across Home chrome and cards",
+            chromeSrc.contains("sharedTopChromeHost.tab0HasWaterfallCovers = hasWaterfallCovers") &&
+                topLeftSrc.contains("host.tab0HasWaterfallCovers") &&
+                topRightSrc.contains("host.tab0HasWaterfallCovers") &&
+                heroCompSrc.contains("tab0HasWaterfallCovers") &&
+                heroCardsSrc.contains("tab0HasWaterfallCovers") &&
+                overlayHelpersSrc.contains("tab0HasWaterfallCovers"),
+        )
+    }
+
+    @Test
+    fun wave20261225_updatesBadgeAcknowledgeOnEnterAndUnifiedShelfDragReorderHold() {
+        // 1. Updates button accent state must reset once user enters Updates page even if unread
+        //    pending chapters remain, and light up again only when a genuinely newer chapter lands.
+        val bookA = com.squartor.reader.model.BookEntry(
+            id = "comic-a",
+            title = "Comic A",
+            author = "Author A",
+            format = com.squartor.reader.model.BookFormat.webComic,
+            bookDir = "/tmp/comic-a",
+            sourcePath = "webcomic://a",
+            importedAtMillis = 1000L,
+            chapters = List(50) { com.squartor.reader.model.ReaderChapter("Ch ${it + 1}", "ch$it", "ch$it") },
+        )
+        val bookB = com.squartor.reader.model.BookEntry(
+            id = "novel-b",
+            title = "Novel B",
+            author = "Author B",
+            format = com.squartor.reader.model.BookFormat.webNovel,
+            bookDir = "/tmp/novel-b",
+            sourcePath = "webnovel://b",
+            importedAtMillis = 1000L,
+            chapters = List(20) { com.squartor.reader.model.ReaderChapter("Ch ${it + 1}", "ch$it", "ch$it") },
+        )
+        val shelvedBook = bookA.copy(id = "comic-shelved", isShelved = true)
+
+        val freshRecA = com.squartor.reader.ui.screens.OnlineComicUpdateRecord(
+            bookId = bookA.id,
+            newChapters = 2,
+            remoteChapterCount = 52,
+            latestChapterTitle = "Ch 52",
+            checkedAtMillis = 1000L,
+            syncedChapterCount = 50,
+            seenRemoteChapterCount = 0,
+        )
+        val freshRecB = com.squartor.reader.ui.screens.OnlineComicUpdateRecord(
+            bookId = bookB.id,
+            newChapters = 1,
+            remoteChapterCount = 21,
+            latestChapterTitle = "Ch 21",
+            checkedAtMillis = 1000L,
+            syncedChapterCount = 20,
+            seenRemoteChapterCount = 0,
+        )
+        val shelvedRec = freshRecA.copy(bookId = shelvedBook.id)
+        assertTrue(freshRecA.hasUnseenUpdate())
+        assertEquals(
+            2,
+            com.squartor.reader.ui.screens.OnlineComicUpdateStore.countUnseenPendingUpdates(
+                records = mapOf(bookA.id to freshRecA, bookB.id to freshRecB, shelvedBook.id to shelvedRec),
+                shelfBooks = listOf(bookA, bookB, shelvedBook),
+            ),
+        )
+
+        // Entering Updates page records seenRemoteChapterCount = watermark while keeping newChapters intact
+        val seenRecA = freshRecA.copy(seenRemoteChapterCount = freshRecA.updateWatermarkCount())
+        val seenRecB = freshRecB.copy(seenRemoteChapterCount = freshRecB.updateWatermarkCount())
+        assertEquals(2, seenRecA.newChapters)
+        assertEquals(false, seenRecA.hasUnseenUpdate())
+        assertEquals(
+            0,
+            com.squartor.reader.ui.screens.OnlineComicUpdateStore.countUnseenPendingUpdates(
+                records = mapOf(bookA.id to seenRecA, bookB.id to seenRecB),
+                shelfBooks = listOf(bookA, bookB),
+            ),
+        )
+
+        // A genuinely newer chapter on Book A re-activates the unseen badge count (Book B remains seen)
+        val newerRecA = seenRecA.copy(newChapters = 3, remoteChapterCount = 53)
+        assertTrue(newerRecA.hasUnseenUpdate())
+        assertEquals(
+            1,
+            com.squartor.reader.ui.screens.OnlineComicUpdateStore.countUnseenPendingUpdates(
+                records = mapOf(bookA.id to newerRecA, bookB.id to seenRecB),
+                shelfBooks = listOf(bookA, bookB),
+            ),
+        )
+
+        // 2. Shelf manual drag-reorder hit-testing enforces 6% inset hysteresis & incomplete-row fallback
+        val gridSlots = mapOf(
+            "k0" to androidx.compose.ui.geometry.Rect(0f, 0f, 100f, 150f),
+            "k1" to androidx.compose.ui.geometry.Rect(110f, 0f, 210f, 150f),
+            "k2" to androidx.compose.ui.geometry.Rect(220f, 0f, 320f, 150f),
+            "k3" to androidx.compose.ui.geometry.Rect(0f, 160f, 100f, 310f),
+        )
+        // Inside k1's 6% hysteresis margin (110 + 0.5 = 110.5 < 116 and closer-than-0.64x guard) must not flip prematurely
+        assertEquals(
+            null,
+            com.squartor.reader.ui.screens.resolveShelfDragSwapTargetKey(
+                activeKey = "k0",
+                fromIdx = 0,
+                orderedKeys = listOf("k0", "k1", "k2", "k3"),
+                slotRects = gridSlots,
+                cardCenterInContainer = androidx.compose.ui.geometry.Offset(110.5f, 75f),
+                isGridMode = true,
+            ),
+        )
+        // Deep inside k1 swaps cleanly
+        assertEquals(
+            "k1",
+            com.squartor.reader.ui.screens.resolveShelfDragSwapTargetKey(
+                activeKey = "k0",
+                fromIdx = 0,
+                orderedKeys = listOf("k0", "k1", "k2", "k3"),
+                slotRects = gridSlots,
+                cardCenterInContainer = androidx.compose.ui.geometry.Offset(155f, 75f),
+                isGridMode = true,
+            ),
+        )
+        // Dragging into empty bottom-right space of incomplete row falls back cleanly to tail slot k3
+        assertEquals(
+            "k3",
+            com.squartor.reader.ui.screens.resolveShelfDragSwapTargetKey(
+                activeKey = "k0",
+                fromIdx = 0,
+                orderedKeys = listOf("k0", "k1", "k2", "k3"),
+                slotRects = gridSlots,
+                cardCenterInContainer = androidx.compose.ui.geometry.Offset(140f, 305f),
+                isGridMode = true,
+            ),
+        )
+
+        // 3. Structural wiring contracts
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val modalsSrc = java.io.File(root, "MainModalsAndHelpers.kt").readText()
+        val topRightSrc = java.io.File(root, "MainTopRightCapsule.kt").readText()
+        val updatesCompSrc = java.io.File(root, "ui/screens/OnlineComicUpdatesComponents.kt").readText()
+        val shelfPagerSrc = java.io.File(root, "ui/screens/ShelfBookGridPager.kt").readText()
+        val shelfDragSrc = java.io.File(root, "ui/screens/ShelfManualDragReorder.kt").readText()
+        val shelfScreenSrc = java.io.File(root, "ui/screens/ShelfScreen.kt").readText()
+        val shelfMenusSrc = java.io.File(root, "ui/screens/ShelfHeaderMenusAndSwitcher.kt").readText()
+        val topLeftSrc = java.io.File(root, "MainTopLeftCapsule.kt").readText()
+        assertTrue(
+            "Updates button must use unseen count and acknowledge seen updates upon opening Updates page",
+            modalsSrc.contains("OnlineComicUpdateStore.markUpdatesSeen(") &&
+                modalsSrc.contains("OnlineComicUpdateStore.countUnseenPendingUpdates(") &&
+                topRightSrc.contains("homeSearchFlipHost?.comicUpdatesCountState?.intValue = 0") &&
+                updatesCompSrc.contains("OnlineComicUpdateStore.markUpdatesSeen(") &&
+                updatesCompSrc.contains("OnlineComicUpdateStore.countUnseenPendingUpdates("),
+        )
+        assertTrue(
+            "Shelf manual reorder must use explicit Option A reorder mode + Series-grade floating overlay, drop spring settle, and active animateItem placementSpec",
+            shelfPagerSrc.contains("rememberShelfManualDragReorderState(") &&
+                shelfPagerSrc.contains("ShelfManualDragReorderEffects(") &&
+                shelfPagerSrc.contains("ShelfFloatingDraggedGridTile(") &&
+                shelfPagerSrc.contains("ShelfFloatingDraggedListRow(") &&
+                shelfPagerSrc.contains("skipStagedDissolve = isManualReorderEnabled") &&
+                !shelfPagerSrc.contains("allowStagedReorderAnimation && !isManualReorderEnabled") &&
+                shelfDragSrc.contains("dampingRatio = 0.84f") &&
+                shelfDragSrc.contains("withFrameNanos") &&
+                shelfDragSrc.contains("SHELF_MANUAL_DRAG_BODY_HOLD_MS = 130L") &&
+                shelfDragSrc.contains("val gridHandleZonePx = 46.dp.toPx()") &&
+                shelfScreenSrc.contains("var isManualReorderMode by remember") &&
+                shelfScreenSrc.contains("isManualReorderEnabled = isManualReorderMode &&") &&
+                shelfMenusSrc.contains("label = \"调整顺序\"") &&
+                topLeftSrc.contains("host.tab1IsReorderMode"),
+        )
+    }
+
+    @Test
+    fun wave20261225b_waterfallShortTabOverscrollSyncAndWebDavRecentTombstonesHold() {
+        val tReadOld = 1_750_000_000_000L
+        val tDeleted = tReadOld + 60_000L
+        val tReRead = tDeleted + 60_000L
+
+        val transientComic = com.squartor.reader.model.BookEntry(
+            id = "webcomic_demo_108",
+            title = "Demo Transient Comic",
+            author = "Author A",
+            format = com.squartor.reader.model.BookFormat.webComic,
+            bookDir = "/tmp/webcomic_demo_108",
+            sourcePath = "webcomic://demo_src/c108",
+            importedAtMillis = tReadOld - 5_000L,
+            lastReadAtMillis = tReadOld,
+            chapters = listOf(com.squartor.reader.model.ReaderChapter(title = "Ch 1", href = "ch1", filePath = "")),
+            remoteComicMeta = com.squartor.reader.comic.RemoteComicMeta(
+                sourceKey = "demo_src",
+                sourceName = "Demo",
+                comicId = "c108",
+            ),
+        )
+        val shelfBook = com.squartor.reader.model.BookEntry(
+            id = "webcomic_shelf_201",
+            title = "Demo Shelf Comic",
+            author = "Author B",
+            format = com.squartor.reader.model.BookFormat.webComic,
+            bookDir = "/tmp/webcomic_shelf_201",
+            sourcePath = "webcomic://demo_src/c201",
+            importedAtMillis = tReadOld - 10_000L,
+            lastReadAtMillis = tReadOld,
+            chapters = listOf(com.squartor.reader.model.ReaderChapter(title = "Ch 1", href = "ch1", filePath = "")),
+            remoteComicMeta = com.squartor.reader.comic.RemoteComicMeta(
+                sourceKey = "demo_src",
+                sourceName = "Demo",
+                comicId = "c201",
+            ),
+        )
+        val remotePayloadWithTransient = com.squartor.reader.data.BookRepositoryPersistence.buildCloudSyncPayload(
+            books = listOf(shelfBook),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = tReadOld,
+            recentTransientBooks = listOf(transientComic),
+        )
+
+        // Scenario A: Local recent deletion tombstone prevents old WebDAV snapshot from resurrecting transient comic
+        val localRecentTombstones = mapOf(
+            "comic:demo_src|c108" to tDeleted,
+            "id:${transientComic.id}" to tDeleted,
+        )
+        val downloadAfterDelete = com.squartor.reader.data.BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = remotePayloadWithTransient,
+            localBooks = listOf(shelfBook),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localRecentTransientBooks = emptyList(),
+            preferRemoteSettings = true,
+            localRecentRemovedTombstones = localRecentTombstones,
+        )
+        assertTrue(
+            "Deleted transient recent comic must NOT resurrect on WebDAV download",
+            downloadAfterDelete.recentTransientBooks.orEmpty().isEmpty(),
+        )
+        assertEquals(false, downloadAfterDelete.recentTransientBooksChanged)
+
+        // Scenario B: Remote recentRemovedBooks propagates deletion to another device even when remote transient list is empty
+        val remoteDeletePayload = com.squartor.reader.data.BookRepositoryPersistence.buildCloudSyncPayload(
+            books = listOf(shelfBook),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = tDeleted,
+            recentTransientBooks = emptyList(),
+            recentRemovedTombstones = mapOf("comic:demo_src|c108" to tDeleted),
+        )
+        val secondDeviceMerge = com.squartor.reader.data.BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = remoteDeletePayload,
+            localBooks = listOf(shelfBook),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localRecentTransientBooks = listOf(transientComic),
+        )
+        assertTrue(secondDeviceMerge.recentTransientBooksChanged)
+        assertTrue(
+            "Remote recent deletion tombstone must remove stale local transient item on another device",
+            secondDeviceMerge.recentTransientBooks.orEmpty().isEmpty(),
+        )
+
+        // Scenario C: Re-reading after deletion wins over older tombstone and prunes the obsolete tombstone
+        val reReadTransient = transientComic.copy(lastReadAtMillis = tReRead)
+        val reReadMerge = com.squartor.reader.data.BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = remoteDeletePayload,
+            localBooks = listOf(shelfBook),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localRecentTransientBooks = listOf(reReadTransient),
+        )
+        assertEquals(false, reReadMerge.recentTransientBooksChanged)
+        assertEquals(null, reReadMerge.recentRemovedTombstones["comic:demo_src|c108"])
+
+        // Scenario D: Hiding a shelf book from Recent Reading syncs to another device without removing it from Shelf,
+        // and reading it later reveals it cleanly.
+        val remoteHideShelfPayload = com.squartor.reader.data.BookRepositoryPersistence.buildCloudSyncPayload(
+            books = listOf(shelfBook),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = tDeleted,
+            recentRemovedTombstones = mapOf("comic:demo_src|c201" to tDeleted),
+        )
+        val hiddenOnDeviceB = com.squartor.reader.data.BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = remoteHideShelfPayload,
+            localBooks = listOf(shelfBook),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+        )
+        assertEquals(1, hiddenOnDeviceB.books.size)
+        assertTrue(hiddenOnDeviceB.recentHiddenBookIdsChanged)
+        assertTrue(shelfBook.id in hiddenOnDeviceB.recentHiddenBookIds.orEmpty())
+
+        val reReadShelfBook = shelfBook.copy(lastReadAtMillis = tReRead)
+        val revealedOnDeviceB = com.squartor.reader.data.BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = remoteHideShelfPayload,
+            localBooks = listOf(reReadShelfBook),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localRecentHiddenBookIds = setOf(shelfBook.id),
+            localRecentRemovedTombstones = mapOf("comic:demo_src|c201" to tDeleted),
+        )
+        assertTrue(revealedOnDeviceB.recentHiddenBookIdsChanged)
+        assertTrue(shelfBook.id !in revealedOnDeviceB.recentHiddenBookIds.orEmpty())
+
+        // Scenario E: "Clear All Recent" watermark syncs via max(local, remote) and suppresses older remote items
+        val clearAllPayload = com.squartor.reader.data.BookRepositoryPersistence.buildCloudSyncPayload(
+            books = listOf(shelfBook),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = tDeleted,
+            recentHiddenBeforeMillis = tDeleted,
+        )
+        val clearedMerge = com.squartor.reader.data.BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = clearAllPayload,
+            localBooks = listOf(shelfBook),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localRecentTransientBooks = listOf(transientComic),
+        )
+        assertTrue(clearedMerge.recentHiddenBeforeMillisChanged)
+        assertEquals(tDeleted, clearedMerge.recentHiddenBeforeMillis)
+        assertTrue(clearedMerge.recentTransientBooksChanged)
+        assertTrue(clearedMerge.recentTransientBooks.orEmpty().isEmpty())
+
+        // Structural contracts: waterfall short-tab overscroll couples into headerScrollState + scrollBakeTickPx
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val shelfPagerSrc = java.io.File(root, "ui/screens/ShelfBookGridPager.kt").readText()
+        val shelfHeaderSrc = java.io.File(root, "ui/screens/ShelfAdaptiveHeader.kt").readText()
+        val shelfScreenSrc = java.io.File(root, "ui/screens/ShelfScreen.kt").readText()
+        val overscrollSrc = java.io.File(root, "ui/screens/OnlineBrowseMediaAndSkeletons.kt").readText()
+        val appVmSrc = java.io.File(root, "ui/state/AppViewModel.kt").readText()
+        assertTrue(
+            "ShelfGridContinuousScroll & ShelfListContinuousScroll must couple upward tanh overscroll into headerScrollState & scrollBakeTickPx",
+            overscrollSrc.contains("internal fun Modifier.applyTanhVerticalOverscroll(") &&
+                shelfHeaderSrc.contains("var activeRealScrollPxProvider:") &&
+                shelfScreenSrc.contains("headerScrollState.activeRealScrollPxProvider ?: headerScrollState.activeScrollPxProvider") &&
+                shelfPagerSrc.contains("(-gridOverscroll.clampedPullPx()).coerceAtLeast(0f)") &&
+                shelfPagerSrc.contains("(-listOverscroll.clampedPullPx()).coerceAtLeast(0f)") &&
+                shelfPagerSrc.contains("Modifier.applyTanhVerticalOverscroll(gridOverscroll)") &&
+                shelfPagerSrc.contains("Modifier.applyTanhVerticalOverscroll(listOverscroll)") &&
+                appVmSrc.contains("recordLocalRecentRemovedTombstonesAsync(") &&
+                appVmSrc.contains("snapshotLocalRecentRemovedTombstones("),
+        )
+    }
+
+    @Test
+    fun wave49_wideMorphPanelAvoidsOvalBloatDetailMoreMenuAndStatsCacheInvalidationHold() {
+        // 1. Wide horizontal input panel (e.g. 新建书架 320dp x 144dp from 158dp x 44dp top-left pill)
+        // must never bloat vertically toward destination.width (960px) during open or close!
+        val density = 3f
+        val sourcePill = androidx.compose.ui.geometry.Rect(48f, 120f, 522f, 252f)
+        val wideCard = androidx.compose.ui.geometry.Rect(60f, 300f, 1020f, 732f)
+        val morph = com.squartor.reader.ui.glass.GlasmioLiquidMenuMorphMotion()
+        morph.initialize(
+            source = sourcePill,
+            target = wideCard,
+            targetRadius = 28f * density,
+            density = density,
+            through = sourcePill,
+            largeSheetMode = false,
+        )
+        assertTrue(
+            "Initial wide-panel droplet height must fit anchor height instead of target.width",
+            morph.frame.bounds.height <= sourcePill.height * 1.15f,
+        )
+        morph.retarget(true)
+        var maxOpenHeight = morph.frame.bounds.height
+        repeat(120) {
+            morph.advanceBy(1f / 120f)
+            if (morph.frame.bounds.height > maxOpenHeight) {
+                maxOpenHeight = morph.frame.bounds.height
+            }
+        }
+        assertTrue(
+            "Opening wide horizontal panel must not bloat into tall oval (maxH=$maxOpenHeight, targetH=${wideCard.height})",
+            maxOpenHeight <= wideCard.height * 1.18f,
+        )
+
+        morph.retarget(false)
+        var maxCloseHeight = morph.frame.bounds.height
+        var closeSettled = false
+        repeat(180) {
+            if (!closeSettled) {
+                closeSettled = morph.advanceBy(1f / 120f)
+                if (morph.frame.bounds.height > maxCloseHeight) {
+                    maxCloseHeight = morph.frame.bounds.height
+                }
+            }
+        }
+        assertTrue(
+            "Closing wide horizontal panel must not inflate into tall oval (maxH=$maxCloseHeight, targetH=${wideCard.height})",
+            maxCloseHeight <= wideCard.height * 1.18f,
+        )
+        assertTrue("Wide horizontal panel collapse must settle cleanly", closeSettled)
+
+        // 2. Online Detail top-right `···` menu action builder
+        val fullSpecs = com.squartor.reader.ui.screens.buildOnlineDetailMoreActionSpecs(
+            displayTitle = "魔女之旅",
+            displayAuthor = "白石定规",
+            bookId = "123456",
+            hasOriginalWebUrl = true,
+        )
+        assertEquals(
+            listOf("复制标题", "复制作者", "复制 ID", "打开原网页"),
+            fullSpecs.map { it.label },
+        )
+        assertTrue(fullSpecs.last().sectionBreakBefore)
+
+        val minimalSpecs = com.squartor.reader.ui.screens.buildOnlineDetailMoreActionSpecs(
+            displayTitle = "  演示漫画  ",
+            displayAuthor = "未知作者",
+            bookId = "cid_99",
+            hasOriginalWebUrl = false,
+        )
+        assertEquals(
+            listOf("复制标题", "复制 ID"),
+            minimalSpecs.map { it.label },
+        )
+        assertEquals("演示漫画", minimalSpecs[0].copyValue)
+        assertEquals("cid_99", minimalSpecs[1].copyValue)
+
+        // 3. StatsAdaptiveChromeHost visualRevisionState bumps on internal period/filter/annotation changes
+        val statsHost = com.squartor.reader.ui.screens.StatsAdaptiveChromeHost()
+        assertEquals(0, statsHost.visualRevisionState.intValue)
+        statsHost.bumpVisualRevision()
+        assertEquals(1, statsHost.visualRevisionState.intValue)
+        statsHost.toggleWallFace()
+        assertEquals(2, statsHost.visualRevisionState.intValue)
+
+        // 4. Structural source guards: Shelf editor stable anchor, Stats visual revision wiring, WebView login seeding
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val shelfHeaderSrc = java.io.File(root, "ui/screens/ShelfHeaderMenusAndSwitcher.kt").readText()
+        val statsSrc = java.io.File(root, "ui/screens/StatsScreen.kt").readText()
+        val tabsHostSrc = java.io.File(root, "MainTabsHost.kt").readText()
+        val webLoginSrc = java.io.File(root, "ui/screens/SafariImmersiveWebLoginOverlay.kt").readText()
+        val legadoSyncSrc = java.io.File(root, "novel/LegadoSourceCloudSync.kt").readText()
+        val veneraRepoSrc = java.io.File(root, "comic/VeneraSourceRepository.kt").readText()
+        assertTrue(
+            "Shelf Create/Rename morph panel must open from dropdown menu rect and close to shelfAnchorRect with live portal",
+            shelfHeaderSrc.contains("closeAnchorBoundsInRoot = if (editorOpenFromMenu) shelfAnchorRect else null") &&
+                shelfHeaderSrc.contains("anchorPortal = sharedTopChromeHost?.leftForegroundPortal") &&
+                shelfHeaderSrc.contains("morphEditorFromMenu"),
+        )
+        assertTrue(
+            "StatsScreen & MainTabsHost must invalidate tabLayerCaches[2] on visualRevisionState changes",
+            statsSrc.contains("adaptiveChromeHost?.bumpVisualRevision()") &&
+                tabsHostSrc.contains("statsAdaptiveChromeHost.visualRevisionState.intValue"),
+        )
+        assertTrue(
+            "Synced cookies and localStorage must seed Android WebView login overlay",
+            webLoginSrc.contains("seedCookieHeader: String = \"\"") &&
+                webLoginSrc.contains("seedLocalStorage: Map<String, String> = emptyMap()") &&
+                webLoginSrc.contains("buildSeedLocalStorageJs(seedLocalStorage)") &&
+                legadoSyncSrc.contains("cookieStore.seedToAndroidWebViewCookieManager()") &&
+                veneraRepoSrc.contains("cookieStore.seedToAndroidWebViewCookieManager()"),
+        )
+
+        // 5. Detail comments/chapters bottom pin filler must be 0 when content fills viewport
+        // and only fill the exact shortfall for ultra-short lists (zero blank screen below comments).
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.screens.computeDetailLowerPinFillHeightPx(
+                viewportHeightPx = 2400f,
+                topVisibleThresholdPx = 280f,
+                afterContentPaddingPx = 300f,
+                hasRealLowerItems = true,
+                allRealLowerItemsVisible = false,
+                measuredRealLowerContentPx = 1800f,
+            ),
+            0.01f,
+        )
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.screens.computeDetailLowerPinFillHeightPx(
+                viewportHeightPx = 2400f,
+                topVisibleThresholdPx = 280f,
+                afterContentPaddingPx = 300f,
+                hasRealLowerItems = true,
+                allRealLowerItemsVisible = true,
+                measuredRealLowerContentPx = 1900f,
+            ),
+            0.01f,
+        )
+        assertEquals(
+            1224f,
+            com.squartor.reader.ui.screens.computeDetailLowerPinFillHeightPx(
+                viewportHeightPx = 2400f,
+                topVisibleThresholdPx = 280f,
+                afterContentPaddingPx = 300f,
+                hasRealLowerItems = true,
+                allRealLowerItemsVisible = true,
+                measuredRealLowerContentPx = 600f,
+            ),
+            0.01f,
+        )
+
+        // 6. CloudBookCoverBadge strictly follows DESIGN.md §1.5 Zero Borders (solid L1-Inset orb + PrebakedOuterShadow, zero .border())
+        val shelfCompSrc = java.io.File(root, "ui/screens/ShelfComponents.kt").readText()
+        assertTrue(
+            "CloudBookCoverBadge must use solid L1-Inset background + PrebakedOuterShadow with zero outer border",
+            shelfCompSrc.contains("PrebakedOuterShadow.draw(") &&
+                shelfCompSrc.contains("SquartorSurfaces.InsetCardLight") &&
+                shelfCompSrc.contains("SquartorSurfaces.InsetOrbDark") &&
+                !shelfCompSrc.contains(".border("),
+        )
+    }
+
+    @Test
+    fun wave50_manualSortEntryMenuToCardMorphDetailPinCommitAndCloudHeroBadgeHold() {
+        val density = 3f
+        // 1. Dropdown list (218dp x 300dp) -> Wide Create/Rename card (350dp x 135dp) open morph
+        //    + close handoff directly into top-left Shelf pill (170dp x 44dp) without jump or oval bloat.
+        val dropdownMenu = androidx.compose.ui.geometry.Rect(48f, 260f, 48f + 218f * density, 260f + 300f * density)
+        val wideCard = androidx.compose.ui.geometry.Rect(60f, 340f, 60f + 350f * density, 340f + 135f * density)
+        val topLeftPill = androidx.compose.ui.geometry.Rect(48f, 120f, 48f + 170f * density, 120f + 44f * density)
+        val panelMorph = com.squartor.reader.ui.glass.GlasmioLiquidMenuMorphMotion()
+        panelMorph.initialize(
+            source = dropdownMenu,
+            target = wideCard,
+            targetRadius = 28f * density,
+            density = density,
+            through = dropdownMenu,
+            largeSheetMode = false,
+        )
+        assertEquals(dropdownMenu.width, panelMorph.frame.bounds.width, 1f)
+        assertEquals(dropdownMenu.height, panelMorph.frame.bounds.height, 1f)
+        assertEquals(0f, panelMorph.frame.sourceOpacity, 0.01f)
+        panelMorph.retarget(true)
+        var maxOpenSourceOpacity = 0f
+        repeat(120) {
+            panelMorph.advanceBy(1f / 120f)
+            maxOpenSourceOpacity = maxOf(maxOpenSourceOpacity, panelMorph.frame.sourceOpacity)
+        }
+        assertEquals("Pill portal must remain hidden while morphing from dropdown list to card", 0f, maxOpenSourceOpacity, 0.01f)
+        val settledCenterBeforeClose = panelMorph.frame.bounds.center
+        panelMorph.retargetCloseSource(topLeftPill)
+        assertEquals(
+            "retargetCloseSource must not shift open card center like a page scroll",
+            settledCenterBeforeClose.x,
+            panelMorph.frame.bounds.center.x,
+            2f,
+        )
+        assertEquals(
+            settledCenterBeforeClose.y,
+            panelMorph.frame.bounds.center.y,
+            2f,
+        )
+        panelMorph.retarget(false)
+        var maxCloseHeight = panelMorph.frame.bounds.height
+        var closeSettled = false
+        repeat(180) {
+            if (!closeSettled) {
+                closeSettled = panelMorph.advanceBy(1f / 120f)
+                maxCloseHeight = maxOf(maxCloseHeight, panelMorph.frame.bounds.height)
+            }
+        }
+        assertTrue("Menu-opened wide card must settle cleanly back into top-left pill", closeSettled)
+        assertTrue(
+            "Closing card into top-left pill must not bloat into tall oval (maxH=$maxCloseHeight, cardH=${wideCard.height})",
+            maxCloseHeight <= wideCard.height * 1.18f,
+        )
+        assertEquals(topLeftPill.center.x, panelMorph.frame.sourceLobe!!.center.x, 2f)
+        assertEquals(topLeftPill.center.y, panelMorph.frame.sourceLobe!!.center.y, 2f)
+        assertTrue(panelMorph.frame.sourceOpacity > 0.99f)
+
+        // 2. Sort popover opened from 3-icon capsule (132dp) closing cleanly into 2-icon reorder capsule (90dp)
+        val sortPill3 = androidx.compose.ui.geometry.Rect(636f, 120f, 1032f, 252f)
+        val reorderPill2 = androidx.compose.ui.geometry.Rect(762f, 120f, 1032f, 252f)
+        val sortMenuTarget = androidx.compose.ui.geometry.Rect(468f, 120f, 1032f, 920f)
+        val sortMorph = com.squartor.reader.ui.glass.GlasmioLiquidMenuMorphMotion()
+        sortMorph.initialize(
+            source = sortPill3,
+            target = sortMenuTarget,
+            targetRadius = 24f * density,
+            density = density,
+            through = sortPill3,
+            largeSheetMode = false,
+        )
+        sortMorph.retarget(true)
+        repeat(120) { sortMorph.advanceBy(1f / 120f) }
+        val openMenuRight = sortMorph.frame.bounds.right
+        sortMorph.retargetCloseSource(reorderPill2)
+        assertEquals(
+            "Sort menu close handoff to [x v] capsule must not translate open menu horizontally",
+            openMenuRight,
+            sortMorph.frame.bounds.right,
+            2f,
+        )
+        sortMorph.retarget(false)
+        var sortCloseSettled = false
+        repeat(180) {
+            if (!sortCloseSettled) sortCloseSettled = sortMorph.advanceBy(1f / 120f)
+        }
+        assertTrue("Sort menu must settle cleanly into [x v] reorder capsule", sortCloseSettled)
+        assertEquals(reorderPill2.width, sortMorph.frame.sourceLobe!!.width, 2f)
+        assertEquals(reorderPill2.right, sortMorph.frame.sourceLobe!!.right, 2f)
+
+        // 3. Structural guards for all 4 Wave-50 fixes
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val shelfScreenSrc = java.io.File(root, "ui/screens/ShelfScreen.kt").readText()
+        val selectSortBlock = shelfScreenSrc.substringAfter("onSelectSortMode = { nextMode ->")
+            .substringBefore("sortAscending = sortAscending")
+        assertFalse(
+            "Selecting ShelfSortMode.Manual in sort menu must never auto-enter reorder mode; only 调整顺序 enters reorder mode",
+            selectSortBlock.contains("enterManualReorderMode()"),
+        )
+        val topRightSrc = java.io.File(root, "MainTopRightCapsule.kt").readText()
+        assertTrue(
+            "MainTopRightCapsule must guard Tab-1 anchor publishing while popover is hidden and animate reorder icon swap",
+            topRightSrc.contains("if (curTab == 1 && !host.tab1ActionPillHidden)") &&
+                topRightSrc.contains("val isTab1HiddenSwap = curTabNow == 1 && host.tab1ActionPillHidden") &&
+                topRightSrc.contains("label = \"tab1RightCapsuleReorderMorph\""),
+        )
+        val detailCtrlSrc = java.io.File(root, "ui/screens/OnlineDetailLowerTabController.kt").readText()
+        assertTrue(
+            "Detail pin-fill refinement must gate on pendingPinTargetTabState so outgoing long tab never clears short incoming tab's filler",
+            detailCtrlSrc.contains("pendingPinTargetTabState") &&
+                detailCtrlSrc.contains("val waitingForTabCommit = pendingPinTargetTabState.intValue != -1"),
+        )
+        val shelfCompSrc = java.io.File(root, "ui/screens/ShelfComponents.kt").readText()
+        val seriesModalSrc = java.io.File(root, "ui/screens/ShelfSeriesModal.kt").readText()
+        assertTrue(
+            "CloudBookCoverBadge must animate dynamic false->true appearances from 0f and Series Modal one-shot lead cover must draw the badge continuously",
+            shelfCompSrc.contains("var wasComposedHidden by remember(bookId)") &&
+                shelfCompSrc.contains("internal fun DrawScope.drawCloudBookCoverBadgeCanvas(") &&
+                seriesModalSrc.contains("drawCloudBookCoverBadgeCanvas("),
         )
     }
 }

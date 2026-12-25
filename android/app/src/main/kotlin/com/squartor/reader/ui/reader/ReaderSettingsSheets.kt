@@ -68,7 +68,6 @@ import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.rememberSubpageGlassPreBlurBundle
 import com.squartor.reader.ui.glass.scrollEdgeVeil
 import com.squartor.reader.ui.glass.subpageGlassSceneBackdrop
-import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -230,6 +229,7 @@ internal fun ReaderSettingsFloatingPanel(
 ) {
     val view = LocalView.current
     val isMangaMode = LocalReaderMangaMode.current
+    val isFixedPageMode = LocalReaderFixedPageMode.current
     var activeRoute by remember { mutableStateOf(ReaderSettingsRoute.Home) }
     val scrollState = rememberScrollState()
 
@@ -244,8 +244,8 @@ internal fun ReaderSettingsFloatingPanel(
     var optimisticDismissed by remember(bookTitle, hasBookOverride, persistedBannerDismissed) {
         mutableStateOf(persistedBannerDismissed)
     }
-    val diffCount = remember(bookOverride, globalStyle) {
-        bookOverride?.diffCountAgainst(globalStyle) ?: 0
+    val diffCount = remember(bookOverride, globalStyle, isMangaMode) {
+        bookOverride?.diffCountAgainst(globalStyle, isManga = isMangaMode) ?: 0
     }
     val cleanTitle = remember(bookTitle) { cleanBookTitle(bookTitle) }
 
@@ -310,8 +310,8 @@ internal fun ReaderSettingsFloatingPanel(
             scrollState.scrollTo(0)
         }
     }
-    LaunchedEffect(isMangaMode) {
-        if (isMangaMode && activeRoute == ReaderSettingsRoute.Layout) {
+    LaunchedEffect(isMangaMode, isFixedPageMode) {
+        if ((isMangaMode || isFixedPageMode) && activeRoute == ReaderSettingsRoute.Layout) {
             activeRoute = ReaderSettingsRoute.Home
         }
     }
@@ -343,8 +343,15 @@ internal fun ReaderSettingsFloatingPanel(
                 }
             }
         } else {
-            val currentGlobal = latestPendingCommittedStyle ?: latestGlobalStyle
-            val nextGlobal = transform(currentGlobal)
+            val currentGlobal = if (isMangaMode) {
+                latestGlobalStyle
+            } else {
+                latestPendingCommittedStyle ?: latestGlobalStyle
+            }
+            val nextGlobal = currentGlobal.updateGlobalForMedia(
+                isManga = isMangaMode,
+                transform = transform,
+            )
             if (nextGlobal != latestGlobalStyle) {
                 latestOnUpdateGlobalStyle(nextGlobal)
             }
@@ -497,9 +504,17 @@ internal fun ReaderSettingsFloatingPanel(
                 ) { route ->
                     val routeIsSubpage = route != ReaderSettingsRoute.Home
                     val routeTitle = when (route) {
-                        ReaderSettingsRoute.Home -> if (isMangaMode) "漫画设置" else "阅读版式"
+                        ReaderSettingsRoute.Home -> when {
+                            isMangaMode -> "漫画设置"
+                            isFixedPageMode -> "固定版式"
+                            else -> "阅读版式"
+                        }
                         ReaderSettingsRoute.Layout -> "版式精调"
-                        ReaderSettingsRoute.Prefs -> if (isMangaMode) "纸张与操控偏好" else "文本与交互"
+                        ReaderSettingsRoute.Prefs -> when {
+                            isMangaMode -> "纸张与操控偏好"
+                            isFixedPageMode -> "操控与环境"
+                            else -> "文本与交互"
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -528,13 +543,6 @@ internal fun ReaderSettingsFloatingPanel(
                                             haptic = null,
                                             isDarkSurface = glass.dark,
                                             contentDescription = "返回阅读版式主页",
-                                        )
-                                        .vitroFingerSpotlight(
-                                            shape = CircleShape,
-                                            accentColor = palette.accentText,
-                                            isDarkSurface = glass.dark,
-                                            maxRadiusDp = 36.dp,
-                                            intensity = 0.95f,
                                         )
                                         .clip(CircleShape)
                                         .background(headerOrbFill),
@@ -630,13 +638,6 @@ internal fun ReaderSettingsFloatingPanel(
                             haptic = HapticFeedbackType.TextHandleMove,
                             isDarkSurface = glass.dark,
                             contentDescription = "关闭",
-                        )
-                        .vitroFingerSpotlight(
-                            shape = CircleShape,
-                            accentColor = palette.accentText,
-                            isDarkSurface = glass.dark,
-                            maxRadiusDp = 36.dp,
-                            intensity = 0.95f,
                         )
                         .clip(CircleShape)
                         .background(headerOrbFill),
@@ -743,6 +744,7 @@ internal fun ReaderSettingsFloatingPanel(
                         ) {
                             ReaderSettingsHomePage(
                                 isMangaMode = isMangaMode,
+                                isFixedPageMode = isFixedPageMode,
                                 globalStyle = globalStyle,
                                 effectiveStyle = effectiveStyle,
                                 displayStyle = displayStyle,
@@ -788,6 +790,7 @@ internal fun ReaderSettingsFloatingPanel(
                         ) {
                             ReaderSettingsPrefsSubpage(
                                 isMangaMode = isMangaMode,
+                                isFixedPageMode = isFixedPageMode,
                                 globalStyle = globalStyle,
                                 effectiveStyle = effectiveStyle,
                                 palette = palette,

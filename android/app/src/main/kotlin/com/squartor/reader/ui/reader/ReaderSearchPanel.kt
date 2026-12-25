@@ -108,6 +108,7 @@ internal fun ReaderSearchOverlaySheet(
     readerPalette: ReaderPalette,
     style: ReadingStyle,
     backdrop: GlassSceneBackdrop?,
+    isInteractive: Boolean = true,
     onSelectHit: (BookSearchHit, Int) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -122,8 +123,8 @@ internal fun ReaderSearchOverlaySheet(
     val focusRequester = remember { FocusRequester() }
     val sheetShape = RoundedCornerShape(28.dp)
 
-    LaunchedEffect(Unit) {
-        if (query.isEmpty()) {
+    LaunchedEffect(isInteractive) {
+        if (isInteractive && query.isEmpty()) {
             runCatching { focusRequester.requestFocus() }
         }
     }
@@ -164,7 +165,7 @@ internal fun ReaderSearchOverlaySheet(
         }
     }
 
-    val pulseAlpha = if (isSearching) {
+    val pulseAlpha = if (isInteractive && isSearching) {
         val transition = rememberInfiniteTransition(label = "searchPulseDot")
         val a by transition.animateFloat(
             initialValue = 0.30f,
@@ -428,8 +429,6 @@ internal fun ReaderSearchOverlaySheet(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(CircleShape)
-                            .background(glass.solidOrb)
                             .glassPressable(
                                 onClick = onClose,
                                 shape = CircleShape,
@@ -437,7 +436,9 @@ internal fun ReaderSearchOverlaySheet(
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = glass.dark,
                                 contentDescription = "关闭搜索",
-                            ),
+                            )
+                            .clip(CircleShape)
+                            .background(glass.solidOrb),
                     ) {
                         Icon(
                             imageVector = SquartorIcons.ChevronLeft,
@@ -527,7 +528,6 @@ internal fun ReaderSearchOverlaySheet(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(28.dp)
-                                    .clip(CircleShape)
                                     .glassPressable(
                                         onClick = { onQueryChange("") },
                                         shape = CircleShape,
@@ -535,7 +535,8 @@ internal fun ReaderSearchOverlaySheet(
                                         haptic = HapticFeedbackType.TextHandleMove,
                                         isDarkSurface = glass.dark,
                                         contentDescription = "清除搜索词",
-                                    ),
+                                    )
+                                    .clip(CircleShape),
                             ) {
                                 Icon(
                                     imageVector = SquartorIcons.Close,

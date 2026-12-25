@@ -46,6 +46,25 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
+ * Thread-private scratch buffers for [AmbientWaterfallRenderer.drawDiagonalCoverWaterfallToCanvas]
+ * so off-main-thread GPU bakers can draw diagonal cover waterfalls with zero shared-state races.
+ */
+internal class WaterfallDrawScratch {
+    val clearPaint = AndroidPaint()
+    val bitmapPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
+    val dstRectF = android.graphics.RectF()
+    var slotBmpsScratch: Array<Bitmap?> = emptyArray()
+    var evenIdxPoolScratch: IntArray = IntArray(0)
+    var oddIdxPoolScratch: IntArray = IntArray(0)
+    var washBgBottomPx: Int = -1
+    var washBgArgb: Int = 0
+    var washBgSeedArgb: Int = 0
+    var washBgModeOrd: Int = -1
+    var washBgIsLight: Boolean = false
+    var washBgShader: AndroidLinearGradient? = null
+}
+
+/**
  * 56 槽位预烘焙双色/三色 LUT 瀑布流瓷砖缓存与斜向动态封面瀑布 / 离屏背景渲染引擎。
  * 由 [CoverAssetCache] 对外门面直接委托调用，严格保留零逐帧 CPU 模糊与 56 槽位冷暖双主题命中策略。
  */
@@ -506,6 +525,7 @@ internal object AmbientWaterfallRenderer {
         skipScrimOverlay: Boolean = false,
         useAgslObsidianSkylight: Boolean = false,
         useAgslHalftone: Boolean = false,
+        scratch: WaterfallDrawScratch? = null,
     ) {
         val bgArgb = bgColor.toArgb()
         val useStyledStage = washSeedColor != Color.Unspecified
@@ -517,7 +537,11 @@ internal object AmbientWaterfallRenderer {
         // auroraWave (max 0.664) crests NEVER expose Layer 1's bottom edge while minimizing pixel fill.
         val waterfallBottomY = h * if (useStyledStage) 0.675f else 0.56f
         val bottomPx = waterfallBottomY.roundToInt()
-        val clearPaint = if (useCompactTiles) swClearPaint else hwClearPaint
+        val clearPaint = when {
+            scratch != null -> scratch.clearPaint
+            useCompactTiles -> swClearPaint
+            else -> hwClearPaint
+        }
         val gradientLutEntry = if (useStyledStage && isGradientMapMode && useAgslGradientMap) {
             resolveWaterfallGradientLutEntry(washSeedColor, filterMode, isLight)
         } else {
@@ -536,16 +560,25 @@ internal object AmbientWaterfallRenderer {
                 clearPaint.color = gradientLutEntry.neutralBgArgb
                 canvas.drawRect(0f, 0f, w, waterfallBottomY + 2f, clearPaint)
             } else if (isGradientMapMode) {
-                var washBgShader = if (useCompactTiles) cachedSwWashBgShader else cachedHwWashBgShader
-                val washBgHit = if (useCompactTiles) {
-                    washBgShader != null &&
+                var washBgShader = when {
+                    scratch != null -> scratch.washBgShader
+                    useCompactTiles -> cachedSwWashBgShader
+                    else -> cachedHwWashBgShader
+                }
+                val washBgHit = when {
+                    scratch != null -> washBgShader != null &&
+                        scratch.washBgBottomPx == bottomPx &&
+                        scratch.washBgArgb == bgArgb &&
+                        scratch.washBgSeedArgb == washSeedArgb &&
+                        scratch.washBgModeOrd == modeOrd &&
+                        scratch.washBgIsLight == isLight
+                    useCompactTiles -> washBgShader != null &&
                         cachedSwWashBgBottomPx == bottomPx &&
                         cachedSwWashBgArgb == bgArgb &&
                         cachedSwWashBgSeedArgb == washSeedArgb &&
                         cachedSwWashBgModeOrd == modeOrd &&
                         cachedSwWashBgIsLight == isLight
-                } else {
-                    washBgShader != null &&
+                    else -> washBgShader != null &&
                         cachedHwWashBgBottomPx == bottomPx &&
                         cachedHwWashBgArgb == bgArgb &&
                         cachedHwWashBgSeedArgb == washSeedArgb &&
@@ -568,7 +601,14 @@ internal object AmbientWaterfallRenderer {
                         waterfallWashBackdropStops,
                         AndroidShader.TileMode.CLAMP,
                     )
-                    if (useCompactTiles) {
+                    if (scratch != null) {
+                        scratch.washBgBottomPx = bottomPx
+                        scratch.washBgArgb = bgArgb
+                        scratch.washBgSeedArgb = washSeedArgb
+                        scratch.washBgModeOrd = modeOrd
+                        scratch.washBgIsLight = isLight
+                        scratch.washBgShader = washBgShader
+                    } else if (useCompactTiles) {
                         cachedSwWashBgBottomPx = bottomPx
                         cachedSwWashBgArgb = bgArgb
                         cachedSwWashBgSeedArgb = washSeedArgb
@@ -618,8 +658,16 @@ internal object AmbientWaterfallRenderer {
 
         if (bookIds.isEmpty()) return
 
-        val bitmapPaint = if (useCompactTiles) swBitmapPaint else hwBitmapPaint
-        val dstRectF = if (useCompactTiles) swDstRectF else hwDstRectF
+        val bitmapPaint = when {
+            scratch != null -> scratch.bitmapPaint
+            useCompactTiles -> swBitmapPaint
+            else -> hwBitmapPaint
+        }
+        val dstRectF = when {
+            scratch != null -> scratch.dstRectF
+            useCompactTiles -> swDstRectF
+            else -> hwDstRectF
+        }
         bitmapPaint.colorFilter = if (useStyledStage && !useAgslGradientMap && !useAgslObsidianSkylight && !useAgslHalftone) {
             resolveWaterfallColorFilter(washSeedColor, filterMode, isLight)
         } else {
@@ -662,17 +710,27 @@ internal object AmbientWaterfallRenderer {
         // NEVER changes `pool.size` / `stagger` and NEVER reshuffles the other 47 covers on Tab 0!
         // Reuse per-path scratch arrays to avoid per-frame array allocations at 37fps.
         val bookCount = bookIds.size
-        val slotBmps: Array<Bitmap?> = if (useCompactTiles) {
-            if (swSlotBmpsScratch.size < bookCount) {
-                arrayOfNulls<Bitmap>(bookCount).also { swSlotBmpsScratch = it }
-            } else {
-                swSlotBmpsScratch
+        val slotBmps: Array<Bitmap?> = when {
+            scratch != null -> {
+                if (scratch.slotBmpsScratch.size < bookCount) {
+                    arrayOfNulls<Bitmap>(bookCount).also { scratch.slotBmpsScratch = it }
+                } else {
+                    scratch.slotBmpsScratch
+                }
             }
-        } else {
-            if (hwSlotBmpsScratch.size < bookCount) {
-                arrayOfNulls<Bitmap>(bookCount).also { hwSlotBmpsScratch = it }
-            } else {
-                hwSlotBmpsScratch
+            useCompactTiles -> {
+                if (swSlotBmpsScratch.size < bookCount) {
+                    arrayOfNulls<Bitmap>(bookCount).also { swSlotBmpsScratch = it }
+                } else {
+                    swSlotBmpsScratch
+                }
+            }
+            else -> {
+                if (hwSlotBmpsScratch.size < bookCount) {
+                    arrayOfNulls<Bitmap>(bookCount).also { hwSlotBmpsScratch = it }
+                } else {
+                    hwSlotBmpsScratch
+                }
             }
         }
         var anyLoaded = false
@@ -693,34 +751,52 @@ internal object AmbientWaterfallRenderer {
         val useParityPools = bookCount >= 4
         val evenPoolCount = if (useParityPools) (bookCount + 1) / 2 else 0
         val oddPoolCount = if (useParityPools) bookCount / 2 else 0
-        val evenIdxPool: IntArray = if (!useParityPools) {
-            IntArray(0)
-        } else if (useCompactTiles) {
-            if (swEvenIdxPoolScratch.size < evenPoolCount) {
-                IntArray(evenPoolCount) { it * 2 }.also { swEvenIdxPoolScratch = it }
-            } else {
-                swEvenIdxPoolScratch
+        val evenIdxPool: IntArray = when {
+            !useParityPools -> IntArray(0)
+            scratch != null -> {
+                if (scratch.evenIdxPoolScratch.size < evenPoolCount) {
+                    IntArray(evenPoolCount) { it * 2 }.also { scratch.evenIdxPoolScratch = it }
+                } else {
+                    scratch.evenIdxPoolScratch
+                }
             }
-        } else {
-            if (hwEvenIdxPoolScratch.size < evenPoolCount) {
-                IntArray(evenPoolCount) { it * 2 }.also { hwEvenIdxPoolScratch = it }
-            } else {
-                hwEvenIdxPoolScratch
+            useCompactTiles -> {
+                if (swEvenIdxPoolScratch.size < evenPoolCount) {
+                    IntArray(evenPoolCount) { it * 2 }.also { swEvenIdxPoolScratch = it }
+                } else {
+                    swEvenIdxPoolScratch
+                }
+            }
+            else -> {
+                if (hwEvenIdxPoolScratch.size < evenPoolCount) {
+                    IntArray(evenPoolCount) { it * 2 }.also { hwEvenIdxPoolScratch = it }
+                } else {
+                    hwEvenIdxPoolScratch
+                }
             }
         }
-        val oddIdxPool: IntArray = if (!useParityPools) {
-            IntArray(0)
-        } else if (useCompactTiles) {
-            if (swOddIdxPoolScratch.size < oddPoolCount) {
-                IntArray(oddPoolCount) { it * 2 + 1 }.also { swOddIdxPoolScratch = it }
-            } else {
-                swOddIdxPoolScratch
+        val oddIdxPool: IntArray = when {
+            !useParityPools -> IntArray(0)
+            scratch != null -> {
+                if (scratch.oddIdxPoolScratch.size < oddPoolCount) {
+                    IntArray(oddPoolCount) { it * 2 + 1 }.also { scratch.oddIdxPoolScratch = it }
+                } else {
+                    scratch.oddIdxPoolScratch
+                }
             }
-        } else {
-            if (hwOddIdxPoolScratch.size < oddPoolCount) {
-                IntArray(oddPoolCount) { it * 2 + 1 }.also { hwOddIdxPoolScratch = it }
-            } else {
-                hwOddIdxPoolScratch
+            useCompactTiles -> {
+                if (swOddIdxPoolScratch.size < oddPoolCount) {
+                    IntArray(oddPoolCount) { it * 2 + 1 }.also { swOddIdxPoolScratch = it }
+                } else {
+                    swOddIdxPoolScratch
+                }
+            }
+            else -> {
+                if (hwOddIdxPoolScratch.size < oddPoolCount) {
+                    IntArray(oddPoolCount) { it * 2 + 1 }.also { hwOddIdxPoolScratch = it }
+                } else {
+                    hwOddIdxPoolScratch
+                }
             }
         }
 

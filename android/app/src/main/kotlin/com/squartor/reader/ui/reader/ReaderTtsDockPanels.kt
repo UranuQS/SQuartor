@@ -198,8 +198,6 @@ internal fun ReaderTtsSettingsPanel(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(30.dp)
-                            .clip(CircleShape)
-                            .background(glass.solidOrb)
                             .glassPressable(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -211,7 +209,9 @@ internal fun ReaderTtsSettingsPanel(
                                 haptic = null,
                                 isDarkSurface = glass.dark,
                                 contentDescription = "展开全屏听书",
-                            ),
+                            )
+                            .clip(CircleShape)
+                            .background(glass.solidOrb),
                     ) {
                         Icon(
                             imageVector = SquartorIcons.OpenInFull,
@@ -226,8 +226,6 @@ internal fun ReaderTtsSettingsPanel(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(CircleShape)
-                        .background(glass.solidOrb)
                         .glassPressable(
                             onClick = onClose,
                             shape = CircleShape,
@@ -236,7 +234,9 @@ internal fun ReaderTtsSettingsPanel(
                             haptic = HapticFeedbackType.TextHandleMove,
                             isDarkSurface = glass.dark,
                             contentDescription = "关闭听书面板",
-                        ),
+                        )
+                        .clip(CircleShape)
+                        .background(glass.solidOrb),
                 ) {
                     Icon(
                         imageVector = SquartorIcons.Close,
@@ -258,8 +258,6 @@ internal fun ReaderTtsSettingsPanel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(width = 48.dp, height = 40.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidCard)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -271,7 +269,9 @@ internal fun ReaderTtsSettingsPanel(
                         haptic = null,
                         isDarkSurface = glass.dark,
                         contentDescription = "上一句",
-                    ),
+                    )
+                    .clip(CircleShape)
+                    .background(glass.solidCard),
             ) {
                 Icon(
                     imageVector = SquartorIcons.SkipPrevious,
@@ -287,8 +287,6 @@ internal fun ReaderTtsSettingsPanel(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidSelectedFill)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -300,7 +298,9 @@ internal fun ReaderTtsSettingsPanel(
                         haptic = null,
                         isDarkSurface = glass.dark,
                         contentDescription = if (ttsState.isPlaying) "暂停听书" else "开始听书",
-                    ),
+                    )
+                    .clip(CircleShape)
+                    .background(glass.solidSelectedFill),
             ) {
                 Icon(
                     imageVector = if (ttsState.isPlaying) SquartorIcons.Pause else SquartorIcons.PlayArrow,
@@ -326,8 +326,6 @@ internal fun ReaderTtsSettingsPanel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(width = 48.dp, height = 40.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidCard)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -339,7 +337,9 @@ internal fun ReaderTtsSettingsPanel(
                         haptic = null,
                         isDarkSurface = glass.dark,
                         contentDescription = "下一句",
-                    ),
+                    )
+                    .clip(CircleShape)
+                    .background(glass.solidCard),
             ) {
                 Icon(
                     imageVector = SquartorIcons.SkipNext,
@@ -412,8 +412,6 @@ internal fun ReaderTtsSettingsPanel(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .clip(CircleShape)
-                            .background(if (selected) glass.solidSelectedFill else glass.solidCard)
                             .glassPressable(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -425,6 +423,8 @@ internal fun ReaderTtsSettingsPanel(
                                 haptic = null,
                                 isDarkSurface = glass.dark,
                             )
+                            .clip(CircleShape)
+                            .background(if (selected) glass.solidSelectedFill else glass.solidCard)
                             .padding(vertical = 5.dp),
                     ) {
                         Text(
@@ -464,8 +464,6 @@ internal fun ReaderTtsSettingsPanel(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .clip(CircleShape)
-                            .background(if (active) glass.solidSelectedFill else glass.solidCard)
                             .glassPressable(
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -477,6 +475,8 @@ internal fun ReaderTtsSettingsPanel(
                                 haptic = null,
                                 isDarkSurface = glass.dark,
                             )
+                            .clip(CircleShape)
+                            .background(if (active) glass.solidSelectedFill else glass.solidCard)
                             .padding(vertical = 6.dp),
                     ) {
                         Text(
@@ -509,8 +509,6 @@ internal fun ReaderTtsSettingsPanel(
                     val isDefault = ttsState.selectedVoiceName == null
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (isDefault) glass.solidSelectedFill else glass.solidCard)
                             .glassPressable(
                                 onClick = { onSelectVoice(null) },
                                 shape = CircleShape,
@@ -519,6 +517,8 @@ internal fun ReaderTtsSettingsPanel(
                                 haptic = HapticFeedbackType.TextHandleMove,
                                 isDarkSurface = glass.dark,
                             )
+                            .clip(CircleShape)
+                            .background(if (isDefault) glass.solidSelectedFill else glass.solidCard)
                             .padding(horizontal = 11.dp, vertical = 6.dp),
                     ) {
                         Text(
@@ -532,8 +532,6 @@ internal fun ReaderTtsSettingsPanel(
                         val active = ttsState.selectedVoiceName == voice.name
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) glass.solidSelectedFill else glass.solidCard)
                                 .glassPressable(
                                     onClick = { onSelectVoice(voice.name) },
                                     shape = CircleShape,
@@ -542,6 +540,8 @@ internal fun ReaderTtsSettingsPanel(
                                     haptic = HapticFeedbackType.TextHandleMove,
                                     isDarkSurface = glass.dark,
                                 )
+                                .clip(CircleShape)
+                                .background(if (active) glass.solidSelectedFill else glass.solidCard)
                                 .padding(horizontal = 11.dp, vertical = 6.dp),
                         ) {
                             Text(
@@ -592,8 +592,6 @@ internal fun ReaderTtsSettingsPanel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .height(36.dp)
-                    .clip(CircleShape)
-                    .background(glass.solidCard)
                     .glassPressable(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -605,6 +603,8 @@ internal fun ReaderTtsSettingsPanel(
                         haptic = null,
                         isDarkSurface = glass.dark,
                     )
+                    .clip(CircleShape)
+                    .background(glass.solidCard)
                     .padding(horizontal = 16.dp),
             ) {
                 Text(

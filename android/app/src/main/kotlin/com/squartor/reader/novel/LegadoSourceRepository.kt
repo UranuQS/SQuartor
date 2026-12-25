@@ -175,6 +175,29 @@ class LegadoSourceRepository internal constructor(
             .orEmpty()
     }
 
+    internal fun buildSavedSeedCookieHeader(sourceUrl: String, targetUrl: String = sourceUrl): String {
+        var merged = ""
+        val loginHeader = findSavedLoginHeader(sourceUrl)
+        if (loginHeader.isNotBlank()) {
+            val savedCookie = LegadoRuleEngine.parseSourceHeaders(loginHeader).entries
+                .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
+                ?.value
+                .orEmpty()
+            if (savedCookie.isNotBlank()) {
+                merged = LegadoSilentWebAuthRefresher.mergeCookieHeaders(merged, savedCookie)
+            }
+        }
+        for (u in listOf(sourceUrl, targetUrl).distinct()) {
+            if (u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)) {
+                val storeCookie = cookieStore.buildCookieHeader(u).orEmpty()
+                if (storeCookie.isNotBlank()) {
+                    merged = LegadoSilentWebAuthRefresher.mergeCookieHeaders(merged, storeCookie)
+                }
+            }
+        }
+        return merged
+    }
+
     internal fun effectiveSourceHeaders(src: LegadoBookSource): Map<String, String> {
         val merged = linkedMapOf<String, String>()
         LegadoRuleEngine.parseSourceHeaders(src.header).forEach { (k, v) ->
@@ -469,6 +492,31 @@ class LegadoSourceRepository internal constructor(
         if (hasWebStorageSession) return true
         if (sourceUrl.startsWith("http", ignoreCase = true) && cookieStore.getCookies(sourceUrl).isNotEmpty()) return true
         return false
+    }
+
+    suspend fun reLoginSource(sourceUrl: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        val src = findSource(sourceUrl)
+            ?: return@withContext Result.failure(IllegalStateException("找不到对应轻小说书源"))
+        val rawLoginUrl = src.loginUrl.trim()
+        val isJsLogin = rawLoginUrl.startsWith("@js:", ignoreCase = true) ||
+            rawLoginUrl.startsWith("<js>", ignoreCase = true) ||
+            rawLoginUrl.contains("function login") ||
+            rawLoginUrl.contains("source.") ||
+            rawLoginUrl.contains("java.")
+        val savedInfo = findSavedLoginInfo(src.bookSourceUrl)
+        if (isJsLogin && savedInfo.isNotEmpty()) {
+            val res = executeSourceLogin(src.bookSourceUrl, savedInfo)
+            return@withContext res.fold(
+                onSuccess = { Result.success(true) },
+                onFailure = { Result.failure(it) },
+            )
+        }
+        val key = canonicalSourceKey(src.bookSourceUrl).ifBlank { src.bookSourceUrl }
+        lastSilentRefreshAtMs.remove(key)
+        val refreshed = runCatching {
+            trySilentRefreshCredentials(src, forceWebView = true)
+        }.getOrDefault(false)
+        Result.success(refreshed)
     }
 
     suspend fun executeSourceLogin(

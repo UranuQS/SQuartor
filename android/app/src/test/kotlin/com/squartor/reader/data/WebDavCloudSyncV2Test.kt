@@ -889,4 +889,194 @@ class WebDavCloudSyncV2Test {
         assertEquals("败犬女主新合集", mergedNewer.books.single().seriesOverride)
         assertEquals(1, mergedNewer.books.single().seriesOrder)
     }
+
+    @Test
+    fun deletedOnlineComic_tombstoneBlocksColdStartResurrectionAndAllowsLaterReAdd() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val repo = BookRepository(app)
+        val baseTime = System.currentTimeMillis() - 300_000L
+
+        val onlineComic = BookEntry(
+            id = "comic-uuid-8888",
+            title = "妖怪与我",
+            author = "ふに・与9",
+            format = BookFormat.webComic,
+            bookDir = "",
+            sourcePath = "webcomic://komiic/12345",
+            importedAtMillis = baseTime,
+            lastReadAtMillis = baseTime + 10_000L,
+            chapters = listOf(ReaderChapter("卷01", "ep1", "ep1")),
+            remoteComicMeta = RemoteComicMeta(
+                sourceKey = "komiic",
+                sourceName = "Komiic",
+                comicId = "12345",
+                coverUrl = "https://example.invalid/cover.jpg",
+            ),
+        )
+        val staleCloudPayload = repo.buildCloudSyncPayload(
+            books = listOf(onlineComic),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = baseTime + 20_000L,
+        )
+
+        // 1. User deletes the online comic locally -> tombstone persisted on disk
+        val deletedAt = baseTime + 60_000L
+        val recordedTombstones = repo.recordDeletedBookTombstones(listOf(onlineComic), deletedAt)
+        assertTrue(recordedTombstones.containsKey("comic:komiic|12345"))
+        val reloadedTombstones = repo.loadDeletedBookTombstones()
+        assertEquals(deletedAt, reloadedTombstones["comic:komiic|12345"])
+
+        // 2. Cold-start WebDAV auto-download pulls stale cloud snapshot containing the deleted comic:
+        //    MUST NOT resurrect the deleted online comic onto Shelf!
+        val afterColdStart = repo.mergeCloudSyncPayload(
+            payload = staleCloudPayload,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            preferRemoteSettings = false,
+            localDeletedBookTombstones = reloadedTombstones,
+        )
+        assertTrue("Deleted online comic must not resurrect on cold-start WebDAV merge", afterColdStart.books.isEmpty())
+        assertFalse(afterColdStart.booksChanged)
+
+        // 3. Uploading with tombstones propagates deletion cleanly to a second device with older activity
+        val syncedPayloadWithTombstone = repo.buildCloudSyncPayload(
+            books = emptyList(),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = deletedAt + 5_000L,
+            deletedBookTombstones = reloadedTombstones,
+        )
+        assertTrue(syncedPayloadWithTombstone.has("deletedBooks"))
+        val deviceBMerge = repo.mergeCloudSyncPayload(
+            payload = syncedPayloadWithTombstone,
+            localBooks = listOf(onlineComic),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            preferRemoteSettings = false,
+            localDeletedBookTombstones = emptyMap(),
+        )
+        assertTrue("Remote newer tombstone must remove stale online comic on Device B", deviceBMerge.books.isEmpty())
+        assertTrue(deviceBMerge.booksChanged)
+
+        // 4. User later intentionally re-adds the same online comic (newer timestamp + cleared tombstone):
+        //    book MUST survive cloud merge and clear stale tombstone!
+        val reAddedComic = onlineComic.copy(
+            id = "comic-uuid-9999",
+            importedAtMillis = deletedAt + 60_000L,
+            lastReadAtMillis = null,
+        )
+        repo.clearDeletedBookTombstones(listOf(reAddedComic))
+        assertTrue(repo.loadDeletedBookTombstones().isEmpty())
+        val afterReAddMerge = repo.mergeCloudSyncPayload(
+            payload = syncedPayloadWithTombstone,
+            localBooks = listOf(reAddedComic),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            preferRemoteSettings = false,
+            localDeletedBookTombstones = emptyMap(),
+        )
+        assertEquals(1, afterReAddMerge.books.size)
+        assertEquals("comic-uuid-9999", afterReAddMerge.books.single().id)
+        assertFalse(afterReAddMerge.deletedBookTombstones.containsKey("comic:komiic|12345"))
+    }
+
+    @Test
+    fun perFieldStyleMerge_keepsIndependentChangesOnBothDevicesAndIgnoresUntouchedDefaults() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val repo = BookRepository(app)
+
+        // Device A configured custom reading layout + glass blur + online comic extension at T=1000..2000
+        val remoteStyle = ReadingStyle(
+            fontSize = 24f,
+            glassBlurLevel = 0.25f,
+            onlineComicExtensionEnabled = true,
+            seriesDrawerGridMode = false,
+            statsGroupBySeries = true,
+        )
+        val remotePayload = repo.buildCloudSyncPayload(
+            books = emptyList(),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            style = remoteStyle,
+            styleUpdatedAtMillis = 2_000L,
+            styleFieldTimestamps = mapOf(
+                "fontSize" to 1_500L,
+                "glassBlurLevel" to 1_800L,
+                "onlineComicExtensionEnabled" to 2_000L,
+                "seriesDrawerGridMode" to 1_700L,
+                "statsGroupBySeries" to 1_700L,
+            ),
+        )
+
+        // Device B is freshly installed and ONLY toggled brightnessMode at T=5000 (later than remote!)
+        val localStyle = ReadingStyle(brightnessMode = com.squartor.reader.model.AppBrightnessMode.dark)
+        repo.saveStyle(localStyle, updatedAtMillis = 5_000L, touchTimestamp = true)
+        val localFieldTs = repo.loadStyleFieldTimestamps()
+        assertEquals(5_000L, localFieldTs["brightnessMode"])
+        assertNull("Untouched default fontSize must not be stamped", localFieldTs["fontSize"])
+
+        val merged = repo.mergeCloudSyncPayload(
+            payload = remotePayload,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localStyle = localStyle,
+            localStyleUpdatedAtMillis = 5_000L,
+            localStyleFieldTimestamps = localFieldTs,
+            preferRemoteSettings = false,
+        )
+
+        assertTrue(merged.styleChanged)
+        val resultStyle = requireNotNull(merged.style)
+        // Local newer toggle MUST survive
+        assertEquals(com.squartor.reader.model.AppBrightnessMode.dark, resultStyle.brightnessMode)
+        // Remote settings on untouched fields MUST sync over
+        assertEquals(24f, resultStyle.fontSize, 0.01f)
+        assertEquals(0.25f, resultStyle.glassBlurLevel, 0.01f)
+        assertTrue(resultStyle.onlineComicExtensionEnabled)
+        assertFalse(resultStyle.seriesDrawerGridMode)
+        assertTrue(resultStyle.statsGroupBySeries)
+        assertEquals(5_000L, merged.styleFieldTimestamps["brightnessMode"])
+        assertEquals(1_500L, merged.styleFieldTimestamps["fontSize"])
+    }
+
+    @Test
+    fun renderPerfLabCloudSync_mergesPerFieldLastWriteWins() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        com.squartor.reader.ui.glass.RenderPerfLabState.updateWaterfallMode(
+            app,
+            com.squartor.reader.ui.glass.LabWaterfallMode.Static,
+        )
+        val remote = JSONObject().apply {
+            put("show_fps_hud", true)
+            put("waterfall_mode", com.squartor.reader.ui.glass.LabWaterfallMode.Off.name)
+            put("hero_card_mode", com.squartor.reader.ui.glass.LabHeroCardRenderMode.FastFrostedBlit.name)
+            put(
+                "fieldTimestamps",
+                JSONObject().apply {
+                    put("show_fps_hud", System.currentTimeMillis() + 50_000L)
+                    put("waterfall_mode", 1_000L) // older than local
+                    put("hero_card_mode", System.currentTimeMillis() + 50_000L)
+                },
+            )
+        }
+        val changed = com.squartor.reader.ui.glass.RenderPerfLabState.importCloudSyncJson(
+            app,
+            remote,
+            overwriteAll = false,
+        )
+        assertTrue(changed)
+        assertTrue(com.squartor.reader.ui.glass.RenderPerfLabState.showFpsHud)
+        assertEquals(
+            com.squartor.reader.ui.glass.LabHeroCardRenderMode.FastFrostedBlit,
+            com.squartor.reader.ui.glass.RenderPerfLabState.heroCardMode,
+        )
+        // Older remote waterfall_mode must not overwrite newer local value
+        assertEquals(
+            com.squartor.reader.ui.glass.LabWaterfallMode.Static,
+            com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode,
+        )
+    }
 }

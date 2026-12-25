@@ -56,9 +56,11 @@ internal val LocalSettingsHostBridge = compositionLocalOf<SettingsHostBridge?> {
 
 internal enum class SettingsSubPage(val title: String) {
     Appearance("外观与材质"),
+    Reading("阅读与排版"),
     RenderPerfLab("渲染与性能实验室"),
     Audiobook("听书与语音"),
     ComicSources("扩展与书源"),
+    ContentBlocking("内容屏蔽"),
     Storage("存储空间"),
     CloudSync("同步与备份"),
     About("关于 SQuartor"),

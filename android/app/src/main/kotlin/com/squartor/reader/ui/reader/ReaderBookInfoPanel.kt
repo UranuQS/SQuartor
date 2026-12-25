@@ -138,6 +138,7 @@ internal fun ReaderBookInfoSheet(
     readerPalette: ReaderPalette,
     style: ReadingStyle,
     backdrop: GlassSceneBackdrop?,
+    isSheetVisible: Boolean = true,
     onRatingChange: (Float) -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenSeries: (() -> Unit)?,
@@ -263,6 +264,14 @@ internal fun ReaderBookInfoSheet(
     }
 
     var synopsisExpanded by remember(book.id) { mutableStateOf(false) }
+    LaunchedEffect(isSheetVisible) {
+        if (!isSheetVisible) {
+            synopsisExpanded = false
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                listState.scrollToItem(0)
+            }
+        }
+    }
 
     val latestPullOffsetProvider by rememberUpdatedState(pullOffsetYProvider)
     val latestOnPullDownDelta by rememberUpdatedState(onPullDownDelta)
@@ -450,8 +459,6 @@ internal fun ReaderBookInfoSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(glass.solidCard)
                                     .glassPressable(
                                         onClick = onOpenSeries,
                                         shape = CircleShape,
@@ -459,6 +466,8 @@ internal fun ReaderBookInfoSheet(
                                         haptic = HapticFeedbackType.TextHandleMove,
                                         isDarkSurface = glass.dark,
                                     )
+                                    .clip(CircleShape)
+                                    .background(glass.solidCard)
                                     .padding(start = 11.dp, top = 5.dp, end = 7.dp, bottom = 5.dp),
                             ) {
                                 Icon(
@@ -513,8 +522,6 @@ internal fun ReaderBookInfoSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(glass.solidSelectedFill)
                                             .glassPressable(
                                                 onClick = onRestartReading,
                                                 shape = CircleShape,
@@ -522,6 +529,8 @@ internal fun ReaderBookInfoSheet(
                                                 haptic = HapticFeedbackType.TextHandleMove,
                                                 isDarkSurface = glass.dark,
                                             )
+                                            .clip(CircleShape)
+                                            .background(glass.solidSelectedFill)
                                             .padding(horizontal = 9.dp, vertical = 3.dp),
                                     ) {
                                         Icon(
@@ -576,7 +585,7 @@ internal fun ReaderBookInfoSheet(
                             if (remainPages > 0) "漫画 / 图集 · 剩余 $remainPages 页" else "漫画 / 图集 · 已读至末页"
                         } else if (isWebNovelBook && totalChars <= 0) {
                             val remainChapters = (book.chapters.size - currentChapterIndex - 1).coerceAtLeast(0)
-                            if (remainChapters > 0) "在线轻小说 · 剩余 $remainChapters 章" else "在线轻小说 · 已读至末章"
+                            if (remainChapters > 0) "${book.formatLabel} · 剩余 $remainChapters 章" else "${book.formatLabel} · 已读至末章"
                         } else if (!canEstimateSpeed) {
                             "再读一会儿开始估算阅读速度"
                         } else {
@@ -655,7 +664,7 @@ internal fun ReaderBookInfoSheet(
                             BookMetricColumn(
                                 value = "${book.chapters.size} 章",
                                 label = "全书章节",
-                                caption = "在线轻小说",
+                                caption = book.formatLabel,
                                 glass = glass,
                                 modifier = Modifier.weight(1f),
                             )
@@ -687,15 +696,15 @@ internal fun ReaderBookInfoSheet(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(synopsisShape)
-                                        .background(glass.solidCard)
                                         .glassPressable(
                                             onClick = { synopsisExpanded = !synopsisExpanded },
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = synopsisShape,
                                             tier = GlassPressTier.Row,
                                             haptic = HapticFeedbackType.TextHandleMove,
                                             isDarkSurface = glass.dark,
                                         )
+                                        .clip(synopsisShape)
+                                        .background(glass.solidCard)
                                         .animateContentSize(
                                             animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
                                         )
@@ -903,8 +912,6 @@ internal fun ReaderBookInfoSheet(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(38.dp)
-                                .clip(CircleShape)
-                                .background(glass.solidOrb)
                                 .glassPressable(
                                     onClick = onEditBookInfo,
                                     shape = CircleShape,
@@ -912,7 +919,9 @@ internal fun ReaderBookInfoSheet(
                                     haptic = HapticFeedbackType.TextHandleMove,
                                     isDarkSurface = glass.dark,
                                     contentDescription = "编辑书籍信息",
-                                ),
+                                )
+                                .clip(CircleShape)
+                                .background(glass.solidOrb),
                         ) {
                             Icon(
                                 imageVector = SquartorIcons.Edit,

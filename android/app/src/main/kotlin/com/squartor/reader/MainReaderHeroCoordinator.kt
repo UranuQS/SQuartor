@@ -13,6 +13,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -20,6 +21,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +62,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -79,6 +83,98 @@ internal suspend fun ImageBitmap.toPreUploadedHardwareOrSelf(): ImageBitmap {
                     ?: this@toPreUploadedHardwareOrSelf
             }
         }.getOrElse { this@toPreUploadedHardwareOrSelf }
+    }
+}
+
+/**
+ * Lock-free process-wide user interaction & quiet-window gate fed at microsecond 0 from
+ * `MainActivity.dispatchTouchEvent`. Every background GPU readback (`IdleGpuPromoteGate`),
+ * off-screen tab prebake, halftone plate bake, cover decode chunk, and hidden back-face mount
+ * checks this gate so the user's very first tap after cold start owns 100% of Main Thread,
+ * RenderThread, and Adreno GPU with zero mid-gesture stalls.
+ */
+internal object AppInteractionQuietGate {
+    private val isRobolectric: Boolean by lazy {
+        "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)
+    }
+    private val pointerDown = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val quietUntilUptimeMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun extendQuietWindowMs(durationMs: Long) {
+        if (durationMs <= 0L) return
+        val target = android.os.SystemClock.uptimeMillis() + durationMs
+        while (true) {
+            val cur = quietUntilUptimeMs.get()
+            if (cur >= target) break
+            if (quietUntilUptimeMs.compareAndSet(cur, target)) break
+        }
+    }
+
+    fun notifyTouchEvent(ev: android.view.MotionEvent?) {
+        if (ev == null) return
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN,
+            android.view.MotionEvent.ACTION_POINTER_DOWN,
+            -> {
+                pointerDown.set(true)
+                extendQuietWindowMs(850L)
+                com.squartor.reader.ui.reader.MangaHardwareEnhancer.notifyUserTouchState(true)
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                extendQuietWindowMs(650L)
+            }
+            android.view.MotionEvent.ACTION_UP,
+            android.view.MotionEvent.ACTION_CANCEL,
+            -> {
+                pointerDown.set(false)
+                extendQuietWindowMs(750L)
+                com.squartor.reader.ui.reader.MangaHardwareEnhancer.notifyUserTouchState(false)
+            }
+        }
+    }
+
+    fun isInteractionBusy(): Boolean {
+        if (isRobolectric) return false
+        if (pointerDown.get()) return true
+        return android.os.SystemClock.uptimeMillis() < quietUntilUptimeMs.get()
+    }
+
+    suspend fun awaitQuiet(
+        pollIntervalMs: Long = 80L,
+        extraReady: () -> Boolean = { true },
+    ) {
+        if (isRobolectric) return
+        while (isInteractionBusy() || !extraReady()) {
+            kotlinx.coroutines.delay(pollIntervalMs)
+        }
+    }
+
+    internal fun resetForTest() {
+        pointerDown.set(false)
+        quietUntilUptimeMs.set(0L)
+    }
+}
+
+/**
+ * Process-wide idle gate serializing off-flight `GraphicsLayer.toImageBitmap()` GPU->CPU readbacks
+ * across Home, Detail, Bottom PreBlur, Flip Cache, and Tabs so two captures NEVER pile onto HWUI's
+ * singleton `RenderThread` simultaneously, and yielding 1 VSync after each capture so interactive
+ * gestures always win the next frame immediately.
+ */
+internal object IdleGpuPromoteGate {
+    private val mutex = Mutex()
+
+    suspend fun <T> withLockYieldingFrame(
+        stillIdle: () -> Boolean,
+        block: suspend () -> T?,
+    ): T? {
+        if (AppInteractionQuietGate.isInteractionBusy() || !stillIdle()) return null
+        return mutex.withLock {
+            if (AppInteractionQuietGate.isInteractionBusy() || !stillIdle()) return@withLock null
+            val res = block()
+            androidx.compose.runtime.withFrameNanos { }
+            res
+        }
     }
 }
 
@@ -135,6 +231,7 @@ internal class MainReaderHeroState(
     val launchAnnotationJumpTargetState: MutableState<AnnotationJumpTarget?>,
     val launchedChapterOverrideState: MutableState<Pair<String, Int>?>,
     val openSessionNonceState: MutableIntState,
+    val parentDetailLaunchId: MutableLongState,
     val launchOriginTabState: MutableIntState,
     val launchRestingSlotAlphaState: MutableFloatState,
     val retiringHeroFlights: SnapshotStateList<RetiringHeroFlight>,
@@ -152,6 +249,7 @@ internal class MainReaderHeroState(
     val heroBackdropDepth: Animatable<Float, AnimationVector1D>,
     val readerContentReveal: Animatable<Float, AnimationVector1D>,
     val doubleBackRetargetAnim: Animatable<Float, AnimationVector1D>,
+    val heroOffscreenCloseAlpha: Animatable<Float, AnimationVector1D>,
     val readerExpandSettledState: MutableState<Boolean>,
     val readerFirstContentReadyState: MutableState<Boolean>,
     val heroMountReaderState: MutableState<Boolean>,
@@ -190,6 +288,7 @@ internal fun rememberMainReaderHeroCoordinator(
     val launchAnnotationJumpTargetState = remember { mutableStateOf<AnnotationJumpTarget?>(null) }
     val launchedChapterOverrideState = remember { mutableStateOf<Pair<String, Int>?>(null) }
     val openSessionNonceState = remember { mutableIntStateOf(0) }
+    val parentDetailLaunchId = remember { mutableLongStateOf(0L) }
     val pendingAnnotationSpecRef = remember { arrayOfNulls<AnnotationHeroCardSpec>(1) }
     val launchOriginTabState = remember { mutableIntStateOf(chromeState.selectedTabState.intValue) }
     val launchRestingSlotAlphaState = remember { mutableFloatStateOf(1f) }
@@ -221,6 +320,7 @@ internal fun rememberMainReaderHeroCoordinator(
     val heroBackdropDepth = remember { Animatable(if (initialHasActiveBook) 1f else 0f) }
     val readerContentReveal = remember { Animatable(if (initialHasActiveBook) 1f else 0f) }
     val doubleBackRetargetAnim = remember { Animatable(0f) }
+    val heroOffscreenCloseAlpha = remember { Animatable(1f) }
     val readerExpandSettledState = remember { mutableStateOf(initialHasActiveBook) }
     val readerFirstContentReadyState = remember { mutableStateOf(initialHasActiveBook) }
     val heroMountReaderState = remember { mutableStateOf(initialHasActiveBook) }
@@ -263,7 +363,12 @@ internal fun rememberMainReaderHeroCoordinator(
                 dupIter.remove()
             }
         }
-        val effectiveStyle = latestStyle.applyOverride(book.readingOverride)
+        val bookIsManga = book.format == com.squartor.reader.model.BookFormat.pdf ||
+            com.squartor.reader.data.BookMangaDetector.isMangaBook(book)
+        val effectiveStyle = latestStyle.effectiveStyleForMedia(
+            isManga = bookIsManga,
+            override = book.readingOverride,
+        )
         val paperBgColor = if (effectiveStyle.readerBackground == ReaderBackgroundId.theme) {
             resolveThemeReaderPalette(effectiveStyle.resolvePalette(isLight = isLight)).background
         } else {
@@ -359,6 +464,7 @@ internal fun rememberMainReaderHeroCoordinator(
             readerFirstContentReadyState.value = false
             heroMountReaderState.value = false
             doubleBackRetargetAnim.snapTo(0f)
+            heroOffscreenCloseAlpha.snapTo(1f)
             if (reclaimed != null) {
                 heroExpandX.snapTo(reclaimed.expandX)
                 heroExpandY.snapTo(reclaimed.expandY)
@@ -507,12 +613,16 @@ internal fun rememberMainReaderHeroCoordinator(
                     chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null
             val liveClosingRect = if (
                 closingId != null &&
-                selectedTabState.intValue == 1 &&
+                chromeState.homeSearchFlipHost.isScrollableBookListActive(selectedTabState.intValue) &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value &&
                 !isOnlineComicDetailOpen
             ) {
-                shelfBookBoundsResolverState.value?.invoke(closingId)?.takeIf { it.width >= 8f && it.height >= 8f }
+                chromeState.homeSearchFlipHost.resolveActiveBookBounds(
+                    bookId = closingId,
+                    selectedTab = selectedTabState.intValue,
+                    fallbackShelfResolver = shelfBookBoundsResolverState.value,
+                )
             } else {
                 null
             }
@@ -596,6 +706,14 @@ internal fun rememberMainReaderHeroCoordinator(
                     isFadeClosingToDetailState.value = false
                 } else if (hasHeroCover) {
                     var cancelledSettledSeriesTail = false
+                    var handoffShelfEarly = false
+                    var handoffShelfOffscreen = false
+                    val trackShelfScrollHandoff = chromeState.homeSearchFlipHost.isScrollableBookListActive(selectedTabState.intValue) &&
+                        !launchedFromSeriesSheetState.value &&
+                        !launchedFromAnnotationZoomState.value &&
+                        !isOnlineComicDetailOpen &&
+                        !showStatsDetailState.value &&
+                        !showImportPageState.value
                     coroutineScope {
                         var retargetTriggered = false
                         var springsJob: Job? = null
@@ -646,9 +764,14 @@ internal fun rememberMainReaderHeroCoordinator(
                                     readerContentReveal.snapTo(0f)
                                 }
                             }
-                            // Tight sub-pixel landing threshold (0.0005f <= ~1.0px even on bottom-row covers at 2400px)
-                            // across ALL cover Hero origins so unmount never teleports the cover by 3–4px.
-                            val closeAxisThreshold = 0.0005f
+                            // Tight sub-pixel landing threshold (0.0005f <= ~1.0px) for normal covers;
+                            // Stats focused card already fills ~80% width, so hand off at 0.006f (~1-2px)
+                            // matching OnlineComicDetailPage instead of lingering ~200ms in an invisible tail.
+                            val closeAxisThreshold = if (launchSlotKindState.value == HeroLandingSlotKind.StatsPosterTile) {
+                                0.006f
+                            } else {
+                                0.0005f
+                            }
                             launch {
                                 runTrackedCloseSpring(
                                     heroExpandX,
@@ -674,12 +797,95 @@ internal fun rememberMainReaderHeroCoordinator(
                                 )
                             }
                         }
+                        val shelfScrollWatcher = if (trackShelfScrollHandoff) {
+                            launch {
+                                val screenH = view.height.toFloat().takeIf { it > 0f }
+                                    ?: (844f * density.density)
+                                val initLive = chromeState.homeSearchFlipHost.resolveActiveBookBounds(
+                                    bookId = closingId,
+                                    selectedTab = selectedTabState.intValue,
+                                    fallbackShelfResolver = shelfBookBoundsResolverState.value,
+                                )
+                                val closeAnchor = initLive ?: validClosingRect
+                                var sawLiveShelfRect = initLive != null
+                                while (springsJob.isActive) {
+                                    androidx.compose.runtime.withFrameNanos { }
+                                    val liveNow = chromeState.homeSearchFlipHost.resolveActiveBookBounds(
+                                        bookId = closingId,
+                                        selectedTab = selectedTabState.intValue,
+                                        fallbackShelfResolver = shelfBookBoundsResolverState.value,
+                                    )
+                                    if (liveNow != null) {
+                                        sawLiveShelfRect = true
+                                    }
+                                    val rectMoved = liveNow != null && (
+                                        kotlin.math.abs(liveNow.top - closeAnchor.top) > 2f ||
+                                            kotlin.math.abs(liveNow.left - closeAnchor.left) > 2f
+                                        )
+                                    val pMax = maxOf(heroExpandX.value, heroExpandY.value)
+                                    if (rectMoved && pMax <= 0.08f) {
+                                        handoffShelfEarly = true
+                                        springsJob.cancel()
+                                        break
+                                    }
+                                    val liveOffscreen = liveNow == null ||
+                                        liveNow.bottom <= 0f ||
+                                        liveNow.top >= screenH
+                                    if (sawLiveShelfRect && liveOffscreen) {
+                                        handoffShelfOffscreen = true
+                                        springsJob.cancel()
+                                        break
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                        val statsFocusExitWatcher = if (
+                            launchSlotKindState.value == HeroLandingSlotKind.StatsPosterTile &&
+                            !isOnlineComicDetailOpen &&
+                            !launchedFromAnnotationZoomState.value &&
+                            !launchedFromSeriesSheetState.value &&
+                            chromeState.sharedTopChromeHost.tab2CameraFocused
+                        ) {
+                            launch {
+                                snapshotFlow { chromeState.sharedTopChromeHost.tab2CameraFocused }
+                                    .first { !it }
+                                val pMax = maxOf(heroExpandX.value, heroExpandY.value)
+                                if (pMax <= 0.14f) {
+                                    handoffShelfEarly = true
+                                } else {
+                                    handoffShelfOffscreen = true
+                                }
+                                springsJob.cancel()
+                            }
+                        } else {
+                            null
+                        }
                         springsJob.join()
+                        shelfScrollWatcher?.cancel()
+                        statsFocusExitWatcher?.cancel()
                         if (!retargetTriggered) {
                             retargetJob.cancel()
                         }
                     }
-                    if (cancelledSettledSeriesTail) {
+                    if (handoffShelfOffscreen) {
+                        coroutineScope {
+                            launch {
+                                heroOffscreenCloseAlpha.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(durationMillis = 75, easing = FastOutSlowInEasing),
+                                )
+                            }
+                            launch {
+                                heroBackdropDepth.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(durationMillis = 75, easing = FastOutSlowInEasing),
+                                )
+                            }
+                        }
+                    }
+                    if (cancelledSettledSeriesTail || handoffShelfEarly || handoffShelfOffscreen) {
                         readerContentReveal.snapTo(0f)
                         heroExpandX.snapTo(0f)
                         heroExpandY.snapTo(0f)
@@ -736,15 +942,25 @@ internal fun rememberMainReaderHeroCoordinator(
             readerFirstContentReadyState.value = false
             heroMountReaderState.value = false
             doubleBackRetargetAnim.snapTo(0f)
+            heroOffscreenCloseAlpha.snapTo(1f)
         }
         }
     }
 
     fun handoffExistingPrimaryIfInterrupting(nextBookId: String) {
+        // Keep the origin through the entire close. A new detail can open before the
+        // retained reader has landed, even when it is a new launch of the same book.
+        val host = chromeState.homeSearchFlipHost
+        parentDetailLaunchId.longValue =
+            if (host.detailPageOverlayContentState.value != null) host.activeDetailLaunchIdState.longValue else 0L
         val prevId = retainedReaderBookIdState.value
         if (prevId != null && prevId != nextBookId) {
-            val liveRect = if (launchOriginTabState.intValue == 1 && selectedTabState.intValue == 1) {
-                shelfBookBoundsResolverState.value?.invoke(prevId)?.takeIf { it.width >= 8f && it.height >= 8f }
+            val liveRect = if (chromeState.homeSearchFlipHost.isScrollableBookListActive(selectedTabState.intValue)) {
+                chromeState.homeSearchFlipHost.resolveActiveBookBounds(
+                    bookId = prevId,
+                    selectedTab = selectedTabState.intValue,
+                    fallbackShelfResolver = shelfBookBoundsResolverState.value,
+                )
             } else {
                 null
             }
@@ -786,7 +1002,20 @@ internal fun rememberMainReaderHeroCoordinator(
         previewOnly: Boolean = false,
         annotationJumpTarget: AnnotationJumpTarget? = null,
     ) {
-        handoffExistingPrimaryIfInterrupting(book.id)
+        val latestBook = viewModel.books.value.firstOrNull { it.id == book.id } ?: book
+        if (latestBook.isCloudOnly) {
+            viewModel.downloadCloudBookAndOpen(latestBook.id) { hydrated ->
+                openBookFromTracker(
+                    book = hydrated,
+                    sourceRect = sourceRect,
+                    slotKind = slotKind,
+                    previewOnly = previewOnly,
+                    annotationJumpTarget = annotationJumpTarget,
+                )
+            }
+            return
+        }
+        handoffExistingPrimaryIfInterrupting(latestBook.id)
         retainedReaderBookIdState.value = book.id
         activeReaderBookIdState.value = book.id
         launchSourceRectState.value = sourceRect
@@ -841,7 +1070,18 @@ internal fun rememberMainReaderHeroCoordinator(
         previewOnly: Boolean = false,
         annotationJumpTarget: AnnotationJumpTarget? = null,
     ) {
-        handoffExistingPrimaryIfInterrupting(book.id)
+        val latestBook = viewModel.books.value.firstOrNull { it.id == book.id } ?: book
+        if (latestBook.isCloudOnly) {
+            viewModel.downloadCloudBookAndOpen(latestBook.id) { hydrated ->
+                openBook(
+                    book = hydrated,
+                    previewOnly = previewOnly,
+                    annotationJumpTarget = annotationJumpTarget,
+                )
+            }
+            return
+        }
+        handoffExistingPrimaryIfInterrupting(latestBook.id)
         val now = SystemClock.uptimeMillis()
         val recentlyTracked = lastTrackedBookIdRef[0] == book.id && (now - lastTrackedTimeMsRef[0]) in 0L..150L
         if (!recentlyTracked) {
@@ -1113,6 +1353,7 @@ internal fun rememberMainReaderHeroCoordinator(
             launchAnnotationJumpTargetState = launchAnnotationJumpTargetState,
             launchedChapterOverrideState = launchedChapterOverrideState,
             openSessionNonceState = openSessionNonceState,
+            parentDetailLaunchId = parentDetailLaunchId,
             launchOriginTabState = launchOriginTabState,
             launchRestingSlotAlphaState = launchRestingSlotAlphaState,
             retiringHeroFlights = retiringHeroFlights,
@@ -1130,6 +1371,7 @@ internal fun rememberMainReaderHeroCoordinator(
             heroBackdropDepth = heroBackdropDepth,
             readerContentReveal = readerContentReveal,
             doubleBackRetargetAnim = doubleBackRetargetAnim,
+            heroOffscreenCloseAlpha = heroOffscreenCloseAlpha,
             readerExpandSettledState = readerExpandSettledState,
             readerFirstContentReadyState = readerFirstContentReadyState,
             heroMountReaderState = heroMountReaderState,

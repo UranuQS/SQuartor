@@ -47,6 +47,8 @@ class StatsAdaptiveChromeHost {
     val focusTransitionActiveState: MutableState<Boolean> = mutableStateOf(false)
     /** Monotonic impulse counter incremented on every wall flip so Dock `+ ↔ ⇄` orb plays a 180° flip impulse. */
     val wallFlipTickState: MutableIntState = mutableIntStateOf(0)
+    /** Monotonic counter bumped whenever Tab 2 internal visual state (period, filter, annotations) changes so TabTransitionOverlay never blits a stale HardwareBitmap. */
+    val visualRevisionState: MutableIntState = mutableIntStateOf(0)
     /** Concise badge summary published for TopLeft pill while viewing `AnnotationsWall` (e.g. `"12 条标注"` / `"全部标注"`). */
     val annotationsSummaryBadgeState: MutableState<String> = mutableStateOf("")
     /** TopRight export action published by `StatsScreen` while viewing `AnnotationsWall`. */
@@ -56,13 +58,22 @@ class StatsAdaptiveChromeHost {
     internal var backFaceSnapshotLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null
     internal var backFaceSnapshotRevision: Int = 0
 
+    /** Optional pre-toggle hook (e.g. snap-settling a lingering Tab slide tail before flipping to AnnotationsWall). */
+    internal var onBeforeToggleWallFace: (() -> Unit)? = null
+
     fun toggleWallFace() {
+        onBeforeToggleWallFace?.invoke()
         wallFaceState.value = if (wallFaceState.value == StatsWallFace.PosterWall) {
             StatsWallFace.AnnotationsWall
         } else {
             StatsWallFace.PosterWall
         }
         wallFlipTickState.intValue++
+        visualRevisionState.intValue++
+    }
+
+    fun bumpVisualRevision() {
+        visualRevisionState.intValue++
     }
 }
 

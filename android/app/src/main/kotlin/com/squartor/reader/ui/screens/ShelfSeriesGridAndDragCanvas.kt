@@ -809,6 +809,7 @@ private fun SeriesModalGridBranch(
                 item(
                     key = SERIES_BENTO_HERO_ITEM_KEY,
                     span = { GridItemSpan(3) },
+                    contentType = "series_bento_hero",
                 ) {
                     val hPadPx = with(gridDensity) { 32.dp.toPx() }
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -877,7 +878,11 @@ private fun SeriesModalGridBranch(
                     }
                 }
                 if (workingBooks.size > 3) {
-                    itemsIndexed(workingBooks.drop(3), key = { _, v -> v.id }) { _, volume ->
+                    itemsIndexed(
+                        items = workingBooks.drop(3),
+                        key = { _, v -> v.id },
+                        contentType = { _, _ -> "series_grid_vol" },
+                    ) { _, volume ->
                         RenderVolumeSlot(
                             volume = volume,
                             isBentoHero = false,
@@ -890,7 +895,11 @@ private fun SeriesModalGridBranch(
                     }
                 }
             } else {
-                itemsIndexed(workingBooks, key = { _, v -> v.id }) { _, volume ->
+                itemsIndexed(
+                    items = workingBooks,
+                    key = { _, v -> v.id },
+                    contentType = { _, _ -> "series_grid_vol" },
+                ) { _, volume ->
                     val isHiddenInSlot = draggedBookId == volume.id || settlingBookId == volume.id
                     RenderVolumeSlot(
                         volume = volume,
@@ -1060,7 +1069,11 @@ private fun SeriesModalListBranch(
                 .fillMaxWidth()
                 .then(topHeaderFadeModifier),
         ) {
-            itemsIndexed(workingBooks, key = { _, volume -> volume.id }) { index, volume ->
+            itemsIndexed(
+                items = workingBooks,
+                key = { _, volume -> volume.id },
+                contentType = { _, _ -> "series_list_vol" },
+            ) { index, volume ->
                 val isHiddenInSlot = draggedBookId == volume.id || settlingBookId == volume.id
                 val isSelected = volume.id in selectedVolumeIds
                 val onCoverPlacedVolume = remember(volume.id, morphState) {

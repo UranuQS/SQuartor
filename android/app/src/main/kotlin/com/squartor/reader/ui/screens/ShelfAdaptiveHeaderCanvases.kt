@@ -6,6 +6,7 @@ import android.graphics.LinearGradient as AndroidLinearGradient
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RectF as AndroidRectF
 import android.graphics.Shader as AndroidShader
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -15,10 +16,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -26,23 +30,32 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.LightWaterfallFilter
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.StageWaterfallBakeRequest
+import com.squartor.reader.ui.glass.StageWaterfallGpuBakeSession
+import com.squartor.reader.ui.glass.StageWaterfallStyleKey
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Wraps [ShelfTiltedCoverWaterfallCanvas] with a Reader-style `-20°` diagonal color-uncover sweep
@@ -69,6 +82,19 @@ internal fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
     var previousSeedColor by remember(shelfKey) { mutableStateOf<Color?>(null) }
     val wipeProgress = remember(shelfKey) { Animatable(1f) }
     val oldClipPath = remember { Path() }
+    // Ping-pong off-thread GPU bake sessions: keeps BOTH the newly revealed waterfall AND the
+    // receding old waterfall on HardwareRenderer-backed HardwareBitmaps throughout the 420ms
+    // diagonal wipe (0 main-RenderThread AGSL RenderEffect fallback during post-reader reorder!).
+    val bakeSessions = remember(shelfKey) {
+        arrayOf(StageWaterfallGpuBakeSession(), StageWaterfallGpuBakeSession())
+    }
+    var activeBakeSlot by remember(shelfKey) { mutableIntStateOf(0) }
+    DisposableEffect(shelfKey) {
+        onDispose {
+            bakeSessions[0].dispose()
+            bakeSessions[1].dispose()
+        }
+    }
 
     LaunchedEffect(shelfKey, washSeedColor, isGradientMapMode, filterMode, palette.isLight) {
         if (washSeedColor == displayedSeedColor) return@LaunchedEffect
@@ -86,9 +112,20 @@ internal fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
             wipeProgress.snapTo(1f)
             return@LaunchedEffect
         }
+        val nextSlot = 1 - activeBakeSlot
         previousSeedColor = displayedSeedColor
+        activeBakeSlot = nextSlot
         displayedSeedColor = washSeedColor
         wipeProgress.snapTo(0f)
+        // Give the off-thread HardwareRenderer worker a tiny window (up to 36ms, typically ~6-10ms)
+        // to produce the first HardwareBitmap for the new seed color BEFORE sweeping the wipe,
+        // avoiding any Frame-0 main-RenderThread AGSL RenderEffect fallback during Shelf reorder!
+        val targetSeedArgb = washSeedColor.toArgb()
+        withTimeoutOrNull(36L) {
+            snapshotFlow {
+                bakeSessions[nextSlot].latestFrameState.value?.styleKey?.seedArgb == targetSeedArgb
+            }.first { it }
+        }
         try {
             wipeProgress.animateTo(
                 targetValue = 1f,
@@ -100,13 +137,14 @@ internal fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
         } finally {
             if (wipeProgress.value >= 0.995f) {
                 previousSeedColor = null
+                bakeSessions[1 - activeBakeSlot].trimMemory()
             }
         }
     }
 
     LaunchedEffect(wipeProgress, previousSeedColor, onWipeFrameBucket) {
         if (previousSeedColor == null || onWipeFrameBucket == null) return@LaunchedEffect
-        snapshotFlow { (wipeProgress.value * 24f).toInt() }
+        snapshotFlow { (wipeProgress.value * 12f).toInt() }
             .distinctUntilChanged()
             .collect { step ->
                 onWipeFrameBucket(10_000 + step)
@@ -114,6 +152,7 @@ internal fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        val oldSeed = previousSeedColor
         // Live NEW colored waterfall revealed cleanly on the left/top-left side of the diagonal seam
         ShelfTiltedCoverWaterfallCanvas(
             shelfScopedBooks = shelfScopedBooks,
@@ -126,10 +165,11 @@ internal fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
             convertToSimplified = convertToSimplified,
             isRobolectric = isRobolectric,
             flowTimeProvider = flowTimeProvider,
+            enableOffThreadGpuBake = true,
+            externalStageGpuSession = bakeSessions[activeBakeSlot],
         )
 
         // Live OLD colored waterfall clipped to the remaining right/bottom-right polygon during the 420ms sweep
-        val oldSeed = previousSeedColor
         if (oldSeed != null && wipeProgress.value < 0.999f) {
             Box(
                 modifier = Modifier
@@ -169,6 +209,8 @@ internal fun ShelfTiltedCoverWaterfallWithDiagonalWipe(
                     convertToSimplified = convertToSimplified,
                     isRobolectric = isRobolectric,
                     flowTimeProvider = flowTimeProvider,
+                    enableOffThreadGpuBake = true,
+                    externalStageGpuSession = bakeSessions[1 - activeBakeSlot],
                 )
             }
         }
@@ -191,6 +233,8 @@ internal fun ShelfTiltedCoverWaterfallCanvas(
     convertToSimplified: Boolean,
     isRobolectric: Boolean,
     flowTimeProvider: () -> Float,
+    enableOffThreadGpuBake: Boolean = true,
+    externalStageGpuSession: StageWaterfallGpuBakeSession? = null,
 ) {
     val isLight = palette.isLight
     val waterfallTick = CoverAssetCache.waterfallVersionTick
@@ -207,6 +251,98 @@ internal fun ShelfTiltedCoverWaterfallCanvas(
     }
     val stageAgslCache = remember { WaterfallStageAgslEffectCache() }
     val obsidianFloorColor = palette.unifiedDarkCanvas
+    val canUseOffThreadGpuStage = enableOffThreadGpuBake &&
+        agslStageModeKey != 0 &&
+        coverBookIds.size >= 4 &&
+        !isRobolectric &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val ownedStageGpuSession = remember(externalStageGpuSession == null) {
+        if (externalStageGpuSession == null) StageWaterfallGpuBakeSession() else null
+    }
+    val stageGpuSession = externalStageGpuSession ?: ownedStageGpuSession!!
+    DisposableEffect(ownedStageGpuSession) {
+        onDispose { ownedStageGpuSession?.dispose() }
+    }
+    var canvasSizePx by remember { mutableStateOf(IntSize.Zero) }
+    val stageDensity = LocalDensity.current.density
+    val stageStyleKey = remember(
+        canUseOffThreadGpuStage,
+        agslStageModeKey,
+        canvasSizePx,
+        isLight,
+        washSeedColor,
+        obsidianFloorColor,
+        canvasBackgroundColor,
+        filterMode,
+        stageDensity,
+    ) {
+        if (!canUseOffThreadGpuStage || canvasSizePx.width <= 2 || canvasSizePx.height <= 2) {
+            null
+        } else {
+            val logicalH = (canvasSizePx.height * 2.0f).roundToInt().coerceAtLeast(canvasSizePx.height)
+            StageWaterfallStyleKey(
+                modeKey = agslStageModeKey,
+                width = canvasSizePx.width,
+                layerHeight = canvasSizePx.height,
+                logicalHeight = logicalH,
+                isLight = isLight,
+                seedArgb = washSeedColor.toArgb(),
+                floorArgb = obsidianFloorColor.toArgb(),
+                bgArgb = canvasBackgroundColor.toArgb(),
+                filterOrd = filterMode.ordinal,
+                densityKey = (stageDensity * 100f).roundToInt(),
+            )
+        }
+    }
+    val waterfallTickState = remember { mutableIntStateOf(waterfallTick) }
+    waterfallTickState.intValue = waterfallTick
+    val latestFlowTimeProvider by rememberUpdatedState(flowTimeProvider)
+    val pagerTransitioningState = com.squartor.reader.ui.glass.LocalPagerTransitioningState.current
+    LaunchedEffect(
+        stageStyleKey,
+        coverBookIds,
+        isLight,
+        washSeedColor,
+        obsidianFloorColor,
+        canvasBackgroundColor,
+        filterMode,
+        isGradientMapMode,
+    ) {
+        val key = stageStyleKey ?: return@LaunchedEffect
+        snapshotFlow {
+            val isTabSliding = pagerTransitioningState?.value == true
+            val needsInit = stageGpuSession.latestFrameState.value?.styleKey != key
+            if (isTabSliding && !needsInit) {
+                null
+            } else {
+                Triple(
+                    waterfallTickState.intValue,
+                    latestFlowTimeProvider(),
+                    needsInit,
+                )
+            }
+        }.distinctUntilChanged().collect { triple ->
+            if (triple == null) return@collect
+            val (tick, flowSec, _) = triple
+            if (tick < 0) return@collect
+            stageGpuSession.submit(
+                StageWaterfallBakeRequest(
+                    styleKey = key,
+                    bookIds = coverBookIds,
+                    versionTick = tick,
+                    flowSeconds = flowSec,
+                    bgColor = canvasBackgroundColor,
+                    washSeedColor = washSeedColor,
+                    floorColor = obsidianFloorColor,
+                    filterMode = filterMode,
+                    isGradientMapMode = isGradientMapMode,
+                    useAgslObsidianSkylight = useAgslObsidianSkylight,
+                    useAgslHalftone = useAgslHalftone,
+                    density = key.densityKey / 100f,
+                ),
+            )
+        }
+    }
 
     val paint = remember {
         AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
@@ -224,13 +360,20 @@ internal fun ShelfTiltedCoverWaterfallCanvas(
     Canvas(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { sz ->
+                if (sz != canvasSizePx) canvasSizePx = sz
+            }
             .graphicsLayer {
-                if (agslStageModeKey == 0) {
+                val curW = size.width.roundToInt().coerceAtLeast(1)
+                val curH = size.height.roundToInt().coerceAtLeast(1)
+                val bakedReady = stageStyleKey != null &&
+                    stageStyleKey.width == curW &&
+                    stageStyleKey.layerHeight == curH &&
+                    stageGpuSession.latestFrameState.value?.styleKey == stageStyleKey
+                if (agslStageModeKey == 0 || bakedReady) {
                     renderEffect = null
                     return@graphicsLayer
                 }
-                val curW = size.width.roundToInt().coerceAtLeast(1)
-                val curH = size.height.roundToInt().coerceAtLeast(1)
                 val curLogicalH = (size.height * 2.0f).roundToInt().coerceAtLeast(curH)
                 renderEffect = stageAgslCache.resolveWaterfallStageAgslEffect(
                     modeKey = agslStageModeKey,
@@ -247,6 +390,24 @@ internal fun ShelfTiltedCoverWaterfallCanvas(
         val w = size.width
         val h = size.height
         if (w <= 2f || h <= 2f) return@Canvas
+        val curW = w.roundToInt().coerceAtLeast(1)
+        val curH = h.roundToInt().coerceAtLeast(1)
+        val baked = if (stageStyleKey != null &&
+            stageStyleKey.width == curW &&
+            stageStyleKey.layerHeight == curH
+        ) {
+            stageGpuSession.latestFrameState.value?.takeIf { it.styleKey == stageStyleKey }
+        } else {
+            null
+        }
+        if (baked != null) {
+            drawImage(
+                image = baked.bitmap,
+                dstSize = IntSize(curW, curH),
+                filterQuality = FilterQuality.None,
+            )
+            return@Canvas
+        }
         val flowSeconds = flowTimeProvider()
 
         if (coverBookIds.size >= 4) {

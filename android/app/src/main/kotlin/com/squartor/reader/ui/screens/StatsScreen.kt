@@ -378,9 +378,10 @@ fun StatsScreen(
                     isHomeRelevant = false,
                 )
             } else {
-                // While hidden on Tab 0 cold start, NEVER fight Home Stage 1/2 at t=0;
-                // gently prewarm top 12 weekly thumbs only after Home settles.
-                delay(480L)
+                // While hidden on Tab 0 cold start, NEVER fight Home Stage 1/2 or the user's
+                // immediate first tap; prewarm top 12 weekly thumbs only after quiet settles.
+                delay(2_200L)
+                com.squartor.reader.AppInteractionQuietGate.awaitQuiet()
                 val missingIdle = primaryVisibleWarmBooks.take(12).filter { CoverAssetCache.getThumb(it.id) == null }
                 if (missingIdle.isNotEmpty()) {
                     CoverAssetCache.preloadBooks(
@@ -906,40 +907,42 @@ fun StatsScreen(
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
     val liveTopLum = sharedTopChromeHost?.tab2TopLumState?.floatValue ?: topZoneLumState.floatValue
     val restingStatsVeil = if (!effectiveTopIsLight) {
+        val rawBoost = if (!palette.isLight) ((liveTopLum - 0.28f) / 0.38f).coerceIn(0f, 1f) else 0f
+        val smoothBoost = rawBoost * rawBoost * (3f - 2f * rawBoost)
         Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
             appIsLight = palette.isLight,
             blurLevel = blurLevel,
             lightFrac = 0f,
             luminance = liveTopLum,
-            standaloneNeutralVitro = false,
+            standaloneBoostFrac = smoothBoost,
         )
     } else {
         Color.Transparent
     }
     val restingStatsCapsuleTint = if (!effectiveTopIsLight && restingStatsVeil.alpha > 0.005f) {
         com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
-            appIsLight = palette.isLight,
+            appIsLight = effectiveTopIsLight,
             blurLevel = blurLevel,
             veilColor = restingStatsVeil,
         )
     } else {
         Color.Unspecified
     }
-    val exportPopoverPalette = remember(palette, effectiveTopIsLight) {
-        // Keep `palette.isLight` identical to the resting capsule's AGSL shader polarity (UI_DESIGN_SPEC §2.3)
-        // so specular, brightness, and outer shadow match 1:1 on close handoff; only override ink to crisp white.
-        if (!effectiveTopIsLight && palette.isLight) {
-            palette.copy(
+    val exportPopoverPalette = remember(topGlassPalette, effectiveTopIsLight) {
+        // Match the resting top capsule's AGSL dark-glass polarity (`darkPaperOverride = true` on Poster Wall)
+        // so specular, brightness, and outer shadow align 1:1 on open/close handoff.
+        if (!effectiveTopIsLight) {
+            topGlassPalette.copy(
                 text = Color.White,
                 muted = Color.White.copy(alpha = 0.78f),
             )
         } else {
-            palette
+            topGlassPalette
         }
     }
     val exportPopoverGlassTint = if (!effectiveTopIsLight) {
         com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
-            appIsLight = palette.isLight,
+            appIsLight = effectiveTopIsLight,
             blurLevel = blurLevel,
             veilColor = Color(0xFF191D2A).copy(alpha = (restingStatsVeil.alpha + 0.18f).coerceIn(0.48f, 0.72f)),
         )
@@ -1166,6 +1169,24 @@ fun StatsScreen(
     LaunchedEffect(activeUnits, granularity, periodOffset, isDark, palette.primary) {
         flipCache.front.dirty = true
         flipCache.back.dirty = true
+    }
+    val statsVisualRevInitRef = remember { booleanArrayOf(false) }
+    LaunchedEffect(
+        granularity,
+        periodOffset,
+        annotFilterKind,
+        groupBySeries,
+        activeSeriesDrillDownId,
+        effectiveAnnotationsByBook,
+        effectiveBooksForAnnotations,
+        loadedColorSemantics,
+        isAnnotationsWall,
+    ) {
+        if (!statsVisualRevInitRef[0]) {
+            statsVisualRevInitRef[0] = true
+            return@LaunchedEffect
+        }
+        adaptiveChromeHost?.bumpVisualRevision()
     }
     LaunchedEffect(resolvedIsVisibleState) {
         snapshotFlow { resolvedIsVisibleState.value }.collect { vis ->
@@ -1519,6 +1540,7 @@ fun StatsScreen(
                                         units = activeUnits,
                                         unitById = unitById,
                                         granularity = granularity,
+                                        periodOffset = periodOffset,
                                         groupBySeries = groupBySeries,
                                         isInsideSeriesDrillDown = activeSeriesDrillDownId != null,
                                         seriesSubUnitsBySeriesId = snapshot.seriesSubUnitsBySeriesId,
@@ -1540,6 +1562,7 @@ fun StatsScreen(
                                         onOpenBookFromFocusedTile = stableOnOpenBookFromFocusedTile,
                                         onZoneLuminanceEvaluated = stableOnZoneLuminanceEvaluated,
                                         ambientLibraryBooks = books,
+                                        isVisibleState = resolvedIsVisibleState,
                                         onWallTransitionRunningChanged = stableOnWallTransitionRunningChanged,
                                         onFocusTransitionActiveChanged = stableOnFocusTransitionActiveChanged,
                                     )

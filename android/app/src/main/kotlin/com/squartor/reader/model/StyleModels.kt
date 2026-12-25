@@ -267,26 +267,27 @@ data class BookReadingOverride(
     val autoNightPaper: Boolean,
     val scopeBannerDismissed: Boolean = false,
 ) {
-    fun diffCountAgainst(global: ReadingStyle): Int {
+    fun diffCountAgainst(global: ReadingStyle, isManga: Boolean = false): Int {
+        val baseline = global.globalDefaultsForMedia(isManga)
         var count = 0
-        if (abs(fontSize - global.fontSize) > 0.01f) count++
-        if (fontWeightValue != global.fontWeightValue) count++
-        if (abs(lineHeight - global.lineHeight) > 0.005f) count++
-        if (abs(paragraphSpacing - global.paragraphSpacing) > 0.01f) count++
-        if (abs(letterSpacing - global.letterSpacing) > 0.005f) count++
-        if (abs(pageMargin - global.pageMargin) > 0.01f) count++
-        if (abs(verticalMargin - global.verticalMargin) > 0.01f) count++
-        if (firstLineIndent != global.firstLineIndent) count++
-        if (dimJapaneseText != global.dimJapaneseText || hideJapaneseText != global.hideJapaneseText) count++
-        if (verticalWriting != global.verticalWriting) count++
+        if (abs(fontSize - baseline.fontSize) > 0.01f) count++
+        if (fontWeightValue != baseline.fontWeightValue) count++
+        if (abs(lineHeight - baseline.lineHeight) > 0.005f) count++
+        if (abs(paragraphSpacing - baseline.paragraphSpacing) > 0.01f) count++
+        if (abs(letterSpacing - baseline.letterSpacing) > 0.005f) count++
+        if (abs(pageMargin - baseline.pageMargin) > 0.01f) count++
+        if (abs(verticalMargin - baseline.verticalMargin) > 0.01f) count++
+        if (firstLineIndent != baseline.firstLineIndent) count++
+        if (dimJapaneseText != baseline.dimJapaneseText || hideJapaneseText != baseline.hideJapaneseText) count++
+        if (verticalWriting != baseline.verticalWriting) count++
         val normFontName = fontName.trim()
-        val globalFontName = global.fontName?.trim().orEmpty()
+        val globalFontName = baseline.fontName?.trim().orEmpty()
         val normFontPath = fontPath?.takeIf { it.isNotBlank() }
-        val globalFontPath = global.fontPath?.takeIf { it.isNotBlank() }
+        val globalFontPath = baseline.fontPath?.takeIf { it.isNotBlank() }
         if (normFontName != globalFontName || normFontPath != globalFontPath) count++
-        if (readingFlow != global.readingFlow) count++
-        if (readerBackground != global.readerBackground) count++
-        if (autoNightPaper != global.autoNightPaper) count++
+        if (readingFlow != baseline.readingFlow) count++
+        if (readerBackground != baseline.readerBackground) count++
+        if (autoNightPaper != baseline.autoNightPaper) count++
         return count
     }
 
@@ -311,7 +312,8 @@ data class BookReadingOverride(
     }
 
     companion object {
-        fun fromGlobal(global: ReadingStyle): BookReadingOverride = global.toBookReadingOverride()
+        fun fromGlobal(global: ReadingStyle, isManga: Boolean = false): BookReadingOverride =
+            global.globalDefaultsForMedia(isManga).toBookReadingOverride()
 
         fun fromJson(json: JSONObject?): BookReadingOverride? {
             if (json == null) return null
@@ -357,7 +359,50 @@ data class AppPalette(
     val blueMuted: Color,
 ) {
     val isLight: Boolean get() = background.luminance() > 0.5f
-    val accentText: Color get() = if (isLight) primary else primarySoft
+    val accentText: Color
+        get() = if (isLight) {
+            if (text.luminance() > 0.5f) {
+                // Light-on-wash glass polarity (e.g. white-ink popovers over Light Mode tinted
+                // waterfalls): preserve luminous pure-white primary instead of white-canvas ink.
+                primary
+            } else if (primary.luminance() >= 0.42f) {
+                // Preserve primary's actual hue when darkening for #FFFFFF canvas legibility so
+                // bright non-yellow colors (cyan/mint/white) never collapse into amber/brown.
+                val r = primary.red
+                val g = primary.green
+                val b = primary.blue
+                val maxC = maxOf(r, g, b)
+                val minC = minOf(r, g, b)
+                val delta = maxC - minC
+                val sat = if (maxC > 1e-4f) delta / maxC else 0f
+                val hue = if (delta <= 1e-4f) {
+                    0f
+                } else {
+                    val rawH = when (maxC) {
+                        r -> 60f * (((g - b) / delta) % 6f)
+                        g -> 60f * (((b - r) / delta) + 2f)
+                        else -> 60f * (((r - g) / delta) + 4f)
+                    }
+                    if (rawH < 0f) rawH + 360f else rawH
+                }
+                if (sat >= 0.25f && hue in 34f..72f) {
+                    Color(0xFFA76200)
+                } else {
+                    val scale = kotlin.math.sqrt(0.32f / primary.luminance().coerceAtLeast(0.42f))
+                        .coerceIn(0.45f, 0.85f)
+                    Color(
+                        red = (r * scale).coerceIn(0f, 1f),
+                        green = (g * scale).coerceIn(0f, 1f),
+                        blue = (b * scale).coerceIn(0f, 1f),
+                        alpha = primary.alpha,
+                    )
+                }
+            } else {
+                primary
+            }
+        } else {
+            primarySoft
+        }
 
     /**
      * Standard Apple OLED Black (#000000) and Apple White (#FFFFFF) canvas shared across Shelf,
@@ -573,8 +618,18 @@ fun buildPaletteFromSeed(
         (seed.blue * 255).roundToInt().coerceIn(0, 255),
         hsl,
     )
-    hsl[1] = (hsl[1] * 0.78f).coerceIn(0.18f, 0.44f)
-    hsl[2] = hsl[2].coerceIn(0.46f, 0.68f)
+    val origHue = hsl[0]
+    val origSat = hsl[1]
+    val origVal = hsl[2]
+    val isSunlitYellowSeed = origHue in 38f..64f && origSat >= 0.42f && origVal >= 0.72f
+    if (isSunlitYellowSeed) {
+        hsl[0] = origHue.coerceIn(42f, 52f)
+        hsl[1] = origSat.coerceIn(0.66f, 0.80f)
+        hsl[2] = origVal.coerceIn(0.90f, 0.97f)
+    } else {
+        hsl[1] = (hsl[1] * 0.78f).coerceIn(0.18f, 0.44f)
+        hsl[2] = hsl[2].coerceIn(0.46f, 0.68f)
+    }
     val normalizedPrimary = Color(android.graphics.Color.HSVToColor(hsl))
     return if (isLight) {
         AppPalette(
@@ -633,6 +688,9 @@ data class ReadingStyle(
     val reverseVolumeKeyPageTurn: Boolean = false,
     val shelfViewMode: String = "Grid3",
     val shelfBrowseMode: String = "ContinuousScroll",
+    val shelfSortMode: String = "Recent",
+    val shelfSortAscending: Boolean = false,
+    val shelfManualOrders: Map<String, List<String>> = emptyMap(),
     val firstLineIndent: Boolean = true,
     val dimJapaneseText: Boolean = false,
     val hideJapaneseText: Boolean = false,
@@ -658,13 +716,18 @@ data class ReadingStyle(
     val recentCustomColors: List<Int> = emptyList(),
     val keepScreenOn: Boolean = true,
     val trackReadingStats: Boolean = true,
-    val mangaEnhancePreset: String = "standard",
+    val mangaReadingFlow: ReadingFlowMode = ReadingFlowMode.scroll,
+    val mangaReaderBackground: ReaderBackgroundId = ReaderBackgroundId.black,
+    val mangaEnhancePreset: String = "performance",
     val mangaLoupeEnabled: Boolean = true,
     val mangaRtlEnabled: Boolean = false,
     val mangaDoublePageLandscape: Boolean = true,
     val chineseScriptMode: String = "original",
     val convertAppTraditionalToSimplified: Boolean = false,
     val hideR18InWaterfall: Boolean = false,
+    val shelfWaterfallFollowReadingNowColor: Boolean = false,
+    val blockedTags: List<String> = emptyList(),
+    val blockMatchTitle: Boolean = true,
     val autoCheckUpdatesOnStartup: Boolean = true,
     val seriesDrawerGridMode: Boolean = true,
     val statsGroupBySeries: Boolean = false,
@@ -715,6 +778,84 @@ data class ReadingStyle(
         copy(lightWaterfallTransitionStyle = transitionStyle)
     } else {
         copy(darkWaterfallTransitionStyle = transitionStyle)
+    }
+
+    /**
+     * Strips high-frequency reader-only session fields while preserving EVERY app-wide chrome,
+     * waterfall filter/transition, glass blur/distortion, theme, stats, T2S, blocking, and font
+     * field so toggling reader Aa settings (e.g. `mangaEnhancePreset`, `fontSize`, `readingFlow`)
+     * keeps `LocalReadingStyle` structurally equal without dropping app chrome updates.
+     */
+    fun toChromeGlassStyle(): ReadingStyle = copy(
+        brightnessMode = AppBrightnessMode.system,
+        autoNightPaper = true,
+        readerBackground = ReaderBackgroundId.green,
+        fontSize = 20f,
+        lineHeight = 1.85f,
+        paragraphSpacing = 14f,
+        letterSpacing = 0.4f,
+        pageMargin = 28f,
+        verticalMargin = 48f,
+        readingFlow = ReadingFlowMode.paged,
+        tapPageTurnEnabled = true,
+        reverseTapPageTurn = false,
+        volumeKeyPageTurn = false,
+        reverseVolumeKeyPageTurn = false,
+        firstLineIndent = true,
+        dimJapaneseText = false,
+        hideJapaneseText = false,
+        verticalWriting = false,
+        pageTurnAnimation = false,
+        readerOverlayOpacity = 0.50f,
+        keepScreenOn = true,
+        mangaReadingFlow = ReadingFlowMode.scroll,
+        mangaReaderBackground = ReaderBackgroundId.black,
+        mangaEnhancePreset = "performance",
+        mangaLoupeEnabled = true,
+        mangaRtlEnabled = false,
+        mangaDoublePageLandscape = true,
+        chineseScriptMode = "original",
+    )
+
+    fun globalDefaultsForMedia(isManga: Boolean): ReadingStyle {
+        if (!isManga) return this
+        return copy(
+            readingFlow = mangaReadingFlow,
+            readerBackground = mangaReaderBackground,
+        )
+    }
+
+    fun effectiveStyleForMedia(
+        isManga: Boolean,
+        override: BookReadingOverride? = null,
+    ): ReadingStyle = globalDefaultsForMedia(isManga).applyOverride(override)
+
+    fun applyOverrideForMedia(
+        override: BookReadingOverride?,
+        isManga: Boolean,
+    ): ReadingStyle {
+        if (override == null) return this
+        if (!isManga) return applyOverride(override)
+        return copy(
+            mangaReadingFlow = override.readingFlow,
+            mangaReaderBackground = override.readerBackground,
+            autoNightPaper = override.autoNightPaper,
+        )
+    }
+
+    fun updateGlobalForMedia(
+        isManga: Boolean,
+        transform: (ReadingStyle) -> ReadingStyle,
+    ): ReadingStyle {
+        if (!isManga) return transform(this)
+        val mediaView = globalDefaultsForMedia(isManga = true)
+        val nextMedia = transform(mediaView)
+        return nextMedia.copy(
+            readingFlow = this.readingFlow,
+            readerBackground = this.readerBackground,
+            mangaReadingFlow = nextMedia.readingFlow,
+            mangaReaderBackground = nextMedia.readerBackground,
+        )
     }
 
     fun applyOverride(override: BookReadingOverride?): ReadingStyle {
@@ -830,6 +971,16 @@ data class ReadingStyle(
         put("reverseVolumeKeyPageTurn", reverseVolumeKeyPageTurn)
         put("shelfViewMode", shelfViewMode)
         put("shelfBrowseMode", shelfBrowseMode)
+        put("shelfSortMode", shelfSortMode)
+        put("shelfSortAscending", shelfSortAscending)
+        put(
+            "shelfManualOrders",
+            JSONObject().apply {
+                shelfManualOrders.forEach { (shelfKey, blockKeys) ->
+                    put(shelfKey, JSONArray().apply { blockKeys.forEach { put(it) } })
+                }
+            },
+        )
         put("firstLineIndent", firstLineIndent)
         put("dimJapaneseText", dimJapaneseText)
         put("hideJapaneseText", hideJapaneseText)
@@ -856,6 +1007,8 @@ data class ReadingStyle(
         put("recentCustomColors", JSONArray().apply { recentCustomColors.forEach { put(it) } })
         put("keepScreenOn", keepScreenOn)
         put("trackReadingStats", trackReadingStats)
+        put("mangaReadingFlow", mangaReadingFlow.name)
+        put("mangaReaderBackground", mangaReaderBackground.name)
         put("mangaEnhancePreset", normalizeMangaEnhancePresetKey(mangaEnhancePreset))
         put("mangaLoupeEnabled", mangaLoupeEnabled)
         put("mangaRtlEnabled", mangaRtlEnabled)
@@ -864,6 +1017,9 @@ data class ReadingStyle(
         put("convertAppTraditionalToSimplified", convertAppTraditionalToSimplified)
         put("autoCheckUpdatesOnStartup", autoCheckUpdatesOnStartup)
         put("hideR18InWaterfall", hideR18InWaterfall)
+        put("shelfWaterfallFollowReadingNowColor", shelfWaterfallFollowReadingNowColor)
+        put("blockedTags", JSONArray().apply { blockedTags.forEach { put(it) } })
+        put("blockMatchTitle", blockMatchTitle)
         put("seriesDrawerGridMode", seriesDrawerGridMode)
         put("statsGroupBySeries", statsGroupBySeries)
         put("recentReadingListView", recentReadingListView)
@@ -911,6 +1067,25 @@ data class ReadingStyle(
                     }
                 }
             }
+            val resolvedNovelBackground = ReaderBackgroundId.fromName(obj.optString("readerBackground"))
+            val resolvedNovelFlow = ReadingFlowMode.fromName(
+                name = obj.optString("readingFlow"),
+                legacyPageTurnAnimation = obj.optBoolean("pageTurnAnimation", false),
+            )
+            val resolvedMangaFlow = if (obj.has("mangaReadingFlow") && !obj.isNull("mangaReadingFlow")) {
+                ReadingFlowMode.fromName(obj.optString("mangaReadingFlow"))
+            } else if (obj.has("readingFlow") && !obj.isNull("readingFlow")) {
+                resolvedNovelFlow
+            } else {
+                ReadingFlowMode.scroll
+            }
+            val resolvedMangaBackground = if (obj.has("mangaReaderBackground") && !obj.isNull("mangaReaderBackground")) {
+                ReaderBackgroundId.fromName(obj.optString("mangaReaderBackground"))
+            } else if (obj.has("readerBackground") && !obj.isNull("readerBackground")) {
+                resolvedNovelBackground
+            } else {
+                ReaderBackgroundId.black
+            }
             return ReadingStyle(
                 brightnessMode = AppBrightnessMode.fromName(obj.optString("brightnessMode")),
                 dayStartHour = obj.optInt("dayStartHour", 7).coerceIn(0, 23),
@@ -918,23 +1093,38 @@ data class ReadingStyle(
                 autoNightPaper = obj.optBoolean("autoNightPaper", true),
                 appTheme = appTheme,
                 customThemeColorValue = resolvedCustomColor,
-                readerBackground = ReaderBackgroundId.fromName(obj.optString("readerBackground")),
+                readerBackground = resolvedNovelBackground,
                 fontSize = obj.optDouble("fontSize", 20.0).toFloat().coerceIn(14f, 32f),
                 lineHeight = obj.optDouble("lineHeight", 1.85).toFloat().coerceIn(1.2f, 2.6f),
                 paragraphSpacing = obj.optDouble("paragraphSpacing", 14.0).toFloat().coerceIn(0f, 30f),
                 letterSpacing = obj.optDouble("letterSpacing", 0.4).toFloat().coerceIn(0f, 2f),
                 pageMargin = obj.optDouble("pageMargin", 28.0).toFloat().coerceIn(0f, 52f),
                 verticalMargin = obj.optDouble("verticalMargin", 48.0).toFloat().coerceIn(4f, 96f),
-                readingFlow = ReadingFlowMode.fromName(
-                    name = obj.optString("readingFlow"),
-                    legacyPageTurnAnimation = obj.optBoolean("pageTurnAnimation", false),
-                ),
+                readingFlow = resolvedNovelFlow,
                 tapPageTurnEnabled = obj.optBoolean("tapPageTurnEnabled", true),
                 reverseTapPageTurn = obj.optBoolean("reverseTapPageTurn", false),
                 volumeKeyPageTurn = obj.optBoolean("volumeKeyPageTurn", false),
                 reverseVolumeKeyPageTurn = obj.optBoolean("reverseVolumeKeyPageTurn", false),
                 shelfViewMode = obj.optString("shelfViewMode").ifBlank { "Grid3" },
                 shelfBrowseMode = obj.optString("shelfBrowseMode").ifBlank { "ContinuousScroll" },
+                shelfSortMode = obj.optString("shelfSortMode").ifBlank { "Recent" },
+                shelfSortAscending = obj.optBoolean("shelfSortAscending", false),
+                shelfManualOrders = obj.optJSONObject("shelfManualOrders")?.let { ordersObj ->
+                    buildMap {
+                        val keys = ordersObj.keys()
+                        while (keys.hasNext()) {
+                            val shelfKey = keys.next()
+                            val arr = ordersObj.optJSONArray(shelfKey) ?: continue
+                            val list = buildList(arr.length()) {
+                                for (i in 0 until arr.length()) {
+                                    val item = arr.optString(i).trim()
+                                    if (item.isNotEmpty()) add(item)
+                                }
+                            }
+                            if (list.isNotEmpty()) put(shelfKey, list)
+                        }
+                    }
+                } ?: emptyMap(),
                 firstLineIndent = obj.optBoolean("firstLineIndent", true),
                 dimJapaneseText = obj.optBoolean("dimJapaneseText", false),
                 hideJapaneseText = obj.optBoolean("hideJapaneseText", false),
@@ -990,6 +1180,8 @@ data class ReadingStyle(
                 recentCustomColors = recentColors,
                 keepScreenOn = obj.optBoolean("keepScreenOn", true),
                 trackReadingStats = obj.optBoolean("trackReadingStats", true),
+                mangaReadingFlow = resolvedMangaFlow,
+                mangaReaderBackground = resolvedMangaBackground,
                 mangaEnhancePreset = normalizeMangaEnhancePresetKey(
                     obj.optString("mangaEnhancePreset").takeIf { it.isNotEmpty() && !obj.isNull("mangaEnhancePreset") },
                 ),
@@ -1001,6 +1193,17 @@ data class ReadingStyle(
                 ),
                 convertAppTraditionalToSimplified = obj.optBoolean("convertAppTraditionalToSimplified", false),
                 hideR18InWaterfall = obj.optBoolean("hideR18InWaterfall", false),
+                shelfWaterfallFollowReadingNowColor = obj.optBoolean("shelfWaterfallFollowReadingNowColor", false),
+                blockedTags = buildList {
+                    val arr = obj.optJSONArray("blockedTags")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optString(i).trim()
+                            if (item.isNotEmpty()) add(item)
+                        }
+                    }
+                },
+                blockMatchTitle = obj.optBoolean("blockMatchTitle", true),
                 autoCheckUpdatesOnStartup = obj.optBoolean("autoCheckUpdatesOnStartup", true),
                 seriesDrawerGridMode = obj.optBoolean("seriesDrawerGridMode", true),
                 statsGroupBySeries = obj.optBoolean("statsGroupBySeries", false),
@@ -1012,10 +1215,9 @@ data class ReadingStyle(
 
         internal fun normalizeMangaEnhancePresetKey(raw: String?): String = when (raw?.trim()?.lowercase()) {
             "off" -> "off"
-            "subtle" -> "subtle"
-            "crisp" -> "crisp"
-            "standard", null, "" -> "standard"
-            else -> "standard"
+            "quality", "crisp" -> "quality"
+            "performance", "subtle", "standard", null, "" -> "performance"
+            else -> "performance"
         }
 
         internal fun normalizeChineseScriptModeKey(raw: String?): String = when (raw?.trim()?.lowercase()) {
@@ -1047,37 +1249,159 @@ data class ReadingStyle(
     }
 }
 
+enum class CloudSyncProvider(val label: String) {
+    WEBDAV("WebDAV"),
+    S3("S3 对象存储");
+
+    companion object {
+        fun fromName(raw: String?): CloudSyncProvider = when (raw?.trim()?.uppercase()) {
+            "S3" -> S3
+            else -> WEBDAV
+        }
+    }
+}
+
+enum class S3ProviderPreset(
+    val label: String,
+    val defaultRegion: String,
+    val defaultForcePathStyle: Boolean,
+    val endpointPlaceholder: String,
+    val regionPlaceholder: String,
+) {
+    CLOUDFLARE_R2(
+        label = "Cloudflare R2",
+        defaultRegion = "auto",
+        defaultForcePathStyle = true,
+        endpointPlaceholder = "https://<account_id>.r2.cloudflarestorage.com",
+        regionPlaceholder = "auto",
+    ),
+    ALIYUN_OSS(
+        label = "阿里云 OSS",
+        defaultRegion = "oss-cn-hangzhou",
+        defaultForcePathStyle = false,
+        endpointPlaceholder = "https://oss-cn-hangzhou.aliyuncs.com",
+        regionPlaceholder = "oss-cn-hangzhou",
+    ),
+    TENCENT_COS(
+        label = "腾讯云 COS",
+        defaultRegion = "ap-guangzhou",
+        defaultForcePathStyle = false,
+        endpointPlaceholder = "https://cos.ap-guangzhou.myqcloud.com",
+        regionPlaceholder = "ap-guangzhou",
+    ),
+    CUSTOM(
+        label = "自定义 S3 / MinIO",
+        defaultRegion = "us-east-1",
+        defaultForcePathStyle = true,
+        endpointPlaceholder = "https://s3.example.com",
+        regionPlaceholder = "us-east-1",
+    );
+
+    companion object {
+        fun fromName(raw: String?): S3ProviderPreset = entries.firstOrNull {
+            it.name.equals(raw?.trim(), ignoreCase = true)
+        } ?: CLOUDFLARE_R2
+    }
+}
+
 data class CloudSyncSettings(
     val enabled: Boolean = false,
+    val provider: CloudSyncProvider = CloudSyncProvider.WEBDAV,
     val endpoint: String = "",
     val username: String = "",
     val password: String = "",
+    val s3Preset: S3ProviderPreset = S3ProviderPreset.CLOUDFLARE_R2,
+    val s3Endpoint: String = "",
+    val s3Bucket: String = "",
+    val s3Region: String = "auto",
+    val s3AccessKeyId: String = "",
+    val s3SecretAccessKey: String = "",
+    val s3PathPrefix: String = "SQuartor",
+    val s3ForcePathStyle: Boolean = true,
     val lastUploadAtMillis: Long? = null,
     val lastDownloadAtMillis: Long? = null,
     val autoDownloadOnStartup: Boolean = true,
+    val syncBookFiles: Boolean = false,
+    val syncBookFilesWifiOnly: Boolean = true,
+    val syncBookFilesMaxSizeMb: Int = 150,
 ) {
-    val configured: Boolean
+    val webDavConfigured: Boolean
         get() = endpoint.trim().isNotEmpty() && username.trim().isNotEmpty() && password.isNotEmpty()
+
+    val s3Configured: Boolean
+        get() = s3Endpoint.trim().isNotEmpty() &&
+            s3Bucket.trim().isNotEmpty() &&
+            s3AccessKeyId.trim().isNotEmpty() &&
+            s3SecretAccessKey.isNotEmpty()
+
+    val configured: Boolean
+        get() = when (provider) {
+            CloudSyncProvider.WEBDAV -> webDavConfigured
+            CloudSyncProvider.S3 -> s3Configured
+        }
+
+    val activeProviderDisplayName: String
+        get() = when (provider) {
+            CloudSyncProvider.WEBDAV -> "WebDAV"
+            CloudSyncProvider.S3 -> s3Preset.label
+        }
+
+    val missingConfigHint: String
+        get() = when (provider) {
+            CloudSyncProvider.WEBDAV -> "请先填写 WebDAV 地址、账号和密码"
+            CloudSyncProvider.S3 -> "请先填写 S3 Endpoint、存储桶、Access Key 和 Secret Key"
+        }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("enabled", enabled)
+        put("provider", provider.name)
         put("endpoint", endpoint)
         put("username", username)
         put("password", password)
+        put("s3Preset", s3Preset.name)
+        put("s3Endpoint", s3Endpoint)
+        put("s3Bucket", s3Bucket)
+        put("s3Region", s3Region)
+        put("s3AccessKeyId", s3AccessKeyId)
+        put("s3SecretAccessKey", s3SecretAccessKey)
+        put("s3PathPrefix", s3PathPrefix)
+        put("s3ForcePathStyle", s3ForcePathStyle)
         put("lastUploadAt", lastUploadAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("lastDownloadAt", lastDownloadAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("autoDownloadOnStartup", autoDownloadOnStartup)
+        put("syncBookFiles", syncBookFiles)
+        put("syncBookFilesWifiOnly", syncBookFilesWifiOnly)
+        put("syncBookFilesMaxSizeMb", syncBookFilesMaxSizeMb)
     }
 
     companion object {
-        fun fromJson(obj: JSONObject): CloudSyncSettings = CloudSyncSettings(
-            enabled = obj.optBoolean("enabled", false),
-            endpoint = obj.optString("endpoint", ""),
-            username = obj.optString("username", ""),
-            password = obj.optString("password", ""),
-            lastUploadAtMillis = if (obj.isNull("lastUploadAt")) null else parseIso8601(obj.optString("lastUploadAt")),
-            lastDownloadAtMillis = if (obj.isNull("lastDownloadAt")) null else parseIso8601(obj.optString("lastDownloadAt")),
-            autoDownloadOnStartup = obj.optBoolean("autoDownloadOnStartup", true),
-        )
+        fun fromJson(obj: JSONObject): CloudSyncSettings {
+            val preset = S3ProviderPreset.fromName(obj.optString("s3Preset", ""))
+            return CloudSyncSettings(
+                enabled = obj.optBoolean("enabled", false),
+                provider = CloudSyncProvider.fromName(obj.optString("provider", "")),
+                endpoint = obj.optString("endpoint", ""),
+                username = obj.optString("username", ""),
+                password = obj.optString("password", ""),
+                s3Preset = preset,
+                s3Endpoint = obj.optString("s3Endpoint", ""),
+                s3Bucket = obj.optString("s3Bucket", ""),
+                s3Region = obj.optString("s3Region", preset.defaultRegion).ifBlank { preset.defaultRegion },
+                s3AccessKeyId = obj.optString("s3AccessKeyId", ""),
+                s3SecretAccessKey = obj.optString("s3SecretAccessKey", ""),
+                s3PathPrefix = obj.optString("s3PathPrefix", "SQuartor"),
+                s3ForcePathStyle = if (obj.has("s3ForcePathStyle")) {
+                    obj.optBoolean("s3ForcePathStyle", preset.defaultForcePathStyle)
+                } else {
+                    preset.defaultForcePathStyle
+                },
+                lastUploadAtMillis = if (obj.isNull("lastUploadAt")) null else parseIso8601(obj.optString("lastUploadAt")),
+                lastDownloadAtMillis = if (obj.isNull("lastDownloadAt")) null else parseIso8601(obj.optString("lastDownloadAt")),
+                autoDownloadOnStartup = obj.optBoolean("autoDownloadOnStartup", true),
+                syncBookFiles = obj.optBoolean("syncBookFiles", false),
+                syncBookFilesWifiOnly = obj.optBoolean("syncBookFilesWifiOnly", true),
+                syncBookFilesMaxSizeMb = obj.optInt("syncBookFilesMaxSizeMb", 150).coerceIn(10, 2048),
+            )
+        }
     }
 }

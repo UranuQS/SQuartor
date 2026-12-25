@@ -3,6 +3,7 @@ package com.squartor.reader.ui.glass
 import android.graphics.RenderEffect as AndroidRenderEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,8 +51,6 @@ private class DockFusedAgslDrawCache {
     var lastDirectBotInvSx: Float = Float.NaN
     var lastDirectBotInvSy: Float = Float.NaN
     var stableFrames: Int = 0
-    var geoUniformStableFrames: Int = 0
-    var bakedPostValid: Boolean = false
     var cachedEffect: ComposeRenderEffect? = null
     var uF0x: Float = Float.NaN
     var uF0y: Float = Float.NaN
@@ -92,6 +91,13 @@ private class DockFusedAgslDrawCache {
     var uGlowLit: Float = Float.NaN
     var uGlowGain: Float = Float.NaN
     var uGlowTarget: Float = Float.NaN
+    var uLiqProg: Float = Float.NaN
+    var uLiqPhase: Float = Float.NaN
+    var uLiqAlpha: Float = Float.NaN
+    var uLiqTarget: Float = Float.NaN
+    var uLiqR: Float = Float.NaN
+    var uLiqG: Float = Float.NaN
+    var uLiqB: Float = Float.NaN
 
     fun reset() {
         lastBoxLeft = Int.MIN_VALUE
@@ -106,8 +112,6 @@ private class DockFusedAgslDrawCache {
         lastDirectBotInvSx = Float.NaN
         lastDirectBotInvSy = Float.NaN
         stableFrames = 0
-        geoUniformStableFrames = 0
-        bakedPostValid = false
         cachedEffect = null
         uGlowCx = Float.NaN
         uGlowCy = Float.NaN
@@ -117,6 +121,13 @@ private class DockFusedAgslDrawCache {
         uGlowLit = Float.NaN
         uGlowGain = Float.NaN
         uGlowTarget = Float.NaN
+        uLiqProg = Float.NaN
+        uLiqPhase = Float.NaN
+        uLiqAlpha = Float.NaN
+        uLiqTarget = Float.NaN
+        uLiqR = Float.NaN
+        uLiqG = Float.NaN
+        uLiqB = Float.NaN
     }
 }
 
@@ -132,7 +143,12 @@ internal class DockBatchedGlassGeometry {
     var orbCoords: LayoutCoordinates? = null
     var layoutVersion by mutableIntStateOf(0)
     var orbScaleProvider: (() -> Float)? = null
+    var orbLandOffsetYPxProvider: (() -> Float)? = null
     var orbVisibleProvider: (() -> Boolean)? = null
+    var orbLiquidProgressProvider: (() -> Float)? = null
+    var orbLiquidPhaseProvider: (() -> Float)? = null
+    var orbLiquidAlphaProvider: (() -> Float)? = null
+    var orbLiquidColorProvider: (() -> Color)? = null
     var zeroLayoutPillWidthPxProvider: (() -> Float)? = null
     var zeroLayoutPillHeightPxProvider: (() -> Float)? = null
     var zeroLayoutPillOffsetXPxProvider: (() -> Float)? = null
@@ -198,7 +214,12 @@ internal class DockBatchedGlassGeometry {
 
     fun clearOrb() {
         orbScaleProvider = null
+        orbLandOffsetYPxProvider = null
         orbVisibleProvider = null
+        orbLiquidProgressProvider = null
+        orbLiquidPhaseProvider = null
+        orbLiquidAlphaProvider = null
+        orbLiquidColorProvider = null
         orbCoords = null
         orbX = Float.NaN
         orbY = Float.NaN
@@ -242,6 +263,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     )? = null,
 ): Modifier {
     val latestHolder by rememberUpdatedState(holder)
+    val latestAppIsLight by rememberUpdatedState(appIsLight)
     val latestBlurLevel by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
     val latestDarkFrac by rememberUpdatedState(darkSurfaceFracProvider)
     val latestBuoyancy by rememberUpdatedState(buoyancyProvider)
@@ -256,12 +278,22 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     val liveDockSlideTick = LocalDockLiveSlideTickProvider.current
 
     val dockLayer = rememberGraphicsLayer()
-    val bakedPostLayer = rememberGraphicsLayer()
     val drawCache = remember { DockFusedAgslDrawCache() }
     val shader = remember { SharedAgslRuntimeShaderPool.fusedDual() }
-    DisposableEffect(dockLayer, bakedPostLayer) {
+    val polarityRefreshTick = remember { mutableIntStateOf(0) }
+    val lastKnownAppIsLightRef = remember { booleanArrayOf(appIsLight) }
+    SideEffect {
+        if (lastKnownAppIsLightRef[0] != appIsLight) {
+            lastKnownAppIsLightRef[0] = appIsLight
+            // Force atomic RenderEffect rebuild + dockLayer re-record on the next draw pass even if
+            // this dock was parked off-screen during a Light <-> Dark theme toggle (e.g. Mini-Dock).
+            drawCache.cachedEffect = null
+            drawCache.uDark = Float.NaN
+            polarityRefreshTick.intValue++
+        }
+    }
+    DisposableEffect(dockLayer) {
         onDispose {
-            bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
             drawCache.reset()
         }
     }
@@ -275,6 +307,9 @@ internal fun Modifier.trueRefractionFusedDockGlass(
             geometry.layoutVersion
             @Suppress("UNUSED_EXPRESSION")
             latestHolder.readyTickState.intValue
+            @Suppress("UNUSED_EXPRESSION")
+            polarityRefreshTick.intValue
+            val curAppIsLight = latestAppIsLight
             val liveSlideVal = liveDockSlideTick?.invoke() ?: 0f
             val liveSlideActive = liveSlideVal > 0.0005f
             val rCoords = geometry.rowCoords?.takeIf { it.isAttached } ?: return@drawBehind
@@ -333,9 +368,10 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                             val budRadiusScale = 0.94f + 0.06f * (tRad * tRad * (3f - 2f * tRad))
                             orbHalf = fullOrbHalfPx * budRadiusScale * oScale
                             val drag = geometry.zeroLayoutOrbDragProvider?.invoke() ?: Offset.Zero
+                            val landY = geometry.orbLandOffsetYPxProvider?.invoke() ?: 0f
                             // Start concentric inside pill's right semicircular cap and bud outward via smin!
                             orbCx = pillCx + pillHalfW - fullOrbHalfPx + pitchPx * orbReveal + drag.x
-                            orbCy = pillCy + drag.y
+                            orbCy = pillCy + drag.y + landY
                             hasOrb = true
                         }
                     } else {
@@ -350,8 +386,9 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                             val dockSpanW = geometry.zeroLayoutDockSpanWidthPxProvider?.invoke() ?: pillSize.width.toFloat()
                             val gapDeltaPx = gapPx - baseGapPx
                             val orbOffsetX = geometry.zeroLayoutOrbOffsetXPxProvider?.invoke() ?: 0f
+                            val landY = geometry.orbLandOffsetYPxProvider?.invoke() ?: 0f
                             orbCx = dockLeftX + dockSpanW - fullOrbHalfPx * orbReveal + gapDeltaPx + orbOffsetX + drag.x
-                            orbCy = baseRowCy + (geometry.zeroLayoutOrbOffsetYPxProvider?.invoke() ?: 0f) + drag.y
+                            orbCy = baseRowCy + (geometry.zeroLayoutOrbOffsetYPxProvider?.invoke() ?: 0f) + drag.y + landY
                             hasOrb = true
                         }
                     }
@@ -366,8 +403,9 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                         val minOrbHalfPx = 11.dp.toPx()
                         orbHalf = minOf(oCoords.size.width, oCoords.size.height) * 0.5f * oScale
                         if (orbHalf >= minOrbHalfPx) {
+                            val landY = geometry.orbLandOffsetYPxProvider?.invoke() ?: 0f
                             orbCx = orbPos.x + oCoords.size.width * 0.5f
-                            orbCy = orbPos.y + oCoords.size.height * 0.5f
+                            orbCy = orbPos.y + oCoords.size.height * 0.5f + landY
                             hasOrb = true
                         }
                     }
@@ -425,7 +463,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
 
                 // Single unified Apple Light Mode floating glass shadow
                 val sScale = latestShadowScaleProvider().coerceIn(0f, 1.5f)
-                val shadowOp = if (appIsLight && sScale > 0.001f) {
+                val shadowOp = if (curAppIsLight && sScale > 0.001f) {
                     (AppleFloatingGlassShadowSpec.lightOpacity * sScale * lightFrac).coerceIn(0f, 0.25f)
                 } else {
                     0f
@@ -513,6 +551,21 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val glowGain = if (glowActive) glow.dodgeGain else 1.667f
                 val glowTarget = if (glowActive) glow.targetMask else 0f
 
+                val rawLiqAlpha = if (hasOrb) {
+                    (geometry.orbLiquidAlphaProvider?.invoke() ?: 0f).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val liqActiveNow = rawLiqAlpha > 0.002f
+                val liqProg = if (liqActiveNow) (geometry.orbLiquidProgressProvider?.invoke() ?: 0f).coerceIn(0f, 1f) else 0f
+                val liqPhase = if (liqActiveNow) (geometry.orbLiquidPhaseProvider?.invoke() ?: 0f) else 0f
+                val liqAlpha = if (liqActiveNow) rawLiqAlpha else 0f
+                val liqTargetIsFrame0 = if (pillVisibleNow) 0f else 1f
+                val liqCol = if (liqActiveNow) (geometry.orbLiquidColorProvider?.invoke() ?: Color.White) else Color.White
+                val liqR = liqCol.red
+                val liqG = liqCol.green
+                val liqB = liqCol.blue
+
                 val backdropW = rawBackdropW.coerceAtLeast(boxW.toFloat())
                 val backdropH = rawBackdropH.coerceAtLeast(boxH.toFloat())
                 val rawSampleX = rowRelInBackdrop.x + boxLeft.toFloat()
@@ -597,14 +650,20 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     !nearEq(drawCache.uGlowBig, glowBig) ||
                     !nearEq(drawCache.uGlowLit, glowLit) ||
                     !nearEq(drawCache.uGlowGain, glowGain) ||
-                    !nearEq(drawCache.uGlowTarget, glowTarget)
+                    !nearEq(drawCache.uGlowTarget, glowTarget) ||
+                    !nearEq(drawCache.uLiqAlpha, liqAlpha) ||
+                    (liqActiveNow && (
+                        !nearEq(drawCache.uLiqProg, liqProg, 0.001f) ||
+                            !nearEq(drawCache.uLiqPhase, liqPhase, 0.002f) ||
+                            !nearEq(drawCache.uLiqTarget, liqTargetIsFrame0) ||
+                            !nearEq(drawCache.uLiqR, liqR) ||
+                            !nearEq(drawCache.uLiqG, liqG) ||
+                            !nearEq(drawCache.uLiqB, liqB)
+                        ))
 
                 val bakeChanged = activeBakeVersion != drawCache.lastBakeVersion
-                if (geoChanged || uniformsChanged) {
-                    drawCache.geoUniformStableFrames = 0
-                } else {
-                    drawCache.geoUniformStableFrames = (drawCache.geoUniformStableFrames + 1).coerceAtMost(8)
-                }
+                val darkPolarityCrossed = drawCache.uDark.isNaN() ||
+                    (drawCache.uDark < 0.5f) != (darkFrac < 0.5f)
                 if (geoChanged || uniformsChanged || bakeChanged) {
                     drawCache.stableFrames = 0
                 } else {
@@ -616,7 +675,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     dockLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 }
 
-                if (geoChanged || bakeChanged) {
+                if (geoChanged || bakeChanged || darkPolarityCrossed) {
                     dockLayer.clip = true
                     dockLayer.record(size = IntSize(boxW, boxH)) {
                         if (liveSlideActive) {
@@ -686,6 +745,8 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     shader.setFloatUniform("uShadow", shadowRadPx, shadowOffPx, shadowOp)
                     shader.setFloatUniform("uGlowPosRad", glowCx, glowCy, glowRx, glowRy)
                     shader.setFloatUniform("uGlowParams", glowBig, glowLit, glowGain, glowTarget)
+                    shader.setFloatUniform("uOrbLiquid", liqProg, liqPhase, liqAlpha, liqTargetIsFrame0)
+                    shader.setFloatUniform("uOrbLiquidColor", liqR, liqG, liqB, 0f)
                     val eff = AndroidRenderEffect
                         .createRuntimeShaderEffect(shader, "backdrop")
                         .asComposeRenderEffect()
@@ -729,41 +790,21 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     drawCache.uGlowLit = glowLit
                     drawCache.uGlowGain = glowGain
                     drawCache.uGlowTarget = glowTarget
+                    drawCache.uLiqProg = liqProg
+                    drawCache.uLiqPhase = liqPhase
+                    drawCache.uLiqAlpha = liqAlpha
+                    drawCache.uLiqTarget = liqTargetIsFrame0
+                    drawCache.uLiqR = liqR
+                    drawCache.uLiqG = liqG
+                    drawCache.uLiqB = liqB
                     dockLayer.renderEffect = eff
                 }
 
-                // Cache settled post-AGSL Dock output into an Offscreen texture once geometry & uniforms
-                // stabilize (0 AGSL shader & 0 scratch input FBO on static-backdrop Home/Shelf idle
-                // frames; releases immediately to Auto on slides, resizes, or press glow).
-                val canBakeDockPost = !liveSlideActive &&
-                    !glowActive &&
-                    drawCache.geoUniformStableFrames >= 2 &&
-                    drawCache.cachedEffect != null
-                val drawnDockLayer = if (canBakeDockPost) {
-                    if (geoChanged || uniformsChanged || bakeChanged || !drawCache.bakedPostValid) {
-                        if (bakedPostLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
-                            bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                        }
-                        bakedPostLayer.clip = true
-                        bakedPostLayer.renderEffect = null
-                        bakedPostLayer.record(size = IntSize(boxW, boxH)) {
-                            drawLayer(dockLayer)
-                        }
-                        drawCache.bakedPostValid = true
-                    }
-                    bakedPostLayer
-                } else {
-                    if (drawCache.bakedPostValid ||
-                        bakedPostLayer.compositingStrategy == LayerCompositingStrategy.Offscreen
-                    ) {
-                        drawCache.bakedPostValid = false
-                        bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                    }
-                    dockLayer
-                }
-
+                // Draw single-consumer `dockLayer` directly: on Android 16 HWUI, wrapping a
+                // RenderEffect RenderNode inside an Offscreen GraphicsLayer executes BOTH layers
+                // on every frame (wasting an extra 1080x306 FBO copy with zero caching benefit).
                 translate(left = boxLeft.toFloat(), top = boxTop.toFloat()) {
-                    drawLayer(drawnDockLayer)
+                    drawLayer(dockLayer)
                 }
             } else {
                 // Suspended / fallback crisp vector pill + orb

@@ -58,7 +58,7 @@ import com.squartor.reader.ui.theme.SquartorTypography.tabularNumbers
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MainSettingsCatalog(
-    @Suppress("UNUSED_PARAMETER") style: ReadingStyle,
+    style: ReadingStyle,
     @Suppress("UNUSED_PARAMETER") cloudSync: CloudSyncSettings,
     @Suppress("UNUSED_PARAMETER") storageStats: StorageStats,
     @Suppress("UNUSED_PARAMETER") bookCount: Int = 0,
@@ -138,6 +138,16 @@ internal fun MainSettingsCatalog(
                     )
                     SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
                     SettingsIosGroupedNavRow(
+                        title = "阅读与排版",
+                        icon = SquartorIcons.FormatAlignLeft,
+                        iconTint = monoIconTint,
+                        secondaryInk = secondaryInk,
+                        chevronTint = subtleChevronTint,
+                        palette = palette,
+                        onClick = { onOpenSubPage(SettingsSubPage.Reading) },
+                    )
+                    SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
+                    SettingsIosGroupedNavRow(
                         title = "扩展与书源",
                         icon = SquartorIcons.Extension,
                         iconTint = monoIconTint,
@@ -145,6 +155,17 @@ internal fun MainSettingsCatalog(
                         chevronTint = subtleChevronTint,
                         palette = palette,
                         onClick = { onOpenSubPage(SettingsSubPage.ComicSources) },
+                    )
+                    SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
+                    SettingsIosGroupedNavRow(
+                        title = "内容屏蔽",
+                        icon = SquartorIcons.VisibilityOff,
+                        trailingValue = style.blockedTags.size.takeIf { it > 0 }?.let { "$it 项" },
+                        iconTint = monoIconTint,
+                        secondaryInk = secondaryInk,
+                        chevronTint = subtleChevronTint,
+                        palette = palette,
+                        onClick = { onOpenSubPage(SettingsSubPage.ContentBlocking) },
                     )
                     if (com.squartor.reader.data.SQUARTOR_AUDIOBOOK_FEATURE_ENABLED) {
                         SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
@@ -175,12 +196,13 @@ internal fun MainSettingsCatalog(
                     )
                     SettingsRowDivider(palette, startIndent = 52.dp, endIndent = SquartorSpacing.Md)
                     SettingsIosGroupedNavRow(
-                        title = "WebDAV 同步",
+                        title = "云同步",
                         icon = SquartorIcons.CloudSync,
                         iconTint = monoIconTint,
                         secondaryInk = secondaryInk,
                         chevronTint = subtleChevronTint,
                         palette = palette,
+                        trailingValue = if (cloudSync.configured) cloudSync.activeProviderDisplayName else null,
                         onClick = { onOpenSubPage(SettingsSubPage.CloudSync) },
                     )
                 }
@@ -192,7 +214,6 @@ internal fun MainSettingsCatalog(
                     SettingsIosGroupedNavRow(
                         title = "关于 SQuartor",
                         icon = SquartorIcons.MenuBook,
-                        trailingValue = "v$appVersionName",
                         iconTint = monoIconTint,
                         secondaryInk = secondaryInk,
                         chevronTint = subtleChevronTint,

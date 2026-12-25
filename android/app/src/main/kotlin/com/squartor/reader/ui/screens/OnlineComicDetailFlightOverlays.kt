@@ -45,6 +45,28 @@ import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import kotlinx.coroutines.launch
 
+/**
+ * Uniform inner typography scale factor inside the cover-fill (`maxOf`) flight container.
+ * Keeps the outer editorial gradient spanning 100% of `cardW x cardH` edge-to-edge while scaling
+ * the inner title/author/watermark block strictly by `minOf(cardW / fitW, cardH / fitH)` so
+ * tall mid-flight morph cards NEVER crop typographic text off the left/right edges, while staying
+ * 1.000x pixel-identical to the resting slot at `p = 0f` (`cardW / fitW == cardH / fitH`).
+ */
+internal fun computeTypographicFlightInnerContentScale(
+    cardW: Float,
+    cardH: Float,
+    fitW: Float,
+    fitH: Float,
+): Float {
+    val safeFitW = fitW.coerceAtLeast(1f)
+    val safeFitH = fitH.coerceAtLeast(1f)
+    val sx = (cardW / safeFitW).coerceAtLeast(0.05f)
+    val sy = (cardH / safeFitH).coerceAtLeast(0.05f)
+    val maxS = maxOf(sx, sy)
+    val minS = minOf(sx, sy)
+    return (minS / maxS).coerceIn(0.1f, 1f)
+}
+
 @Composable
 internal fun OnlineComicDetailFlightOverlays(
     originContainer: Rect?,
@@ -208,10 +230,10 @@ internal fun OnlineComicDetailFlightOverlays(
                                     author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
                                     palette = palette,
                                     isCompact = false,
-                                    fontSize = 14.sp,
-                                    lineHeight = 19.sp,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
                                     maxLines = 4,
-                                    contentPadding = 12.dp,
+                                    contentPadding = 10.dp,
                                     formatLabel = detailFormatLabel,
                                     bookId = heroBookId,
                                     modifier = Modifier.fillMaxSize(),
@@ -229,19 +251,23 @@ internal fun OnlineComicDetailFlightOverlays(
                     val baseCoverWPx = with(density) { slotBaseWDp.toPx().coerceAtLeast(1f) }
                     val baseCoverHPx = with(density) { slotBaseHDp.toPx().coerceAtLeast(1f) }
                     val isDetailCoverSlot = launch.sourceSlotKind == HeroLandingSlotKind.ComicDetailCover
-                    val isLibraryBookCoverSlot = !isDetailCoverSlot && (
-                        launch.sourceBookId != null ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowRecent ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingGrid ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.RecentReadingList ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.SeriesGrid ||
-                            launch.sourceSlotKind == HeroLandingSlotKind.SeriesList
-                        )
+                    val isLibraryBookCoverSlot = !isDetailCoverSlot && launch.sourceBookId != null
                     val isCompactBookCover = slotBaseWDp < 72.dp || slotBaseHDp < 96.dp
                     val isOnlineListSlot = !isLibraryBookCoverSlot &&
                         launch.sourceSlotKind == HeroLandingSlotKind.ShelfList
+                    val typoInnerScaleScratch = remember { FloatArray(com.squartor.reader.HERO_GEOMETRY_SIZE) }
+                    val typoInnerScaleProvider: () -> Float = {
+                        // Read `heroProgress.value` so Compose invalidates the inner graphicsLayer every flight frame.
+                        @Suppress("UNUSED_VARIABLE")
+                        val pTrack = heroProgress.value
+                        resolveCoverBoxState(typoInnerScaleScratch)
+                        computeTypographicFlightInnerContentScale(
+                            cardW = typoInnerScaleScratch[HeroGeo.CARD_W],
+                            cardH = typoInnerScaleScratch[HeroGeo.CARD_H],
+                            fitW = fitW,
+                            fitH = fitH,
+                        )
+                    }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.fillMaxSize(),
@@ -261,17 +287,18 @@ internal fun OnlineComicDetailFlightOverlays(
                                     palette = palette,
                                     isCompact = isCompactBookCover,
                                     isLarge = false,
+                                    innerContentScaleProvider = typoInnerScaleProvider,
                                 )
                             } else {
                                 val typoCompact = isLibraryBookCoverSlot && isCompactBookCover
                                 val typoFontSize = when {
-                                    isDetailCoverSlot -> 14.sp
+                                    isDetailCoverSlot -> 13.sp
                                     isLibraryBookCoverSlot -> if (typoCompact) 10.sp else 12.sp
                                     isOnlineListSlot -> 11.5.sp
                                     else -> 11.5.sp
                                 }
                                 val typoLineHeight = when {
-                                    isDetailCoverSlot -> 19.sp
+                                    isDetailCoverSlot -> 18.sp
                                     isLibraryBookCoverSlot -> if (typoCompact) 13.5.sp else 16.sp
                                     isOnlineListSlot -> 16.sp
                                     else -> 16.sp
@@ -282,10 +309,14 @@ internal fun OnlineComicDetailFlightOverlays(
                                     else -> 3
                                 }
                                 val typoPadding = when {
-                                    isDetailCoverSlot -> 12.dp
+                                    isDetailCoverSlot -> 10.dp
                                     isLibraryBookCoverSlot -> if (typoCompact) 6.dp else 9.dp
                                     else -> 8.dp
                                 }
+                                // Match resting online cards (`OnlineComicListRow` / `OnlineComicGridCard` /
+                                // `OnlineComicHorizontalSearchCard` pass `bookId = ""`, hashing `displayTitle`)
+                                // so Frame-0 open & close landing have 0 background tone/luminance snap!
+                                val typoBookId = if (isDetailCoverSlot || isLibraryBookCoverSlot) heroBookId else ""
                                 UnifiedTypographicBookCover(
                                     title = existingInShelf?.title ?: novelSummary?.title ?: summary.title,
                                     author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
@@ -296,7 +327,8 @@ internal fun OnlineComicDetailFlightOverlays(
                                     maxLines = typoMaxLines,
                                     contentPadding = typoPadding,
                                     formatLabel = if (isDetailCoverSlot || isLibraryBookCoverSlot) detailFormatLabel else "",
-                                    bookId = heroBookId,
+                                    bookId = typoBookId,
+                                    innerContentScaleProvider = typoInnerScaleProvider,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }

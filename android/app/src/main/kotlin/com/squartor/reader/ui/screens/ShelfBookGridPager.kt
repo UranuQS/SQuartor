@@ -65,9 +65,11 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
@@ -84,6 +86,7 @@ import com.squartor.reader.ui.state.BookImportArrival
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 internal enum class ShelfViewMode(val label: String) {
     Grid3("三列网格"),
@@ -96,6 +99,7 @@ internal enum class ShelfBrowseMode(val label: String) {
 }
 
 internal enum class ShelfSortMode(val label: String) {
+    Manual("手动排序"),
     Recent("按最近阅读"),
     Title("按书名排序"),
     Imported("按导入时间"),
@@ -256,6 +260,9 @@ internal fun ShelfBookGridPager(
         androidx.compose.runtime.SideEffect {
             if (headerScrollState.activeScrollPxProvider !== livePagerScrollProvider) {
                 headerScrollState.activeScrollPxProvider = livePagerScrollProvider
+            }
+            if (headerScrollState.activeRealScrollPxProvider !== livePagerScrollProvider) {
+                headerScrollState.activeRealScrollPxProvider = livePagerScrollProvider
             }
             if (headerScrollState.activeScrollToTopAction !== scrollToTopPagerAction) {
                 headerScrollState.activeScrollToTopAction = scrollToTopPagerAction
@@ -525,6 +532,9 @@ internal fun ShelfListVerticalPager(
             if (headerScrollState.activeScrollPxProvider !== livePagerScrollProvider) {
                 headerScrollState.activeScrollPxProvider = livePagerScrollProvider
             }
+            if (headerScrollState.activeRealScrollPxProvider !== livePagerScrollProvider) {
+                headerScrollState.activeRealScrollPxProvider = livePagerScrollProvider
+            }
             if (headerScrollState.activeScrollToTopAction !== scrollToTopPagerAction) {
                 headerScrollState.activeScrollToTopAction = scrollToTopPagerAction
             }
@@ -654,6 +664,8 @@ internal fun ShelfListContinuousScroll(
     isSelectionMode: Boolean,
     selectedBookIds: Set<String>,
     isActiveRenderTarget: Boolean,
+    allowStagedReorderAnimation: Boolean = isActiveRenderTarget,
+    onVisualStateChanged: (() -> Unit)? = null,
     activeSeriesOverlayKeyState: State<String?>?,
     seriesSlotAlpha: () -> Float,
     onBlockPlaced: (ShelfBookBlock, LayoutCoordinates) -> Unit,
@@ -666,8 +678,11 @@ internal fun ShelfListContinuousScroll(
     headerSpacerHeightDp: Dp = 0.dp,
     collapseDistancePx: Float = 0f,
     allowStickyAutoTuck: Boolean = true,
+    isManualReorderEnabled: Boolean = false,
+    onCommitManualOrder: ((List<String>) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
     val prevSortResetKeyRef = remember { arrayOf<Any?>(sortResetKey) }
     val sortChangedNow = prevSortResetKeyRef[0] != sortResetKey
     if (sortChangedNow) {
@@ -698,26 +713,72 @@ internal fun ShelfListContinuousScroll(
     //    instead of popping out in 1 frame;
     // 2) Order then commits so neighbors glide cleanly into the freed slot and on-screen top slots reveal smoothly.
     val hasHeaderSpacer = headerSpacerHeightDp > 0.dp
+    val headerItemCount = if (hasHeaderSpacer) 1 else 0
     val stagedReorder = rememberStagedShelfReorderBlocks(
         blocks = blocks,
         sortChangedNow = sortChangedNow,
+        allowStagedReorderAnimation = allowStagedReorderAnimation,
+        skipStagedDissolve = isManualReorderEnabled,
+        onReorderVisualChanged = onVisualStateChanged,
         minJumpDistance = 1,
-        headerItemCount = if (hasHeaderSpacer) 1 else 0,
+        headerItemCount = headerItemCount,
         firstVisibleItemIndexProvider = { listState.firstVisibleItemIndex },
         visibleItemKeysProvider = { listState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } },
     )
     val displayBlocks = stagedReorder.blocks
     val jumpedUpListKeys = stagedReorder.jumpedUpKeys
+    val listManualReorderActive = isManualReorderEnabled && onCommitManualOrder != null
+    val listManualReorderState = rememberShelfManualDragReorderState(
+        initialBlocks = displayBlocks,
+        isGridMode = false,
+        listState = listState,
+        headerItemCount = headerItemCount,
+        onCommitManualOrder = onCommitManualOrder,
+        onVisualStateChanged = onVisualStateChanged,
+    )
+    ShelfManualDragReorderEffects(
+        externalBlocks = displayBlocks,
+        isManualReorderEnabled = listManualReorderActive,
+        reorderState = listManualReorderState,
+        topClearanceDp = topEdgeClearance,
+        bottomClearanceDp = dockPillTopFromBottom,
+    )
+    val activeListDisplayBlocks = if (listManualReorderActive ||
+        listManualReorderState.draggedKey != null ||
+        listManualReorderState.settlingKey != null ||
+        listManualReorderState.pendingCommittedOrder != null
+    ) {
+        listManualReorderState.workingBlocks
+    } else {
+        displayBlocks
+    }
+    val listDraggedKey = listManualReorderState.draggedKey
+    val listSettlingKey = listManualReorderState.settlingKey
+    val listOverlayKey = listDraggedKey ?: listSettlingKey
+    val listOverlayBlock = listOverlayKey?.let { key ->
+        activeListDisplayBlocks.firstOrNull { it.key == key }
+    }
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
-    val density = LocalDensity.current
+    val listOverscroll = rememberTanhVerticalOverscrollState()
     val spacerHeightPx = with(density) { headerSpacerHeightDp.toPx().coerceAtLeast(1f) }
-    val liveScrollPxProvider = remember(listState, hasHeaderSpacer, spacerHeightPx, collapseDistancePx) {
+    val liveBaseScrollPxProvider = remember(listState, hasHeaderSpacer, spacerHeightPx, collapseDistancePx) {
         {
             if (listState.firstVisibleItemIndex == 0) {
                 listState.firstVisibleItemScrollOffset.toFloat()
             } else {
                 maxOf(spacerHeightPx, collapseDistancePx + 120f)
             }
+        }
+    }
+    val liveScrollPxProvider = remember(liveBaseScrollPxProvider, hasHeaderSpacer, listOverscroll) {
+        {
+            val baseScrollPx = liveBaseScrollPxProvider()
+            val upwardOverscrollPx = if (hasHeaderSpacer) {
+                (-listOverscroll.clampedPullPx()).coerceAtLeast(0f)
+            } else {
+                0f
+            }
+            baseScrollPx + upwardOverscrollPx
         }
     }
     val listScrollToTopScope = rememberCoroutineScope()
@@ -743,15 +804,19 @@ internal fun ShelfListContinuousScroll(
             if (headerScrollState.activeScrollPxProvider !== liveScrollPxProvider) {
                 headerScrollState.activeScrollPxProvider = liveScrollPxProvider
             }
+            if (headerScrollState.activeRealScrollPxProvider !== liveBaseScrollPxProvider) {
+                headerScrollState.activeRealScrollPxProvider = liveBaseScrollPxProvider
+            }
             if (headerScrollState.activeScrollToTopAction !== listScrollToTopAction) {
                 headerScrollState.activeScrollToTopAction = listScrollToTopAction
             }
         }
     }
-    LaunchedEffect(listState, isActiveRenderTarget, headerScrollState) {
+    LaunchedEffect(listState, isActiveRenderTarget, headerScrollState, hasHeaderSpacer, listOverscroll) {
         if (!isActiveRenderTarget || headerScrollState == null) return@LaunchedEffect
         snapshotFlow {
-            listState.firstVisibleItemIndex * 100_000 + listState.firstVisibleItemScrollOffset
+            val upwardPx = if (hasHeaderSpacer) (-listOverscroll.clampedPullPx()).coerceAtLeast(0f).roundToInt() else 0
+            listState.firstVisibleItemIndex * 100_000 + listState.firstVisibleItemScrollOffset + upwardPx
         }.distinctUntilChanged().collect { tick ->
             headerScrollState.scrollBakeTickPx.floatValue = tick.toFloat()
         }
@@ -798,155 +863,198 @@ internal fun ShelfListContinuousScroll(
             }
         },
     )
-    val listOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
-    androidx.compose.runtime.CompositionLocalProvider(
-        androidx.compose.foundation.LocalOverscrollFactory provides null,
-    ) {
-    LazyColumn(
-        state = listState,
-        flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
-        contentPadding = PaddingValues(
-            top = if (hasHeaderSpacer) searchShiftDp else topDividerDp + searchShiftDp,
-            bottom = dockPillTopFromBottom + 18.dp,
-            start = 16.dp,
-            end = 16.dp,
-        ),
+    val listOverscrollMod = Modifier.applyTanhVerticalOverscroll(listOverscroll)
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(stickyAutoTuckConn)
-            .nestedScroll(dockAutoCompactConn)
-            .scrollEdgeVeil(
-                spec = topVeilSpec,
-                enableTop = listState.canScrollBackward,
-                enableBottom = false,
-                enabled = true,
-            )
-            .then(listOverscrollMod),
+            .onPlaced { listManualReorderState.dragContainerCoordsHolder[0] = it }
+            .shelfManualDragReorderPointerInput(
+                enabled = listManualReorderActive,
+                isGridMode = false,
+                reorderState = listManualReorderState,
+            ),
     ) {
-        if (hasHeaderSpacer) {
-            item(key = "__shelf_header_spacer__") {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(headerSpacerHeightDp),
-                )
-            }
-        }
-        itemsIndexed(
-            items = displayBlocks,
-            key = { _, block -> block.key },
-        ) { rowIdx, block ->
-            val blockSelected = block.books.isNotEmpty() && block.books.all { it.id in selectedBookIds }
-            val blockPartial = !blockSelected && block.books.any { it.id in selectedBookIds }
-            val onCoverPlacedItem = remember(block, isActiveRenderTarget) {
-                { coords: LayoutCoordinates ->
-                    if (isActiveRenderTarget) {
-                        onBlockPlaced(block, coords)
-                    }
-                }
-            }
-            val onClickItem = remember(block) {
-                { bounds: Rect? -> onBlockClick(block, bounds) }
-            }
-            val onLongClickItem = remember(block) {
-                { onBlockLongClick(block) }
-            }
-            val isDissolvingOut = block.key in stagedReorder.dissolvingKeys
-            val dissolveOutProgress = remember(block.key) { Animatable(1f) }
-            LaunchedEffect(isDissolvingOut) {
-                if (isDissolvingOut) {
-                    dissolveOutProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(
-                            durationMillis = SHELF_REORDER_DISSOLVE_MS.toInt(),
-                            easing = FastOutSlowInEasing,
-                        ),
-                    )
-                } else {
-                    dissolveOutProgress.snapTo(1f)
-                }
-            }
-            val jumpStamp = jumpedUpListKeys[block.key]
-            val jumpRevealAlpha = remember(block.key) { Animatable(1f) }
-            LaunchedEffect(jumpStamp) {
-                if (jumpStamp != null) {
-                    jumpRevealAlpha.snapTo(0f)
-                    kotlinx.coroutines.delay(110L)
-                    jumpRevealAlpha.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-                    )
-                    if (jumpedUpListKeys[block.key] == jumpStamp) {
-                        jumpedUpListKeys.remove(block.key)
-                    }
-                }
-            }
-            val rowPlacementMod = if (jumpStamp != null) {
-                Modifier.animateItem(
-                    fadeInSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    fadeOutSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                    placementSpec = null,
-                )
-            } else {
-                Modifier.animateItem(
-                    fadeInSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    fadeOutSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                )
-            }
-            Box(
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.LocalOverscrollFactory provides null,
+        ) {
+            LazyColumn(
+                state = listState,
+                flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
+                userScrollEnabled = listDraggedKey == null && listSettlingKey == null,
+                contentPadding = PaddingValues(
+                    top = if (hasHeaderSpacer) searchShiftDp else topDividerDp + searchShiftDp,
+                    bottom = dockPillTopFromBottom + 18.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(rowSlotHeightDp)
-                    .then(rowPlacementMod)
-                    .graphicsLayer {
-                        val d = dissolveOutProgress.value.coerceIn(0f, 1f)
-                        val a = jumpRevealAlpha.value.coerceIn(0f, 1f)
-                        val effAlpha = d * a
-                        if (effAlpha < 0.999f) {
-                            alpha = effAlpha
-                            if (d < 0.999f) {
-                                val s = 0.90f + 0.10f * d
-                                scaleX = s
-                                scaleY = s
-                                translationY = -(1f - d) * 14.dp.toPx()
-                            } else {
-                                val s = 0.97f + 0.03f * a
-                                scaleX = s
-                                scaleY = s
-                                translationY = 0f
+                    .fillMaxSize()
+                    .nestedScroll(stickyAutoTuckConn)
+                    .nestedScroll(dockAutoCompactConn)
+                    .scrollEdgeVeil(
+                        spec = topVeilSpec,
+                        enableTop = listState.canScrollBackward,
+                        enableBottom = false,
+                        enabled = true,
+                    )
+                    .then(listOverscrollMod),
+            ) {
+                if (hasHeaderSpacer) {
+                    item(key = SHELF_HEADER_SPACER_ITEM_KEY, contentType = "shelf_header_spacer") {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(headerSpacerHeightDp),
+                        )
+                    }
+                }
+                itemsIndexed(
+                    items = activeListDisplayBlocks,
+                    key = { _, block -> block.key },
+                    contentType = { _, _ -> "shelf_list_block" },
+                ) { rowIdx, block ->
+                    val isHiddenInSlot = listDraggedKey == block.key || listSettlingKey == block.key
+                    val blockSelected = block.books.isNotEmpty() && block.books.all { it.id in selectedBookIds }
+                    val blockPartial = !blockSelected && block.books.any { it.id in selectedBookIds }
+                    val onCoverPlacedItem = remember(block, isActiveRenderTarget) {
+                        { coords: LayoutCoordinates ->
+                            if (isActiveRenderTarget) {
+                                onBlockPlaced(block, coords)
                             }
                         }
-                    },
-            ) {
-                ShelfListRowItem(
-                    block = block,
-                    cardHeight = rowSlotHeightDp,
-                    rowVerticalPad = rowVerticalPadDp,
-                    palette = palette,
-                    isSelectionMode = isSelectionMode,
-                    isSelected = blockSelected,
-                    isPartial = blockPartial,
-                    activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
-                    seriesSlotAlpha = seriesSlotAlpha,
-                    onCoverPlaced = onCoverPlacedItem,
-                    onClick = onClickItem,
-                    onLongClick = onLongClickItem,
-                    onEditMeta = onEditMeta,
-                )
-                if (rowIdx < displayBlocks.lastIndex) {
+                    }
+                    val onClickItem = remember(block) {
+                        { bounds: Rect? -> onBlockClick(block, bounds) }
+                    }
+                    val onLongClickItem = remember(block) {
+                        { onBlockLongClick(block) }
+                    }
+                    // Strictly per-tile dissolve/jump gating: ONLY the promoted book(s) allocate
+                    // Animatable / LaunchedEffect / graphicsLayer — untouched rows skip 100% of churn!
+                    val isDissolvingOut = block.key in stagedReorder.dissolvingKeys
+                    val jumpStamp = jumpedUpListKeys[block.key]
+                    val reorderEffectMod = if (isDissolvingOut || jumpStamp != null) {
+                        val dissolveOutProgress = remember(block.key) { Animatable(1f) }
+                        LaunchedEffect(isDissolvingOut) {
+                            if (isDissolvingOut) {
+                                dissolveOutProgress.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = SHELF_REORDER_DISSOLVE_SPEC,
+                                )
+                            } else {
+                                dissolveOutProgress.snapTo(1f)
+                            }
+                        }
+                        val jumpRevealAlpha = remember(block.key) { Animatable(1f) }
+                        LaunchedEffect(jumpStamp) {
+                            if (jumpStamp != null) {
+                                jumpRevealAlpha.snapTo(0f)
+                                kotlinx.coroutines.delay(110L)
+                                jumpRevealAlpha.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = SHELF_REORDER_LIST_JUMP_REVEAL_SPEC,
+                                )
+                                if (jumpedUpListKeys[block.key] == jumpStamp) {
+                                    jumpedUpListKeys.remove(block.key)
+                                }
+                            }
+                        }
+                        Modifier.graphicsLayer {
+                            val d = dissolveOutProgress.value.coerceIn(0f, 1f)
+                            val a = jumpRevealAlpha.value.coerceIn(0f, 1f)
+                            val effAlpha = d * a
+                            if (effAlpha < 0.999f) {
+                                alpha = effAlpha
+                                if (d < 0.999f) {
+                                    val s = 0.90f + 0.10f * d
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = -(1f - d) * 14.dp.toPx()
+                                } else {
+                                    val s = 0.97f + 0.03f * a
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = 0f
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                    val rowPlacementMod = when {
+                        isHiddenInSlot -> Modifier.graphicsLayer { alpha = 0f }
+                        jumpStamp != null || stagedReorder.suppressPlacementAnim -> Modifier.animateItem(
+                            fadeInSpec = if (stagedReorder.suppressPlacementAnim) null else SHELF_REORDER_FADE_IN_SPEC,
+                            fadeOutSpec = if (stagedReorder.suppressPlacementAnim) null else SHELF_REORDER_FADE_OUT_SPEC,
+                            placementSpec = null,
+                        )
+                        else -> Modifier.animateItem(
+                            fadeInSpec = SHELF_REORDER_FADE_IN_SPEC,
+                            fadeOutSpec = SHELF_REORDER_FADE_OUT_SPEC,
+                            placementSpec = SHELF_REORDER_PLACEMENT_SPEC,
+                        )
+                    }
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(start = dividerStartIndentDp)
-                            .height(0.5.dp)
-                            .background(rowDividerColor),
-                    )
+                            .height(rowSlotHeightDp)
+                            .onPlaced { coords ->
+                                if (listManualReorderActive) {
+                                    listManualReorderState.recordItemBounds(block.key, coords)
+                                }
+                            }
+                            .then(rowPlacementMod)
+                            .then(reorderEffectMod),
+                    ) {
+                        ShelfListRowItem(
+                            block = block,
+                            cardHeight = rowSlotHeightDp,
+                            rowVerticalPad = rowVerticalPadDp,
+                            palette = palette,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = blockSelected,
+                            isPartial = blockPartial,
+                            activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                            seriesSlotAlpha = seriesSlotAlpha,
+                            onCoverPlaced = onCoverPlacedItem,
+                            onClick = onClickItem,
+                            onLongClick = if (listManualReorderActive) ({}) else onLongClickItem,
+                            onEditMeta = onEditMeta,
+                            showDragHandle = listManualReorderActive,
+                        )
+                        if (rowIdx < activeListDisplayBlocks.lastIndex && !isHiddenInSlot) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(start = dividerStartIndentDp)
+                                    .height(0.5.dp)
+                                    .background(rowDividerColor),
+                            )
+                        }
+                    }
                 }
             }
         }
-    }
+
+        if (listOverlayBlock != null &&
+            listManualReorderState.draggedItemSize.width > 0 &&
+            listManualReorderState.draggedItemSize.height > 0
+        ) {
+            val overlaySelected = listOverlayBlock.books.isNotEmpty() && listOverlayBlock.books.all { it.id in selectedBookIds }
+            val overlayPartial = !overlaySelected && listOverlayBlock.books.any { it.id in selectedBookIds }
+            ShelfFloatingDraggedListRow(
+                overlayBlock = listOverlayBlock,
+                listMetrics = listMetrics,
+                reorderState = listManualReorderState,
+                palette = palette,
+                isSelectionMode = isSelectionMode,
+                isSelected = overlaySelected,
+                isPartial = overlayPartial,
+                activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                seriesSlotAlpha = seriesSlotAlpha,
+            )
+        }
     }
 }
 
@@ -1010,6 +1118,8 @@ internal fun ShelfGridContinuousScroll(
     isSelectionMode: Boolean,
     selectedBookIds: Set<String>,
     isActiveRenderTarget: Boolean,
+    allowStagedReorderAnimation: Boolean = isActiveRenderTarget,
+    onVisualStateChanged: (() -> Unit)? = null,
     activeSeriesOverlayKeyState: State<String?>?,
     seriesSlotAlpha: () -> Float,
     onBlockPlaced: (ShelfBookBlock, LayoutCoordinates) -> Unit,
@@ -1021,8 +1131,11 @@ internal fun ShelfGridContinuousScroll(
     headerSpacerHeightDp: Dp = 0.dp,
     collapseDistancePx: Float = 0f,
     allowStickyAutoTuck: Boolean = true,
+    isManualReorderEnabled: Boolean = false,
+    onCommitManualOrder: ((List<String>) -> Unit)? = null,
 ) {
     val latestIsActiveTarget = rememberUpdatedState(isActiveRenderTarget)
+    val density = LocalDensity.current
     val gridState = remember {
         androidx.compose.foundation.lazy.grid.LazyGridState(
             prefetchStrategy = TransitionGatedGridPrefetchStrategy(
@@ -1063,27 +1176,73 @@ internal fun ShelfGridContinuousScroll(
     val effectiveGridHeaderSpacerDp = if (hasHeaderSpacer) row3Layout.firstRowTopDp else 0.dp
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
 
+    val gridHeaderItemCount = if (hasHeaderSpacer) 1 else 0
     val stagedGridReorder = rememberStagedShelfReorderBlocks(
         blocks = blocks,
         sortChangedNow = sortChangedNow,
+        allowStagedReorderAnimation = allowStagedReorderAnimation,
+        skipStagedDissolve = isManualReorderEnabled,
+        onReorderVisualChanged = onVisualStateChanged,
         minJumpDistance = 2,
-        headerItemCount = if (hasHeaderSpacer) 1 else 0,
+        headerItemCount = gridHeaderItemCount,
         firstVisibleItemIndexProvider = { gridState.firstVisibleItemIndex },
         visibleItemKeysProvider = { gridState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } },
     )
     val displayGridBlocks = stagedGridReorder.blocks
     val jumpedUpGridKeys = stagedGridReorder.jumpedUpKeys
+    val gridManualReorderActive = isManualReorderEnabled && onCommitManualOrder != null
+    val gridManualReorderState = rememberShelfManualDragReorderState(
+        initialBlocks = displayGridBlocks,
+        isGridMode = true,
+        gridState = gridState,
+        headerItemCount = gridHeaderItemCount,
+        onCommitManualOrder = onCommitManualOrder,
+        onVisualStateChanged = onVisualStateChanged,
+    )
+    ShelfManualDragReorderEffects(
+        externalBlocks = displayGridBlocks,
+        isManualReorderEnabled = gridManualReorderActive,
+        reorderState = gridManualReorderState,
+        topClearanceDp = topEdgeClearance,
+        bottomClearanceDp = dockPillTopFromBottom,
+    )
+    val activeGridDisplayBlocks = if (gridManualReorderActive ||
+        gridManualReorderState.draggedKey != null ||
+        gridManualReorderState.settlingKey != null ||
+        gridManualReorderState.pendingCommittedOrder != null
+    ) {
+        gridManualReorderState.workingBlocks
+    } else {
+        displayGridBlocks
+    }
+    val gridDraggedKey = gridManualReorderState.draggedKey
+    val gridSettlingKey = gridManualReorderState.settlingKey
+    val gridOverlayKey = gridDraggedKey ?: gridSettlingKey
+    val gridOverlayBlock = gridOverlayKey?.let { key ->
+        activeGridDisplayBlocks.firstOrNull { it.key == key }
+    }
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
-    val density = LocalDensity.current
+    val gridOverscroll = rememberTanhVerticalOverscrollState()
     val gridSpacerHeightDp = (effectiveGridHeaderSpacerDp - continuousRowGapDp).coerceAtLeast(1.dp)
     val spacerHeightPx = with(density) { effectiveGridHeaderSpacerDp.toPx().coerceAtLeast(1f) }
-    val liveGridScrollPxProvider = remember(gridState, hasHeaderSpacer, spacerHeightPx, collapseDistancePx) {
+    val liveGridBaseScrollPxProvider = remember(gridState, hasHeaderSpacer, spacerHeightPx, collapseDistancePx) {
         {
             if (gridState.firstVisibleItemIndex == 0) {
                 gridState.firstVisibleItemScrollOffset.toFloat()
             } else {
                 maxOf(spacerHeightPx, collapseDistancePx + 120f)
             }
+        }
+    }
+    val liveGridScrollPxProvider = remember(liveGridBaseScrollPxProvider, hasHeaderSpacer, gridOverscroll) {
+        {
+            val baseScrollPx = liveGridBaseScrollPxProvider()
+            val upwardOverscrollPx = if (hasHeaderSpacer) {
+                (-gridOverscroll.clampedPullPx()).coerceAtLeast(0f)
+            } else {
+                0f
+            }
+            baseScrollPx + upwardOverscrollPx
         }
     }
     val gridScrollToTopScope = rememberCoroutineScope()
@@ -1109,15 +1268,19 @@ internal fun ShelfGridContinuousScroll(
             if (headerScrollState.activeScrollPxProvider !== liveGridScrollPxProvider) {
                 headerScrollState.activeScrollPxProvider = liveGridScrollPxProvider
             }
+            if (headerScrollState.activeRealScrollPxProvider !== liveGridBaseScrollPxProvider) {
+                headerScrollState.activeRealScrollPxProvider = liveGridBaseScrollPxProvider
+            }
             if (headerScrollState.activeScrollToTopAction !== gridScrollToTopAction) {
                 headerScrollState.activeScrollToTopAction = gridScrollToTopAction
             }
         }
     }
-    LaunchedEffect(gridState, isActiveRenderTarget, headerScrollState) {
+    LaunchedEffect(gridState, isActiveRenderTarget, headerScrollState, hasHeaderSpacer, gridOverscroll) {
         if (!isActiveRenderTarget || headerScrollState == null) return@LaunchedEffect
         snapshotFlow {
-            gridState.firstVisibleItemIndex * 100_000 + gridState.firstVisibleItemScrollOffset
+            val upwardPx = if (hasHeaderSpacer) (-gridOverscroll.clampedPullPx()).coerceAtLeast(0f).roundToInt() else 0
+            gridState.firstVisibleItemIndex * 100_000 + gridState.firstVisibleItemScrollOffset + upwardPx
         }.distinctUntilChanged().collect { tick ->
             headerScrollState.scrollBakeTickPx.floatValue = tick.toFloat()
         }
@@ -1164,161 +1327,219 @@ internal fun ShelfGridContinuousScroll(
             }
         },
     )
-    val gridOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
-    androidx.compose.runtime.CompositionLocalProvider(
-        androidx.compose.foundation.LocalOverscrollFactory provides null,
-    ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        state = gridState,
-        flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
-        horizontalArrangement = Arrangement.spacedBy(colGapDp),
-        verticalArrangement = Arrangement.spacedBy(continuousRowGapDp),
-        contentPadding = PaddingValues(
-            top = if (hasHeaderSpacer) searchShiftDp else basePageTopDp + searchShiftDp,
-            bottom = dockPillTopFromBottom + 18.dp,
-            start = 16.dp,
-            end = 16.dp,
-        ),
+    val gridOverscrollMod = Modifier.applyTanhVerticalOverscroll(gridOverscroll)
+    val gridTopPadDp = if (hasHeaderSpacer) searchShiftDp else basePageTopDp + searchShiftDp
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(stickyAutoTuckConn)
-            .nestedScroll(dockAutoCompactConn)
-            .scrollEdgeVeil(
-                spec = topVeilSpec,
-                enableTop = gridState.canScrollBackward,
-                enableBottom = false,
-                enabled = true,
-            )
-            .then(gridOverscrollMod),
+            .onPlaced { gridManualReorderState.dragContainerCoordsHolder[0] = it }
+            .shelfManualDragReorderPointerInput(
+                enabled = gridManualReorderActive,
+                isGridMode = true,
+                reorderState = gridManualReorderState,
+            ),
     ) {
-        if (hasHeaderSpacer) {
-            item(
-                key = "__shelf_header_spacer__",
-                span = { GridItemSpan(maxLineSpan) },
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.LocalOverscrollFactory provides null,
+        ) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                state = gridState,
+                flingBehavior = com.squartor.reader.ui.glass.rememberGlasmioFlingBehavior(),
+                userScrollEnabled = gridDraggedKey == null && gridSettlingKey == null,
+                horizontalArrangement = Arrangement.spacedBy(colGapDp),
+                verticalArrangement = Arrangement.spacedBy(continuousRowGapDp),
+                contentPadding = PaddingValues(
+                    top = gridTopPadDp,
+                    bottom = dockPillTopFromBottom + 18.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(stickyAutoTuckConn)
+                    .nestedScroll(dockAutoCompactConn)
+                    .scrollEdgeVeil(
+                        spec = topVeilSpec,
+                        enableTop = gridState.canScrollBackward,
+                        enableBottom = false,
+                        enabled = true,
+                    )
+                    .then(gridOverscrollMod),
             ) {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(gridSpacerHeightDp),
-                )
-            }
-        }
-        items(
-            items = displayGridBlocks,
-            key = { block -> block.key },
-        ) { block ->
-            val blockSelected = block.books.isNotEmpty() && block.books.all { it.id in selectedBookIds }
-            val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
-            val onCoverPlacedItem = remember(block.key, isActiveRenderTarget, block) {
-                if (isActiveRenderTarget) {
-                    { coords: LayoutCoordinates -> onBlockPlaced(block, coords) }
-                } else {
-                    null
-                }
-            }
-            val onClickItem = remember(block) {
-                { bounds: Rect? -> onBlockClick(block, bounds) }
-            }
-            val onLongClickItem = remember(block) {
-                { onBlockLongClick(block) }
-            }
-            val isGridDissolvingOut = block.key in stagedGridReorder.dissolvingKeys
-            val gridDissolveProgress = remember(block.key) { Animatable(1f) }
-            LaunchedEffect(isGridDissolvingOut) {
-                if (isGridDissolvingOut) {
-                    gridDissolveProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(
-                            durationMillis = SHELF_REORDER_DISSOLVE_MS.toInt(),
-                            easing = FastOutSlowInEasing,
-                        ),
-                    )
-                } else {
-                    gridDissolveProgress.snapTo(1f)
-                }
-            }
-            val gridJumpStamp = jumpedUpGridKeys[block.key]
-            val gridJumpAlpha = remember(block.key) { Animatable(1f) }
-            LaunchedEffect(gridJumpStamp) {
-                if (gridJumpStamp != null) {
-                    gridJumpAlpha.snapTo(0f)
-                    kotlinx.coroutines.delay(100L)
-                    gridJumpAlpha.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    )
-                    if (jumpedUpGridKeys[block.key] == gridJumpStamp) {
-                        jumpedUpGridKeys.remove(block.key)
+                if (hasHeaderSpacer) {
+                    item(
+                        key = SHELF_HEADER_SPACER_ITEM_KEY,
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "shelf_header_spacer",
+                    ) {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(gridSpacerHeightDp),
+                        )
                     }
                 }
-            }
-            val gridPlacementMod = if (gridJumpStamp != null) {
-                Modifier.animateItem(
-                    fadeInSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    fadeOutSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                    placementSpec = null,
-                )
-            } else {
-                Modifier.animateItem(
-                    fadeInSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    fadeOutSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                )
-            }
-            ShelfUnifiedTrayBookCell(
-                block = block,
-                palette = palette,
-                isSelectionMode = isSelectionMode,
-                isSelected = blockSelected,
-                isPartial = partiallySelected,
-                activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
-                seriesSlotAlpha = seriesSlotAlpha,
-                onCoverPlaced = onCoverPlacedItem,
-                onClick = onClickItem,
-                onLongClick = onLongClickItem,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(rowCellHeightDp)
-                    .then(gridPlacementMod)
-                    .graphicsLayer {
-                        val d = gridDissolveProgress.value.coerceIn(0f, 1f)
-                        val a = gridJumpAlpha.value.coerceIn(0f, 1f)
-                        val effAlpha = d * a
-                        if (effAlpha < 0.999f) {
-                            alpha = effAlpha
-                            if (d < 0.999f) {
-                                val s = 0.88f + 0.12f * d
-                                scaleX = s
-                                scaleY = s
-                                translationY = -(1f - d) * 14.dp.toPx()
+                items(
+                    items = activeGridDisplayBlocks,
+                    key = { block -> block.key },
+                    contentType = { "shelf_grid_block" },
+                ) { block ->
+                    val isHiddenInSlot = gridDraggedKey == block.key || gridSettlingKey == block.key
+                    val blockSelected = block.books.isNotEmpty() && block.books.all { it.id in selectedBookIds }
+                    val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
+                    val onCoverPlacedItem = remember(block.key, isActiveRenderTarget, block) {
+                        if (isActiveRenderTarget) {
+                            { coords: LayoutCoordinates -> onBlockPlaced(block, coords) }
+                        } else {
+                            null
+                        }
+                    }
+                    val onClickItem = remember(block) {
+                        { bounds: Rect? -> onBlockClick(block, bounds) }
+                    }
+                    val onLongClickItem = remember(block) {
+                        { onBlockLongClick(block) }
+                    }
+                    // Strictly per-tile dissolve/jump gating: ONLY the promoted book(s) allocate
+                    // Animatable / LaunchedEffect / graphicsLayer — the other 17 sliding tiles skip
+                    // all composition & coroutine churn and glide purely on LazyVerticalGrid animateItem!
+                    val isGridDissolvingOut = block.key in stagedGridReorder.dissolvingKeys
+                    val gridJumpStamp = jumpedUpGridKeys[block.key]
+                    val gridReorderEffectMod = if (isGridDissolvingOut || gridJumpStamp != null) {
+                        val gridDissolveProgress = remember(block.key) { Animatable(1f) }
+                        LaunchedEffect(isGridDissolvingOut) {
+                            if (isGridDissolvingOut) {
+                                gridDissolveProgress.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = SHELF_REORDER_DISSOLVE_SPEC,
+                                )
                             } else {
-                                val s = 0.96f + 0.04f * a
-                                scaleX = s
-                                scaleY = s
-                                translationY = 0f
+                                gridDissolveProgress.snapTo(1f)
                             }
                         }
-                    },
+                        val gridJumpAlpha = remember(block.key) { Animatable(1f) }
+                        LaunchedEffect(gridJumpStamp) {
+                            if (gridJumpStamp != null) {
+                                gridJumpAlpha.snapTo(0f)
+                                kotlinx.coroutines.delay(100L)
+                                gridJumpAlpha.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = SHELF_REORDER_GRID_JUMP_REVEAL_SPEC,
+                                )
+                                if (jumpedUpGridKeys[block.key] == gridJumpStamp) {
+                                    jumpedUpGridKeys.remove(block.key)
+                                }
+                            }
+                        }
+                        Modifier.graphicsLayer {
+                            val d = gridDissolveProgress.value.coerceIn(0f, 1f)
+                            val a = gridJumpAlpha.value.coerceIn(0f, 1f)
+                            val effAlpha = d * a
+                            if (effAlpha < 0.999f) {
+                                alpha = effAlpha
+                                if (d < 0.999f) {
+                                    val s = 0.88f + 0.12f * d
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = -(1f - d) * 14.dp.toPx()
+                                } else {
+                                    val s = 0.96f + 0.04f * a
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = 0f
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                    val gridPlacementMod = when {
+                        isHiddenInSlot -> Modifier.graphicsLayer { alpha = 0f }
+                        gridJumpStamp != null || stagedGridReorder.suppressPlacementAnim -> Modifier.animateItem(
+                            fadeInSpec = if (stagedGridReorder.suppressPlacementAnim) null else SHELF_REORDER_FADE_IN_SPEC,
+                            fadeOutSpec = if (stagedGridReorder.suppressPlacementAnim) null else SHELF_REORDER_FADE_OUT_SPEC,
+                            placementSpec = null,
+                        )
+                        else -> Modifier.animateItem(
+                            fadeInSpec = SHELF_REORDER_FADE_IN_SPEC,
+                            fadeOutSpec = SHELF_REORDER_FADE_OUT_SPEC,
+                            placementSpec = SHELF_REORDER_PLACEMENT_SPEC,
+                        )
+                    }
+                    ShelfUnifiedTrayBookCell(
+                        block = block,
+                        palette = palette,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = blockSelected,
+                        isPartial = partiallySelected,
+                        activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                        seriesSlotAlpha = seriesSlotAlpha,
+                        onCoverPlaced = onCoverPlacedItem,
+                        onClick = onClickItem,
+                        onLongClick = if (gridManualReorderActive) ({}) else onLongClickItem,
+                        isReorderMode = gridManualReorderActive,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(rowCellHeightDp)
+                            .onPlaced { coords ->
+                                if (gridManualReorderActive) {
+                                    gridManualReorderState.recordItemBounds(block.key, coords)
+                                }
+                            }
+                            .then(gridPlacementMod)
+                            .then(gridReorderEffectMod),
+                    )
+                }
+            }
+        }
+
+        if (gridOverlayBlock != null &&
+            gridManualReorderState.draggedItemSize.width > 0 &&
+            gridManualReorderState.draggedItemSize.height > 0
+        ) {
+            val overlaySelected = gridOverlayBlock.books.isNotEmpty() && gridOverlayBlock.books.all { it.id in selectedBookIds }
+            val overlayPartial = !overlaySelected && gridOverlayBlock.books.any { it.id in selectedBookIds }
+            ShelfFloatingDraggedGridTile(
+                overlayBlock = gridOverlayBlock,
+                reorderState = gridManualReorderState,
+                palette = palette,
+                isSelectionMode = isSelectionMode,
+                isSelected = overlaySelected,
+                isPartial = overlayPartial,
+                activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                seriesSlotAlpha = seriesSlotAlpha,
             )
         }
-    }
     }
 }
 
 private const val SHELF_REORDER_DISSOLVE_MS = 240L
+private val SHELF_REORDER_FADE_IN_SPEC = tween<Float>(durationMillis = 180, easing = FastOutSlowInEasing)
+private val SHELF_REORDER_FADE_OUT_SPEC = tween<Float>(durationMillis = 160, easing = FastOutSlowInEasing)
+private val SHELF_REORDER_PLACEMENT_SPEC = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 420f)
+private val SHELF_REORDER_DISSOLVE_SPEC = tween<Float>(
+    durationMillis = SHELF_REORDER_DISSOLVE_MS.toInt(),
+    easing = FastOutSlowInEasing,
+)
+private val SHELF_REORDER_GRID_JUMP_REVEAL_SPEC = tween<Float>(durationMillis = 180, easing = FastOutSlowInEasing)
+private val SHELF_REORDER_LIST_JUMP_REVEAL_SPEC = tween<Float>(durationMillis = 190, easing = FastOutSlowInEasing)
 
 @Immutable
 private data class StagedShelfReorderState(
     val blocks: List<ShelfBookBlock>,
     val dissolvingKeys: Set<String>,
     val jumpedUpKeys: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Long>,
+    val suppressPlacementAnim: Boolean,
 )
 
 @Composable
 private fun rememberStagedShelfReorderBlocks(
     blocks: List<ShelfBookBlock>,
     sortChangedNow: Boolean,
+    allowStagedReorderAnimation: Boolean = true,
+    skipStagedDissolve: Boolean = false,
+    onReorderVisualChanged: (() -> Unit)? = null,
     minJumpDistance: Int,
     headerItemCount: Int,
     firstVisibleItemIndexProvider: () -> Int,
@@ -1328,20 +1549,41 @@ private fun rememberStagedShelfReorderBlocks(
     var committedKeyOrder by remember { mutableStateOf(incomingKeys) }
     var dissolvingKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingReorderGen by remember { mutableIntStateOf(0) }
+    var visualDirtyGen by remember { mutableIntStateOf(0) }
     val jumpedUpKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
+    val latestOnReorderVisualChanged by rememberUpdatedState(onReorderVisualChanged)
 
-    if (sortChangedNow) {
-        if (committedKeyOrder != incomingKeys) committedKeyOrder = incomingKeys
+    // Offscreen / tab-prepare reorders commit immediately with placementSpec = null so
+    // MainTabsPagerHost Prepare Frame 0 records the exact final new order (zero 1st-entry
+    // double-reorder and zero stale pre-reorder tab bitmap promotion on subsequent switches!).
+    if (sortChangedNow || !allowStagedReorderAnimation) {
+        if (committedKeyOrder != incomingKeys) {
+            committedKeyOrder = incomingKeys
+        }
         if (dissolvingKeys.isNotEmpty()) {
             dissolvingKeys = emptySet()
             pendingReorderGen++
         }
-        jumpedUpKeys.clear()
+        if (jumpedUpKeys.isNotEmpty()) {
+            jumpedUpKeys.clear()
+        }
+    } else if (skipStagedDissolve) {
+        if (committedKeyOrder != incomingKeys) {
+            committedKeyOrder = incomingKeys
+        }
+        if (dissolvingKeys.isNotEmpty()) {
+            dissolvingKeys = emptySet()
+            pendingReorderGen++
+        }
+        if (jumpedUpKeys.isNotEmpty()) {
+            jumpedUpKeys.clear()
+        }
     } else if (incomingKeys != committedKeyOrder) {
         val isPurePermutation = incomingKeys.size == committedKeyOrder.size &&
             incomingKeys.toSet() == committedKeyOrder.toSet()
         if (!isPurePermutation) {
             committedKeyOrder = incomingKeys
+            visualDirtyGen++
             if (dissolvingKeys.isNotEmpty()) {
                 dissolvingKeys = emptySet()
                 pendingReorderGen++
@@ -1374,9 +1616,11 @@ private fun rememberStagedShelfReorderBlocks(
                     val stamp = android.os.SystemClock.uptimeMillis()
                     promotedKeys.forEach { k -> jumpedUpKeys[k] = stamp }
                     committedKeyOrder = incomingKeys
+                    visualDirtyGen++
                 }
             } else {
                 committedKeyOrder = incomingKeys
+                visualDirtyGen++
             }
         }
     } else if (dissolvingKeys.isNotEmpty()) {
@@ -1402,6 +1646,19 @@ private fun rememberStagedShelfReorderBlocks(
                 jumpedUpKeys.remove(k)
             }
         }
+        // Invalidate Shelf's offscreen tab snapshot ONCE AFTER the staged reorder & placement glide
+        // finish (never on Frame 0 of the glide; liveTabEpochProvider already invalidates on snapHash!).
+        latestOnReorderVisualChanged?.invoke()
+    }
+
+    LaunchedEffect(visualDirtyGen) {
+        if (visualDirtyGen == 0) return@LaunchedEffect
+        if (allowStagedReorderAnimation) {
+            kotlinx.coroutines.delay(380L)
+            latestOnReorderVisualChanged?.invoke()
+        } else {
+            latestOnReorderVisualChanged?.invoke()
+        }
     }
 
     val stagedBlocks = remember(blocks, committedKeyOrder) {
@@ -1417,6 +1674,7 @@ private fun rememberStagedShelfReorderBlocks(
         blocks = stagedBlocks,
         dissolvingKeys = dissolvingKeys,
         jumpedUpKeys = jumpedUpKeys,
+        suppressPlacementAnim = sortChangedNow || !allowStagedReorderAnimation,
     )
 }
 
@@ -1427,12 +1685,15 @@ internal data class ShelfTabSwitchKey(
     val viewMode: ShelfViewMode,
     val browseMode: ShelfBrowseMode = ShelfBrowseMode.ContinuousScroll,
     val selectedShelf: String = DEFAULT_SHELF_NAME,
+    val sortMode: ShelfSortMode = ShelfSortMode.Recent,
+    val sortAscending: Boolean = false,
 )
 
 @Immutable
 data class ShelfBatchActions(
     val onSelectAll: () -> Unit,
     val onMoveToShelf: () -> Unit,
+    val onOpenReadingStatus: () -> Unit = {},
     val onEditSingleBook: () -> Unit = {},
     val onMergeSeries: () -> Unit,
     val onDelete: () -> Unit,
@@ -1489,15 +1750,18 @@ internal fun EmptyShelfPlaceholder(
     onSwitchToAllTab: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val isShelvedTabEmpty = !hasSearchQuery && activeFilterTab == "搁置"
     val isFilterOnlyEmpty = !hasSearchQuery && shelfHasAnyBooks && (activeFilterTab == "未读" || activeFilterTab == "在读")
     val emptyIcon = when {
         hasSearchQuery -> SquartorIcons.Search
+        isShelvedTabEmpty -> SquartorIcons.Archive
         isFilterOnlyEmpty && activeFilterTab == "未读" -> SquartorIcons.DoneAll
         isFilterOnlyEmpty && activeFilterTab == "在读" -> SquartorIcons.MenuBook
         else -> SquartorIcons.LibraryAdd
     }
     val emptyHeadline = when {
         hasSearchQuery -> "未找到匹配的书籍"
+        isShelvedTabEmpty -> "暂无搁置书籍"
         isFilterOnlyEmpty && activeFilterTab == "未读" -> "暂无未读书籍"
         isFilterOnlyEmpty && activeFilterTab == "在读" -> "暂无在读书籍"
         isAllShelf -> "导入你的第一本书"
@@ -1505,6 +1769,7 @@ internal fun EmptyShelfPlaceholder(
     }
     val emptySubtitle = when {
         hasSearchQuery -> "试试切换其他书架标签，或调整书名与作者关键词。"
+        isShelvedTabEmpty -> "长按书架或系列中的书籍即可手动加入搁置，保留进度且不再占用在读与未读列表。"
         isFilterOnlyEmpty && activeFilterTab == "未读" -> "当前书架里的书籍都已开始阅读或读完。"
         isFilterOnlyEmpty && activeFilterTab == "在读" -> "当前书架暂无正在阅读的书籍，可从全部书籍中挑选开读。"
         isAllShelf -> "支持 EPUB、PDF、CBZ、MOBI 与 TXT 本地直读，自动识别系列分卷并保留插画与原书排版。"
@@ -1512,15 +1777,17 @@ internal fun EmptyShelfPlaceholder(
     }
     val primaryAction = when {
         hasSearchQuery -> AppleEmptyStateAction(label = "清除搜索条件", onClick = onClearSearch)
-        isFilterOnlyEmpty && onSwitchToAllTab != null -> AppleEmptyStateAction(label = "查看全部", onClick = onSwitchToAllTab)
+        (isShelvedTabEmpty || isFilterOnlyEmpty) && shelfHasAnyBooks && onSwitchToAllTab != null ->
+            AppleEmptyStateAction(label = "查看全部", onClick = onSwitchToAllTab)
         else -> AppleEmptyStateAction(label = "导入文件", icon = SquartorIcons.UploadFile, onClick = onImportFiles)
     }
-    val secondaryAction = if (!hasSearchQuery && !(isFilterOnlyEmpty && onSwitchToAllTab != null)) {
+    val secondaryAction = if (!hasSearchQuery && !((isShelvedTabEmpty || isFilterOnlyEmpty) && shelfHasAnyBooks && onSwitchToAllTab != null)) {
         AppleEmptyStateAction(label = "扫描文件夹", icon = SquartorIcons.FolderOpen, onClick = onImportFolder)
     } else {
         null
     }
 
+    val activeShelfPalette = LocalShelfAccentPalette.current?.value ?: palette
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1531,7 +1798,7 @@ internal fun EmptyShelfPlaceholder(
             icon = emptyIcon,
             headline = emptyHeadline,
             subtitle = emptySubtitle,
-            palette = palette,
+            palette = activeShelfPalette,
             primaryAction = primaryAction,
             secondaryAction = secondaryAction,
         )

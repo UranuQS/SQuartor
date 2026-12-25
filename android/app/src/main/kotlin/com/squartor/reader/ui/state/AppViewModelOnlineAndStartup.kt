@@ -343,6 +343,7 @@ internal fun AppViewModel.persistDecoupledStylePreferences() {
     // SharedPreferences.apply() is asynchronous & non-blocking; commit immediately so discrete
     // toggles (series view mode, stats group-by-series) are never lost on rapid close.
     repository.saveStyle(snapshot)
+    markLocalCloudStateDirty()
 }
 
 internal suspend fun AppViewModel.prepareWebComicForReadingImpl(
@@ -600,13 +601,18 @@ internal suspend fun AppViewModel.upsertWebNovelBookImpl(
         ?.map { it.trim() }
         ?.filter { it.isNotEmpty() && it != com.squartor.reader.model.DEFAULT_SHELF_NAME }
         ?.distinct()
+    val stampedBuilt = if (existing == null) {
+        built.copy(importedAtMillis = maxOf(built.importedAtMillis, System.currentTimeMillis()))
+    } else {
+        built
+    }
     val finalEntry = if (normalizedShelves != null) {
-        built.copy(
+        stampedBuilt.copy(
             shelfName = normalizedShelves.firstOrNull(),
             extraShelfNames = normalizedShelves.drop(1),
         )
     } else {
-        built
+        stampedBuilt
     }
     val nextBooks = synchronized(patchLock) {
         val current = consumePendingPatchesLocked(_books.value)
@@ -619,6 +625,7 @@ internal suspend fun AppViewModel.upsertWebNovelBookImpl(
         _books.value = updated
         updated
     }
+    repository.clearDeletedBookTombstones(listOf(finalEntry))
     repository.saveBooks(nextBooks)
     removeRecentTransientBook(finalEntry.id)
     if (_transientOnlineBook.value?.id == finalEntry.id) {
@@ -637,15 +644,102 @@ internal suspend fun AppViewModel.upsertWebNovelBookImpl(
  * tracked library or transient [BookEntry] so opening the Reader directly shows the latest TOC.
  */
 
+internal fun onlineCoverFileNameForUrl(coverUrl: String): String {
+    val clean = coverUrl.trim()
+    if (clean.isEmpty()) return "cover.jpg"
+    val digest = java.security.MessageDigest.getInstance("SHA-1")
+        .digest(clean.toByteArray(Charsets.UTF_8))
+    val hex = digest.take(4).joinToString("") { "%02x".format(it) }
+    return "cover_$hex.jpg"
+}
+
+private fun persistBitmapToHashedCoverFile(
+    targetDir: File,
+    freshCoverUrl: String,
+    oldCoverPath: String?,
+    bitmap: android.graphics.Bitmap,
+): String? {
+    if (bitmap.isRecycled) return null
+    val outFile = File(targetDir, onlineCoverFileNameForUrl(freshCoverUrl))
+    return runCatching {
+        targetDir.mkdirs()
+        val sw = if (bitmap.config == android.graphics.Bitmap.Config.HARDWARE) {
+            bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        } else {
+            bitmap
+        }
+        if (sw != null) {
+            outFile.outputStream().use { out ->
+                sw.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+            }
+            if (sw !== bitmap) sw.recycle()
+            if (outFile.isFile && outFile.length() > 64L) {
+                if (!oldCoverPath.isNullOrBlank() && oldCoverPath != outFile.absolutePath) {
+                    runCatching { File(oldCoverPath).delete() }
+                }
+                outFile.absolutePath
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+    }.getOrNull()
+}
+
+private fun needsOnlineCoverRefresh(
+    existingCoverPath: String?,
+    storedCoverUrl: String?,
+    freshCoverUrl: String,
+): Boolean {
+    if (freshCoverUrl.isBlank()) return false
+    val curFile = existingCoverPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+    if (curFile == null || !curFile.isFile || curFile.length() <= 64L) return true
+    if (freshCoverUrl != storedCoverUrl?.trim().orEmpty()) return true
+    return curFile.name != onlineCoverFileNameForUrl(freshCoverUrl)
+}
+
 internal suspend fun AppViewModel.syncExistingWebNovelDetailsIfTrackedImpl(
     details: com.squartor.reader.novel.OnlineNovelDetails,
 ) = withContext(Dispatchers.IO) {
     val app = getApplication<Application>()
     val repo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(app)
+    val freshCoverUrl = details.coverUrl.ifBlank { details.summary.coverUrl }.trim()
+    val detailHeaderKey = "novel::${details.summary.sourceUrl}::${details.summary.bookUrl}"
+    var cachedFreshBitmap: android.graphics.Bitmap? = null
+    suspend fun loadFreshNovelCoverIfNeeded(): android.graphics.Bitmap? {
+        if (freshCoverUrl.isBlank()) return null
+        cachedFreshBitmap?.takeIf { !it.isRecycled }?.let { return it }
+        return runCatching {
+            repo.loadCoverBitmap(details.summary.sourceUrl, freshCoverUrl)
+        }.getOrNull()?.also { cachedFreshBitmap = it }
+    }
+
     val rawShelf = _books.value.firstOrNull {
         repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
     }
     if (rawShelf != null) {
+        val shelfNeedsCover = needsOnlineCoverRefresh(
+            existingCoverPath = rawShelf.coverPath,
+            storedCoverUrl = rawShelf.remoteNovelMeta?.coverUrl,
+            freshCoverUrl = freshCoverUrl,
+        )
+        val refreshedShelfCoverPath = if (shelfNeedsCover) {
+            val bmp = loadFreshNovelCoverIfNeeded()
+            if (bmp != null) {
+                val bookDir = File(File(app.filesDir, "books"), rawShelf.id)
+                persistBitmapToHashedCoverFile(
+                    targetDir = bookDir,
+                    freshCoverUrl = freshCoverUrl,
+                    oldCoverPath = rawShelf.coverPath,
+                    bitmap = bmp,
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         val built = com.squartor.reader.novel.WebNovelStreamEngine.buildBookEntry(
             context = app,
             details = details,
@@ -654,30 +748,44 @@ internal suspend fun AppViewModel.syncExistingWebNovelDetailsIfTrackedImpl(
             forceInitialChapter = false,
             coverBitmap = null,
         )
-        if (built.chapters.isNotEmpty() && (
-                built.chapters != rawShelf.chapters ||
-                    built.remoteNovelMeta?.lastChapter != rawShelf.remoteNovelMeta?.lastChapter ||
-                    (!built.synopsis.isNullOrBlank() && built.synopsis != rawShelf.synopsis)
-                )
-        ) {
+        val effectiveCoverPath = refreshedShelfCoverPath ?: rawShelf.coverPath
+        val coverChanged = refreshedShelfCoverPath != null && refreshedShelfCoverPath != rawShelf.coverPath
+        val metaCoverChanged = freshCoverUrl.isNotBlank() && freshCoverUrl != rawShelf.remoteNovelMeta?.coverUrl?.trim().orEmpty()
+        val chaptersOrMetaChanged = built.chapters.isNotEmpty() && (
+            built.chapters != rawShelf.chapters ||
+                built.remoteNovelMeta?.lastChapter != rawShelf.remoteNovelMeta?.lastChapter ||
+                (!built.synopsis.isNullOrBlank() && built.synopsis != rawShelf.synopsis)
+            )
+        if (chaptersOrMetaChanged || coverChanged || metaCoverChanged) {
             var booksToSave: List<BookEntry>? = null
+            var updatedShelfEntry: BookEntry? = null
+            val previousCoverPath = rawShelf.coverPath
             synchronized(patchLock) {
                 val current = consumePendingPatchesLocked(_books.value)
                 val idx = current.indexOfFirst { it.id == rawShelf.id }
                 if (idx >= 0) {
                     val stored = current[idx]
-                    val nextChIdx = stored.currentChapterIndex.coerceIn(0, (built.chapters.size - 1).coerceAtLeast(0))
-                    val (reconciledFinishedAt, reconciledProgress) = stored.reconcileOnlineChapterExpansion(
-                        newChapterCount = built.chapters.size,
-                        nextChapterIndex = nextChIdx,
-                    )
+                    val nextChapters = if (built.chapters.isNotEmpty()) built.chapters else stored.chapters
+                    val nextChIdx = stored.currentChapterIndex.coerceIn(0, (nextChapters.size - 1).coerceAtLeast(0))
+                    val (reconciledFinishedAt, reconciledProgress) = if (built.chapters.isNotEmpty()) {
+                        stored.reconcileOnlineChapterExpansion(
+                            newChapterCount = nextChapters.size,
+                            nextChapterIndex = nextChIdx,
+                        )
+                    } else {
+                        stored.finishedAtMillis to stored.progress
+                    }
+                    val nextMeta = (built.remoteNovelMeta ?: stored.remoteNovelMeta)?.let { meta ->
+                        if (freshCoverUrl.isNotBlank()) meta.copy(coverUrl = freshCoverUrl) else meta
+                    }
                     val merged = stored.copy(
                         title = built.title,
                         author = built.author,
-                        chapters = built.chapters,
+                        chapters = nextChapters,
+                        coverPath = effectiveCoverPath,
                         synopsis = built.synopsis ?: stored.synopsis,
                         tags = if (built.tags.isNotEmpty()) built.tags else stored.tags,
-                        remoteNovelMeta = built.remoteNovelMeta ?: stored.remoteNovelMeta,
+                        remoteNovelMeta = nextMeta,
                         currentChapterIndex = nextChIdx,
                         finishedAtMillis = reconciledFinishedAt,
                         progress = reconciledProgress,
@@ -686,12 +794,24 @@ internal suspend fun AppViewModel.syncExistingWebNovelDetailsIfTrackedImpl(
                         val updated = current.toMutableList().apply { this[idx] = merged }
                         _books.value = updated
                         booksToSave = updated
+                        updatedShelfEntry = merged
                     }
                 }
             }
             booksToSave?.let { repository.saveBooks(it) }
+            if (coverChanged) {
+                previousCoverPath?.takeIf { it.isNotBlank() }?.let {
+                    com.squartor.reader.ui.screens.CoverBitmapCache.remove(it)
+                }
+                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.invalidate(detailHeaderKey)
+                updatedShelfEntry?.let { entry ->
+                    runCatching {
+                        com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(entry.id, previousCoverPath)
+                        com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(entry)
+                    }
+                }
+            }
         }
-        return@withContext
     }
     val activeTransient = _transientOnlineBook.value?.takeIf {
         repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
@@ -701,27 +821,21 @@ internal suspend fun AppViewModel.syncExistingWebNovelDetailsIfTrackedImpl(
     }
     val targetTransient = activeTransient ?: recentTransient
     if (targetTransient != null) {
-        val needsCover = targetTransient.coverPath.isNullOrBlank() || !File(targetTransient.coverPath).isFile
+        val needsCover = needsOnlineCoverRefresh(
+            existingCoverPath = targetTransient.coverPath,
+            storedCoverUrl = targetTransient.remoteNovelMeta?.coverUrl,
+            freshCoverUrl = freshCoverUrl,
+        )
         val persistedCoverPath = if (needsCover) {
-            val resolvedCoverUrl = details.coverUrl.ifBlank { details.summary.coverUrl }
-            if (resolvedCoverUrl.isNotBlank()) {
-                val coverFile = File(File(app.filesDir, "transient_covers"), "${targetTransient.id}/cover.jpg")
-                if (coverFile.isFile && coverFile.length() > 64L) {
-                    coverFile.absolutePath
-                } else {
-                    runCatching {
-                        val bmp = repo.loadCoverBitmap(details.summary.sourceUrl, resolvedCoverUrl)
-                        if (bmp != null && !bmp.isRecycled) {
-                            coverFile.parentFile?.mkdirs()
-                            coverFile.outputStream().use { out ->
-                                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
-                            }
-                            if (coverFile.exists() && coverFile.length() > 64L) coverFile.absolutePath else null
-                        } else {
-                            null
-                        }
-                    }.getOrNull()
-                }
+            val bmp = loadFreshNovelCoverIfNeeded()
+            if (bmp != null) {
+                val transientDir = File(File(app.filesDir, "transient_covers"), targetTransient.id)
+                persistBitmapToHashedCoverFile(
+                    targetDir = transientDir,
+                    freshCoverUrl = freshCoverUrl,
+                    oldCoverPath = targetTransient.coverPath,
+                    bitmap = bmp,
+                )
             } else {
                 null
             }
@@ -738,7 +852,9 @@ internal suspend fun AppViewModel.syncExistingWebNovelDetailsIfTrackedImpl(
         )
         val chaptersChanged = built.chapters.isNotEmpty() && built.chapters != targetTransient.chapters
         val coverChanged = persistedCoverPath != null && persistedCoverPath != targetTransient.coverPath
-        if (chaptersChanged || coverChanged) {
+        val metaCoverChanged = freshCoverUrl.isNotBlank() && freshCoverUrl != targetTransient.remoteNovelMeta?.coverUrl?.trim().orEmpty()
+        if (chaptersChanged || coverChanged || metaCoverChanged) {
+            val previousCoverPath = targetTransient.coverPath
             val effectiveChapters = if (built.chapters.isNotEmpty()) built.chapters else targetTransient.chapters
             val nextChIdx = targetTransient.currentChapterIndex.coerceIn(0, (effectiveChapters.size - 1).coerceAtLeast(0))
             val (reconciledFinishedAt, reconciledProgress) = if (chaptersChanged) {
@@ -749,6 +865,9 @@ internal suspend fun AppViewModel.syncExistingWebNovelDetailsIfTrackedImpl(
             } else {
                 targetTransient.finishedAtMillis to targetTransient.progress
             }
+            val nextMeta = (built.remoteNovelMeta ?: targetTransient.remoteNovelMeta)?.let { meta ->
+                if (freshCoverUrl.isNotBlank()) meta.copy(coverUrl = freshCoverUrl) else meta
+            }
             val merged = targetTransient.copy(
                 title = built.title,
                 author = built.author,
@@ -756,13 +875,20 @@ internal suspend fun AppViewModel.syncExistingWebNovelDetailsIfTrackedImpl(
                 coverPath = persistedCoverPath ?: targetTransient.coverPath,
                 synopsis = built.synopsis ?: targetTransient.synopsis,
                 tags = if (built.tags.isNotEmpty()) built.tags else targetTransient.tags,
-                remoteNovelMeta = built.remoteNovelMeta ?: targetTransient.remoteNovelMeta,
+                remoteNovelMeta = nextMeta,
                 currentChapterIndex = nextChIdx,
                 finishedAtMillis = reconciledFinishedAt,
                 progress = reconciledProgress,
             )
             if (coverChanged) {
-                runCatching { com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(merged) }
+                previousCoverPath?.takeIf { it.isNotBlank() }?.let {
+                    com.squartor.reader.ui.screens.CoverBitmapCache.remove(it)
+                }
+                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.invalidate(detailHeaderKey)
+                runCatching {
+                    com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(merged.id, previousCoverPath)
+                    com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(merged)
+                }
             }
             if (activeTransient != null && _transientOnlineBook.value?.id == merged.id) {
                 _transientOnlineBook.value = merged
@@ -779,8 +905,8 @@ internal suspend fun AppViewModel.syncExistingWebNovelDetailsIfTrackedImpl(
 }
 
 /**
- * Non-destructively syncs newly fetched online comic chapters/metadata back to any
- * tracked library or transient [BookEntry] so opening the Reader directly shows the latest TOC.
+ * Non-destructively syncs newly fetched online comic chapters/metadata/cover back to any
+ * tracked library or transient [BookEntry] so Shelf, Recent Reading, Stats, and Reader stay fresh.
  */
 
 internal suspend fun AppViewModel.syncExistingWebComicDetailsIfTrackedImpl(
@@ -789,6 +915,8 @@ internal suspend fun AppViewModel.syncExistingWebComicDetailsIfTrackedImpl(
     val app = getApplication<Application>()
     val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(app)
     val booksDir = File(app.filesDir, "books").apply { mkdirs() }
+    val freshCoverUrl = details.cover.trim()
+    val detailHeaderKey = "${details.sourceKey}::${details.id}"
     val rawShelf = _books.value.firstOrNull {
         it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta.comicId == details.id
     }
@@ -801,27 +929,39 @@ internal suspend fun AppViewModel.syncExistingWebComicDetailsIfTrackedImpl(
             initialChapterIndex = rawShelf.currentChapterIndex,
             forceInitialChapter = false,
         )
-        if (built.chapters.isNotEmpty() && (
-                built.chapters != rawShelf.chapters ||
-                    (!built.synopsis.isNullOrBlank() && built.synopsis != rawShelf.synopsis)
-                )
-        ) {
+        val effectiveCoverPath = built.coverPath?.takeIf { it.isNotBlank() && File(it).isFile }
+            ?: rawShelf.coverPath
+        val coverChanged = effectiveCoverPath != null && effectiveCoverPath != rawShelf.coverPath
+        val metaCoverChanged = freshCoverUrl.isNotBlank() && freshCoverUrl != rawShelf.remoteComicMeta?.coverUrl?.trim().orEmpty()
+        val chaptersOrMetaChanged = built.chapters.isNotEmpty() && (
+            built.chapters != rawShelf.chapters ||
+                (!built.synopsis.isNullOrBlank() && built.synopsis != rawShelf.synopsis)
+            )
+        if (chaptersOrMetaChanged || coverChanged || metaCoverChanged) {
             var booksToSave: List<BookEntry>? = null
+            var updatedShelfEntry: BookEntry? = null
+            val previousCoverPath = rawShelf.coverPath
             synchronized(patchLock) {
                 val current = consumePendingPatchesLocked(_books.value)
                 val idx = current.indexOfFirst { it.id == rawShelf.id }
                 if (idx >= 0) {
                     val stored = current[idx]
-                    val nextChIdx = stored.currentChapterIndex.coerceIn(0, (built.chapters.size - 1).coerceAtLeast(0))
-                    val (reconciledFinishedAt, reconciledProgress) = stored.reconcileOnlineChapterExpansion(
-                        newChapterCount = built.chapters.size,
-                        nextChapterIndex = nextChIdx,
-                        newChapters = built.chapters,
-                    )
+                    val nextChapters = if (built.chapters.isNotEmpty()) built.chapters else stored.chapters
+                    val nextChIdx = stored.currentChapterIndex.coerceIn(0, (nextChapters.size - 1).coerceAtLeast(0))
+                    val (reconciledFinishedAt, reconciledProgress) = if (built.chapters.isNotEmpty()) {
+                        stored.reconcileOnlineChapterExpansion(
+                            newChapterCount = nextChapters.size,
+                            nextChapterIndex = nextChIdx,
+                            newChapters = nextChapters,
+                        )
+                    } else {
+                        stored.finishedAtMillis to stored.progress
+                    }
                     val merged = stored.copy(
                         title = built.title,
                         author = built.author,
-                        chapters = built.chapters,
+                        chapters = nextChapters,
+                        coverPath = effectiveCoverPath,
                         synopsis = built.synopsis ?: stored.synopsis,
                         tags = if (built.tags.isNotEmpty()) built.tags else stored.tags,
                         remoteComicMeta = built.remoteComicMeta ?: stored.remoteComicMeta,
@@ -833,12 +973,24 @@ internal suspend fun AppViewModel.syncExistingWebComicDetailsIfTrackedImpl(
                         val updated = current.toMutableList().apply { this[idx] = merged }
                         _books.value = updated
                         booksToSave = updated
+                        updatedShelfEntry = merged
                     }
                 }
             }
             booksToSave?.let { repository.saveBooks(it) }
+            if (coverChanged) {
+                previousCoverPath?.takeIf { it.isNotBlank() }?.let {
+                    com.squartor.reader.ui.screens.CoverBitmapCache.remove(it)
+                }
+                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.invalidate(detailHeaderKey)
+                updatedShelfEntry?.let { entry ->
+                    runCatching {
+                        com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(entry.id, previousCoverPath)
+                        com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(entry)
+                    }
+                }
+            }
         }
-        return@withContext
     }
     val activeTransient = _transientOnlineBook.value?.takeIf {
         val meta = it.remoteComicMeta
@@ -863,7 +1015,9 @@ internal suspend fun AppViewModel.syncExistingWebComicDetailsIfTrackedImpl(
             ?: targetTransient.coverPath?.takeIf { it.isNotBlank() && File(it).isFile }
         val chaptersChanged = built.chapters.isNotEmpty() && built.chapters != targetTransient.chapters
         val coverChanged = resolvedCoverPath != null && resolvedCoverPath != targetTransient.coverPath
-        if (chaptersChanged || coverChanged) {
+        val metaCoverChanged = freshCoverUrl.isNotBlank() && freshCoverUrl != targetTransient.remoteComicMeta?.coverUrl?.trim().orEmpty()
+        if (chaptersChanged || coverChanged || metaCoverChanged) {
+            val previousCoverPath = targetTransient.coverPath
             val effectiveChapters = if (built.chapters.isNotEmpty()) built.chapters else targetTransient.chapters
             val nextChIdx = targetTransient.currentChapterIndex.coerceIn(0, (effectiveChapters.size - 1).coerceAtLeast(0))
             val (reconciledFinishedAt, reconciledProgress) = if (chaptersChanged) {
@@ -888,7 +1042,14 @@ internal suspend fun AppViewModel.syncExistingWebComicDetailsIfTrackedImpl(
                 progress = reconciledProgress,
             )
             if (coverChanged) {
-                runCatching { com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(merged) }
+                previousCoverPath?.takeIf { it.isNotBlank() }?.let {
+                    com.squartor.reader.ui.screens.CoverBitmapCache.remove(it)
+                }
+                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.invalidate(detailHeaderKey)
+                runCatching {
+                    com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(merged.id, previousCoverPath)
+                    com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(merged)
+                }
             }
             if (activeTransient != null && _transientOnlineBook.value?.id == merged.id) {
                 _transientOnlineBook.value = merged
@@ -1121,6 +1282,11 @@ internal suspend fun AppViewModel.upsertWebComicBookImpl(
             withPage
         }
     }
+    val stampedBuilt = if (existing == null) {
+        built.copy(importedAtMillis = maxOf(built.importedAtMillis, System.currentTimeMillis()))
+    } else {
+        built
+    }
     val entry = if (customShelfNames != null) {
         val requested = customShelfNames
             .map { it.trim() }
@@ -1131,12 +1297,12 @@ internal suspend fun AppViewModel.upsertWebComicBookImpl(
         } else {
             requested
         }
-        built.copy(
+        stampedBuilt.copy(
             shelfName = cleaned.firstOrNull(),
             extraShelfNames = cleaned.drop(1),
         )
     } else {
-        built
+        stampedBuilt
     }
     val nextBooks = synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
@@ -1149,6 +1315,7 @@ internal suspend fun AppViewModel.upsertWebComicBookImpl(
         _books.value = updated
         updated
     }
+    repository.clearDeletedBookTombstones(listOf(entry))
     persistBooksAsync(nextBooks)
     removeRecentTransientBook(entry.id)
     entry

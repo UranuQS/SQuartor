@@ -288,4 +288,123 @@ class FinishedProgressPersistenceTest {
         assertEquals(null, epFinishedAt)
         assertTrue("Expected rescaled progress ~97%, got $epProg", epProg in 0.95..0.985)
     }
+
+    @Test
+    fun shelvedFlag_roundTripsInBookEntryJsonAndRepositoryPersistence() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val repo = BookRepository(app)
+        val defaultBook = sampleBook(id = "book-shelved-default")
+        assertFalse(defaultBook.isShelved)
+
+        val shelvedBook = defaultBook.copy(id = "book-shelved-true", isShelved = true)
+        val decoded = BookEntry.fromJson(shelvedBook.toJson())
+        assertTrue("isShelved=true must survive BookEntry JSON roundtrip", decoded.isShelved)
+        assertFalse("isShelved=false must survive BookEntry JSON roundtrip", BookEntry.fromJson(defaultBook.toJson()).isShelved)
+
+        repo.saveBooksSync(listOf(defaultBook, shelvedBook))
+        val reloaded = repo.loadBooks()
+        assertFalse(reloaded.first { it.id == defaultBook.id }.isShelved)
+        assertTrue(reloaded.first { it.id == shelvedBook.id }.isShelved)
+    }
+
+    @Test
+    fun batchMarkFinishedShelvedAndRestart_preservesUnreadHeroOrderAndAutoUnshelvesOnActiveRead() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val repo = BookRepository(app)
+        val unreadImported = sampleBook(
+            id = "book-batch-unread",
+            title = "刚导入旧书",
+            chapterIndex = 0,
+            page = 0,
+            progress = 0.0,
+            lastReadAtMillis = null,
+            finishedAtMillis = null,
+        ).copy(startedAtMillis = null, isShelved = false)
+        val shelvedMid = sampleBook(
+            id = "book-batch-shelved-mid",
+            title = "已搁置半读",
+            chapterIndex = 2,
+            page = 3,
+            progress = 0.45,
+            lastReadAtMillis = 1_700_000_200_000L,
+            finishedAtMillis = null,
+        ).copy(isShelved = true)
+        val activeMid = sampleBook(
+            id = "book-batch-active-mid",
+            title = "当前在读",
+            chapterIndex = 1,
+            page = 4,
+            progress = 0.30,
+            lastReadAtMillis = 1_700_000_500_000L,
+            finishedAtMillis = null,
+        ).copy(isShelved = false)
+        repo.saveBooksSync(listOf(unreadImported, shelvedMid, activeMid))
+
+        val vm = AppViewModel(app)
+        try {
+            awaitLoaded(vm)
+
+            // 1. Batch mark finished: both books become finished & unshelved; unread book keeps lastReadAtMillis=null
+            vm.markBooksFinished(setOf(unreadImported.id, shelvedMid.id))
+            val unreadDone = vm.books.value.first { it.id == unreadImported.id }
+            val shelvedDone = vm.books.value.first { it.id == shelvedMid.id }
+            assertTrue(unreadDone.isFinished)
+            assertEquals(1.0, unreadDone.progress, 0.0001)
+            assertNotNull(unreadDone.finishedAtMillis)
+            assertFalse(unreadDone.isShelved)
+            assertNull("Batch marking unread imported book finished must NOT invent lastReadAtMillis or hijack ReadingNow hero", unreadDone.lastReadAtMillis)
+
+            assertTrue(shelvedDone.isFinished)
+            assertEquals(1.0, shelvedDone.progress, 0.0001)
+            assertFalse("Marking a shelved book finished clears isShelved", shelvedDone.isShelved)
+            assertEquals(1_700_000_200_000L, shelvedDone.lastReadAtMillis)
+
+            // 2. Shelve active book: keeps progress & lastReadAtMillis intact
+            vm.setBooksShelved(setOf(activeMid.id), shelved = true)
+            val nowShelved = vm.books.value.first { it.id == activeMid.id }
+            assertTrue(nowShelved.isShelved)
+            assertEquals(0.30, nowShelved.progress, 0.0001)
+            assertEquals(1_700_000_500_000L, nowShelved.lastReadAtMillis)
+
+            // 3. Patch without earned lastReadAtMillis keeps shelved state; earned read patch auto-unshelves!
+            val afterPassivePatch = vm.applyProgressPatch(
+                nowShelved,
+                PendingBookProgress(
+                    chapterIndex = 1,
+                    page = 4,
+                    pageCount = 10,
+                    progress = 0.30,
+                    lastReadAtMillis = null,
+                ),
+            )
+            assertTrue("Passive layout patch without earned read must keep isShelved=true", afterPassivePatch.isShelved)
+
+            val afterActiveRead = vm.applyProgressPatch(
+                nowShelved,
+                PendingBookProgress(
+                    chapterIndex = 1,
+                    page = 6,
+                    pageCount = 10,
+                    progress = 0.34,
+                    lastReadAtMillis = 1_700_000_900_000L,
+                ),
+            )
+            assertFalse("Active earned page turn must automatically unshelve the book", afterActiveRead.isShelved)
+            assertEquals(1_700_000_900_000L, afterActiveRead.lastReadAtMillis)
+
+            // 4. Batch restart reading clears finished state & resets to chapter 0 page 0
+            vm.restartReadingBooks(setOf(unreadImported.id, shelvedMid.id))
+            val unreadRestarted = vm.books.value.first { it.id == unreadImported.id }
+            val shelvedRestarted = vm.books.value.first { it.id == shelvedMid.id }
+            assertFalse(unreadRestarted.isFinished)
+            assertNull(unreadRestarted.finishedAtMillis)
+            assertEquals(0.0, unreadRestarted.progress, 0.0001)
+            assertFalse(shelvedRestarted.isFinished)
+            assertNull(shelvedRestarted.finishedAtMillis)
+            assertEquals(0, shelvedRestarted.currentChapterIndex)
+            assertEquals(0, shelvedRestarted.currentPage)
+        } finally {
+            vm.shutdownForTest()
+        }
+    }
 }

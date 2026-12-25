@@ -355,6 +355,7 @@ internal fun ReaderSettingsLayoutSubpage(
 @Composable
 internal fun ReaderSettingsPrefsSubpage(
     isMangaMode: Boolean,
+    isFixedPageMode: Boolean = false,
     globalStyle: ReadingStyle,
     effectiveStyle: ReadingStyle,
     palette: AppPalette,
@@ -406,6 +407,8 @@ internal fun ReaderSettingsPrefsSubpage(
 
             Spacer(modifier = Modifier.height(2.dp))
             ReaderSettingsSectionHeader(title = "翻页操控与屏幕", glass = glass)
+        } else if (isFixedPageMode) {
+            ReaderSettingsSectionHeader(title = "翻页操控", glass = glass)
         } else {
             ReaderSettingsSectionHeader(title = "文本与语言", glass = glass)
             val activeScriptMode = ChineseScriptConversionMode.fromStorageKey(globalStyle.chineseScriptMode)

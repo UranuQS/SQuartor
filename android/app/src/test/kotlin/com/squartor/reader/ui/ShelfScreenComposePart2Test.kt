@@ -767,6 +767,8 @@ class ShelfScreenComposePart2Test {
         val booksState = mutableStateOf(books)
         val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = false)
         val restartedIds = mutableListOf<String>()
+        val finishedIds = mutableListOf<String>()
+        val shelvedCalls = mutableListOf<Pair<Set<String>, Boolean>>()
         val removedIds = mutableListOf<String>()
 
         composeRule.setContent {
@@ -795,6 +797,9 @@ class ShelfScreenComposePart2Test {
                         onReorderSeriesBooks = {},
                         onRemoveFromSeries = { removedIds.add(it) },
                         onRestartReading = { restartedIds.add(it) },
+                        onMarkBookFinished = { finishedIds.add(it) },
+                        onMarkBooksFinished = { ids -> finishedIds.addAll(ids) },
+                        onSetBooksShelved = { ids, shelved -> shelvedCalls.add(ids to shelved) },
                         onUpdateBookMeta = { _, _, _, _ -> },
                         onAddShelf = {},
                         onDeleteShelf = {},
@@ -847,10 +852,10 @@ class ShelfScreenComposePart2Test {
         composeRule.onNodeWithContentDescription("退出多选").assertIsDisplayed()
         composeRule.onAllNodesWithText("全选").assertCountEquals(0)
         composeRule.onAllNodesWithText("完成").assertCountEquals(0)
-        composeRule.onNodeWithText("从头阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("阅读状态").assertIsDisplayed()
         composeRule.onNodeWithText("移出").assertIsDisplayed()
 
-        // Select one volume: multi-select keeps only symmetric `从头阅读` & `移出` pills (no `编辑信息`).
+        // Select volumes: multi-select keeps symmetric 2 pills (`阅读状态`, `移出`, no `编辑信息`).
         composeRule.onAllNodesWithText("星尘物语 第一卷").onLast().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("已选 1 本").assertIsDisplayed()
@@ -862,10 +867,16 @@ class ShelfScreenComposePart2Test {
         composeRule.onNodeWithText("已选 2 本").assertIsDisplayed()
         composeRule.onAllNodesWithText("编辑信息").assertCountEquals(0)
         composeRule.onNodeWithText("移出 (2)").assertIsDisplayed()
-        composeRule.onNodeWithText("从头阅读").performClick()
-        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.onNodeWithText("阅读状态").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
-        assertEquals(listOf("sv1", "sv2"), restartedIds)
+        composeRule.onNodeWithText("重读").assertIsDisplayed()
+        composeRule.onNodeWithText("已读完").assertIsDisplayed()
+        composeRule.onNodeWithText("加入搁置").assertIsDisplayed()
+        composeRule.onNodeWithText("已读完").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertEquals(setOf("sv1", "sv2"), finishedIds.toSet())
 
         // Grid tiles expose the subtle `···` menu trigger aligned with the status row (1:1 with List mode),
         // while long-pressing a Grid volume unifies with List mode and enters Multi-Select directly.
@@ -881,17 +892,22 @@ class ShelfScreenComposePart2Test {
         composeRule.waitForIdle()
         composeRule.onAllNodesWithContentDescription("分卷更多操作").assertCountEquals(3)
 
-        // Tapping a volume's `···` opens the single-volume Liquid Glass popover (`编辑信息` / `从头阅读` / `移出系列`).
+        // Tapping a volume's `···` opens the single-volume Liquid Glass popover (`编辑信息` / `移出系列`),
+        // without redundant `从头阅读` / `标记已读完` / `搁置本书` (all unified inside `阅读状态` sheet).
         composeRule.onAllNodesWithContentDescription("分卷更多操作")[2].performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
-        composeRule.onNodeWithText("从头阅读").assertIsDisplayed()
+        composeRule.onAllNodesWithText("从头阅读").assertCountEquals(0)
+        composeRule.onAllNodesWithText("标记已读完").assertCountEquals(0)
+        composeRule.onAllNodesWithText("搁置本书").assertCountEquals(0)
         composeRule.onAllNodesWithText("批量选择").assertCountEquals(0)
         composeRule.onNodeWithText("移出系列").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
         assertEquals(listOf("sv3"), removedIds)
+        assertTrue(restartedIds.isEmpty())
+        assertTrue(shelvedCalls.isEmpty())
 
         // Tapping `···` -> `编辑信息` morphs the menu directly into the floating edit panel.
         composeRule.onAllNodesWithContentDescription("分卷更多操作")[0].performClick()

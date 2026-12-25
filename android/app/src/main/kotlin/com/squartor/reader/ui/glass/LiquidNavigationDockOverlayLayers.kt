@@ -647,7 +647,7 @@ internal fun LiquidDockExpandedTabsOverlay(
                                     val expW = expandedPillWidthState.value.roundToPx()
                                     val darkB = (darkSurfaceFracState.value.coerceIn(0f, 1f) * 20f).roundToInt()
                                     val accentB = (settingsAccentFracState.value.coerceIn(0f, 1f) * 16f).roundToInt()
-                                    val tintA = (palette.accentText.toArgb() * 31) + accentB
+                                    val tintA = (activeTintResolver().toArgb() * 31) + accentB
                                     if (!activeIconsRecordCache.recorded ||
                                         activeIconsRecordCache.size != sz ||
                                         activeIconsRecordCache.expandedWidthPx != expW ||

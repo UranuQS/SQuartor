@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -154,7 +155,7 @@ internal class RetiringOnlineComicDetailFlight(
 @Composable
 internal fun RetiringOnlineComicDetailOverlayLayer(
     retiringFlights: List<RetiringOnlineComicDetailFlight>,
-    liveRectResolver: ((String) -> Rect?)? = null,
+    liveRectResolver: ((summaryKey: String, sourceBookId: String?) -> Rect?)? = null,
 ) {
     if (retiringFlights.isEmpty()) return
     val density = LocalDensity.current
@@ -185,10 +186,12 @@ internal fun RetiringOnlineComicDetailOverlayLayer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .zIndex(64.5f)
                     .drawBehind {
+                        // Draw all the way to t = 0f until the flight is removed from retiringDetailFlights
+                        // so the hidden resting cover never shows a 40-60ms black hole during the final tail.
                         val t = flight.progress.value.coerceIn(0f, 1f)
-                        if (t <= 0.002f) return@drawBehind
-                        val start = liveRectResolver?.invoke(flight.summaryKey)
+                        val start = liveRectResolver?.invoke(flight.summaryKey, flight.sourceBookId)
                             ?.takeIf { it.width >= 8f && it.height >= 8f }
                             ?: flight.originRect
                         val bounds = computeHeroCardSize(
@@ -305,7 +308,9 @@ internal fun computeOnlineComicDetailAlpha(
     return if (!closing) {
         heroFlightSmoothstep01(((c - 0.02f) / 0.26f).coerceIn(0f, 1f))
     } else {
-        heroFlightSmoothstep01(((c - 0.06f) / 0.30f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
+        // Wide, creamy-smooth close dissolve (0.82 -> 0.34) overlapping the cover re-emergence (0.68 -> 0.24)
+        // so Detail NEVER snaps abruptly into the cover during the final 70ms of shrinking!
+        heroFlightSmoothstep01(((c - 0.34f) / 0.48f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
     }
 }
 
@@ -317,7 +322,7 @@ internal fun computeOnlineComicCoverOverlayAlpha(
     return if (!closing) {
         1f - heroFlightSmoothstep01((c / 0.22f).coerceIn(0f, 1f))
     } else {
-        1f - heroFlightSmoothstep01(((c - 0.04f) / 0.20f).coerceIn(0f, 1f))
+        1f - heroFlightSmoothstep01(((c - 0.24f) / 0.44f).coerceIn(0f, 1f))
     }
 }
 
@@ -483,6 +488,10 @@ internal object OnlineComicBlurredHeaderCache {
         cache.get(key)?.takeIf { !it.isRecycled }
     }
 
+    fun invalidate(key: String) {
+        synchronized(cache) { cache.remove(key) }
+    }
+
     fun trimMemory(level: Int) {
         if (level >= 40) {
             synchronized(cache) { cache.evictAll() }
@@ -617,6 +626,20 @@ internal val VOLUME_CHAPTER_PATTERN = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+private val COMPACT_RANGE_PREFIX_REGEX = Regex("""^(第\s*)""")
+private val COMPACT_RANGE_SUFFIX_REGEX = Regex("""\s*(话|話|章|回)$""")
+private val COMPACT_RANGE_SPLIT_REGEX = Regex("""[\s:：\-—/]+""")
+
+private fun mayMatchVolumeChapterTitle(trimmed: String): Boolean {
+    if (trimmed.isEmpty()) return false
+    for (i in trimmed.indices) {
+        when (trimmed[i]) {
+            '卷', '单', '單', '全', 'v', 'V' -> return true
+        }
+    }
+    return false
+}
+
 /**
  * Scheme 2A: Automatically detects mixed Volume (`卷01~卷35`) + Episode (`33 / 150 / 182~189`) chapters
  * and splits them cleanly into `单行本` & `连载话` tabs. If a comic only contains one type, returns a single group.
@@ -626,7 +649,8 @@ internal fun partitionComicChapters(chapters: List<VeneraComicChapter>): List<Co
     val volumes = mutableListOf<VeneraComicChapter>()
     val episodes = mutableListOf<VeneraComicChapter>()
     for (ch in chapters) {
-        if (VOLUME_CHAPTER_PATTERN.containsMatchIn(ch.title.trim())) {
+        val trimmed = ch.title.trim()
+        if (mayMatchVolumeChapterTitle(trimmed) && VOLUME_CHAPTER_PATTERN.containsMatchIn(trimmed)) {
             volumes.add(ch)
         } else {
             episodes.add(ch)
@@ -643,10 +667,10 @@ internal fun partitionComicChapters(chapters: List<VeneraComicChapter>): List<Co
 
 internal fun compactChapterRangeEndpoint(title: String, fallbackIndex: Int): String {
     val clean = title.trim()
-        .replace(Regex("""^(第\s*)"""), "")
-        .replace(Regex("""\s*(话|話|章|回)$"""), "")
+        .replace(COMPACT_RANGE_PREFIX_REGEX, "")
+        .replace(COMPACT_RANGE_SUFFIX_REGEX, "")
         .trim()
     if (clean.isEmpty()) return "${fallbackIndex + 1}"
-    val firstToken = clean.split(Regex("""[\s:：\-—/]+""")).firstOrNull { it.isNotBlank() } ?: clean
+    val firstToken = clean.split(COMPACT_RANGE_SPLIT_REGEX).firstOrNull { it.isNotBlank() } ?: clean
     return if (firstToken.length <= 6) firstToken else firstToken.take(5) + "…"
 }

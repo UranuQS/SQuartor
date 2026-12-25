@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
@@ -69,7 +70,10 @@ import com.squartor.reader.ui.screens.StatsScreen
 import com.squartor.reader.ui.state.BookImportArrival
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.runtime.MutableIntState
@@ -194,7 +198,10 @@ internal class ShelfTabCallbacks(
     val onReorderSeriesBooks: (List<String>) -> Unit,
     val onRemoveFromSeries: (String) -> Unit,
     val onRestartReading: (String) -> Unit,
+    val onRestartReadingBooks: (Set<String>) -> Unit = {},
     val onMarkBookFinished: (String) -> Unit,
+    val onMarkBooksFinished: (Set<String>) -> Unit = {},
+    val onSetBooksShelved: (Set<String>, Boolean) -> Unit = { _, _ -> },
     val onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     val onAddShelf: (String) -> Unit,
     val onRenameShelf: (String, String) -> Unit,
@@ -215,6 +222,8 @@ internal class ShelfTabCallbacks(
     val onGridModeChanged: (Boolean) -> Unit,
     val onUpdateShelfViewMode: (String) -> Unit,
     val onUpdateShelfBrowseMode: (String) -> Unit,
+    val onUpdateShelfSort: (String, Boolean) -> Unit,
+    val onUpdateShelfManualOrder: (String, List<String>) -> Unit,
     val onUpdateSeriesDrawerGridMode: (Boolean) -> Unit,
     val onTransitionRunningChanged: (Boolean) -> Unit,
 )
@@ -224,12 +233,14 @@ internal class TabPageLayerCache {
     var recordedSize: IntSize = IntSize.Zero
     var recordedEpoch: Int = -1
     var recordedFlowSec: Float = Float.NaN
+    var recordedWaterfallBakeVersion: Long = -1L
     var recordedComicFace: Boolean = false
     val recordedSignalState: MutableIntState = mutableIntStateOf(0)
     var bitmap: ImageBitmap? = null
     var bitmapSize: IntSize = IntSize.Zero
     var bitmapEpoch: Int = -1
     var bitmapFlowSec: Float = Float.NaN
+    var bitmapWaterfallBakeVersion: Long = -1L
     var dirtyRevision: Int = 0
     var recordedRevision: Int = -1
     var bitmapRevision: Int = -1
@@ -247,6 +258,7 @@ internal fun MainTabsPagerHost(
     coldSplashPrebakePassState: State<Int>,
     captureSnapshotTabTargetState: State<Int>,
     isTabPagerTransitioningState: State<Boolean>,
+    overlayCoveringRootState: State<Boolean>,
     activeTransitionPreparingState: State<Boolean>,
     activeTransitionSlidingState: State<Boolean>,
     activeTransitionFromTabState: State<Int>,
@@ -282,6 +294,7 @@ internal fun MainTabsPagerHost(
     onTabRecorded: (Int) -> Unit = {},
 ) {
     val defaultOverscrollFactory = LocalOverscrollFactory.current
+    val hostHomeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val stageContainerModifier = remember {
         Modifier
             .fillMaxSize()
@@ -300,6 +313,10 @@ internal fun MainTabsPagerHost(
                 return Offset.Zero
             }
         }
+    }
+    val preBlurredBackdrops = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
+    val tab0WaterfallPreBlur = remember(preBlurredBackdrops, homeTabBackdrop) {
+        preBlurredBackdrops.firstOrNull { it.backdrop === homeTabBackdrop }
     }
     val pageHostModifier = remember {
         Modifier
@@ -353,6 +370,7 @@ internal fun MainTabsPagerHost(
                                     tab = tab,
                                     settledTabState = settledDisplayTabState,
                                     transitioningState = isTabPagerTransitioningState,
+                                    overlayCoveringRootState = overlayCoveringRootState,
                                 ),
                             )
                             .drawWithContent {
@@ -411,12 +429,52 @@ internal fun MainTabsPagerHost(
                                         layerCache.recordedSize = sizeInt
                                         layerCache.recordedEpoch = epoch
                                         layerCache.recordedRevision = layerCache.dirtyRevision
+                                        if (tab == 0) {
+                                            layerCache.recordedWaterfallBakeVersion = tab0WaterfallPreBlur?.bakeVersion ?: -1L
+                                        }
                                         onTabRecorded(tab)
                                         drawLayer(pageLayer)
                                     } else {
-                                        // 落位帧不立即把 pageLayer 切回 Auto 销毁 FBO（由 MainTabLayerPrewarmEffects 进阅读器 2s 后统一释放），
-                                        // 杜绝 180ms 高频连续切页反复销毁/重栅格化全屏 GPU FBO 纹理。
-                                        this@drawWithContent.drawContent()
+                                        // When `MainHeroUnifiedBlurFreezeContainer` captures Frame 0 into
+                                        // `heroUnifiedSharpLayer`, blit Tab 0's already-promoted zero-RenderEffect
+                                        // `HardwareBitmap` ONLY when its baked big-card frosted glass matches
+                                        // the live `waterfallPreBlur.bakeVersion` (0.00px jump in Dynamic mode,
+                                        // 100% cache hit in Static/Off mode or when waterfall hasn't re-baked).
+                                        val isHeroFreezeCapture = hostHomeSearchFlipHost?.suppressRetiringHideDuringFreezeRef?.get(0) == true
+                                        val isDynamicWaterfall =
+                                            com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
+                                                com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
+                                        val curTab0WaterfallBakeVer = tab0WaterfallPreBlur?.bakeVersion ?: -1L
+                                        val warmTab0WaterfallMatches = !isDynamicWaterfall || (
+                                            curTab0WaterfallBakeVer > 0L &&
+                                                layerCache.bitmapWaterfallBakeVersion == curTab0WaterfallBakeVer
+                                            )
+                                        val warmTab0Bmp = if (
+                                            isHeroFreezeCapture &&
+                                            tab == 0 &&
+                                            !hostHomeSearchFlipHost.isSearchFaceState.value &&
+                                            hostHomeSearchFlipHost.flipProgressState.floatValue < 0.01f &&
+                                            !layerCache.recordedComicFace &&
+                                            layerCache.bitmapSize == sizeInt &&
+                                            layerCache.bitmapEpoch == epoch &&
+                                            layerCache.bitmapRevision == layerCache.dirtyRevision &&
+                                            warmTab0WaterfallMatches
+                                        ) {
+                                            layerCache.bitmap
+                                        } else {
+                                            null
+                                        }
+                                        if (warmTab0Bmp != null) {
+                                            drawImage(
+                                                image = warmTab0Bmp,
+                                                dstSize = sizeInt,
+                                                filterQuality = FilterQuality.Low,
+                                            )
+                                        } else {
+                                            // 落位帧不立即把 pageLayer 切回 Auto 销毁 FBO（由 MainTabLayerPrewarmEffects 进阅读器 2s 后统一释放），
+                                            // 杜绝 180ms 高频连续切页反复销毁/重栅格化全屏 GPU FBO 纹理。
+                                            this@drawWithContent.drawContent()
+                                        }
                                     }
                                 } else if (isColdSplashPrebakingTab || isPrewarming) {
                                     pageLayer.alpha = 1f
@@ -428,6 +486,9 @@ internal fun MainTabsPagerHost(
                                     layerCache.recordedSize = sizeInt
                                     layerCache.recordedEpoch = epoch
                                     layerCache.recordedRevision = layerCache.dirtyRevision
+                                    if (tab == 0) {
+                                        layerCache.recordedWaterfallBakeVersion = tab0WaterfallPreBlur?.bakeVersion ?: -1L
+                                    }
                                     onTabRecorded(tab)
                                     // Submit to HWUI/RenderThread so the Offscreen FBO allocates, uploads cover textures,
                                     // and compiles shaders, while clipping compositing strictly to the 1x1 bottom-left
@@ -460,6 +521,9 @@ internal fun MainTabsPagerHost(
                                         layerCache.recordedSize = sizeInt
                                         layerCache.recordedEpoch = epoch
                                         layerCache.recordedRevision = layerCache.dirtyRevision
+                                        if (tab == 0) {
+                                            layerCache.recordedWaterfallBakeVersion = tab0WaterfallPreBlur?.bakeVersion ?: -1L
+                                        }
                                         onTabRecorded(tab)
                                     } else if (pageLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
                                         pageLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
@@ -494,9 +558,18 @@ internal fun MainTabsPagerHost(
                                             activeTransitionFromTabState.value != 1
                                     }
                                 }
+                                val tab1SettledForReorderState = remember(
+                                    settledDisplayTabState,
+                                    isTabPagerTransitioningState,
+                                ) {
+                                    derivedStateOf {
+                                        settledDisplayTabState.value == 1 && !isTabPagerTransitioningState.value
+                                    }
+                                }
                                 Tab1ShelfHost(
                                     snapshotState = tab1RenderState,
                                     isActiveState = tab1IsActiveState,
+                                    isSettledActiveTabState = tab1SettledForReorderState,
                                     accelerateSeriesCloseState = tab1AccelerateSeriesCloseState,
                                     isReaderOverlayActiveState = tab1IsReaderOverlayActiveState,
                                     isVisibleState = tab1IsVisibleState,
@@ -710,6 +783,7 @@ private fun Tab0HomeHost(
 private fun Tab1ShelfHost(
     snapshotState: State<ShelfTabSnapshot>,
     isActiveState: State<Boolean>,
+    isSettledActiveTabState: State<Boolean>,
     accelerateSeriesCloseState: State<Boolean>,
     isReaderOverlayActiveState: State<Boolean>,
     isVisibleState: State<Boolean>,
@@ -735,7 +809,10 @@ private fun Tab1ShelfHost(
         onReorderSeriesBooks = callbacks.onReorderSeriesBooks,
         onRemoveFromSeries = callbacks.onRemoveFromSeries,
         onRestartReading = callbacks.onRestartReading,
+        onRestartReadingBooks = callbacks.onRestartReadingBooks,
         onMarkBookFinished = callbacks.onMarkBookFinished,
+        onMarkBooksFinished = callbacks.onMarkBooksFinished,
+        onSetBooksShelved = callbacks.onSetBooksShelved,
         onUpdateBookMeta = callbacks.onUpdateBookMeta,
         onAddShelf = callbacks.onAddShelf,
         onRenameShelf = callbacks.onRenameShelf,
@@ -752,6 +829,7 @@ private fun Tab1ShelfHost(
         onRegisterSeriesDismiss = callbacks.onRegisterSeriesDismiss,
         externalEnterBatchToken = snapshot.externalEnterBatchToken,
         isActiveState = isActiveState,
+        isSettledActiveTabState = isSettledActiveTabState,
         isVisibleState = isVisibleState,
         sharedBackdrop = sharedBackdrop,
         requireDockBackdropState = requireDockBackdropState,
@@ -765,6 +843,8 @@ private fun Tab1ShelfHost(
         onGridModeChanged = callbacks.onGridModeChanged,
         onPersistViewMode = callbacks.onUpdateShelfViewMode,
         onPersistBrowseMode = callbacks.onUpdateShelfBrowseMode,
+        onPersistSort = callbacks.onUpdateShelfSort,
+        onPersistManualOrder = callbacks.onUpdateShelfManualOrder,
         seriesDrawerGridModeState = seriesDrawerGridModeState,
         onPersistSeriesDrawerGridMode = callbacks.onUpdateSeriesDrawerGridMode,
         onTransitionRunningChanged = callbacks.onTransitionRunningChanged,
@@ -849,6 +929,7 @@ internal class TabTransitionCoordinator(initialTab: Int) {
     val preparingState = mutableStateOf(false)
     val progress = Animatable(1f, visibilityThreshold = 0.001f)
     val settledTabState = mutableIntStateOf(initialTab)
+    private val snapSettleTokenState = mutableIntStateOf(0)
     private val frozenEpochs = IntArray(4) { -1 }
 
     fun freezeTransitionEpochs(fromTab: Int, toTab: Int, liveEpochProvider: (Int) -> Int) {
@@ -888,6 +969,28 @@ internal class TabTransitionCoordinator(initialTab: Int) {
         }
     }
 
+    /**
+     * Immediately settles a lingering horizontal slide tail when the user initiates an in-tab
+     * dual-face transition (e.g. Tab 2 PosterWall -> AnnotationsWall or Tab 0 Home -> Discover)
+     * on the destination tab, so `TabTransitionOverlay` unmounts on Frame 0 instead of occluding
+     * the incoming back sheet during the final sub-pixel spring tail.
+     */
+    fun snapSettleIfLandingInto(targetTab: Int): Boolean {
+        if (targetTab !in 0..3) return false
+        if (preparingState.value || toTabState.intValue != targetTab || fromTabState.intValue !in 0..3) {
+            return false
+        }
+        Snapshot.withMutableSnapshot {
+            clearFrozenEpochs()
+            settledTabState.intValue = targetTab
+            preparingState.value = false
+            fromTabState.intValue = -1
+            toTabState.intValue = -1
+            snapSettleTokenState.intValue += 1
+        }
+        return true
+    }
+
     suspend fun driveTabSelection(
         selectedTabState: State<Int>,
         onBeforeStartTransition: (fromTab: Int, toTab: Int) -> Unit = { _, _ -> },
@@ -902,11 +1005,26 @@ internal class TabTransitionCoordinator(initialTab: Int) {
         )
         suspend fun runSlideToCompletion(from: Int, to: Int) {
             var completed = false
+            val startSnapToken = snapSettleTokenState.intValue
             try {
-                progress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = slideSpring,
-                )
+                coroutineScope {
+                    val animJob = launch {
+                        progress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = slideSpring,
+                        )
+                    }
+                    val snapWatcher = launch {
+                        snapshotFlow { snapSettleTokenState.intValue }
+                            .first { token -> token != startSnapToken }
+                        animJob.cancel()
+                    }
+                    animJob.join()
+                    snapWatcher.cancel()
+                }
+                if (progress.value < 1f) {
+                    progress.snapTo(1f)
+                }
                 completed = true
             } catch (ce: CancellationException) {
                 throw ce
@@ -1014,15 +1132,18 @@ private data class ClearHiddenTabSemanticsElement(
     val tab: Int,
     val settledTabState: State<Int>,
     val transitioningState: State<Boolean>,
+    val overlayCoveringRootState: State<Boolean>,
 ) : ModifierNodeElement<ClearHiddenTabSemanticsNode>() {
-    override fun create() = ClearHiddenTabSemanticsNode(tab, settledTabState, transitioningState)
+    override fun create() = ClearHiddenTabSemanticsNode(tab, settledTabState, transitioningState, overlayCoveringRootState)
     override fun update(node: ClearHiddenTabSemanticsNode) {
         val changed = node.tab != tab ||
             node.settledTabState !== settledTabState ||
-            node.transitioningState !== transitioningState
+            node.transitioningState !== transitioningState ||
+            node.overlayCoveringRootState !== overlayCoveringRootState
         node.tab = tab
         node.settledTabState = settledTabState
         node.transitioningState = transitioningState
+        node.overlayCoveringRootState = overlayCoveringRootState
         if (changed) node.refreshObservation()
     }
     override fun InspectorInfo.inspectableProperties() {
@@ -1035,6 +1156,7 @@ private class ClearHiddenTabSemanticsNode(
     var tab: Int,
     var settledTabState: State<Int>,
     var transitioningState: State<Boolean>,
+    var overlayCoveringRootState: State<Boolean>,
 ) : Modifier.Node(), SemanticsModifierNode, ObserverModifierNode {
     private var cleared: Boolean = true
     override val shouldClearDescendantSemantics: Boolean get() = cleared
@@ -1047,7 +1169,9 @@ private class ClearHiddenTabSemanticsNode(
     fun refreshObservation() {
         var nextCleared = true
         observeReads {
-            nextCleared = transitioningState.value || settledTabState.value != tab
+            nextCleared = transitioningState.value ||
+                overlayCoveringRootState.value ||
+                settledTabState.value != tab
         }
         if (nextCleared != cleared) {
             cleared = nextCleared

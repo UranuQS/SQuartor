@@ -100,6 +100,43 @@ class VeneraSourceRepository internal constructor(
     private val unscrambledHandoff = LinkedHashMap<String, UnscrambledHandoffEntry>(12, 0.75f, true)
     private val backgroundDiskScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val exploreCache = ConcurrentHashMap<String, VeneraSearchResult>()
+    private val autoReLoginMutexes = ConcurrentHashMap<String, Mutex>()
+    private val autoReLoginLastAttemptMs = ConcurrentHashMap<String, Long>()
+    private val autoReLoginLastSuccessMs = ConcurrentHashMap<String, Long>()
+
+    private fun isAuthChallengeImageResponse(resp: VeneraHttpResponse): Boolean {
+        if (resp.status == 401 || resp.status == 402) return true
+        return resp.status == 403 && resp.headers.keys.any { it.equals("www-authenticate", ignoreCase = true) }
+    }
+
+    /**
+     * Single-flight silent re-authentication for sources whose image CDN returns 401/402/403
+     * (`www-authenticate`) after a short-lived JWT or session cookie expires while public
+     * metadata/episode endpoints still succeed.
+     */
+    internal suspend fun tryAutoReLoginOnce(sourceKey: String, force: Boolean = false): Boolean {
+        val lock = autoReLoginMutexes.computeIfAbsent(sourceKey) { Mutex() }
+        return lock.withLock {
+            val now = System.currentTimeMillis()
+            val lastSuccess = autoReLoginLastSuccessMs[sourceKey] ?: 0L
+            if (now - lastSuccess in 0L..10_000L) {
+                return@withLock true
+            }
+            val lastAttempt = autoReLoginLastAttemptMs[sourceKey] ?: 0L
+            if (!force && now - lastAttempt in 0L..45_000L) {
+                return@withLock false
+            }
+            autoReLoginLastAttemptMs[sourceKey] = now
+            val refreshed = runCatching {
+                ensureSourceLoaded(sourceKey)
+                runtime.tryAutoReLogin(sourceKey)
+            }.getOrDefault(false)
+            if (refreshed) {
+                autoReLoginLastSuccessMs[sourceKey] = System.currentTimeMillis()
+            }
+            refreshed
+        }
+    }
 
     private fun putUnscrambledHandoff(path: String, bmp: Bitmap, rawWidth: Int, rawHeight: Int) {
         if (bmp.isRecycled) return
@@ -466,6 +503,13 @@ class VeneraSourceRepository internal constructor(
      * Restores comic sources, scripts, repository URLs, per-source settings/data, and cookies
      * downloaded from WebDAV cloud sync.
      */
+    internal fun buildSavedSeedCookieHeader(url: String): String {
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            return ""
+        }
+        return cookieStore.buildCookieHeader(url).orEmpty()
+    }
+
     suspend fun importCloudSyncSnapshot(
         snapshot: JSONObject?,
         overwriteExisting: Boolean = true,
@@ -533,6 +577,9 @@ class VeneraSourceRepository internal constructor(
 
         val cookiesChanged = cookieStore.mergeCookiesJson(snapshot.optJSONArray("cookies"), overwriteExisting)
         changedCount += cookiesChanged
+        if (cookiesChanged > 0) {
+            cookieStore.seedToAndroidWebViewCookieManager()
+        }
 
         val sourcesArr = snapshot.optJSONArray("sources")
         if (sourcesArr != null && sourcesArr.length() > 0) {
@@ -639,6 +686,22 @@ class VeneraSourceRepository internal constructor(
         val rec = ensureSourceLoaded(sourceKey)
         runtime.loginWithPassword(sourceKey, account, password)
         updateRecordInList(rec.copy(isLoggedIn = true, loggedInUsername = account))
+    }
+
+    suspend fun reLogin(sourceKey: String): Boolean {
+        val rec = ensureSourceLoaded(sourceKey)
+        val ok = runtime.reLogin(sourceKey)
+        if (ok) {
+            autoReLoginLastSuccessMs[sourceKey] = System.currentTimeMillis()
+            val user = storage.loggedUsername(sourceKey).ifBlank { rec.loggedInUsername }
+            if (!storage.isLogged(sourceKey)) {
+                storage.setLogged(sourceKey, true, user.ifBlank { "已登录" })
+            }
+            if (!rec.isLoggedIn || rec.loggedInUsername != user) {
+                updateRecordInList(rec.copy(isLoggedIn = true, loggedInUsername = user))
+            }
+        }
+        return ok
     }
 
     suspend fun loginWithCookies(sourceKey: String, values: List<String>): Boolean {
@@ -1009,10 +1072,11 @@ class VeneraSourceRepository internal constructor(
         comicId: String,
         subId: String? = null,
         page: Int = 1,
+        replyTo: String? = null,
     ): VeneraCommentsResult {
         return try {
             ensureSourceLoaded(sourceKey)
-            runtime.loadComments(sourceKey, comicId, subId, page)
+            runtime.loadComments(sourceKey, comicId, subId, page, replyTo)
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             VeneraCommentsResult(
@@ -1129,15 +1193,25 @@ class VeneraSourceRepository internal constructor(
                         return@withContext finalized
                     }
                 }
-                val cfg = runCatching {
+                var cfg = runCatching {
                     ensureSourceLoaded(sourceKey)
                     runtime.resolveImageLoadConfig(sourceKey, coverUrl, isThumbnail = true)
                 }.getOrElse { VeneraImageLoadConfig(url = coverUrl) }
-                val body = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
-                val resp = runCatching { httpClient.execute(cfg.method, cfg.url, cfg.headers, body) }.getOrNull()
+                var body = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
+                var resp = runCatching { httpClient.execute(cfg.method, cfg.url, cfg.headers, body) }.getOrNull()
                     ?: return@withContext null
+                if (isAuthChallengeImageResponse(resp) && tryAutoReLoginOnce(sourceKey)) {
+                    cfg = runCatching {
+                        runtime.resolveImageLoadConfig(sourceKey, coverUrl, isThumbnail = true)
+                    }.getOrElse { VeneraImageLoadConfig(url = coverUrl) }
+                    body = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
+                    resp = runCatching { httpClient.execute(cfg.method, cfg.url, cfg.headers, body) }.getOrNull()
+                        ?: return@withContext null
+                }
                 if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
-                    knownMissingCovers.add(cacheKey)
+                    if (resp.status !in setOf(401, 402, 429) && resp.status < 500) {
+                        knownMissingCovers.add(cacheKey)
+                    }
                     return@withContext null
                 }
                 runCatching {
@@ -1304,7 +1378,9 @@ class VeneraSourceRepository internal constructor(
                 }
                 ensureSourceLoaded(sourceKey)
                 val maxAttempts = 3
-                for (attempt in 0 until maxAttempts) {
+                var attempt = 0
+                var attemptedAutoReLogin = false
+                while (attempt < maxAttempts) {
                     if (attempt > 0) {
                         delay(if (attempt == 1) 600L else 1400L)
                     }
@@ -1321,16 +1397,31 @@ class VeneraSourceRepository internal constructor(
                     val resp = withTimeoutOrNull(18_000L) {
                         runCatching { httpClient.execute(cfg.method, cfg.url, cfg.headers, reqBody) }.getOrNull()
                     }
+                    if (resp != null && isAuthChallengeImageResponse(resp)) {
+                        if (!attemptedAutoReLogin) {
+                            attemptedAutoReLogin = true
+                            if (tryAutoReLoginOnce(sourceKey, force = forceRefresh)) {
+                                // Session refreshed (new JWT/cookie): immediately retry without burning an attempt.
+                                continue
+                            }
+                        }
+                        break
+                    }
                     if (resp == null || resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
+                        attempt++
                         continue
                     }
                     var bytes = resp.bodyBytes
                     val cbId = cfg.onResponseCallbackId
                     if (!cbId.isNullOrBlank()) {
-                        bytes = runCatching { runtime.invokeOnResponse(cbId, bytes) }.getOrElse { continue }
+                        bytes = runCatching { runtime.invokeOnResponse(cbId, bytes) }.getOrElse {
+                            attempt++
+                            continue
+                        }
                     }
                     if (!isValidDecodableImageBytes(bytes)) {
                         // Reject HTML block pages / truncated streams so bad bytes never poison disk cache
+                        attempt++
                         continue
                     }
                     val modifyScript = cfg.modifyImageScript
@@ -1394,6 +1485,7 @@ class VeneraSourceRepository internal constructor(
                                 rawHeight = rawH,
                             )
                         } else {
+                            attempt++
                             continue
                         }
                     }

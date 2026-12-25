@@ -312,13 +312,19 @@ data class BookEntry(
     val pureTextCharCount: Int? = null,
     val rating: Float? = null,
     val isFavorite: Boolean = false,
+    val isShelved: Boolean = false,
     val startedAtMillis: Long? = null,
     val finishedAtMillis: Long? = null,
     val sourceSha256: String? = null,
     val remoteComicMeta: com.squartor.reader.comic.RemoteComicMeta? = null,
     val remoteNovelMeta: com.squartor.reader.novel.RemoteNovelMeta? = null,
     val metaUpdatedAtMillis: Long? = null,
+    val cloudBlobKey: String? = null,
+    val cloudCoverKey: String? = null,
+    val isCloudOnly: Boolean = false,
 ) {
+    val isLocalFileFormat: Boolean
+        get() = format != BookFormat.webComic && format != BookFormat.webNovel
     val formatLabel: String
         get() = when (format) {
             BookFormat.epub -> "EPUB"
@@ -326,8 +332,8 @@ data class BookEntry(
             BookFormat.pdf -> "PDF"
             BookFormat.cbz -> "CBZ"
             BookFormat.mobi -> "MOBI"
-            BookFormat.webComic -> "在线漫画"
-            BookFormat.webNovel -> "在线轻小说"
+            BookFormat.webComic -> remoteComicMeta?.sourceName?.trim()?.takeIf { it.isNotEmpty() } ?: "在线漫画"
+            BookFormat.webNovel -> remoteNovelMeta?.sourceName?.trim()?.takeIf { it.isNotEmpty() } ?: "在线轻小说"
         }
 
     /**
@@ -449,6 +455,7 @@ data class BookEntry(
         put("pureTextCharCount", pureTextCharCount ?: JSONObject.NULL)
         put("rating", rating?.toDouble() ?: JSONObject.NULL)
         put("isFavorite", isFavorite)
+        put("isShelved", isShelved)
         put("startedAt", startedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("finishedAt", finishedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("sourceSha256", sourceSha256 ?: JSONObject.NULL)
@@ -456,6 +463,15 @@ data class BookEntry(
         put("remoteNovelMeta", remoteNovelMeta?.toJson() ?: JSONObject.NULL)
         if (metaUpdatedAtMillis != null) {
             put("metaUpdatedAt", formatIso8601(metaUpdatedAtMillis))
+        }
+        if (!cloudBlobKey.isNullOrBlank()) {
+            put("cloudBlobKey", cloudBlobKey)
+        }
+        if (!cloudCoverKey.isNullOrBlank()) {
+            put("cloudCoverKey", cloudCoverKey)
+        }
+        if (isCloudOnly) {
+            put("isCloudOnly", true)
         }
     }
 
@@ -536,6 +552,7 @@ data class BookEntry(
                     obj.optDouble("rating").let { if (it.isNaN()) null else it.toFloat().coerceIn(0f, 5f) }
                 },
                 isFavorite = obj.optBoolean("isFavorite", false),
+                isShelved = obj.optBoolean("isShelved", false),
                 startedAtMillis = if (obj.isNull("startedAt") || !obj.has("startedAt")) null else parseIso8601(obj.optString("startedAt")),
                 finishedAtMillis = if (obj.isNull("finishedAt") || !obj.has("finishedAt")) null else parseIso8601(obj.optString("finishedAt")),
                 sourceSha256 = obj.optString("sourceSha256").takeIf { it.isNotEmpty() && !obj.isNull("sourceSha256") },
@@ -546,6 +563,9 @@ data class BookEntry(
                 } else {
                     parseIso8601(obj.optString("metaUpdatedAt"))
                 },
+                cloudBlobKey = obj.optString("cloudBlobKey").takeIf { it.isNotBlank() && !obj.isNull("cloudBlobKey") },
+                cloudCoverKey = obj.optString("cloudCoverKey").takeIf { it.isNotBlank() && !obj.isNull("cloudCoverKey") },
+                isCloudOnly = obj.optBoolean("isCloudOnly", false),
             )
         }
     }

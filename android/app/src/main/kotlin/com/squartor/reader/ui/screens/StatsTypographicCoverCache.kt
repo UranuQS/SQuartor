@@ -12,6 +12,9 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -53,6 +56,36 @@ internal object StatsTypographicCoverCache {
     private val cache = object : LinkedHashMap<String, ImageBitmap>(MAX_ENTRIES + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
             size > MAX_ENTRIES
+    }
+
+    /** Snapshot tick bumped on Main whenever background prewarm adds new typographic covers. */
+    var versionTick by mutableIntStateOf(0)
+        private set
+
+    fun notifyCacheUpdated() {
+        versionTick += 1
+    }
+
+    internal fun isCoverlessForStatsPoster(book: BookEntry): Boolean =
+        book.format == BookFormat.txt || book.coverPath.isNullOrBlank()
+
+    /**
+     * Exact base top/bottom gradient colors shared 1:1 between `renderPosterTypographicCover` and
+     * cold-frame `StatsPosterWallRenderer` fallback so coverless books never flash maroon/brown
+     * `FALLBACK_POSTER_HUES` before their rasterized typographic cover lands.
+     */
+    internal fun resolveBaseGradientColors(
+        bookId: String,
+        primaryColor: Color,
+    ): Pair<Color, Color> {
+        val seed = bookId.hashCode() and 0x7fffffff
+        val toneVariant = (seed % 4) / 3f // 0f..1f
+        val primaryMix = 0.06f + toneVariant * 0.07f // 6%..13% 主题微染
+        val topNeutral = lerp(Color(0xFF1E212B), Color(0xFF262A36), toneVariant)
+        val botNeutral = lerp(Color(0xFF11131A), Color(0xFF161922), toneVariant)
+        val bgTop = lerp(topNeutral, primaryColor, primaryMix)
+        val bgBottom = lerp(botNeutral, primaryColor, primaryMix * 0.65f)
+        return bgTop to bgBottom
     }
 
     fun clear() {
@@ -180,13 +213,9 @@ internal object StatsTypographicCoverCache {
         val canvas = Canvas(bitmap)
 
         // 按 bookId 做极克制的明度与主题微调（保持和深色统计墙/主题色统一，绝不跳脱）
-        val seed = bookId.hashCode() and 0x7fffffff
-        val toneVariant = (seed % 4) / 3f // 0f..1f
-        val primaryMix = 0.06f + toneVariant * 0.07f // 6%..13% 主题微染
-        val topNeutral = lerp(Color(0xFF1E212B), Color(0xFF262A36), toneVariant)
-        val botNeutral = lerp(Color(0xFF11131A), Color(0xFF161922), toneVariant)
-        val bgTop = lerp(topNeutral, primaryColor, primaryMix).toArgb()
-        val bgBottom = lerp(botNeutral, primaryColor, primaryMix * 0.65f).toArgb()
+        val (bgTopColor, bgBottomColor) = resolveBaseGradientColors(bookId, primaryColor)
+        val bgTop = bgTopColor.toArgb()
+        val bgBottom = bgBottomColor.toArgb()
         val accentCol = lerp(primaryColor, Color.White, 0.42f).toArgb()
         val accentGlow = primaryColor.copy(alpha = 0.19f).toArgb()
 
@@ -211,8 +240,8 @@ internal object StatsTypographicCoverCache {
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), glowPaint)
 
-        // 3) Style B 核心：右下裁切巨幅首字水印纹理
-        val watermarkChar = title.firstOrNull { !it.isWhitespace() }?.toString().orEmpty()
+        // 3) Style B 核心：右下裁切巨幅首字水印纹理（跳过开头括号与标点符号）
+        val watermarkChar = resolveTypographicWatermarkGlyph(title)
         if (watermarkChar.isNotEmpty()) {
             val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0x12FFFFFF

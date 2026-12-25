@@ -653,16 +653,17 @@ private fun ImportStatusGlassCard(
             }
 
             if (!activity.active && !activity.failed) {
+                val goShelfFill = resolveAppleSolidAccentFill(palette, !isLight)
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(resolveAppleSolidAccentFill(palette, !isLight))
+                        .background(goShelfFill)
                         .clickable(onClick = onGoToShelf)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
                         text = "去书架",
-                        color = Color.White,
+                        color = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(goShelfFill),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -839,7 +840,11 @@ internal fun CreateShelfQuickDialog(
                 ) {
                     Text(
                         text = "创建",
-                        color = if (okEnabled) Color.White else palette.text.copy(alpha = 0.36f),
+                        color = if (okEnabled) {
+                            com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(okBg)
+                        } else {
+                            palette.text.copy(alpha = 0.36f)
+                        },
                         style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
                         maxLines = 1,
                     )

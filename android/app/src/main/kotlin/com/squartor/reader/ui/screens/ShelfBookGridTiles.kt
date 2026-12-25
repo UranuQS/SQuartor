@@ -13,7 +13,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +51,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import com.squartor.reader.PrebakedOuterShadow
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -75,6 +76,30 @@ import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import kotlin.math.roundToInt
 
+private class ShelfGridStackDrawMetrics(density: Float) {
+    val stroke = Stroke(width = 0.95f * density)
+    val rBack = CornerRadius(4.5f * density, 4.5f * density)
+    val rMid = CornerRadius(5f * density, 5f * density)
+    val insetBack = 8f * density
+    val dyBack = -6.2f * density
+    val hStrip = 13f * density
+    val insetMid = 4f * density
+    val dyMid = -3.2f * density
+    val coverCornerPx = 10f * density
+}
+
+private var cachedShelfGridStackDensity: Float = -1f
+private var cachedShelfGridStackMetrics: ShelfGridStackDrawMetrics? = null
+
+private fun obtainShelfGridStackDrawMetrics(density: Float): ShelfGridStackDrawMetrics {
+    val existing = cachedShelfGridStackMetrics
+    if (existing != null && cachedShelfGridStackDensity == density) return existing
+    return ShelfGridStackDrawMetrics(density).also {
+        cachedShelfGridStackDensity = density
+        cachedShelfGridStackMetrics = it
+    }
+}
+
 /**
  * 三列纯画廊单本书籍单元（与单列方案 2 保持统一精装语言）：
  * - 封面：10.dp 精致圆角 + 克制局部封面主色微光 + 实体精装书脊压痕 + 多卷顶部物理叠册；
@@ -93,6 +118,9 @@ internal fun ShelfUnifiedTrayBookCell(
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit,
+    interactive: Boolean = true,
+    isReorderMode: Boolean = false,
+    dragHighlightProgress: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val isLight = palette.isLight
@@ -100,45 +128,62 @@ internal fun ShelfUnifiedTrayBookCell(
     val volumeCount = block.books.size
     val allBooksFinished = block.books.isNotEmpty() && block.books.all { it.isFinished }
     val progressPct = com.squartor.reader.model.formatReadingProgressPercent(block.progress, allBooksFinished)
-    val progressFraction = block.progress.toFloat().coerceIn(0f, 1f)
     val hasReadingProgress = progressPct > 0
 
-    val coverColorBook = remember(block.books) {
-        block.books.firstOrNull { !it.coverPath.isNullOrBlank() } ?: leadBook
-    }
-    val coverColorTick = CoverAssetCache.observeBookVersion(coverColorBook.id)
-    val rawCoverColor = remember(coverColorBook.id, coverColorBook.coverPath, coverColorTick) {
-        CoverAssetCache.getExtractedCoverColor(coverColorBook)
-    }
-    LaunchedEffect(coverColorBook.id, coverColorBook.coverPath, rawCoverColor == null) {
-        if (rawCoverColor == null && !coverColorBook.coverPath.isNullOrBlank()) {
-            CoverAssetCache.ensureColorLoaded(coverColorBook)
+    // Single-volume Grid3 tiles never draw multi-volume stack strips; only subscribe to cover color
+    // extraction for series stacks (`volumeCount > 1`), avoiding 15+ wasted disk reads & OKLab
+    // clustering runs on every Grid3 scroll!
+    val chromaticCoverAccent = if (volumeCount > 1) {
+        val coverColorBook = remember(block.books) {
+            block.books.firstOrNull { !it.coverPath.isNullOrBlank() } ?: leadBook
         }
-    }
-    val chromaticCoverAccent = remember(rawCoverColor, isLight) {
-        resolveCoverShelfAccent(rawCoverColor = rawCoverColor, isLight = isLight)
-    }
-    val accentOnGlass = if (isLight) {
-        lerpColor(palette.accentText, Color.Black, 0.20f)
+        val coverColorTick = CoverAssetCache.observeBookVersion(coverColorBook.id)
+        val rawCoverColor = remember(coverColorBook.id, coverColorBook.coverPath, coverColorTick) {
+            CoverAssetCache.getExtractedCoverColor(coverColorBook)
+        }
+        LaunchedEffect(coverColorBook.id, coverColorBook.coverPath, rawCoverColor == null) {
+            if (rawCoverColor == null && !coverColorBook.coverPath.isNullOrBlank()) {
+                CoverAssetCache.ensureColorLoaded(coverColorBook)
+            }
+        }
+        remember(rawCoverColor, isLight) {
+            resolveCoverShelfAccent(rawCoverColor = rawCoverColor, isLight = isLight)
+        }
     } else {
-        lerpColor(palette.accentText, Color.White, 0.10f)
+        null
     }
-    val rowAccent = chromaticCoverAccent ?: accentOnGlass
     val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.46f)
+    val uiFontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current
+    val titleStyle = remember(uiFontFamily) {
+        TextStyle(fontFamily = uiFontFamily, platformStyle = PlatformTextStyle(includeFontPadding = false))
+    }
+    val progressTnumStyle = remember(uiFontFamily) {
+        TextStyle(
+            fontFamily = uiFontFamily,
+            fontFeatureSettings = "tnum",
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    }
 
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val graphicsContext = androidx.compose.ui.platform.LocalGraphicsContext.current
-    val lazyCardLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
-    DisposableEffect(graphicsContext) {
-        onDispose {
-            lazyCardLayerRef[0]?.let { layer ->
-                graphicsContext.releaseGraphicsLayer(layer)
-                lazyCardLayerRef[0] = null
+    // Single-volume covers have strictly binary 0f/1f heroSlotAlpha and never need an offscreen
+    // fade layer; only series stacks (volumeCount > 1) allocate & dispose a lazy fade layer.
+    val lazyCardLayerRef = if (volumeCount > 1) {
+        val ref = remember { arrayOfNulls<GraphicsLayer>(1) }
+        DisposableEffect(graphicsContext) {
+            onDispose {
+                ref[0]?.let { layer ->
+                    graphicsContext.releaseGraphicsLayer(layer)
+                    ref[0] = null
+                }
             }
         }
+        ref
+    } else {
+        null
     }
     val coverCoordsHolder = remember(leadBook.id) { arrayOfNulls<LayoutCoordinates>(1) }
-    val itemInteraction = remember { MutableInteractionSource() }
     val isHighlighted = isSelectionMode && (isSelected || isPartial)
     var everEnteredSelectionMode by remember { mutableStateOf(isSelectionMode) }
     if (isSelectionMode && !everEnteredSelectionMode) {
@@ -154,58 +199,70 @@ internal fun ShelfUnifiedTrayBookCell(
         0f
     }
     val tileDensity = androidx.compose.ui.platform.LocalDensity.current
-    val stackDrawMetrics = remember(tileDensity) {
-        with(tileDensity) {
-            object {
-                val stroke = Stroke(width = 0.95.dp.toPx())
-                val rBack = CornerRadius(4.5.dp.toPx(), 4.5.dp.toPx())
-                val rMid = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-                val insetBack = 8.dp.toPx()
-                val dyBack = (-6.2).dp.toPx()
-                val hStrip = 13.dp.toPx()
-                val insetMid = 4.dp.toPx()
-                val dyMid = (-3.2).dp.toPx()
-                val coverCornerPx = 10.dp.toPx()
-            }
-        }
-    }
+    val stackDrawMetrics = obtainShelfGridStackDrawMetrics(tileDensity.density)
     val coverCorner = 10.dp
-    val coverShape = remember { RoundedCornerShape(coverCorner) }
-    val baseCoverRimColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.17f)
-    val coverRimColor = lerpColor(
-        baseCoverRimColor,
-        palette.accentText.copy(alpha = 0.88f),
-        selectProgress.coerceIn(0f, 1f),
-    )
-    val stackBackFill = remember(chromaticCoverAccent, isLight) {
-        val base = chromaticCoverAccent ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
-        if (isLight) lerpColor(Color(0xFFE9EDF5), base, 0.24f) else lerpColor(Color(0xFF262B38), base, 0.34f)
-    }
-    val stackMidFill = remember(chromaticCoverAccent, isLight) {
-        val base = chromaticCoverAccent ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
-        if (isLight) lerpColor(Color(0xFFF3F6FC), base, 0.14f) else lerpColor(Color(0xFF343B4D), base, 0.40f)
-    }
-    val stackRimColor = if (isLight) {
-        lerpColor(Color(0xFF334155), chromaticCoverAccent ?: Color(0xFF334155), 0.35f).copy(alpha = 0.38f)
+    val coverShape = SHELF_GRID3_COVER_SHAPE
+    val stackBackFill = if (volumeCount > 1) {
+        remember(chromaticCoverAccent, isLight) {
+            val base = chromaticCoverAccent ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
+            if (isLight) lerpColor(Color(0xFFE9EDF5), base, 0.24f) else lerpColor(Color(0xFF262B38), base, 0.34f)
+        }
     } else {
-        lerpColor(Color.White, chromaticCoverAccent ?: Color.White, 0.32f).copy(alpha = 0.56f)
+        Color.Transparent
     }
+    val stackMidFill = if (volumeCount > 1) {
+        remember(chromaticCoverAccent, isLight) {
+            val base = chromaticCoverAccent ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
+            if (isLight) lerpColor(Color(0xFFF3F6FC), base, 0.14f) else lerpColor(Color(0xFF343B4D), base, 0.40f)
+        }
+    } else {
+        Color.Transparent
+    }
+    val stackRimColor = if (volumeCount > 1) {
+        if (isLight) {
+            lerpColor(Color(0xFF334155), chromaticCoverAccent ?: Color(0xFF334155), 0.35f).copy(alpha = 0.38f)
+        } else {
+            lerpColor(Color.White, chromaticCoverAccent ?: Color.White, 0.32f).copy(alpha = 0.56f)
+        }
+    } else {
+        Color.Transparent
+    }
+
+    var everEnteredReorderMode by remember { mutableStateOf(isReorderMode) }
+    if (isReorderMode && !everEnteredReorderMode) {
+        everEnteredReorderMode = true
+    }
+    val reorderProgress = if (everEnteredReorderMode) {
+        animateFloatAsState(
+            targetValue = if (isReorderMode) 1f else 0f,
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            label = "shelfBookGridReorderProgress",
+        ).value.coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val dragHl = dragHighlightProgress.coerceIn(0f, 1f)
 
     Column(
         modifier = modifier
             .semantics {
                 set(SemanticsProperties.Text, listOf(AnnotatedString(block.title)))
             }
-            .combinedClickable(
-                interactionSource = itemInteraction,
-                indication = null,
-                onClick = { onClick(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
-                onLongClick = onLongClick,
+            .then(
+                if (interactive && !isReorderMode) {
+                    Modifier.combinedClickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClick = { onClick(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    Modifier
+                },
             ),
     ) {
         Spacer(modifier = Modifier.height(5.dp))
 
-        remember { ShelfSpineEdgeFadeBitmapCache.get() }
         // 精装封面展台（顶部多卷物理叠册 + 书脊压痕 + 多选勾选态；纯画布零封面氛围光）
         Box(
             modifier = Modifier
@@ -263,6 +320,22 @@ internal fun ShelfUnifiedTrayBookCell(
                         isLight = isLight,
                         alpha = slotAlpha,
                     )
+                    if (dragHl > 0.005f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                        val liftAlpha = (dragHl * dragHl) * (if (isLight) 0.16f else 0.36f) * slotAlpha
+                        if (liftAlpha > 0.004f) {
+                            PrebakedOuterShadow.draw(
+                                scope = this,
+                                left = 0f,
+                                top = 4.dp.toPx(),
+                                width = size.width,
+                                height = size.height,
+                                spreadPx = 12.dp.toPx(),
+                                tint = Color(0xFF060810),
+                                alpha = liftAlpha,
+                                cornerRadiusPx = stackDrawMetrics.coverCornerPx,
+                            )
+                        }
+                    }
                 },
         ) {
             Box(
@@ -279,7 +352,7 @@ internal fun ShelfUnifiedTrayBookCell(
                             heroSlotAlpha(leadBook.id).coerceIn(0f, 1f)
                         }
                         if (slotAlpha <= 0.002f) return@drawWithContent
-                        if (slotAlpha >= 0.999f) {
+                        if (slotAlpha >= 0.999f || lazyCardLayerRef == null) {
                             this@drawWithContent.drawContent()
                             return@drawWithContent
                         }
@@ -296,10 +369,24 @@ internal fun ShelfUnifiedTrayBookCell(
                         drawLayer(cardLayer)
                     }
                     .clip(coverShape)
-                    .border(
-                        width = (0.7f + 0.8f * selectProgress).dp,
-                        color = coverRimColor,
-                        shape = coverShape,
+                    .then(
+                        if (selectProgress > 0.005f || reorderProgress > 0.005f || dragHl > 0.005f) {
+                            val selPalette = LocalShelfAccentPalette.current?.value ?: palette
+                            val reorderAlpha = (0.36f + 0.49f * dragHl) * reorderProgress
+                            val borderAlpha = maxOf(0.88f * selectProgress.coerceIn(0f, 1f), reorderAlpha, 0.85f * dragHl)
+                            val borderWidthDp = if (selectProgress > 0.005f) {
+                                1.5.dp
+                            } else {
+                                (1.0f + 0.5f * dragHl).dp
+                            }
+                            Modifier.border(
+                                width = borderWidthDp,
+                                color = selPalette.accentText.copy(alpha = borderAlpha.coerceIn(0f, 1f)),
+                                shape = coverShape,
+                            )
+                        } else {
+                            Modifier
+                        },
                     ),
             ) {
                 BookCover(
@@ -308,6 +395,7 @@ internal fun ShelfUnifiedTrayBookCell(
                     width = 108.dp,
                     height = 148.dp,
                     cornerRadius = coverCorner,
+                    clipToShape = false,
                     modifier = Modifier
                         .fillMaxSize()
                         .onPlaced { coords ->
@@ -315,6 +403,67 @@ internal fun ShelfUnifiedTrayBookCell(
                             onCoverPlaced?.invoke(coords)
                         },
                 )
+
+                if (reorderProgress > 0.01f) {
+                    val activePalette = LocalShelfAccentPalette.current?.value ?: palette
+                    val solidHandleBg = lerpColor(
+                        if (isLight) {
+                            com.squartor.reader.ui.theme.SquartorSurfaces.InsetCardLight
+                        } else {
+                            com.squartor.reader.ui.theme.SquartorSurfaces.InsetOrbDark
+                        },
+                        activePalette.primary,
+                        dragHl,
+                    )
+                    val solidHandleIconTint = lerpColor(
+                        if (isLight) Color(0xFF1C1C1E) else Color.White,
+                        Color.White,
+                        dragHl,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(38.dp)
+                            .padding(4.dp)
+                            .graphicsLayer {
+                                alpha = reorderProgress
+                                val s = 0.84f + 0.16f * reorderProgress
+                                scaleX = s
+                                scaleY = s
+                            },
+                        contentAlignment = Alignment.TopEnd,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .drawBehind {
+                                    PrebakedOuterShadow.draw(
+                                        scope = this,
+                                        left = 0f,
+                                        top = 0f,
+                                        width = size.width,
+                                        height = size.height,
+                                        spreadPx = 3.5.dp.toPx(),
+                                        tint = Color(0xFF0A0D18),
+                                        alpha = if (isLight) 0.16f else 0.34f,
+                                        cornerRadiusPx = size.minDimension * 0.5f,
+                                    )
+                                }
+                                .background(
+                                    color = solidHandleBg,
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = SquartorIcons.DragIndicator,
+                                contentDescription = "拖动调整顺序",
+                                tint = solidHandleIconTint,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
 
                 val selectionBadgeVis = if (everEnteredSelectionMode) {
                     animateFloatAsState(
@@ -326,7 +475,8 @@ internal fun ShelfUnifiedTrayBookCell(
                     0f
                 }
                 if (selectionBadgeVis > 0.005f) {
-                    val badgeFill = if (isLight) palette.primary else palette.accentText
+                    val selPalette = LocalShelfAccentPalette.current?.value ?: palette
+                    val badgeFill = if (isLight) selPalette.primary else selPalette.accentText
                     val badgeScale = 0.72f + 0.28f * selectionBadgeVis
                     Box(
                         modifier = Modifier
@@ -369,7 +519,7 @@ internal fun ShelfUnifiedTrayBookCell(
                                 Icon(
                                     imageVector = SquartorIcons.Check,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(badgeFill),
                                     modifier = Modifier.size(13.dp),
                                 )
                             }
@@ -397,7 +547,7 @@ internal fun ShelfUnifiedTrayBookCell(
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.15).sp,
-                style = TextStyle(fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                style = titleStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -422,11 +572,7 @@ internal fun ShelfUnifiedTrayBookCell(
                         fontSize = 10.sp,
                         lineHeight = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        style = TextStyle(
-                            fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
-                            fontFeatureSettings = if (showProgress) "tnum" else null,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
+                        style = if (showProgress) progressTnumStyle else titleStyle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -438,11 +584,7 @@ internal fun ShelfUnifiedTrayBookCell(
                     fontSize = 10.sp,
                     lineHeight = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    style = TextStyle(
-                        fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
-                        fontFeatureSettings = if (hasReadingProgress) "tnum" else null,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
+                    style = if (hasReadingProgress) progressTnumStyle else titleStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

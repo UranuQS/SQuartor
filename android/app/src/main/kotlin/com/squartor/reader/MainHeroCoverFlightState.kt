@@ -64,6 +64,7 @@ internal fun HeroFrozenReaderContentLayer(
     isClosingNow: Boolean,
     hasHeroCoverOverlay: Boolean,
     isBitmapOnlyReader: Boolean = false,
+    isScrollViewport: Boolean = false,
     isAnnotationCardLaunch: Boolean = false,
     hasAnnotationHeroSpec: Boolean = false,
     screenW: Float,
@@ -118,7 +119,8 @@ internal fun HeroFrozenReaderContentLayer(
                     val cardH = scratch[HeroGeo.CARD_H]
                     val curCx = cardLeft + cardW * 0.5f
                     val curCy = cardTop + cardH * 0.5f
-                    val uniformScale = if (isAnnotationCardLaunch) {
+                    val fillCardWidth = isAnnotationCardLaunch || (isBitmapOnlyReader && !isSeamless)
+                    val uniformScale = if (fillCardWidth) {
                         maxOf(
                             cardW / screenW.coerceAtLeast(1f),
                             cardH / screenH.coerceAtLeast(1f),
@@ -131,7 +133,11 @@ internal fun HeroFrozenReaderContentLayer(
                     }
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = curCx - screenW * uniformScale * 0.5f
-                    translationY = curCy - screenH * uniformScale * 0.5f
+                    translationY = if (isBitmapOnlyReader && !isSeamless && isScrollViewport) {
+                        cardTop
+                    } else {
+                        curCy - screenH * uniformScale * 0.5f
+                    }
                     scaleX = uniformScale
                     scaleY = uniformScale
                 }
@@ -653,6 +659,13 @@ internal fun HeroCoverFlightDisplayLayer(
                                     // Match `RetiringHeroFlightOverlayLayer` & resting `BookCoverView`:
                                     // only `ComicDetailCover` (`16.dp`) renders large 14sp/4-line typography.
                                     isLarge = startCornerDp >= 15.dp,
+                                    // Dissolve small typographic text cleanly during early Hero scale-up so it
+                                    // never blows up into coarse stretched letters over reader prose, then fades
+                                    // gently back in right as the cover lands to thumbnail size.
+                                    contentAlphaProvider = {
+                                        val t = ((heroExpandX.value + heroExpandY.value) * 0.5f).coerceIn(0f, 1f)
+                                        1f - heroFlightSmoothstep01((t - 0.05f) / 0.25f)
+                                    },
                                 )
                             }
                         }
@@ -863,6 +876,7 @@ internal fun RetiringHeroFlightOverlayLayer(
     resolveRootSizePx: () -> Pair<Float, Float>,
     rootDensity: Density,
     isLight: Boolean,
+    shelfBookBoundsResolverState: State<((String) -> Rect?)?>? = null,
 ) {
     if (retiringFlights.isEmpty()) return
     val (screenW, screenH) = resolveRootSizePx()
@@ -917,6 +931,7 @@ internal fun RetiringHeroFlightOverlayLayer(
             val slotElevPx = with(rootDensity) { slotShadowConfig.elevationDp.dp.toPx() }
             val slotTint = if (slotElevPx >= 0.5f) slotShadowConfig.tint else Color.Transparent
             val clipPath = remember(flight.flightId) { Path() }
+            val lastKnownRectRef = remember(flight.flightId, flight.startRect) { arrayOf(flight.startRect) }
             val startCardW = flight.startRect.width.coerceAtLeast(1f)
             val startCardH = flight.startRect.height.coerceAtLeast(1f)
             val startCardWDp = with(rootDensity) { startCardW.toDp() }
@@ -946,7 +961,23 @@ internal fun RetiringHeroFlightOverlayLayer(
                         val ty = flight.expandY.value.coerceIn(0f, 1f)
                         val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
 
-                        val start = flight.startRect
+                        val liveStart = when {
+                            flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingGrid ||
+                                flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingList ->
+                                homeFlipHost?.recentReadingBookBoundsResolver?.invoke(flight.book.id)
+                                    ?.takeIf { it.width >= 8f && it.height >= 8f }
+                            flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.UpdatesList ->
+                                homeFlipHost?.updatesBookBoundsResolver?.invoke(flight.book.id)
+                                    ?.takeIf { it.width >= 8f && it.height >= 8f }
+                            flight.originTabIndex == 1 ->
+                                shelfBookBoundsResolverState?.value?.invoke(flight.book.id)
+                                    ?.takeIf { it.width >= 8f && it.height >= 8f }
+                            else -> null
+                        }
+                        if (liveStart != null) {
+                            lastKnownRectRef[0] = liveStart
+                        }
+                        val start = liveStart ?: lastKnownRectRef[0]
                         val bounds = computeHeroCardSize(
                             startW = start.width,
                             startH = start.height,
@@ -1054,7 +1085,23 @@ internal fun RetiringHeroFlightOverlayLayer(
                             .graphicsLayer {
                                 val tx = flight.expandX.value.coerceIn(0f, 1f)
                                 val ty = flight.expandY.value.coerceIn(0f, 1f)
-                                val start = flight.startRect
+                                val liveStart = when {
+                            flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingGrid ||
+                                flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.RecentReadingList ->
+                                homeFlipHost?.recentReadingBookBoundsResolver?.invoke(flight.book.id)
+                                    ?.takeIf { it.width >= 8f && it.height >= 8f }
+                            flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.UpdatesList ->
+                                homeFlipHost?.updatesBookBoundsResolver?.invoke(flight.book.id)
+                                    ?.takeIf { it.width >= 8f && it.height >= 8f }
+                            flight.originTabIndex == 1 ->
+                                shelfBookBoundsResolverState?.value?.invoke(flight.book.id)
+                                    ?.takeIf { it.width >= 8f && it.height >= 8f }
+                            else -> null
+                        }
+                        if (liveStart != null) {
+                            lastKnownRectRef[0] = liveStart
+                        }
+                        val start = liveStart ?: lastKnownRectRef[0]
                                 val bounds = computeHeroCardSize(
                                     startW = start.width,
                                     startH = start.height,
@@ -1088,6 +1135,10 @@ internal fun RetiringHeroFlightOverlayLayer(
                                 palette = palette,
                                 isCompact = startCardWDp < 72.dp || startCardHDp < 96.dp,
                                 isLarge = flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.ComicDetailCover,
+                                contentAlphaProvider = {
+                                    val t = ((flight.expandX.value + flight.expandY.value) * 0.5f).coerceIn(0f, 1f)
+                                    1f - heroFlightSmoothstep01((t - 0.05f) / 0.25f)
+                                },
                             )
                         }
                     }

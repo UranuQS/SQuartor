@@ -627,7 +627,11 @@ internal fun StatsAnnotationItemZoomModal(
             val chCount = book.chapters.size.coerceAtLeast(1)
             val targetCh = activeItem.chapterIndex.coerceIn(0, chCount - 1)
             delay(16L)
-            val effectiveStyle = readingStyle.applyOverride(book.readingOverride)
+            val bookIsManga = book.format == BookFormat.pdf || BookMangaDetector.isMangaBook(book)
+            val effectiveStyle = readingStyle.effectiveStyleForMedia(
+                isManga = bookIsManga,
+                override = book.readingOverride,
+            )
             val effectivePalette = if (effectiveStyle.themeColorSource == ThemeColorSource.bookCover) {
                 val bookSeed = CoverAssetCache.getExtractedCoverColor(book)
                 if (bookSeed != null) {

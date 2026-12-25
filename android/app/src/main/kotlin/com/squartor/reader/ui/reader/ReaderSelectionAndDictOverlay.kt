@@ -577,18 +577,8 @@ internal fun ReaderSelectionToolbarOverlay(
                         isDockOrbAnchor = false,
                         panelTintOverride = agslPanelTint,
                         anchorTintOverride = agslPanelTint,
-                        pointerOverlayProvider = {
-                            val t = targetRectRef[0]
-                            if (localPointer != Offset.Unspecified && t != null) {
-                                Offset(
-                                    x = t.left + dragPullX.value + localPointer.x,
-                                    y = t.top + dragPullY.value + localPointer.y,
-                                )
-                            } else {
-                                Offset.Unspecified
-                            }
-                        },
-                        pointerPressedProvider = { isTouching },
+                        pointerOverlayProvider = { Offset.Unspecified },
+                        pointerPressedProvider = { false },
                         reserveRectProvider = { targetRectRef[0] },
                     )
                 } else {

@@ -2,6 +2,7 @@ package com.squartor.reader.ui.glass
 
 import com.squartor.reader.ui.icons.SquartorIcons
 import androidx.compose.animation.core.EaseOut
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
@@ -355,6 +356,17 @@ data class DockDestination(
 )
 
 /**
+ * Live read-only bridge exposing the Dock action orb's active landing cushion transform
+ * (`offsetYPx` & `scale`) so a closing modal proxy circle can ride in exact 0.000px lockstep
+ * with the real Liquid Glass orb during the final cross-melt (zero ghosting, zero pause).
+ */
+@Stable
+class DockOrbLandingMotionHost {
+    var offsetYPxProvider: () -> Float = { 0f }
+    var scaleProvider: () -> Float = { 1f }
+}
+
+/**
  * 底部 Dock 右侧上下文独立动作圆球描述。
  */
 data class DockContextualAction(
@@ -365,6 +377,8 @@ data class DockContextualAction(
     val hideOrb: Boolean = false,
     val hideOrbProvider: (() -> Boolean)? = null,
     val orbVisibilityProvider: (() -> Float)? = null,
+    val orbLandingTickProvider: (() -> Int)? = null,
+    val orbLandingMotionHost: DockOrbLandingMotionHost? = null,
 )
 
 val defaultDockDestinations = listOf(
@@ -894,6 +908,7 @@ internal class DockSpringLoopState(
 
 internal enum class DockOrbIconMode {
     BATCH_CLOSE,
+    IMPORT_CANCEL,
     IMPORT_COMPLETE,
     ACTION,
 }

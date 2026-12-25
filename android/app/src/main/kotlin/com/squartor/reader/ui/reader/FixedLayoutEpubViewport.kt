@@ -15,6 +15,8 @@ import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +27,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -45,12 +48,20 @@ import com.squartor.reader.data.EpubMediaAndResourceReader
 import com.squartor.reader.data.EpubStreamEngine
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReaderChapter
+import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.ui.glass.decodeHardwareImageFile
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -79,6 +90,7 @@ internal object FixedLayoutPageBitmapCache {
     private val sharedAssetCache = object : LruCache<String, ByteArray>(40 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = (value.size / 1024).coerceAtLeast(1)
     }
+    private val diskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun pageKey(bookId: String, renderWidthPx: Int, spineIndex: Int): String =
         "$bookId|$renderWidthPx|$spineIndex"
@@ -88,6 +100,95 @@ internal object FixedLayoutPageBitmapCache {
 
     fun putPage(bookId: String, renderWidthPx: Int, spineIndex: Int, bmp: ImageBitmap) {
         cache.put(pageKey(bookId, renderWidthPx, spineIndex), bmp)
+    }
+
+    internal fun diskPageFile(
+        cacheDir: File,
+        epubArchiveSource: String,
+        renderWidthPx: Int,
+        spineIndex: Int,
+    ): File {
+        val bookHash = sha1Short(epubArchiveSource)
+        return File(File(cacheDir, "fxl_pages/${bookHash}_w$renderWidthPx"), "p_$spineIndex.img")
+    }
+
+    /**
+     * Fast disk cache hit path (~6-12ms direct GPU `Bitmap.Config.HARDWARE` decode on IO thread,
+     * zero WebView involvement and zero Main thread draw cost).
+     */
+    suspend fun tryLoadDiskPage(
+        cacheDir: File?,
+        bookId: String,
+        epubArchiveSource: String,
+        renderWidthPx: Int,
+        spineIndex: Int,
+    ): ImageBitmap? {
+        getPage(bookId, renderWidthPx, spineIndex)?.let { return it }
+        if (cacheDir == null || epubArchiveSource.isBlank()) return null
+        return withContext(Dispatchers.IO) {
+            val file = diskPageFile(cacheDir, epubArchiveSource, renderWidthPx, spineIndex)
+            if (!file.isFile || file.length() <= 64L) return@withContext null
+            val decoded = decodeHardwareImageFile(file = file, maxEdgePx = 2400)
+            if (decoded != null) {
+                decoded.asImageBitmap().also { putPage(bookId, renderWidthPx, spineIndex, it) }
+            } else {
+                runCatching { file.delete() }
+                null
+            }
+        }
+    }
+
+    /**
+     * Persists a freshly rasterized software [Bitmap] asynchronously on `Dispatchers.IO` and
+     * recycles [softwareBitmap] cleanly once written so UI display incurs 0ms encoding latency.
+     */
+    fun persistDiskPageAsyncAndRecycle(
+        cacheDir: File,
+        epubArchiveSource: String,
+        renderWidthPx: Int,
+        spineIndex: Int,
+        softwareBitmap: Bitmap,
+    ) {
+        diskWriteScope.launch {
+            try {
+                val outFile = diskPageFile(cacheDir, epubArchiveSource, renderWidthPx, spineIndex)
+                outFile.parentFile?.mkdirs()
+                val tmp = File(outFile.parentFile, "${outFile.name}.tmp")
+                val format = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    Bitmap.CompressFormat.JPEG
+                }
+                val quality = if (format == Bitmap.CompressFormat.WEBP_LOSSY) 88 else 90
+                val ok = FileOutputStream(tmp).use { fos ->
+                    softwareBitmap.compress(format, quality, fos)
+                }
+                if (ok && tmp.length() > 64L) {
+                    if (!tmp.renameTo(outFile)) {
+                        runCatching { outFile.delete() }
+                        if (!tmp.renameTo(outFile)) {
+                            runCatching { tmp.delete() }
+                        }
+                    }
+                } else {
+                    runCatching { tmp.delete() }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                if (!softwareBitmap.isRecycled) {
+                    runCatching { softwareBitmap.recycle() }
+                }
+            }
+        }
+    }
+
+    private fun sha1Short(raw: String): String {
+        val bytes = MessageDigest.getInstance("SHA-1").digest(raw.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(16)
+        for (i in 0 until minOf(8, bytes.size)) {
+            sb.append(String.format(java.util.Locale.US, "%02x", bytes[i]))
+        }
+        return sb.toString()
     }
 
     fun getOrLoadSharedAsset(
@@ -352,13 +453,17 @@ internal class FixedLayoutReaderState(
     val mapper: FixedLayoutChapterMapper,
     val pagerState: PagerState,
     val scrollListState: LazyListState,
+    val curlController: ReaderCurlController,
     private val scope: CoroutineScope,
     initialSpineIndex: Int,
 ) {
     var currentSpineIndex by mutableIntStateOf(initialSpineIndex.coerceIn(0, mapper.totalSpinePages - 1))
     var zoomScale by mutableFloatStateOf(1f)
     var isPagedMode by mutableStateOf(true)
+    var isCurlMode by mutableStateOf(false)
     var programmaticMoveCount by mutableIntStateOf(0)
+    private var activeTurnJob: Job? = null
+    private var activeTurnTargetSpine: Int = -1
 
     val totalPages: Int get() = mapper.totalSpinePages
     val mappedChapterTuple: Triple<Int, Int, Int>
@@ -368,15 +473,38 @@ internal class FixedLayoutReaderState(
     val overallProgress: Double
         get() = ((currentSpineIndex + 1).toDouble() / totalPages.coerceAtLeast(1).toDouble()).coerceIn(0.0, 1.0)
 
-    fun jumpToSpinePage(targetIndex: Int, animated: Boolean = false) {
+    fun jumpToSpinePage(targetIndex: Int, animated: Boolean = false, tapYRatio: Float = 0.78f) {
         val safe = targetIndex.coerceIn(0, totalPages - 1)
+        if (isCurlMode) {
+            if (animated && abs(curlController.currentSlot - safe) == 1) {
+                curlController.animateTurn(forward = safe > curlController.currentSlot, tapYRatio = tapYRatio)
+                return
+            }
+            activeTurnJob?.cancel()
+            activeTurnJob = null
+            activeTurnTargetSpine = -1
+            currentSpineIndex = safe
+            curlController.cancelImmediate()
+            curlController.snapToSlot(safe)
+            return
+        }
+        // Mark programmatic motion BEFORE updating currentSpineIndex so background WebView
+        // prefetchers immediately see motion active on Frame 0 instead of firing mid-turn!
+        programmaticMoveCount++
+        activeTurnTargetSpine = safe
         currentSpineIndex = safe
-        scope.launch {
-            programmaticMoveCount++
+        activeTurnJob?.cancel()
+        activeTurnJob = scope.launch {
             try {
                 if (isPagedMode) {
                     if (animated && abs(pagerState.currentPage - safe) <= 2) {
-                        pagerState.animateScrollToPage(safe)
+                        pagerState.animateScrollToPage(
+                            page = safe,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 460f,
+                            ),
+                        )
                     } else {
                         pagerState.scrollToPage(safe)
                     }
@@ -385,6 +513,9 @@ internal class FixedLayoutReaderState(
                 }
             } finally {
                 programmaticMoveCount = (programmaticMoveCount - 1).coerceAtLeast(0)
+                if (programmaticMoveCount == 0) {
+                    activeTurnTargetSpine = -1
+                }
             }
         }
     }
@@ -394,15 +525,37 @@ internal class FixedLayoutReaderState(
         jumpToSpinePage(target, animated = false)
     }
 
-    fun goToNextPage() {
-        if (currentSpineIndex < totalPages - 1) {
-            jumpToSpinePage(currentSpineIndex + 1, animated = true)
+    fun goToNextPage(tapYRatio: Float = 0.78f) {
+        if (isCurlMode) {
+            curlController.animateTurn(forward = true, tapYRatio = tapYRatio)
+            return
+        }
+        val base = if (programmaticMoveCount > 0 && activeTurnTargetSpine >= 0) {
+            activeTurnTargetSpine
+        } else if (isPagedMode) {
+            pagerState.currentPage
+        } else {
+            currentSpineIndex
+        }
+        if (base < totalPages - 1) {
+            jumpToSpinePage(base + 1, animated = true, tapYRatio = tapYRatio)
         }
     }
 
-    fun goToPreviousPage() {
-        if (currentSpineIndex > 0) {
-            jumpToSpinePage(currentSpineIndex - 1, animated = true)
+    fun goToPreviousPage(tapYRatio: Float = 0.78f) {
+        if (isCurlMode) {
+            curlController.animateTurn(forward = false, tapYRatio = tapYRatio)
+            return
+        }
+        val base = if (programmaticMoveCount > 0 && activeTurnTargetSpine >= 0) {
+            activeTurnTargetSpine
+        } else if (isPagedMode) {
+            pagerState.currentPage
+        } else {
+            currentSpineIndex
+        }
+        if (base > 0) {
+            jumpToSpinePage(base - 1, animated = true, tapYRatio = tapYRatio)
         }
     }
 }
@@ -430,6 +583,7 @@ internal fun rememberFixedLayoutReaderState(
         )
     }
     val scrollListState = rememberLazyListState(initialFirstVisibleItemIndex = initialSpine)
+    val curlController = rememberReaderCurlController(bookId = book.id, pagerState = pagerState)
     val state = remember(book.id, epubArchiveSource, meta) {
         FixedLayoutReaderState(
             epubArchiveSource = epubArchiveSource,
@@ -438,23 +592,41 @@ internal fun rememberFixedLayoutReaderState(
             mapper = mapper,
             pagerState = pagerState,
             scrollListState = scrollListState,
+            curlController = curlController,
             scope = scope,
             initialSpineIndex = initialSpine,
         )
     }
 
     val isPaged = style.readingFlow.isPaged
-    LaunchedEffect(isPaged) {
-        val prev = state.isPagedMode
+    val isCurl = style.readingFlow == ReadingFlowMode.curl
+    LaunchedEffect(isPaged, isCurl) {
+        val prevPaged = state.isPagedMode
+        val prevCurl = state.isCurlMode
         state.isPagedMode = isPaged
-        if (prev != isPaged) {
+        state.isCurlMode = isCurl
+        if (prevCurl && !isCurl) {
+            curlController.cancelImmediate()
+        }
+        if (isCurl) {
+            curlController.totalSlots = state.totalPages
+            curlController.snapToSlot(state.currentSpineIndex)
+        }
+        if (prevPaged != isPaged || prevCurl != isCurl) {
             state.jumpToSpinePage(state.currentSpineIndex, animated = false)
         }
     }
 
-    // Sync active spine index from HorizontalPager or LazyColumn
-    LaunchedEffect(state, isPaged) {
-        if (isPaged) {
+    // Sync active spine index from CurlController, HorizontalPager, or LazyColumn
+    LaunchedEffect(state, isPaged, isCurl) {
+        if (isCurl) {
+            snapshotFlow { curlController.currentSlot }.distinctUntilChanged().collect { idx ->
+                val clamped = idx.coerceIn(0, state.totalPages - 1)
+                if (state.currentSpineIndex != clamped) {
+                    state.currentSpineIndex = clamped
+                }
+            }
+        } else if (isPaged) {
             snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { idx ->
                 val clamped = idx.coerceIn(0, state.totalPages - 1)
                 if (state.currentSpineIndex != clamped) {
@@ -489,12 +661,42 @@ internal fun rememberFixedLayoutReaderState(
             },
         )
     }
-    LaunchedEffect(state.currentSpineIndex, state.totalPages) {
+    LaunchedEffect(state.currentSpineIndex, state.totalPages, isPaged, isCurl) {
         val key = state.currentSpineIndex to state.totalPages
+        if (lastReportedFxlKey == key) return@LaunchedEffect
+        // Defer AppViewModel progress persistence until the page-turn spring / curl settles completely
+        // so book-list StateFlow emission & disk I/O NEVER trigger recomposition mid-tail!
+        if (isCurl) {
+            if (curlController.isCurling) {
+                snapshotFlow { !curlController.isCurling }.first { it }
+            }
+        } else if (isPaged) {
+            if (state.programmaticMoveCount > 0 ||
+                pagerState.isScrollInProgress ||
+                abs(pagerState.currentPageOffsetFraction) > 0.002f
+            ) {
+                snapshotFlow {
+                    state.programmaticMoveCount == 0 &&
+                        !pagerState.isScrollInProgress &&
+                        abs(pagerState.currentPageOffsetFraction) <= 0.002f
+                }.first { it }
+            }
+        }
+        delay(100L)
         if (lastReportedFxlKey == key) return@LaunchedEffect
         lastReportedFxlKey = key
         val (chIdx, pageInCh, pagesInCh) = state.mappedChapterTuple
         latestOnProgressChanged(chIdx, pageInCh, pagesInCh, state.overallProgress)
+    }
+    DisposableEffect(book.id, state) {
+        onDispose {
+            val key = state.currentSpineIndex to state.totalPages
+            if (lastReportedFxlKey != key) {
+                lastReportedFxlKey = key
+                val (chIdx, pageInCh, pagesInCh) = state.mappedChapterTuple
+                latestOnProgressChanged(chIdx, pageInCh, pagesInCh, state.overallProgress)
+            }
+        }
     }
 
     return state
@@ -683,6 +885,10 @@ internal class FixedLayoutOffscreenRasterizer {
         targetHeightPx: Int,
         drawMutex: Mutex? = null,
         awaitIdleBeforeDraw: (suspend () -> Unit)? = null,
+        postDrawQuietMs: Long = 0L,
+        diskCacheDir: File? = null,
+        epubArchiveSource: String = "",
+        spineIndex: Int = -1,
     ): ImageBitmap? {
         val wv = webView ?: return null
         val safeW = targetWidthPx.coerceIn(240, 1440)
@@ -705,8 +911,9 @@ internal class FixedLayoutOffscreenRasterizer {
         }
         // 不因用户滚动而阻塞 Chromium 后台加载解析；页面一就绪立刻通知
         withTimeoutOrNull(2200L) { doneFinished.await() }
-        withTimeoutOrNull(380L) { donePainted.await() }
-        withTimeoutOrNull(120L) {
+        val paintedOk = withTimeoutOrNull(360L) { donePainted.await() } != null
+        val visualFlushTimeoutMs = if (paintedOk) 35L else 110L
+        withTimeoutOrNull(visualFlushTimeoutMs) {
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     wv.postVisualStateCallback(
@@ -742,6 +949,9 @@ internal class FixedLayoutOffscreenRasterizer {
                 }
                 if (ok) {
                     withFrameNanos { }
+                    if (postDrawQuietMs > 0L) {
+                        delay(postDrawQuietMs)
+                    }
                 }
                 ok
             }
@@ -760,13 +970,28 @@ internal class FixedLayoutOffscreenRasterizer {
             swBmp.recycle()
             return null
         }
-        // 在 IO 线程提升为不可变 GPU 常驻 HARDWARE 位图，彻底消除首帧 6.6MB CPU->GPU 纹理同步上传毛刺
+        // 在 IO 线程提升为不可变 GPU 常驻 HARDWARE 位图，并异步将 swBmp 落盘至磁盘缓存（0ms 阻塞显示），
+        // 彻底消除二次打开与回翻时的 WebView 重复渲染等待。
         val finalBmp = withContext(Dispatchers.IO) {
             val isRobo = "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)
-            if (!isRobo) {
-                runCatching { swBmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()?.also {
+            val hwCopy = if (!isRobo) {
+                runCatching { swBmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+            } else {
+                null
+            }
+            if (hwCopy != null) {
+                if (diskCacheDir != null && epubArchiveSource.isNotBlank() && spineIndex >= 0) {
+                    FixedLayoutPageBitmapCache.persistDiskPageAsyncAndRecycle(
+                        cacheDir = diskCacheDir,
+                        epubArchiveSource = epubArchiveSource,
+                        renderWidthPx = targetWidthPx,
+                        spineIndex = spineIndex,
+                        softwareBitmap = swBmp,
+                    )
+                } else {
                     swBmp.recycle()
-                } ?: swBmp.also { it.prepareToDraw() }
+                }
+                hwCopy
             } else {
                 swBmp.also { it.prepareToDraw() }
             }

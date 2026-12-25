@@ -139,7 +139,7 @@ class SettingsAndStatsComposeTest {
         composeRule.onAllNodesWithText("记录阅读时长统计").assertCountEquals(0)
         composeRule.onNodeWithText("关于 SQuartor").assertIsDisplayed()
         composeRule.onNodeWithText("存储空间").assertIsDisplayed()
-        composeRule.onNodeWithText("WebDAV 同步").assertIsDisplayed()
+        composeRule.onNodeWithText("云同步").assertIsDisplayed()
         composeRule.onAllNodesWithText("听书与语音").assertCountEquals(0)
         composeRule.onNodeWithText("扩展与书源").assertIsDisplayed()
 
@@ -532,6 +532,32 @@ class SettingsAndStatsComposeTest {
             )
         } finally {
             monochromeBwCover.recycle()
+        }
+
+        // 6. Bright sunlit yellow comic cover (yellow backdrop + blonde hair in core + dark navy uniform + skin + white):
+        // must extract clean sunlit yellow primary (NOT fall back to dark navy uniform) while Bocchi's dark-stage
+        // outer yellow border still stayed sakura pink in case #4 above.
+        val sunlitYellowCover = Bitmap.createBitmap(48, 68, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 68) {
+            for (x in 0 until 48) {
+                val color = when {
+                    x in 12..34 && y in 34..60 -> AndroidColor.rgb(48, 56, 74)    // dark navy school uniform (~20%)
+                    x in 16..32 && y in 20..33 -> AndroidColor.rgb(246, 214, 194) // character skin (~7%)
+                    x in 12..24 && y in 8..22 -> AndroidColor.rgb(242, 202, 78)   // blonde/gold hair in core (~6%)
+                    x in 28..45 && y in 4..24 -> AndroidColor.rgb(252, 250, 248)  // white speech/title panel (~11%)
+                    else -> AndroidColor.rgb(246, 224, 48)                        // bright sunlit yellow cover backdrop (~56%)
+                }
+                sunlitYellowCover.setPixel(x, y, color)
+            }
+        }
+        try {
+            val (primary, _) = requireNotNull(CoverAssetCache.extractVibrantColorPair(sunlitYellowCover))
+            assertTrue(
+                "Expected sunlit yellow primary over dark navy uniform, got $primary",
+                primary.red > 0.78f && primary.green > 0.65f && primary.blue < 0.45f,
+            )
+        } finally {
+            sunlitYellowCover.recycle()
         }
     }
 

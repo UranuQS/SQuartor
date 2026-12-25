@@ -232,7 +232,7 @@ class TraditionalSimplifiedConverterTest {
 
         val standard = resolveMangaUpscaleParams(
             enabled = true,
-            strength = MangaEnhancePreset.Standard.strength,
+            strength = MangaEnhancePreset.Performance.strength,
             density = 3.0f,
             sdkInt = 34,
         )

@@ -130,11 +130,12 @@ internal fun AppleEmptyStateView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (primaryAction != null) {
+                    val primaryPillInk = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(primaryPillBg)
                     AppleEmptyStatePillButton(
                         action = primaryAction,
                         containerColor = primaryPillBg,
-                        contentColor = Color.White,
-                        isDarkSurface = true,
+                        contentColor = primaryPillInk,
+                        isDarkSurface = primaryPillInk == Color.White,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }

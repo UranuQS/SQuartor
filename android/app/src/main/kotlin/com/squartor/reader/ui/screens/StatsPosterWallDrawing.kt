@@ -568,6 +568,7 @@ internal fun DrawScope.drawAllModeBlurredEdgeExtension(
     foc: CameraFocusTile?,
     focT: Float,
     edgeBlurRadiusPx: Float,
+    palettePrimary: Color = Color.Unspecified,
 ) {
     fun drawBlurredZoneSlice(
         unit: PosterWallBookUnit,
@@ -596,8 +597,15 @@ internal fun DrawScope.drawAllModeBlurredEdgeExtension(
             right = dx1.toFloat(),
             bottom = dy1.toFloat(),
         ) {
+            val fallbackBaseColor = if (palettePrimary != Color.Unspecified &&
+                StatsTypographicCoverCache.isCoverlessForStatsPoster(unit.leadBook)
+            ) {
+                StatsTypographicCoverCache.resolveBaseGradientColors(unit.leadBook.id, palettePrimary).first
+            } else {
+                unit.spineColor
+            }
             drawRect(
-                color = unit.spineColor,
+                color = fallbackBaseColor,
                 topLeft = Offset(dx0.toFloat(), dy0.toFloat()),
                 size = Size(dw.toFloat(), dh.toFloat()),
             )

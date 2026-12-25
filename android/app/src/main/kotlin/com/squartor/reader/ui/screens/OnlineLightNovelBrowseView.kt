@@ -819,6 +819,16 @@ internal fun rememberOnlineLightNovelBrowseController(
     val scope = rememberCoroutineScope()
     val repo = remember(context) { LegadoSourceRepository.getInstance(context) }
     val controller = remember(repo, scope, appCtx) { OnlineLightNovelBrowseController(repo, scope, appCtx) }
+    LaunchedEffect(controller, appCtx) {
+        OnlineBrowsePrefsSyncBus.version.collect { ver ->
+            if (ver > 0L) {
+                val syncedUrl = loadSavedNovelSourceUrl(appCtx)
+                if (!syncedUrl.isNullOrBlank() && syncedUrl != controller.selectedSourceUrl) {
+                    controller.selectedSourceUrl = syncedUrl
+                }
+            }
+        }
+    }
     val allSources by repo.sources.collectAsState()
     val enabledSources = remember(allSources) { allSources.filter { it.enabled } }
     val explorableSources = remember(enabledSources) { enabledSources.filter { it.hasExplore } }

@@ -222,9 +222,11 @@ internal fun SharedTopRightStatsSlot(
                     },
             ) {
                 val seriesInteraction = remember { MutableInteractionSource() }
+                val statsSeriesSolidFill = com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight)
+                val statsSeriesSelectedInk = com.squartor.reader.ui.glass.resolveAppleSolidAccentOnInk(statsSeriesSolidFill)
                 val pillFill by animateColorAsState(
                     targetValue = if (host.tab2GroupBySeries) {
-                        com.squartor.reader.ui.glass.resolveAppleSolidAccentFill(palette, !isLight)
+                        statsSeriesSolidFill
                     } else {
                         Color.Transparent
                     },
@@ -280,12 +282,12 @@ internal fun SharedTopRightStatsSlot(
                             Icon(
                                 imageVector = if (isSeries) SquartorIcons.Layers else SquartorIcons.MenuBook,
                                 contentDescription = null,
-                                tint = if (isSeries) Color.White else tab2PrimaryInk.copy(alpha = 0.90f),
+                                tint = if (isSeries) statsSeriesSelectedInk else tab2PrimaryInk.copy(alpha = 0.90f),
                                 modifier = Modifier.size(14.5.dp),
                             )
                             Text(
                                 text = if (isSeries) "系列" else "单本",
-                                color = if (isSeries) Color.White else tab2PrimaryInk,
+                                color = if (isSeries) statsSeriesSelectedInk else tab2PrimaryInk,
                                 style = statsToggleTextStyle,
                                 maxLines = 1,
                                 softWrap = false,
@@ -363,15 +365,15 @@ internal fun SharedTopRightWebDavPopover(
     val webDavMenuItems = remember(homeSearchFlipHost, haptics) {
         listOf(
             VitroGlassPopoverItem(
-                label = "上传到 WebDAV",
-                icon = SquartorIcons.CloudUpload,
+                label = "立即双向同步",
+                icon = SquartorIcons.CloudSync,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     homeSearchFlipHost?.onSyncUpload?.invoke()
                 },
             ),
             VitroGlassPopoverItem(
-                label = "从 WebDAV 下载",
+                label = "从云端拉取",
                 icon = SquartorIcons.CloudDownload,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -392,8 +394,9 @@ internal fun SharedTopRightWebDavPopover(
             } else {
                 palette.copy(
                     primary = Color.White,
-                    text = tab0Wash.inkPrimary.copy(alpha = 0.84f),
-                    muted = tab0Wash.inkSecondary.copy(alpha = 0.78f),
+                    primarySoft = Color.White,
+                    text = tab0Wash.inkPrimary.copy(alpha = 0.80f),
+                    muted = tab0Wash.inkSecondary.copy(alpha = 0.74f),
                 )
             }
         }
