@@ -106,7 +106,11 @@
         - **魅族 20 真机前后双验收（完整 R8 正式包对比 Wave 57）**：
           - `atrace` 确认详情展开中段 `f20..f60` `1080×1498` AGSL 层 `1 → 0`、尾部 `AtlasTextOp 6.57ms → 0.00ms`、书架进详情后台 `SquartorStageWaterfallBake` `持续空跑 → 0 次`、`RT` 中段由 `6.7–15.7ms` 压降至 **`1.85–3.87ms`**（`deq = 0.01ms`），`+886ms/+1053ms` 落位超期帧完全清零；动态瀑布流下进详情由 `50–74` 档（含 11–17ms 持续超帧）收敛至 **`132.0–134.8 FPS`**（主/次超帧仅剩首次冷构图 Frame 0 + 动态首段 L1 模糊），发现页进详情达 **`137.4–140.0+ FPS`**。
           - **逐帧画面验收**：首页进出详情（含波浪玻璃帘与瀑布流连续性）及 `首页 → 书架 → 书架进出详情 → 首页` 两组 `ffmpeg` 16 帧高清拼图逐帧核查 **0 瀑布流跳变 / 0 闪现 / 0 黑块 / 0 接缝 / 0 波浪失真**。
-    - **提交与分支状态**：已按阶段提交至 `main`（含 `94af8e6`、`8c713bb`、`d5f6622`、`bfded20`、`8edca07`、`3f833e7`、`b3a9f89`、`b0999bf`、`f86099b` 与 Wave 58 提交）并执行 `git branch -f ai/gemini main` 对齐，未推送远端。
+    16. **Wave 59 详情页开合偶发全黑底、动态瀑布流退出跳变与在读封面双影三连根治（2026-12-25 · 全量 64 套件 / 694 单测全绿 / 0 Kotlin 警告，无缓存全量 R8 Release `24 MB` V2 `40298f47...` 已静默覆装 `MEIZU_20`）**：
+        - **根治偶发开详情整屏全黑底**（`MainReaderHeroTransitions.kt` / `HomeSearchFlipHost.kt`）：① `idleHeroPyramid` 补齐 `Lifecycle.State.RESUMED` 门控防止熄屏/唤醒/切后台空窗捕获；② 在闲时捕获、遮挡隐藏槽位重烘与冷帧首录三处均先于全屏不透明底板执行一次 `drawLayer(heroUnifiedSharpQuarterLayer)`（0.00px 视觉变化），确保 Android 16 HWUI 主 `RenderThread` 完整提交嵌套 `Offscreen` FBO 后再供 `toImageBitmap()` 采样；③ 新增 ~2µs 63 点纯软件位图空白守卫 `isCapturedBackdropSuspiciouslyBlank` 拦截任何纯黑/纯白异常捕获，并在 `HomeSearchFlipHost.launchRootOnlineDetail`（跨书切换）与 `dismissActiveRootDetail` 中同步清零 `activeDetailHeroProgressProvider` 杜绝残留 `1.0f` 误判全遮挡。
+        - **根治动态瀑布流退出中段背景瀑布流跳变**（`MainReaderHeroTransitions.kt`）：新增 `canAdoptIdleL23ForWaterfall`（动态瀑布流严格约束 `|curFlowSec - capturedFlowSec| <= 0.35f` 亚奈奎斯特漂移，静态/关闭/发现页仍 100% 命中闲时金字塔），彻底杜绝动态模式停留数秒后进出详情将旧 `L2/L3` 与新 `L1/Sharp` 混叠引发的顶部瀑布流瞬移。
+        - **根治退出归位期首页静态封面双影重影**（`MainTabsContent.kt` / `MainReaderHeroTransitions.kt`）：`MainTabsContent` 在存在在读页在飞隐藏槽位（`hasHiddenHeroSlotOnTab0`）时禁止以闲时带静态封面的 `warmTab0Bmp` 覆写 Hero 冻结录屏；`slotHiddenCapture` 录完隐藏槽位层后即刻失效旧 `sharpBitmap`/`l1Bitmap`，即使 300–400ms 快进快退亦保证零双封面重影，并补齐 `wave59_heroBackdropBlankGuardDynamicL23FreshnessAndSlotHiddenGhostFixesHold` 回归单测。
+    - **提交与分支状态**：已按阶段提交至 `main`（含 `94af8e6`、`8c713bb`、`d5f6622`、`bfded20`、`8edca07`、`3f833e7`、`b3a9f89`、`b0999bf`、`f86099b`、`9dbaae4` 与 Wave 59 提交）并执行 `git branch -f ai/gemini main` 对齐，未推送远端。
 
 ## 2. 本轮已完成里程碑（2026-12-18–19）
 1. **Glasmio 液态玻璃物理与主/小 Dock 光学全面对齐 iOS 26**

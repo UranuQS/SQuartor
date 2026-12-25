@@ -7454,4 +7454,112 @@ class BugfixAndPerformanceRegressionPart3Test {
             modalsSrc.contains("computeUnifiedBottomDockRetreatAlpha(slideT) > 0.002f"),
         )
     }
+
+    @Test
+    fun wave59_heroBackdropBlankGuardDynamicL23FreshnessAndSlotHiddenGhostFixesHold() {
+        // 1. Blank-capture guard catches solid black/white/transparent FBO captures and passes real content
+        val solidBlack = android.graphics.Bitmap.createBitmap(64, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        solidBlack.eraseColor(android.graphics.Color.BLACK)
+        assertTrue(
+            "Solid black bitmap must be rejected as suspiciously blank against dark backing",
+            com.squartor.reader.isCapturedBackdropSuspiciouslyBlank(solidBlack, android.graphics.Color.BLACK),
+        )
+        val solidWhite = android.graphics.Bitmap.createBitmap(64, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        solidWhite.eraseColor(android.graphics.Color.WHITE)
+        assertTrue(
+            "Solid white bitmap must be rejected as suspiciously blank against light backing",
+            com.squartor.reader.isCapturedBackdropSuspiciouslyBlank(solidWhite, android.graphics.Color.WHITE),
+        )
+        val realContent = android.graphics.Bitmap.createBitmap(64, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        realContent.eraseColor(android.graphics.Color.BLACK)
+        for (y in 6..44) {
+            for (x in 5..58) {
+                realContent.setPixel(x, y, android.graphics.Color.rgb(210, 180, 190))
+            }
+        }
+        assertFalse(
+            "Bitmap with visible UI content must pass blank guard",
+            com.squartor.reader.isCapturedBackdropSuspiciouslyBlank(realContent, android.graphics.Color.BLACK),
+        )
+        solidBlack.recycle()
+        solidWhite.recycle()
+        realContent.recycle()
+
+        // 2. Dynamic waterfall L2/L3 adoption strictly enforces <= 0.35s drift (0.00px exit waterfall teleport),
+        //    while Static/Off/OnlineBrowse/Settings always allow 100% idle pyramid reuse
+        assertTrue(
+            "Static waterfall may always adopt idle L2/L3",
+            com.squartor.reader.canAdoptIdleL23ForWaterfall(
+                isDynamicWaterfall = false,
+                curTab = 0,
+                isSearchFace = false,
+                curFlowSec = 25f,
+                capturedFlowSec = 1f,
+            ),
+        )
+        assertTrue(
+            "Online Browse may always adopt idle L2/L3",
+            com.squartor.reader.canAdoptIdleL23ForWaterfall(
+                isDynamicWaterfall = true,
+                curTab = 0,
+                isSearchFace = true,
+                curFlowSec = 25f,
+                capturedFlowSec = 1f,
+            ),
+        )
+        assertTrue(
+            "Fresh Dynamic waterfall (<= 0.35s drift) may adopt idle L2/L3",
+            com.squartor.reader.canAdoptIdleL23ForWaterfall(
+                isDynamicWaterfall = true,
+                curTab = 0,
+                isSearchFace = false,
+                curFlowSec = 10.30f,
+                capturedFlowSec = 10.00f,
+            ),
+        )
+        assertFalse(
+            "Drifted Dynamic waterfall (> 0.35s) must NOT mix stale L2/L3 with fresh L1/sharp",
+            com.squartor.reader.canAdoptIdleL23ForWaterfall(
+                isDynamicWaterfall = true,
+                curTab = 0,
+                isSearchFace = false,
+                curFlowSec = 15.0f,
+                capturedFlowSec = 2.0f,
+            ),
+        )
+        assertFalse(
+            "NaN flow timestamp on Dynamic waterfall must reject idle L2/L3",
+            com.squartor.reader.canAdoptIdleL23ForWaterfall(
+                isDynamicWaterfall = true,
+                curTab = 1,
+                isSearchFace = false,
+                curFlowSec = Float.NaN,
+                capturedFlowSec = 2.0f,
+            ),
+        )
+
+        // 3. Structural contracts: RESUMED gate, quarter FBO pre-commit, stale provider cleanup, and hidden-slot Tab0 guard
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val heroTransSrc = java.io.File(root, "MainReaderHeroTransitions.kt").readText()
+        val flipHostSrc = java.io.File(root, "ui/screens/HomeSearchFlipHost.kt").readText()
+        val tabsContentSrc = java.io.File(root, "MainTabsContent.kt").readText()
+        assertTrue(
+            "MainReaderHeroTransitions must gate idleHeroPyramid on RESUMED, pre-commit quarter FBO, and reject blank captures",
+            heroTransSrc.contains("Lifecycle.State.RESUMED") &&
+                heroTransSrc.contains("isCapturedBackdropSuspiciouslyBlank(") &&
+                heroTransSrc.contains("drawLayer(heroUnifiedSharpQuarterLayer)") &&
+                heroTransSrc.contains("canAdoptIdleL23ForWaterfall(") &&
+                heroTransSrc.contains("heroUnifiedFreezeState.sharpBitmap != null &&\n                heroUnifiedFreezeState.l1Bitmap != null"),
+        )
+        assertTrue(
+            "HomeSearchFlipHost must clear activeDetailHeroProgressProvider on book switch and dismiss",
+            flipHostSrc.indexOf("activeDetailHeroProgressProvider = null") !=
+                flipHostSrc.lastIndexOf("activeDetailHeroProgressProvider = null"),
+        )
+        assertTrue(
+            "MainTabsContent must never blit idle warmTab0Bmp when a Tab 0 cover slot is hidden for an airborne Hero flight",
+            tabsContentSrc.contains("val hasHiddenHeroSlotOnTab0 =") &&
+                tabsContentSrc.contains("!hasHiddenHeroSlotOnTab0"),
+        )
+    }
 }

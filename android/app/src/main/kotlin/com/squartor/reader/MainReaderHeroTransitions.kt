@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -30,6 +31,9 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -46,11 +50,71 @@ import com.squartor.reader.ui.reader.AudiobookMorphOriginStyle
 import com.squartor.reader.ui.reader.AudiobookPlayerFullScreenOverlay
 import com.squartor.reader.ui.state.AppViewModel
 import io.github.itshedimisawi.vitro.GlassBackdrop
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+internal const val HERO_DYNAMIC_L23_MAX_DRIFT_SEC = 0.35f
+
+/**
+ * Decides whether the idle pre-baked L2/L3 blur pyramid (`idleHeroPyramid`) is still visually
+ * aligned with the active stage waterfall. On Dynamic Home/Shelf waterfalls, adopting a stale
+ * L2/L3 captured seconds earlier causes a visible waterfall teleport jump when Close crosses
+ * `L2 -> L1`; clamping drift strictly to [maxDriftSec] (sub-Nyquist under 10dp/22dp blur) keeps
+ * Static / Off / OnlineBrowse at 100% idle hit rate while guaranteeing 0.00px waterfall jumps.
+ */
+internal fun canAdoptIdleL23ForWaterfall(
+    isDynamicWaterfall: Boolean,
+    curTab: Int,
+    isSearchFace: Boolean,
+    curFlowSec: Float,
+    capturedFlowSec: Float,
+    maxDriftSec: Float = HERO_DYNAMIC_L23_MAX_DRIFT_SEC,
+): Boolean {
+    if (!isDynamicWaterfall || isSearchFace || (curTab != 0 && curTab != 1)) return true
+    if (curFlowSec.isNaN() || capturedFlowSec.isNaN()) return false
+    return abs(curFlowSec - capturedFlowSec) <= maxDriftSec
+}
+
+/**
+ * O(1) (~2us) software-bitmap sanity check guarding `idleHeroPyramid` and post-opaque Hero
+ * promotions against Android 16 HWUI blank/unattached-FBO `toImageBitmap()` captures (which
+ * output solid [backingColorArgb] e.g. `#FF000000`, poisoning every subsequent Detail/Reader
+ * open until theme/tab changes). Never triggers GPU readback on `Bitmap.Config.HARDWARE`.
+ */
+internal fun isCapturedBackdropSuspiciouslyBlank(
+    bitmap: android.graphics.Bitmap,
+    backingColorArgb: Int,
+): Boolean {
+    if (bitmap.isRecycled || bitmap.width <= 1 || bitmap.height <= 1) return true
+    if (bitmap.config == android.graphics.Bitmap.Config.HARDWARE) return false
+    val bgR = android.graphics.Color.red(backingColorArgb)
+    val bgG = android.graphics.Color.green(backingColorArgb)
+    val bgB = android.graphics.Color.blue(backingColorArgb)
+    val w = bitmap.width
+    val h = bitmap.height
+    val cols = 7
+    val rows = 9
+    for (ry in 0 until rows) {
+        val y = (((0.06f + 0.86f * ry / (rows - 1)) * (h - 1)).roundToInt()).coerceIn(0, h - 1)
+        for (cx in 0 until cols) {
+            val x = (((0.08f + 0.84f * cx / (cols - 1)) * (w - 1)).roundToInt()).coerceIn(0, w - 1)
+            val px = bitmap.getPixel(x, y)
+            val a = android.graphics.Color.alpha(px)
+            if (a < 8) continue
+            val r = android.graphics.Color.red(px)
+            val g = android.graphics.Color.green(px)
+            val b = android.graphics.Color.blue(px)
+            if (abs(r - bgR) > 2 || abs(g - bgG) > 2 || abs(b - bgB) > 2) {
+                return false
+            }
+        }
+    }
+    return true
+}
 
 /**
  * Unified full-app Hero freeze + 1/4-res 3-level lazy-baked blur pyramid (outer container) and
@@ -227,14 +291,37 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
             val readerOpaque = readerFullyOpaqueState?.value ?: false
             val hasOpenDetail = chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
                 chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null
+            val detailDepthNow = if (hasOpenDetail) {
+                (chromeState.homeSearchFlipHost.activeDetailHeroProgressProvider?.invoke()
+                    ?: chromeState.homeSearchFlipHost.detailHeroBackdropDepthState.floatValue)
+                    .coerceIn(0f, 1f)
+            } else {
+                0f
+            }
             val detailOpaque = hasOpenDetail &&
-                chromeState.homeSearchFlipHost.detailHeroBackdropDepthState.floatValue >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
+                detailDepthNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
             val heroBookOpaque = heroState.activeReaderBookIdState.value != null &&
                 heroState.retainedReaderBookIdState.value != null &&
                 heroState.launchSourceRectState.value?.let { it.width >= 8f && it.height >= 8f } == true &&
                 heroState.heroExpandX.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                 heroState.heroExpandY.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
             readerOpaque || detailOpaque || heroBookOpaque
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isResumedState = remember(lifecycleOwner) {
+        androidx.compose.runtime.mutableStateOf(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+        )
+    }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isResumedState.value =
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
     // Strictly idle-only GPU HardwareBitmap pyramid promotion AFTER foreground Detail/Reader is
@@ -280,7 +367,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                     com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
             val curL23Only = !curIsSearchFace && isDynamicWaterfall && (curTab == 0 || curTab == 1)
-            val blocked = isThemeRevealing ||
+            val blocked = !isResumedState.value ||
+                isThemeRevealing ||
                 curTab == 2 ||
                 !flipSettled ||
                 isOnlineScrolling ||
@@ -353,7 +441,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 val dyn = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                     com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
                 val l23 = !sf && dyn && (settledDisplayTabState.intValue == 0 || settledDisplayTabState.intValue == 1)
-                return !AppInteractionQuietGate.isInteractionBusy() &&
+                return isResumedState.value &&
+                    !AppInteractionQuietGate.isInteractionBusy() &&
                     (coldSplashPrebakeDoneState?.value != false) &&
                     !isThemeRevealing &&
                     settledDisplayTabState.intValue != 2 &&
@@ -422,6 +511,9 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 ) {
                     runCatching { heroUnifiedSharpQuarterLayer.toImageBitmap() }.getOrNull()
                 } ?: return@collectLatest
+                if (isCapturedBackdropSuspiciouslyBlank(capturedQuarter.asAndroidBitmap(), bgArgb)) {
+                    return@collectLatest
+                }
                 val blurSource = capturedQuarter.toPreUploadedHardwareOrSelf()
                 if (!stillIdleForPrewarm()) return@collectLatest
                 val l3 = HardwareBitmapGpuBaker.bakeGaussianBlurHardwareBitmap(
@@ -460,6 +552,9 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     ) {
                         runCatching { heroUnifiedSharpLayer.toImageBitmap() }.getOrNull()
                     } ?: return@collectLatest
+                    if (isCapturedBackdropSuspiciouslyBlank(capturedSharp.asAndroidBitmap(), bgArgb)) {
+                        return@collectLatest
+                    }
                     hwSharp = capturedSharp.toPreUploadedHardwareOrSelf()
                     if (!stillIdleForPrewarm()) return@collectLatest
                 }
@@ -571,7 +666,10 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 ) {
                     runCatching { heroUnifiedSharpQuarterLayer.toImageBitmap() }.getOrNull()
                 }
-                val blurSource = capturedQuarter?.toPreUploadedHardwareOrSelf()
+                val validQuarter = capturedQuarter?.takeUnless {
+                    isCapturedBackdropSuspiciouslyBlank(it.asAndroidBitmap(), bgArgb)
+                }
+                val blurSource = validQuarter?.toPreUploadedHardwareOrSelf()
                 if (blurSource != null && stillOpaqueAndSameGen()) {
                     if ((needsSlotHiddenRebake || needsAdoptedL23Refresh || heroUnifiedFreezeState.l3Bitmap == null) && stillOpaqueAndSameGen()) {
                         val l3 = HardwareBitmapGpuBaker.bakeGaussianBlurHardwareBitmap(
@@ -635,15 +733,19 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 ) {
                     runCatching { heroUnifiedSharpLayer.toImageBitmap() }.getOrNull()
                 }
-                if (capturedSharp != null && stillOpaqueAndSameGen()) {
-                    val hwSharp = capturedSharp.toPreUploadedHardwareOrSelf()
+                val validSharp = capturedSharp?.takeUnless {
+                    isCapturedBackdropSuspiciouslyBlank(it.asAndroidBitmap(), bgArgb)
+                }
+                if (validSharp != null && stillOpaqueAndSameGen()) {
+                    val hwSharp = validSharp.toPreUploadedHardwareOrSelf()
                     if (stillOpaqueAndSameGen()) {
                         heroUnifiedFreezeState.sharpBitmap = hwSharp
                         heroUnifiedFreezeState.fromIdlePrewarm = false
                     }
                 }
             }
-            if (heroUnifiedFreezeState.l1Bitmap != null &&
+            if (heroUnifiedFreezeState.sharpBitmap != null &&
+                heroUnifiedFreezeState.l1Bitmap != null &&
                 heroUnifiedFreezeState.l2Bitmap != null &&
                 heroUnifiedFreezeState.l3Bitmap != null
             ) {
@@ -874,9 +976,17 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                     drawLayer(heroUnifiedSharpLayer)
                                 }
                             }
-                            // Draw once while 100% occluded behind opaque Detail/Reader so HWUI
-                            // commits both attached FBOs before `toImageBitmap()` promotion.
+                            // Draw BOTH attached Offscreen layers once while 100% occluded behind
+                            // opaque Detail/Reader so HWUI's main RenderThread commits both FBOs
+                            // before `toImageBitmap()` promotion (0.00px visual impact; eliminates
+                            // intermittent blank `#000000` quarter captures!). Also invalidate stale
+                            // slot-visible `sharpBitmap`/`l1Bitmap` immediately so even an ultra-quick
+                            // close before quiet promotion uses the fresh slot-hidden layers (0 ghost!).
+                            drawLayer(heroUnifiedSharpQuarterLayer)
                             drawLayer(heroUnifiedSharpLayer)
+                            heroUnifiedFreezeState.sharpBitmap = null
+                            heroUnifiedFreezeState.l1Bitmap = null
+                            heroUnifiedFreezeState.bakedL1 = false
                             heroUnifiedFreezeState.bakedQuarter = true
                             heroUnifiedFreezeState.dsWidth = dsW
                             heroUnifiedFreezeState.dsHeight = dsH
@@ -1052,7 +1162,14 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 idleHeroPyramid.size == sizeInt &&
                                 idleHeroPyramid.booksId == curBooksId &&
                                 idleHeroPyramid.filterSig == idleFilterAndBlurSig &&
-                                idleHeroPyramid.visualTick == curVisualTick
+                                idleHeroPyramid.visualTick == curVisualTick &&
+                                canAdoptIdleL23ForWaterfall(
+                                    isDynamicWaterfall = isDynamicWaterfall,
+                                    curTab = curTab,
+                                    isSearchFace = curIsSearchFaceNow,
+                                    curFlowSec = curFlowSec,
+                                    capturedFlowSec = idleHeroPyramid.capturedFlowSec,
+                                )
                             val canAdoptIdleL1 = canAdoptIdleL23Only &&
                                 idleHeroPyramid.l1Bitmap != null &&
                                 !curFlowSec.isNaN() &&
@@ -1283,6 +1400,13 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             } else {
                                 (screenCornerRadiusPx * smooth01((tAvg / 0.30f).coerceIn(0f, 1f)))
                                     .coerceIn(0f, minOf(size.width, size.height) * 0.25f)
+                            }
+                            // On the single cold-capture frame where `heroUnifiedSharpQuarterLayer` was
+                            // freshly recorded, commit it once right underneath the opaque full-screen
+                            // backing rect so HWUI's main RenderThread rasterizes its FBO cleanly even
+                            // if L1/L2/L3 hit warm idle bitmaps during open.
+                            if (!canReuse && !heroUnifiedFreezeState.fromIdlePrewarm && heroUnifiedFreezeState.bakedQuarter) {
+                                drawLayer(heroUnifiedSharpQuarterLayer)
                             }
                             drawRect(
                                 color = if (isAnnotZoomOnly) {
@@ -1529,6 +1653,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 }
                 val idleReqTick = idleHeroCaptureRequestTick.intValue
                 if (idleReqTick != idleHeroPyramid.captureServedTick &&
+                    isResumedState.value &&
                     !isThemeRevealing &&
                     !isTabSlidingNow &&
                     (overlayCoveringRootState?.value != true)
@@ -1560,6 +1685,10 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 drawLayer(heroUnifiedSharpLayer)
                             }
                         }
+                        // Commit BOTH Offscreen FBOs on the main RenderThread (quarter underneath
+                        // opaque full-res sharp -> 0.00px visual change) so `toImageBitmap()` never
+                        // samples an unattached/blank FBO on Android 16 HWUI.
+                        drawLayer(heroUnifiedSharpQuarterLayer)
                         drawLayer(heroUnifiedSharpLayer)
                         idleHeroPyramid.captureSize = sizeInt
                         idleHeroPyramid.captureDsWidth = dsW

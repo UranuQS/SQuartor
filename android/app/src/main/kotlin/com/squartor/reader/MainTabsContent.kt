@@ -437,10 +437,17 @@ internal fun MainTabsPagerHost(
                                     } else {
                                         // When `MainHeroUnifiedBlurFreezeContainer` captures Frame 0 into
                                         // `heroUnifiedSharpLayer`, blit Tab 0's already-promoted zero-RenderEffect
-                                        // `HardwareBitmap` ONLY when its baked big-card frosted glass matches
-                                        // the live `waterfallPreBlur.bakeVersion` (0.00px jump in Dynamic mode,
-                                        // 100% cache hit in Static/Off mode or when waterfall hasn't re-baked).
+                                        // `HardwareBitmap` ONLY when NO Tab 0 cover slot needs to be hidden for
+                                        // the active Detail/Reader Hero flight (blitting the idle Tab 0 bitmap
+                                        // while a book is airborne bakes its static cover into the frozen backdrop,
+                                        // causing a double-cover ghost during Close!) and when its frosted glass
+                                        // matches the live `waterfallPreBlur.bakeVersion`.
                                         val isHeroFreezeCapture = hostHomeSearchFlipHost?.suppressRetiringHideDuringFreezeRef?.get(0) == true
+                                        val hasHiddenHeroSlotOnTab0 = hostHomeSearchFlipHost != null && (
+                                            hostHomeSearchFlipHost.detailHeroBookIdState.value != null ||
+                                                hostHomeSearchFlipHost.heroAirborneOnlineComicKeyState.value != null ||
+                                                hostHomeSearchFlipHost.isReaderOpenState.value
+                                            )
                                         val isDynamicWaterfall =
                                             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                                                 com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
@@ -451,6 +458,7 @@ internal fun MainTabsPagerHost(
                                             )
                                         val warmTab0Bmp = if (
                                             isHeroFreezeCapture &&
+                                            !hasHiddenHeroSlotOnTab0 &&
                                             tab == 0 &&
                                             !hostHomeSearchFlipHost.isSearchFaceState.value &&
                                             hostHomeSearchFlipHost.flipProgressState.floatValue < 0.01f &&

@@ -686,6 +686,7 @@ class HomeSearchFlipHost(
             detailHeroBookIdState.value = null
         }
         if (prevLaunch != null && prevKey != nextKey) {
+            activeDetailHeroProgressProvider = null
             detailHeroBackdropDepthState.floatValue =
                 if (effectiveLaunch.skipOpenHeroAnimation) 1f else effectiveLaunch.initialProgress.coerceIn(0f, 1f)
         }
@@ -732,6 +733,7 @@ class HomeSearchFlipHost(
         heroAirborneOnlineComicKeyState.value = null
         detailHeroBookIdState.value = null
         activeDetailSummaryKeyState.value = null
+        activeDetailHeroProgressProvider = null
         detailHeroBackdropDepthState.floatValue = 0f
         activeDetailBackdropCoverPatchState.value = null
     }
