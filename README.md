@@ -26,7 +26,7 @@
 <h3>使用 Kotlin 与 Jetpack Compose 开发的 Android 本地阅读器</h3>
 
 <p>
-  <img src="docs/media/showcase/card-1.webp" width="32.4%" alt="书架系列液态玻璃弹窗" />
+  <img src="docs/media/showcase/card-1.webp" width="32.4%" alt="书架瀑布流与多卷系列" />
   <img src="docs/media/showcase/card-2.webp" width="32.4%" alt="浅色与深色模式对比" />
   <img src="docs/media/showcase/card-3.webp" width="32.4%" alt="阅读版式与液态玻璃浮层" />
 </p>

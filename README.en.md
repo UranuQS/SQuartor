@@ -26,7 +26,7 @@
 <h3>A local Android e-reader built with Kotlin and Jetpack Compose</h3>
 
 <p>
-  <img src="docs/media/showcase/card-1.webp" width="32.4%" alt="Series Liquid Glass Modal" />
+  <img src="docs/media/showcase/card-1.webp" width="32.4%" alt="Bookshelf Waterfall and Multi-Volume Series" />
   <img src="docs/media/showcase/card-2.webp" width="32.4%" alt="Light and Dark Mode Comparison" />
   <img src="docs/media/showcase/card-3.webp" width="32.4%" alt="Typography Panel and Bottom Glass Bar" />
 </p>
@@ -36,7 +36,7 @@
 </p>
 
 <p>
-  <img src="docs/media/showcase/wide-dark.webp" width="98.5%" alt="Dark Mode: Reading Now, List Bookshelf, TOC" />
+  <img src="docs/media/showcase/wide-dark.webp" width="98.5%" alt="Dark Mode: Reading Now, List Bookshelf, TOC and Annotations" />
 </p>
 
 </div>
