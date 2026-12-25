@@ -46,8 +46,8 @@ cd android
 
 ### WSL2 与无线真机调试小抄
 
-- **开发环境**：仓库位于 WSL2 Ubuntu（`/home/Uranu_QS/workspace/squartor`，Windows 访问路径 `\\wsl.localhost\Ubuntu\home\Uranu_QS\workspace\squartor`）；Android 工程根在 `android/`，直接在 WSL 内执行 `git`/`./gradlew` 避免 `dubious ownership` 与 CRLF 问题。
-- **目标真机**：魅族 20（`MEIZU_20`，Flyme 12.6.0.0A，Android 16 / API 36，`arm64-v8a`）。无线调试存在多条目时用 `adb -t <transport_id>` 指定；若覆装报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，先 `adb shell pm list packages -u | grep squartor` 确认残留再 `adb shell pm uninstall com.squartor.reader` 彻底清理。
+- **开发环境**：推荐在 Linux / WSL2 原生文件系统（`<repo-root>`）下直接操作，Android 工程根在 `android/`；在 WSL2 下请直接于 Linux 侧执行 `git` / `./gradlew`，避免 `dubious ownership` 与 CRLF 问题。
+- **目标真机**：Android 13+（`arm64-v8a`）。无线调试存在多条目时用 `adb -t <transport_id>` 指定；若覆装报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，先 `adb shell pm list packages -u | grep squartor` 确认残留再 `adb shell pm uninstall com.squartor.reader` 彻底清理。
 - **构建目录瘦身**：`build/` 体积超过 1 GB 时，交接或大重构前可执行 `./gradlew clean`。
 - **EPUB 压缩流读取注意**：读取 `ZipFile` 的 `InflaterInputStream` 时，单次 `.read(ByteArray)` 可能在 deflate 块边界提前返回，严禁将单次返回长度直接与 `FileInputStream.read()` 对比。
 
@@ -78,7 +78,7 @@ cd android
 
 本地构建时也可在 `android/key.properties` 中配置同名项（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`），该文件已被 git 忽略，**切勿提交**。两项均未配置时自动回退 debug 签名，仅用于调试。
 
-- **固定正式证书指纹（SHA-256）**：`40:29:8F:47:55:45:3A:47:1B:C5:3D:7F:28:70:E8:78:79:30:D4:74:A2:DA:E3:0D:8E:DD:F1:71:2F:8E:47:CF`（别名 `squartor`，离线备份 `C:\Users\UranuQS\keystores\squartor-release.jks`）。
+- **固定正式证书指纹（SHA-256）**：`40:29:8F:47:55:45:3A:47:1B:C5:3D:7F:28:70:E8:78:79:30:D4:74:A2:DA:E3:0D:8E:DD:F1:71:2F:8E:47:CF`（别名 `squartor`，请将 `.jks` 离线备份于仓库外安全位置）。
 - **发版步骤**：① 升级 `android/app/build.gradle.kts` 的 `versionCode` / `versionName` → ② 提交并推送 `main` → ③ `git tag -a v1.x.y -m "说明" && git push origin v1.x.y` 触发 GitHub Actions 自动单测、构建、验签并发布 Release。
 
 > ⚠️ 密钥库文件务必自行离线备份。一旦丢失，后续版本将无法覆盖升级，只能让用户卸载重装。
@@ -104,7 +104,7 @@ cd android
     │   ├── src/main/
     │   │   ├── kotlin/      # 应用外壳、阅读器、书架、统计、液态玻璃渲染与流式引擎
     │   │   └── res/         # 自适应图标、启动标与主题配置
-    │   └── src/test/        # 单元测试、Robolectric、Compose UI 与 16 项架构守门测试
+    │   └── src/test/        # 单元测试、Robolectric、Compose UI 与 17 项架构守门测试
     ├── gradle/wrapper/      # Gradle Wrapper（JAR 与版本配置）
     ├── gradlew              # Unix 构建入口
     ├── gradlew.bat          # Windows 构建入口

@@ -461,7 +461,7 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                                     onUpdateWebFilter != null && isNovelWebFilterableGroup(entries)
                                 }
                                 if (supportsWebFilters && onUpdateWebFilter != null) {
-                                    // Multi-dimension web novel filter (e.g. n.novelia.cc 网络小说: 来源 × 类型 × 分级 × 翻译 × 排序)
+                                    // Multi-dimension web novel filter (source × type × rating × translation × sort)
                                     val ensureKindIdx = if (entries.any { it.first == selectedKindIdx }) null else entries.first().first
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -69,8 +69,8 @@ android {
         applicationId = "com.squartor.reader"
         minSdk = 33
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.1.2"
+        versionCode = 8
+        versionName = "1.2.0"
     }
 
     signingConfigs {

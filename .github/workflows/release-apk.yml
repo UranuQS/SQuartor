@@ -98,6 +98,7 @@ jobs:
           mkdir -p release-assets
           APK_NAME="SQuartor-${TAG_NAME}.apk"
           cp build/app/outputs/apk/release/app-release.apk "release-assets/${APK_NAME}"
+          (cd release-assets && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           ls -lh release-assets/
 
       - name: Verify APK signature
@@ -116,4 +117,5 @@ jobs:
           name: "${{ github.ref_name }}"
           files: |
             release-assets/SQuartor-*.apk
+            release-assets/SQuartor-*.sha256
           generate_release_notes: true

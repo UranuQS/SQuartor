@@ -384,8 +384,8 @@ class LegadoNovelEnginePart2Test {
         try {
             val httpJson = """
                 [{
-                  "bookSourceName": "轻小说文库",
-                  "bookSourceUrl": "http://www.wenku8.net",
+                  "bookSourceName": "示例文库源",
+                  "bookSourceUrl": "http://www.booklib.example.test",
                   "bookSourceType": 0,
                   "ruleContent": { "content": "#content@html" }
                 }]
@@ -404,30 +404,30 @@ class LegadoNovelEnginePart2Test {
             )
             // Initial import (http) -> upgrade to https & save login state
             repo.importSourcesFromJsonText(httpJson)
-            assertTrue(repo.updateSourceUrl("http://www.wenku8.net", "https://www.wenku8.net").isSuccess)
-            repo.importSourceCookies("https://www.wenku8.net", "https://www.wenku8.net/login.php", "jieqiUserInfo=ok")
+            assertTrue(repo.updateSourceUrl("http://www.booklib.example.test", "https://www.booklib.example.test").isSuccess)
+            repo.importSourceCookies("https://www.booklib.example.test", "https://www.booklib.example.test/login.php", "sessionUserInfo=ok")
             assertEquals(1, repo.sources.value.size)
-            assertTrue(repo.hasSavedLoginState("https://www.wenku8.net"))
+            assertTrue(repo.hasSavedLoginState("https://www.booklib.example.test"))
 
             // Syncing upstream http JSON must NOT create a duplicate and must report 0 changes
-            val changed = repo.syncSourcesFromUrl("https://repo.example.test/wenku.json")
+            val changed = repo.syncSourcesFromUrl("https://repo.example.test/booklib.json")
             assertEquals(0, changed)
             assertEquals(1, repo.sources.value.size)
-            assertEquals("https://www.wenku8.net", repo.sources.value[0].bookSourceUrl)
-            assertTrue(repo.hasSavedLoginState("https://www.wenku8.net"))
+            assertEquals("https://www.booklib.example.test", repo.sources.value[0].bookSourceUrl)
+            assertTrue(repo.hasSavedLoginState("https://www.booklib.example.test"))
 
             // Simulate pre-existing duplicate persisted on disk (https logged-in + http unlogged)
             val dupJson = """
                 [
-                  {"bookSourceName":"轻小说文库","bookSourceUrl":"https://www.wenku8.net","bookSourceType":0,"enabled":true},
-                  {"bookSourceName":"轻小说文库","bookSourceUrl":"http://www.wenku8.net","bookSourceType":0,"enabled":true}
+                  {"bookSourceName":"示例文库源","bookSourceUrl":"https://www.booklib.example.test","bookSourceType":0,"enabled":true},
+                  {"bookSourceName":"示例文库源","bookSourceUrl":"http://www.booklib.example.test","bookSourceType":0,"enabled":true}
                 ]
             """.trimIndent()
             java.io.File(tmpRoot, "novel_sources.json").writeText(dupJson, Charsets.UTF_8)
             val reloaded = LegadoSourceRepository(sourcesRootDir = tmpRoot, cacheRootDir = tmpCache)
             assertEquals(1, reloaded.sources.value.size)
-            assertEquals("https://www.wenku8.net", reloaded.sources.value[0].bookSourceUrl)
-            assertTrue(reloaded.hasSavedLoginState("https://www.wenku8.net"))
+            assertEquals("https://www.booklib.example.test", reloaded.sources.value[0].bookSourceUrl)
+            assertTrue(reloaded.hasSavedLoginState("https://www.booklib.example.test"))
         } finally {
             tmpRoot.deleteRecursively()
             tmpCache.deleteRecursively()

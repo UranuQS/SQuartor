@@ -471,7 +471,7 @@ class LegadoSourceRepository internal constructor(
             introRule.contains("評論") ||
             introRule.contains("书评") ||
             introRule.contains("書評") ||
-            low.contains("forum.novelia.cc") ||
+            low.contains("forum.") ||
             low.contains("comments-section")
     }
 

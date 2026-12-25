@@ -73,9 +73,10 @@ if [[ "$NUM_SCREENSHOTS" -eq 0 && "$NUM_VIDEOS" -eq 0 && "$NUM_LATEST" -eq 0 ]];
   NUM_LATEST=1
 fi
 
-TID="$(timeout 10s adb devices -l | awk '/device .*model:MEIZU_20/ { for(i=1;i<=NF;i++) if($i ~ /^transport_id:/){sub(/^transport_id:/,"",$i); print $i; exit} }')"
+DEVICE_MODEL="${SQUARTOR_ADB_MODEL:-MEIZU_20}"
+TID="$(timeout 10s adb devices -l | awk -v m="model:${DEVICE_MODEL}" '$2=="device" && index($0, m) { for(i=1;i<=NF;i++) if($i ~ /^transport_id:/){sub(/^transport_id:/,"",$i); print $i; exit} }')"
 if [[ -z "$TID" ]]; then
-  echo "ERROR: MEIZU_20 not found in 'adb devices -l'." >&2
+  echo "ERROR: ${DEVICE_MODEL} not found in 'adb devices -l'." >&2
   exit 1
 fi
 

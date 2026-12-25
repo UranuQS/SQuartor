@@ -323,27 +323,26 @@ class VeneraComicEngineTest {
     }
 
     @Test
-    fun jmFireAndForgetInitAndDailyCheckInRejectionsDoNotPoisonRuntime() = runBlocking {
-        val tmpRoot = Files.createTempDirectory("squartor-venera-jm-guard-").toFile()
-        val tmpCache = Files.createTempDirectory("squartor-venera-jm-guard-cache-").toFile()
+    fun multiDomainFireAndForgetInitAndDailyCheckInRejectionsDoNotPoisonRuntime() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("squartor-venera-multidomain-guard-").toFile()
+        val tmpCache = Files.createTempDirectory("squartor-venera-multidomain-guard-cache-").toFile()
         try {
-            val jmLikeScript = """
-                class JM extends ComicSource {
-                    name = "禁漫天堂"
-                    key = "jm"
+            val multiDomainScript = """
+                class MultiDomainDemo extends ComicSource {
+                    name = "示例多域名源"
+                    key = "multi_domain_demo"
                     version = "1.4.0"
                     minAppVersion = "1.5.0"
-                    static jmVersion = "1.7.5"
-                    static fallbackServers = ["www.cdntwice.org", "www.cdnsha.org"]
+                    static apiDomains = ["dead1.example.test", "dead2.example.test"]
                     get baseUrl() {
                         let idx = parseInt(this.loadSetting("apiDomain")) - 1;
-                        return "https://" + JM.apiDomains[idx];
+                        return "https://" + MultiDomainDemo.apiDomains[idx];
                     }
                     overwriteApiDomains(domains) {
-                        if (domains.length !== 0) JM.apiDomains = domains;
+                        if (domains.length !== 0) MultiDomainDemo.apiDomains = domains;
                     }
                     async refreshApiDomains(showDialog) {
-                        this.overwriteApiDomains(["www.cdnutc.club", "www.cdnutc.cc", "www.cdngwc.net", "www.cdngwc.club"]);
+                        this.overwriteApiDomains(["api1.example.test", "api2.example.test"]);
                     }
                     async refreshImgUrl(showMessage) {
                         const res = await Network.get(this.baseUrl + "/setting?app_img_shunt=1", {});
@@ -355,16 +354,16 @@ class VeneraComicEngineTest {
                     }
                     async init() {
                         await this.refreshApiDomains(false);
-                        this.refreshImgUrl(false); // unawaited fire-and-forget like upstream jm.js!
+                        this.refreshImgUrl(false); // unawaited fire-and-forget async side effect
                     }
                     getApiHeaders() {
                         if (this.loadSetting("dailyCheckInTask")) {
-                            this.dailyCheckIn(true); // unawaited fire-and-forget like upstream jm.js!
+                            this.dailyCheckIn(true); // unawaited fire-and-forget async side effect
                         }
-                        return { "tokenparam": "1," + JM.jmVersion };
+                        return { "x-demo-client": "1" };
                     }
                     explore = [{
-                        title: "禁漫天堂",
+                        title: "示例推荐",
                         type: "multiPartPage",
                         load: async (page) => {
                             const res = await Network.get(this.baseUrl + "/promote?page=0", this.getApiHeaders());
@@ -374,13 +373,13 @@ class VeneraComicEngineTest {
                         }
                     }]
                     category = {
-                        title: "禁漫天堂",
+                        title: "示例分类",
                         parts: [{
-                            name: "成人A漫",
+                            name: "频道",
                             type: "fixed",
-                            categories: ["最新A漫", "同人"],
+                            categories: ["最新", "热门"],
                             itemType: "category",
-                            categoryParams: ["0", "doujin"]
+                            categoryParams: ["0", "hot"]
                         }]
                     }
                     categoryComics = {
@@ -393,16 +392,15 @@ class VeneraComicEngineTest {
                 }
             """.trimIndent()
 
-            val mockHttp: (String, String, Map<String, String>, ByteArray?) -> VeneraHttpResponse = { _, url, headers, _ ->
+            val mockHttp: (String, String, Map<String, String>, ByteArray?) -> VeneraHttpResponse = { _, url, _, _ ->
                 when {
                     // Simulate background setting/daily returning HTTP 500 (previously caused unhandled rejection poisoning!)
                     url.contains("/setting") || url.contains("/daily") ->
                         VeneraHttpResponse(500, emptyMap(), ByteArray(0))
                     // Simulate first domain returning HTTP 500 on /promote, second domain returning HTTP 200!
-                    url.contains("www.cdngwc.net/promote") ->
+                    url.contains("api1.example.test/promote") ->
                         VeneraHttpResponse(500, emptyMap(), ByteArray(0))
-                    url.contains("www.cdngwc.club/promote") -> {
-                        assertTrue(headers["tokenparam"]?.endsWith(",2.0.16") == true)
+                    url.contains("api2.example.test/promote") -> {
                         val body = """[{"id":"422866","title":"测试漫画","subtitle":"作者","cover":"https://img/1.jpg"}]"""
                         VeneraHttpResponse(200, emptyMap(), body.toByteArray(Charsets.UTF_8))
                     }
@@ -411,16 +409,16 @@ class VeneraComicEngineTest {
             }
 
             val repo = VeneraSourceRepository(tmpRoot, tmpCache, customHttpExecutor = mockHttp)
-            val rec = repo.installFromScript(jmLikeScript)
-            assertEquals("jm", rec.key)
+            val rec = repo.installFromScript(multiDomainScript)
+            assertEquals("multi_domain_demo", rec.key)
 
-            val schema = repo.getCategorySchema("jm")
-            assertTrue("JM category schema must not be poisoned by init refreshImgUrl 500", schema.supportsCategory)
+            val schema = repo.getCategorySchema("multi_domain_demo")
+            assertTrue("Category schema must not be poisoned by init refreshImgUrl 500", schema.supportsCategory)
             assertEquals(1, schema.parts.size)
             assertEquals(2, schema.parts[0].items.size)
 
-            val explore = repo.loadExplore("jm", 0, page = 1)
-            assertEquals("JM explore must survive dailyCheckIn(true) 500 and failover to live domain", null, explore.error)
+            val explore = repo.loadExplore("multi_domain_demo", 0, page = 1)
+            assertEquals("Explore must survive dailyCheckIn(true) 500 and failover to next domain", null, explore.error)
             assertEquals(1, explore.comics.size)
             assertEquals("测试漫画", explore.comics[0].title)
 
@@ -432,18 +430,18 @@ class VeneraComicEngineTest {
     }
 
     @Test
-    fun nhentaiMixedExploreFormat_unwrapsSectionsAndNestedArraysWithoutEmptyIds() = runBlocking {
-        val tmpRoot = Files.createTempDirectory("squartor-venera-nhentai-mixed-").toFile()
-        val tmpCache = Files.createTempDirectory("squartor-venera-nhentai-mixed-cache-").toFile()
+    fun mixedExploreFormat_unwrapsSectionsAndNestedArraysWithoutEmptyIds() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("squartor-venera-mixed-").toFile()
+        val tmpCache = Files.createTempDirectory("squartor-venera-mixed-cache-").toFile()
         try {
             val mixedScript = """
-                class NhentaiLike extends ComicSource {
-                    name = "nhentai"
-                    key = "nhentai"
+                class MixedExploreDemo extends ComicSource {
+                    name = "MixedDemo"
+                    key = "mixed_demo"
                     version = "1.1.0"
                     minAppVersion = "1.0.0"
                     explore = [{
-                        title: "nhentai",
+                        title: "MixedDemo",
                         type: "mixed",
                         load: async (page) => {
                             const p = page || 1;
@@ -478,12 +476,12 @@ class VeneraComicEngineTest {
             val repo = VeneraSourceRepository(tmpRoot, tmpCache)
             repo.installFromScript(mixedScript)
 
-            val page1 = repo.loadExplore("nhentai", 0, page = 1)
+            val page1 = repo.loadExplore("mixed_demo", 0, page = 1)
             assertEquals(null, page1.error)
             assertEquals(420, page1.maxPage)
             assertEquals(listOf("500001", "500002", "500003"), page1.comics.map { it.id })
 
-            val page2 = repo.loadExplore("nhentai", 0, page = 2)
+            val page2 = repo.loadExplore("mixed_demo", 0, page = 2)
             assertEquals(null, page2.error)
             assertEquals(420, page2.maxPage)
             assertEquals(listOf("500010"), page2.comics.map { it.id })

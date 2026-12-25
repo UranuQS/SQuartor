@@ -44,20 +44,24 @@
 ## 功能
 
 - **格式**：EPUB（流式 / 固定版式）、TXT、PDF、MOBI、CBZ
-- **排版**：横排 / 竖排（纵中横、右起左翻）、覆盖 / 平移 / 仿真 / 滚动、自定义字体、简繁转换
-- **书架**：多卷系列自动归组、自定义书架与重命名、网格 / 列表视图、文件夹扫描导入
+- **排版**：横排 / 竖排（纵中横、右起左翻、横竖切换零进度漂移）、覆盖 / 平移 / 仿真 / 滚动、自定义本地字体（支持 OpenType 可变字体 `fvar` 字重映射）、简繁转换
+- **书架**：多卷系列自动归组、自定义书架与独立手动拖拽排序、网格 / 列表视图、文件夹扫描导入
 - **阅读**：划词高亮、笔记、书签、人物卡、书内插图库、全书搜索
-- **漫画与 PDF**：缩略图目录、日漫右翻、长按放大镜、画质增强
-- **听书**：系统 TTS、OpenAI 兼容接口、后台播放与锁屏控制
-- **统计与同步**：阅读统计、封面海报墙、标注墙（导出 Markdown）、本地备份与 WebDAV 同步
-- **外观**：液态玻璃（Android 13+）/ 毛玻璃 / 纯净质感，深浅双色
+- **漫画与 PDF**：缩略图目录、日漫右翻、长按放大镜、ArtCNN / AGSL 实时画质增强
+- **统计与同步**：阅读统计、无裁切封面海报墙、标注墙（导出 Markdown）、本地备份、WebDAV 与 S3 / Cloudflare R2 / OSS / COS 云同步（支持进度、标注、书籍文件与自定义字体同步）
+- **外观**：iOS 26 风格实时折射液态玻璃（AGSL 预模糊管线）、深浅纯净画布与双引擎预测性返回
+- **扩展容器**：可选导入第三方外部阅读扩展脚本与规则（默认纯净本地阅读器，不内置任何内容源）
 
 ## 下载
 
-前往 [Releases](https://github.com/UranuQS/SQuartor/releases/latest) 下载安装，支持 Android 8.0+。
+前往 [Releases](https://github.com/UranuQS/SQuartor/releases/latest) 下载安装，要求 **Android 13+（`arm64-v8a`）**。Android 8–12 设备可下载历史归档版本 [`v1.1.2`](https://github.com/UranuQS/SQuartor/releases/tag/v1.1.2)。
+
+## 免责声明
+
+SQuartor 仅作为本地阅读器与通用扩展容器，不内置、不提供、亦不托管任何第三方书源、图源或内容站点；所有扩展脚本与内容均由用户自行导入与管理，与本项目开发者无任何关联。
 
 ## 致谢与协议
 
 基于 [GPL-3.0](LICENSE) 开源，编译与开发说明见 [README.dev.md](README.dev.md)。
 
-感谢 [Vitro](https://github.com/itshedimisawi/vitro)、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)、[Jsoup](https://jsoup.org/)、[Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC)。
+感谢 [Vitro](https://github.com/itshedimisawi/vitro)、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)、[Framework7 Icons](https://framework7.io/icons/)、[Jsoup](https://jsoup.org/)、[ArtCNN](https://github.com/Artoriuz/ArtCNN)、[Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC)。

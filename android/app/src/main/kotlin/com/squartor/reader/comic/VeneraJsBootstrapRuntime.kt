@@ -2,13 +2,7 @@ package com.squartor.reader.comic
 
 internal const val VeneraJsBootstrapRuntimePart2: String = """
 
-    const _isCopyMangaSource = (src) => {
-        const k = String((src && src.key) || "").toLowerCase();
-        const n = String((src && src.name) || "").toLowerCase();
-        return k.includes("copy") || n.includes("拷贝") || n.includes("拷貝");
-    };
-
-    const _resetCopyMangaDevice = (src) => {
+    const _resetSourceDeviceInfo = (src) => {
         if (!src) return;
         if (typeof src.clearDeviceInfo === "function") {
             try { src.clearDeviceInfo(); } catch (_) {}
@@ -22,44 +16,44 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         }
     };
 
-    const _withJmDomainFailover = async (src, runFn, isEmptyResult) => {
-        if (!_isJmSource(src)) {
-            if (!_isCopyMangaSource(src)) return await runFn();
-            let lastCopyErr = null;
+    const _withSourceFailover = async (src, runFn, isEmptyResult) => {
+        if (!_hasMultiDomainSupport(src)) {
+            if (typeof (src && src.clearDeviceInfo) !== "function") return await runFn();
+            let lastRetryErr = null;
             for (let attempt = 0; attempt < 3; attempt++) {
                 try {
                     return await runFn();
                 } catch (err) {
-                    lastCopyErr = err;
+                    lastRetryErr = err;
                     const msg = String(err && err.message ? err.message : err || "");
                     if (msg.includes("210") && attempt < 2) {
-                        _resetCopyMangaDevice(src);
+                        _resetSourceDeviceInfo(src);
                         await _async({ method: "delay", time: 700 + attempt * 500 });
                         continue;
                     }
                     throw err;
                 }
             }
-            throw lastCopyErr;
+            throw lastRetryErr;
         }
-        await _ensureJmDomains(src);
+        await _ensureSourceDomains(src);
         const ctor = src && src.constructor;
-        const domains = _mergeJmLiveDomains(ctor);
+        const domains = _sortSourceDomains(src, ctor);
         if (domains.length === 0) {
             return await runFn();
         }
         let lastErr = null;
         let lastVal = null;
         for (let attempt = 0; attempt < domains.length; attempt++) {
-            const curDom = _activeJmDomain(src, ctor);
+            const curDom = _activeSourceDomain(src, ctor);
             try {
                 const val = await runFn();
                 if (typeof isEmptyResult === "function" && isEmptyResult(val) && attempt < domains.length - 1) {
                     lastVal = val;
                 } else {
                     if (curDom) {
-                        _jmLastGoodDomain = curDom;
-                        _jmFailCounts.set(curDom, 0);
+                        _sourceLastGoodDomain.set(String((src && src.key) || ""), curDom);
+                        _sourceDomainFailCounts.set(_domainFailKey(src, curDom), 0);
                     }
                     if (attempt > 0 && typeof src.refreshImgUrl === "function") {
                         try { await src.refreshImgUrl(false); } catch (_) {}
@@ -69,19 +63,19 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
             } catch (err) {
                 lastErr = err;
                 if (curDom) {
-                    _jmFailCounts.set(curDom, (_jmFailCounts.get(curDom) || 0) + 1);
+                    const fKey = _domainFailKey(src, curDom);
+                    _sourceDomainFailCounts.set(fKey, (_sourceDomainFailCounts.get(fKey) || 0) + 1);
                 }
             }
             const head = ctor.apiDomains.shift();
             if (head != null) ctor.apiDomains.push(head);
         }
         if (lastVal != null) return lastVal;
-        // All cached domains failed: silently refresh JM API domains (showConfirmDialog = false so
-        // overwriteApiDomains actually executes!) and retry newly discovered live domains.
+        // All cached domains failed: silently refresh API domains exposed by the extension and retry.
         if (typeof src.refreshApiDomains === "function") {
             try {
                 await src.refreshApiDomains(false);
-                const refreshed = _mergeJmLiveDomains(ctor);
+                const refreshed = _sortSourceDomains(src, ctor);
                 for (let attempt = 0; attempt < refreshed.length; attempt++) {
                     try {
                         const val = await runFn();
@@ -102,7 +96,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
                 if (lastVal != null) return lastVal;
             } catch (_) {}
         }
-        throw lastErr || new Error("JM API failed across all domains");
+        throw lastErr || new Error("Source API failed across all domains");
     };
 
     const _sqExploreNextTokens = new Map();
@@ -117,7 +111,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         const pageNum = Math.max(1, Number(page) || 1);
         let res;
         if (ep && typeof ep.load === "function") {
-            res = await _withJmDomainFailover(src, () => ep.load.call(src, pageNum));
+            res = await _withSourceFailover(src, () => ep.load.call(src, pageNum));
         } else if (ep && typeof ep.loadNext === "function") {
             const cursorKey = String(sourceKey) + "::" + String(exploreIndex);
             let pageMap = _sqExploreNextTokens.get(cursorKey);
@@ -131,7 +125,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
             const cursor = nextToken != null && String(nextToken).trim() !== ""
                 ? String(nextToken)
                 : (pageNum <= 1 ? null : (pageMap.get(pageNum) ?? null));
-            res = await _withJmDomainFailover(src, () => ep.loadNext.call(src, cursor));
+            res = await _withSourceFailover(src, () => ep.loadNext.call(src, cursor));
             if (res && res.next != null && String(res.next).trim() !== "") {
                 pageMap.set(pageNum + 1, String(res.next));
             }
@@ -169,7 +163,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
                 }
                 maxPage = parseMaxPage(res.maxPage);
             } else if (Array.isArray(res.data)) {
-                // type: "mixed" (e.g. nhentai): { data: [{ title, comics: [...] }, ...] | [Comic[], ...], maxPage }
+                // type: "mixed": { data: [{ title, comics: [...] }, ...] | [Comic[], ...], maxPage }
                 maxPage = parseMaxPage(res.maxPage) || 1;
                 for (const part of res.data) {
                     collectEntry(part);
@@ -218,13 +212,9 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         if (!src || !src.comic || typeof src.comic.loadComments !== "function") {
             return JSON.stringify({ supported: false, comments: [], maxPage: 1 });
         }
-        let cleanComicId = String(comicId ?? "");
-        const keyLow = String(src.key || "").toLowerCase();
-        if ((keyLow === "jm" || keyLow.includes("jmcomic")) && /^jm\d+$/i.test(cleanComicId)) {
-            cleanComicId = cleanComicId.substring(2);
-        }
+        const cleanComicId = String(comicId ?? "");
         const cleanReplyTo = replyTo != null && String(replyTo).trim() !== "" ? String(replyTo) : null;
-        const res = await _withJmDomainFailover(
+        const res = await _withSourceFailover(
             src,
             () => src.comic.loadComments.call(src, cleanComicId, subId || null, page || 1, cleanReplyTo)
         );
@@ -310,9 +300,9 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         }
         const execSearch = async () => {
             if (typeof src.search.load === "function") {
-                return await _withJmDomainFailover(src, () => src.search.load.call(src, keyword, options, page));
+                return await _withSourceFailover(src, () => src.search.load.call(src, keyword, options, page));
             } else if (typeof src.search.loadNext === "function") {
-                return await _withJmDomainFailover(src, () => src.search.loadNext.call(src, keyword, options, nextToken || null));
+                return await _withSourceFailover(src, () => src.search.loadNext.call(src, keyword, options, nextToken || null));
             } else {
                 throw new Error("Source search.load not implemented");
             }
@@ -444,7 +434,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         const paramStr = param != null ? String(param) : null;
         let res;
         if (hasLoad) {
-            res = await _withJmDomainFailover(
+            res = await _withSourceFailover(
                 src,
                 () => src.categoryComics.load.call(src, catStr, paramStr, options, pageNum)
             );
@@ -461,7 +451,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
             const cursor = nextToken != null && String(nextToken).trim() !== ""
                 ? String(nextToken)
                 : (pageNum <= 1 ? null : (pageMap.get(pageNum) ?? null));
-            res = await _withJmDomainFailover(
+            res = await _withSourceFailover(
                 src,
                 () => src.categoryComics.loadNext.call(src, catStr, paramStr, options, cursor)
             );
@@ -518,7 +508,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
                 const items = [];
                 if (part.type === "dynamic" && typeof part.loader === "function") {
                     try {
-                        const loaded = await _withJmDomainFailover(src, () => part.loader.call(src));
+                        const loaded = await _withSourceFailover(src, () => part.loader.call(src));
                         if (Array.isArray(loaded)) {
                             for (const entry of loaded) {
                                 if (typeof entry === "string") {
@@ -612,7 +602,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
             throw new Error("Source does not support categoryComics.ranking: " + sourceKey);
         }
         const opt = optionValue != null ? String(optionValue) : "";
-        const res = await _withJmDomainFailover(
+        const res = await _withSourceFailover(
             src,
             () => rankingObj.load.call(src, opt, Number(page) || 1)
         );
@@ -645,40 +635,15 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
                 } catch (_) {}
             }
         }
-        // 2. Regex direct ID match via comic.idMatch (Venera standard)
+        // 2. Regex direct ID match via comic.idMatch (standard extension contract)
         const rawMatch = src.comic.idMatch;
         if (rawMatch != null && String(rawMatch).length > 0) {
             try {
                 const re = rawMatch instanceof RegExp ? rawMatch : new RegExp(String(rawMatch), "i");
                 if (re.test(trimmed)) {
-                    const jmPrefix = /^jm(\d+)$/i.exec(trimmed);
-                    const keyLow = String(src.key || "").toLowerCase();
-                    const nameLow = String(src.name || "").toLowerCase();
-                    if (jmPrefix && (keyLow === "jm" || keyLow.includes("jmcomic") || nameLow.includes("禁漫"))) {
-                        return jmPrefix[1];
-                    }
                     return trimmed;
                 }
-                const jmPrefix = /^jm(\d+)$/i.exec(trimmed);
-                const keyLow = String(src.key || "").toLowerCase();
-                const nameLow = String(src.name || "").toLowerCase();
-                if (jmPrefix && (keyLow === "jm" || keyLow.includes("jmcomic") || nameLow.includes("禁漫")) && re.test(jmPrefix[1])) {
-                    return jmPrefix[1];
-                }
             } catch (_) {}
-        } else {
-            // Fallback for JM / nhentai scripts that omit comic.idMatch
-            const keyLow = String(src.key || "").toLowerCase();
-            const nameLow = String(src.name || "").toLowerCase();
-            const isJm = keyLow === "jm" || keyLow.includes("jmcomic") || nameLow.includes("禁漫");
-            const isNh = keyLow === "nhentai" || nameLow.includes("nhentai");
-            if (isJm) {
-                const m = /^(?:jm)?(\d{3,9})$/i.exec(trimmed);
-                if (m) return m[1];
-            } else if (isNh) {
-                const m = /^(\d{3,7})$/.exec(trimmed);
-                if (m) return m[1];
-            }
         }
         return "";
     };
@@ -688,7 +653,7 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         if (!src || !src.comic || typeof src.comic.loadInfo !== "function") {
             throw new Error("Source comic.loadInfo not implemented");
         }
-        const detail = await _withJmDomainFailover(src, () => src.comic.loadInfo.call(src, comicId));
+        const detail = await _withSourceFailover(src, () => src.comic.loadInfo.call(src, comicId));
         const tagsObj = {};
         for (const [k, v] of _mapOrObjToEntries(detail && detail.tags)) {
             tagsObj[String(k)] = Array.isArray(v) ? v.map(String) : [String(v)];
@@ -730,15 +695,9 @@ internal const val VeneraJsBootstrapRuntimePart2: String = """
         if (!src || !src.comic || typeof src.comic.loadEp !== "function") {
             throw new Error("Source comic.loadEp not implemented");
         }
-        let cleanComicId = String(comicId ?? "");
-        let cleanEpId = epId != null ? String(epId) : null;
-        const keyLow = String(src.key || "").toLowerCase();
-        if (keyLow === "jm" || keyLow.includes("jmcomic")) {
-            if (/^jm\d+$/i.test(cleanComicId)) cleanComicId = cleanComicId.substring(2);
-            if (cleanEpId && /^jm\d+$/i.test(cleanEpId)) cleanEpId = cleanEpId.substring(2);
-            if (!cleanEpId) cleanEpId = cleanComicId;
-        }
-        const res = await _withJmDomainFailover(
+        const cleanComicId = String(comicId ?? "");
+        const cleanEpId = epId != null ? String(epId) : null;
+        const res = await _withSourceFailover(
             src,
             () => src.comic.loadEp.call(src, cleanComicId, cleanEpId || null),
             (r) => !r || !Array.isArray(r.images) || r.images.length === 0

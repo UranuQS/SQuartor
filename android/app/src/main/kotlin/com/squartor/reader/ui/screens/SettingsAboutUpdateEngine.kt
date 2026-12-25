@@ -99,6 +99,17 @@ internal enum class AboutChildPage {
 
 internal val BuiltInReleaseNotes = listOf(
     AboutReleaseEntry(
+        version = "v1.2.0",
+        title = "iOS 26 液态玻璃、S3/R2 书籍云同步与 144Hz 性能重构",
+        date = "2026-12",
+        notes = "### 全新特性与体验升级\n" +
+            "- **S3 / Cloudflare R2 / OSS / COS 云同步**：支持流式内容寻址同步本地书籍、封面与自定义字体，新增删除墓碑、云端空间统计与孤儿对象清理\n" +
+            "- **全站液态玻璃与纯色画布**：对齐 iOS 26 光学折射、双引擎预测性返回、设置页白瓷重设计、统计海报墙浅色自适应霜感玻璃与 OpenType 可变字体字重校准\n" +
+            "- **书架与阅读体验**：新增各书架独立手动拖拽排序、竖排/横排零进度漂移切换、目录滑动删除过渡、在线追更已看水位与详情页内嵌原网页浏览\n" +
+            "- **144Hz 性能大重构**：落地离主线程 GPU 硬件位图预烘焙管线、四级闲时模糊金字塔与分级内存治理，显著提升切页、瀑布流与详情进出流畅度\n" +
+            "- **运行环境**：最低系统要求调整为 Android 13+（arm64-v8a）；Android 8–12 设备可继续使用 v1.1.2",
+    ),
+    AboutReleaseEntry(
         version = "v1.1.2",
         title = "液态玻璃体验与交互精修",
         date = "2026-12",

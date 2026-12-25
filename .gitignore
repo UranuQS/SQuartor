@@ -29,6 +29,7 @@ key.properties
 *.class
 *.log
 *.pyc
+__pycache__/
 *.swp
 *.patch
 .DS_Store
@@ -52,7 +53,3 @@ Thumbs.db
 /build-log*.txt
 /patch.diff
 *.bak
-
-
-__pycache__/
-*.pyc

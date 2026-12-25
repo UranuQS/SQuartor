@@ -677,7 +677,7 @@ internal object LegadoRuleEngine {
         if (!metaCharset.isNullOrBlank()) {
             return String(bytes, resolveCharset(metaCharset))
         }
-        // Fallback for legacy GBK/GB18030 Chinese novel sites (e.g. wenku8) whose responses omit
+        // Fallback for legacy GBK/GB18030 Chinese pages whose responses omit
         // charset headers/meta tags: validate UTF-8 strictly before falling back to GB18030.
         val utf8Valid = runCatching {
             Charsets.UTF_8.newDecoder()

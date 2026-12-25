@@ -558,7 +558,7 @@ internal object VeneraJsBootstrap {
                         def = (first && typeof first === "object" && first.value !== undefined) ? first.value : first;
                     }
                 } else {
-                    // Handle Venera scripts (e.g. copy_manga.js refreshAppApi) that assign primitive strings directly to `this.settings[key]`!
+                    // Handle extension scripts that assign primitive strings directly to `this.settings[key]`.
                     def = entry;
                 }
             }
@@ -728,59 +728,45 @@ internal object VeneraJsBootstrap {
         });
     };
 
-    const _isJmSource = (src) => {
-        const k = String((src && src.key) || "").toLowerCase();
-        const n = String((src && src.name) || "").toLowerCase();
-        return k === "jm" || k.includes("jmcomic") || n.includes("禁漫");
+    const _sourceDomainFailCounts = new Map();
+    const _sourceLastGoodDomain = new Map();
+
+    const _hasMultiDomainSupport = (src) => {
+        if (!src) return false;
+        const ctor = src.constructor;
+        return Boolean(
+            (ctor && Array.isArray(ctor.apiDomains) && ctor.apiDomains.length > 0) ||
+            typeof src.refreshApiDomains === "function"
+        );
     };
 
-    const _JM_LIVE_FALLBACK_DOMAINS = [
-        "www.cdngwc.net",
-        "www.cdngwc.club",
-        "www.cdnutc.cc",
-        "www.cdnutc.club",
-        "www.cdnhjk.net",
-        "www.cdngwc.cc",
-    ];
-    const _JM_DEAD_DOMAINS = new Set([
-        "www.cdntwice.org",
-        "www.cdnsha.org",
-        "www.cdnaspa.cc",
-        "www.cdnntr.cc",
-        "www.cdnutc.me",
-    ]);
+    const _domainFailKey = (src, domain) => String((src && src.key) || "") + "|" + String(domain || "");
 
-    const _jmFailCounts = new Map();
-    let _jmLastGoodDomain = null;
-
-    const _mergeJmLiveDomains = (ctor) => {
-        if (!ctor) return [];
-        const existing = Array.isArray(ctor.apiDomains) ? ctor.apiDomains.slice() : [];
+    const _sortSourceDomains = (src, ctor) => {
+        if (!ctor || !Array.isArray(ctor.apiDomains)) return [];
+        const lastGood = _sourceLastGoodDomain.get(String((src && src.key) || "")) || null;
         const merged = [];
         const seen = new Set();
         const pushUnique = (d) => {
             const s = String(d || "").trim();
-            if (s && !_JM_DEAD_DOMAINS.has(s) && !seen.has(s)) {
+            if (s && !seen.has(s)) {
                 seen.add(s);
                 merged.push(s);
             }
         };
-        if (_jmLastGoodDomain) pushUnique(_jmLastGoodDomain);
-        for (const d of _JM_LIVE_FALLBACK_DOMAINS) pushUnique(d);
-        for (const d of existing) pushUnique(d);
+        if (lastGood && ctor.apiDomains.includes(lastGood)) pushUnique(lastGood);
+        for (const d of ctor.apiDomains) pushUnique(d);
         merged.sort((a, b) => {
-            if (a === _jmLastGoodDomain) return -1;
-            if (b === _jmLastGoodDomain) return 1;
-            return (_jmFailCounts.get(a) || 0) - (_jmFailCounts.get(b) || 0);
+            if (a === lastGood) return -1;
+            if (b === lastGood) return 1;
+            return (_sourceDomainFailCounts.get(_domainFailKey(src, a)) || 0) -
+                (_sourceDomainFailCounts.get(_domainFailKey(src, b)) || 0);
         });
         ctor.apiDomains = merged;
-        if (Array.isArray(ctor.fallbackServers)) {
-            ctor.fallbackServers = _JM_LIVE_FALLBACK_DOMAINS.slice();
-        }
         return merged;
     };
 
-    const _activeJmDomain = (src, ctor) => {
+    const _activeSourceDomain = (src, ctor) => {
         try {
             const rawIdx = typeof src.loadSetting === "function" ? parseInt(src.loadSetting("apiDomain"), 10) : 1;
             const idx = Number.isFinite(rawIdx) && rawIdx >= 1 ? rawIdx - 1 : 0;
@@ -791,51 +777,30 @@ internal object VeneraJsBootstrap {
         return ctor && Array.isArray(ctor.apiDomains) ? ctor.apiDomains[0] : null;
     };
 
-    const _compareSemver = (a, b) => {
-        const pa = String(a || "0").split(".").map(n => parseInt(n, 10) || 0);
-        const pb = String(b || "0").split(".").map(n => parseInt(n, 10) || 0);
-        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-            const da = pa[i] || 0;
-            const db = pb[i] || 0;
-            if (da !== db) return da - db;
-        }
-        return 0;
-    };
-
-    const _ensureJmDomains = async (src) => {
+    const _ensureSourceDomains = async (src) => {
         const ctor = src && src.constructor;
         if (!ctor) return;
-        // Upgrade stale local jm.js client version (older <2.0.16 versions trigger HTTP 200 {"data":[]} -> "Invalid Data")
-        if (!ctor.jmVersion || _compareSemver(ctor.jmVersion, "2.0.16") < 0) {
-            ctor.jmVersion = "2.0.16";
-        }
         const cur = Array.isArray(ctor.apiDomains) ? ctor.apiDomains : [];
-        const allDeadOrEmpty = cur.length === 0 || cur.every(d => _JM_DEAD_DOMAINS.has(String(d || "").trim()));
-        if (allDeadOrEmpty) {
-            if (typeof src.refreshApiDomains === "function") {
-                try { await src.refreshApiDomains(false); } catch (_) {}
-            }
-            _mergeJmLiveDomains(ctor);
+        if (cur.length === 0 && typeof src.refreshApiDomains === "function") {
+            try { await src.refreshApiDomains(false); } catch (_) {}
         }
+        _sortSourceDomains(src, ctor);
     };
 
-    // Guard JM fire-and-forget async side effects (`init() -> refreshImgUrl(false)` and
-    // `getApiHeaders() -> dailyCheckIn(true)`) so background HTTP 500 / check-in errors never leak
-    // unhandled Promise rejections that abort subsequent QuickJS-kt evaluations (e.g. explore/category).
+    // Generically guard fire-and-forget async side effects (`refreshImgUrl(false)`, `dailyCheckIn(true)`)
+    // and preserve fail-count ordering on `overwriteApiDomains`, so background HTTP errors in user extensions
+    // never leak unhandled Promise rejections into subsequent QuickJS-kt evaluations.
     globalThis.__sqPrepareSourceInstance = function(src) {
-        if (!src || !_isJmSource(src)) return;
+        if (!src) return;
         const ctor = src.constructor;
-        if (ctor) {
-            if (!ctor.jmVersion || _compareSemver(ctor.jmVersion, "2.0.16") < 0) {
-                ctor.jmVersion = "2.0.16";
-            }
-            _mergeJmLiveDomains(ctor);
+        if (ctor && Array.isArray(ctor.apiDomains) && ctor.apiDomains.length > 0) {
+            _sortSourceDomains(src, ctor);
         }
         if (typeof src.overwriteApiDomains === "function" && !src.__sqPatchedOverwriteDomains) {
             const origOverwrite = src.overwriteApiDomains.bind(src);
             src.overwriteApiDomains = function(domains) {
                 origOverwrite(domains);
-                if (src.constructor) _mergeJmLiveDomains(src.constructor);
+                if (src.constructor) _sortSourceDomains(src, src.constructor);
             };
             src.__sqPatchedOverwriteDomains = true;
         }

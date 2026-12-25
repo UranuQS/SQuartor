@@ -235,7 +235,7 @@ internal fun OnlineSearchTypingHistoryView(
                             text = if (modeNow == OnlineBrowseMode.LightNovel) {
                                 "输入书名或作者关键词，搜索全部已启用的轻小说书源"
                             } else {
-                                "输入关键词搜索全部书源，或输入 JM / nhentai 车号与链接直达"
+                                "输入关键词搜索全部书源，或输入作品 ID 与链接直达"
                             },
                             color = palette.muted.copy(alpha = 0.56f),
                             fontSize = 12.sp,

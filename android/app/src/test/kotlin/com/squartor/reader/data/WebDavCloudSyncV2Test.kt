@@ -902,13 +902,13 @@ class WebDavCloudSyncV2Test {
             author = "ふに・与9",
             format = BookFormat.webComic,
             bookDir = "",
-            sourcePath = "webcomic://komiic/12345",
+            sourcePath = "webcomic://demo_comic/12345",
             importedAtMillis = baseTime,
             lastReadAtMillis = baseTime + 10_000L,
             chapters = listOf(ReaderChapter("卷01", "ep1", "ep1")),
             remoteComicMeta = RemoteComicMeta(
-                sourceKey = "komiic",
-                sourceName = "Komiic",
+                sourceKey = "demo_comic",
+                sourceName = "DemoComic",
                 comicId = "12345",
                 coverUrl = "https://example.invalid/cover.jpg",
             ),
@@ -923,9 +923,9 @@ class WebDavCloudSyncV2Test {
         // 1. User deletes the online comic locally -> tombstone persisted on disk
         val deletedAt = baseTime + 60_000L
         val recordedTombstones = repo.recordDeletedBookTombstones(listOf(onlineComic), deletedAt)
-        assertTrue(recordedTombstones.containsKey("comic:komiic|12345"))
+        assertTrue(recordedTombstones.containsKey("comic:demo_comic|12345"))
         val reloadedTombstones = repo.loadDeletedBookTombstones()
-        assertEquals(deletedAt, reloadedTombstones["comic:komiic|12345"])
+        assertEquals(deletedAt, reloadedTombstones["comic:demo_comic|12345"])
 
         // 2. Cold-start WebDAV auto-download pulls stale cloud snapshot containing the deleted comic:
         //    MUST NOT resurrect the deleted online comic onto Shelf!
@@ -979,7 +979,7 @@ class WebDavCloudSyncV2Test {
         )
         assertEquals(1, afterReAddMerge.books.size)
         assertEquals("comic-uuid-9999", afterReAddMerge.books.single().id)
-        assertFalse(afterReAddMerge.deletedBookTombstones.containsKey("comic:komiic|12345"))
+        assertFalse(afterReAddMerge.deletedBookTombstones.containsKey("comic:demo_comic|12345"))
     }
 
     @Test

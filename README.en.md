@@ -44,20 +44,24 @@
 ## Features
 
 - **Formats**: EPUB (reflowable & fixed-layout), TXT, PDF, MOBI, CBZ
-- **Typography**: Horizontal & vertical CJK layout (tate-chu-yoko, RTL), cover / slide / curl / scroll paging, custom fonts, Simplified/Traditional Chinese conversion
-- **Bookshelf**: Automatic series grouping, custom shelves, grid & list views, recursive folder import
+- **Typography**: Horizontal & vertical CJK layout (tate-chu-yoko, RTL, zero-drift mode switch), cover / slide / curl / scroll paging, custom local fonts (OpenType `fvar` variable-axis support), Simplified/Traditional Chinese conversion
+- **Bookshelf**: Automatic series grouping, custom shelves with independent manual drag-to-reorder, grid & list views, recursive folder import
 - **Reading**: Highlights, notes, bookmarks, character cards, in-book illustration gallery, full-text search
-- **Manga & PDF**: Thumbnail TOC, RTL manga reading, long-press loupe magnifier, image enhancement
-- **Audiobook**: System TTS, OpenAI-compatible endpoints, background playback & lock-screen controls
-- **Stats & Sync**: Reading analytics, uncropped cover poster wall, annotations wall (Markdown export), local backup & WebDAV sync
-- **Appearance**: Liquid Glass (Android 13+) / Frosted Glass / Clean Minimal, light & dark modes
+- **Manga & PDF**: Thumbnail TOC, RTL manga reading, long-press loupe magnifier, ArtCNN / AGSL image enhancement
+- **Stats & Sync**: Reading analytics, uncropped cover poster wall, annotations wall (Markdown export), local backup, WebDAV & S3 / Cloudflare R2 / OSS / COS cloud sync (progress, annotations, book files & custom fonts)
+- **Appearance**: iOS 26-inspired real-time AGSL Liquid Glass, pure light & dark canvas, dual-engine predictive back
+- **Extension Runtime**: Optional user-imported reading extensions and rules (ships purely as a local reader with zero bundled sources)
 
 ## Download
 
-Get the latest APK from [Releases](https://github.com/UranuQS/SQuartor/releases/latest) (Android 8.0+).
+Get the latest APK from [Releases](https://github.com/UranuQS/SQuartor/releases/latest) (**Android 13+, `arm64-v8a`**). For Android 8–12 devices, use legacy release [`v1.1.2`](https://github.com/UranuQS/SQuartor/releases/tag/v1.1.2).
+
+## Disclaimer
+
+SQuartor is strictly a local reader and generic extension runtime. It does not bundle, host, or provide any third-party content sources or extensions, and has no affiliation with any content provider. Users are solely responsible for any external extensions or content they import.
 
 ## License & Acknowledgements
 
 Licensed under [GPL-3.0](LICENSE). Build and development notes are in [README.dev.md](README.dev.md).
 
-Built with [Vitro](https://github.com/itshedimisawi/vitro), [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass), [Jsoup](https://jsoup.org/), and [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC).
+Built with [Vitro](https://github.com/itshedimisawi/vitro), [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass), [Framework7 Icons](https://framework7.io/icons/), [Jsoup](https://jsoup.org/), [ArtCNN](https://github.com/Artoriuz/ArtCNN), and [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC).

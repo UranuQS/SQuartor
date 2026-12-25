@@ -64,13 +64,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-private val PURE_R18_SOURCE_KEYS = setOf(
-    "nhentai", "ehentai", "exhentai", "hitomi", "wnacg", "hentai", "hanime", "18comic_r18",
-    "picacg", "pica", "哔咔", "嗶咔",
-)
-
-private val JM_SAFE_CATEGORY_TAGS = setOf(
-    "青年漫", "少年漫", "少女漫", "全年龄", "全年齡", "一般向", "表番",
+private val R18_SOURCE_KEYWORDS = setOf(
+    "r18", "r-18", "18+", "nsfw", "hentai", "adult", "erotic", "成人", "里番", "裡番",
 )
 
 private val R18_TITLE_KEYWORDS = listOf(
@@ -88,7 +83,7 @@ private val R18_TAG_KEYWORDS = listOf(
     "强奸", "強姦", "雷普", "本子", "同人誌", "同人志", "全彩同人", "单本", "單本", "短篇同人",
     "中出", "中出し", "エロ", "性转换", "性轉換", "anal", "ahegao",
     "blowjob", "nakadashi", "rape", "bondage", "yuri_r18", "yaoi_r18", "sex", "porn",
-    "强暴", "強暴", "凌辱", "痴汉", "痴漢", "禁漫汉化", "禁漫漢化",
+    "强暴", "強暴", "凌辱", "痴汉", "痴漢",
     "做爱", "做愛", "性爱", "性愛", "肉便器", "足交", "乳交", "潮吹", "露出", "援交",
     "人妻", "熟女", "痴女", "母狗", "发情", "發情", "高潮", "喷水", "噴水", "肉棒",
 )
@@ -98,17 +93,15 @@ private val R18_SHELF_KEYWORDS = listOf(
 )
 
 /**
- * Smart R18 classifier for background waterfall filtering:
- * - Pure R18 sources (e.g. nhentai, ehentai, hitomi, wnacg) are always filtered.
- * - Mixed sources (e.g. JM / CopyManga / Komiic) inspect tags & title keywords so non-R18
- *   seinen/story manga (such as 青年漫 / 剧情向) remain visible while explicit R18 entries are hidden.
+ * Generic R18 classifier for background waterfall filtering based solely on
+ * user-imported source metadata, tags, custom shelf names, and title keywords.
  */
 internal fun isLikelyR18Book(book: BookEntry): Boolean {
     val meta = book.remoteComicMeta
     if (meta != null) {
         val srcKey = meta.sourceKey.trim().lowercase()
         val srcName = meta.sourceName.trim().lowercase()
-        if (PURE_R18_SOURCE_KEYS.any { srcKey.contains(it) || srcName.contains(it) }) {
+        if (R18_SOURCE_KEYWORDS.any { srcKey.contains(it) || srcName.contains(it) }) {
             return true
         }
     }
@@ -137,18 +130,6 @@ internal fun isLikelyR18Book(book: BookEntry): Boolean {
     val titleLow = book.title.lowercase()
     if (R18_TITLE_KEYWORDS.any { kw -> titleLow.contains(kw) }) {
         return true
-    }
-    if (meta != null) {
-        val srcKey = meta.sourceKey.trim().lowercase()
-        val srcName = meta.sourceName.trim().lowercase()
-        val isJm = srcKey == "jm" || srcKey.contains("jmcomic") || srcName.contains("禁漫")
-        if (isJm) {
-            val hasSafeCategory = allTags.any { raw ->
-                val clean = raw.trim()
-                JM_SAFE_CATEGORY_TAGS.any { safe -> clean.contains(safe) }
-            }
-            if (!hasSafeCategory) return true
-        }
     }
     return false
 }
