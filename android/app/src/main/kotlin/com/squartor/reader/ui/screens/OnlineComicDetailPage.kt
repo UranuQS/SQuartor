@@ -2963,7 +2963,6 @@ internal fun OnlineComicDetailFullScreenContent(
             novelSummary = novelSummary,
             existingInShelf = sourceBookForAmbient,
             heroBookId = deterministicHeroBookId,
-            heroCoverWidthDp = heroCoverWidthDp,
             palette = palette,
             launch = launch,
             matchedOrbIconInk = matchedOrbIconInk,

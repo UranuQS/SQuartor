@@ -89,7 +89,6 @@ internal fun OnlineComicDetailFlightOverlays(
     novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
     existingInShelf: BookEntry?,
     heroBookId: String = existingInShelf?.id ?: "",
-    heroCoverWidthDp: androidx.compose.ui.unit.Dp = 148.dp,
     palette: AppPalette,
     launch: ActiveOnlineComicLaunch,
     matchedOrbIconInk: Color,
@@ -189,58 +188,16 @@ internal fun OnlineComicDetailFlightOverlays(
                 }
                 if (statsPosterTypoBitmap != null) {
                     // Stats Poster Wall -> Online Detail coverless Hero flight:
-                    // Start 100% pixel-identical to StatsTypographicCoverCache (0px jump on launch/landing),
-                    // and crossfade smoothly mid-flight into the exact Online Detail cover typography!
-                    val detailCoverHDp = heroCoverWidthDp / 0.71f
-                    val detailBaseWPx = with(density) { heroCoverWidthDp.toPx().coerceAtLeast(1f) }
-                    val detailBaseHPx = with(density) { detailCoverHDp.toPx().coerceAtLeast(1f) }
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Image(
-                            bitmap = statsPosterTypoBitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alignment = androidx.compose.ui.BiasAlignment(0f, -0.64f),
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    val p = ((heroProgress.value - 0.18f) / 0.56f).coerceIn(0f, 1f)
-                                    val smooth = p * p * (3f - 2f * p)
-                                    alpha = smooth
-                                    compositingStrategy = if (smooth in 0.001f..0.999f) {
-                                        androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                    } else {
-                                        androidx.compose.ui.graphics.CompositingStrategy.Auto
-                                    }
-                                },
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = heroCoverWidthDp, height = detailCoverHDp)
-                                    .graphicsLayer {
-                                        scaleX = (fitW / detailBaseWPx).coerceAtLeast(0.1f)
-                                        scaleY = (fitH / detailBaseHPx).coerceAtLeast(0.1f)
-                                    },
-                            ) {
-                                UnifiedTypographicBookCover(
-                                    title = existingInShelf?.title ?: novelSummary?.title ?: summary.title,
-                                    author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
-                                    palette = palette,
-                                    isCompact = false,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    maxLines = 4,
-                                    contentPadding = 10.dp,
-                                    formatLabel = detailFormatLabel,
-                                    bookId = heroBookId,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
-                    }
+                    // Mirror the resting StatsTypographicCoverCache bitmap 1:1 (identical to loadedOverlayCover)
+                    // so Detail Layer 1 crossfades cleanly into the single resting poster cover with zero
+                    // stacked double-scale typographic text during close flight.
+                    Image(
+                        bitmap = statsPosterTypoBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = androidx.compose.ui.BiasAlignment(0f, -0.64f),
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 } else {
                     // Match source slot's exact resting dp dimensions & typography 1:1 (Shelf BookCover /
                     // BookCoverView / OnlineBrowseCards / OnlineBrowseListRows / OnlineDetail) so title

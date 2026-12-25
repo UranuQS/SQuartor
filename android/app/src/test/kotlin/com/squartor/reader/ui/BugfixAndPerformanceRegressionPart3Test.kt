@@ -7562,4 +7562,154 @@ class BugfixAndPerformanceRegressionPart3Test {
                 tabsContentSrc.contains("!hasHiddenHeroSlotOnTab0"),
         )
     }
+
+    @Test
+    fun wave60_statsFocusedHudMorphPlacementOrderAndCoverlessDetailCloseSingleTypoCoverHold() {
+        val book = BookEntry(
+            id = "stats_coverless_w60",
+            title = "示例无封面轻小说标题",
+            author = "示例作者",
+            format = BookFormat.webNovel,
+            bookDir = "/tmp",
+            sourcePath = "/tmp/w60.webnovel",
+            importedAtMillis = 1_000L,
+            chapters = emptyList(),
+            coverPath = null,
+            progress = 0.41,
+        )
+        val unit = com.squartor.reader.ui.screens.PosterWallBookUnit(
+            id = book.id,
+            displayTitle = book.title,
+            author = book.author,
+            leadBook = book,
+            memberBooks = listOf(book),
+            memberBookIds = setOf(book.id),
+            seconds = 2100,
+            share = 0.12f,
+            spineColor = androidx.compose.ui.graphics.Color(0xFF2B2D38),
+        )
+        val tile = com.squartor.reader.ui.screens.UncroppedPosterTile(
+            id = "tile_w60",
+            sourceId = book.id,
+            seconds = 2100,
+            aspectRatio = 0.71f,
+            x = 0f,
+            y = 0f,
+            width = 180f,
+            height = 252f,
+            share = 0.12f,
+            rank = 0,
+            isEcho = false,
+        )
+        val focus = com.squartor.reader.ui.screens.CameraFocusTile(
+            unit = unit,
+            tile = tile,
+            rankInView = 0,
+            isInsideSeriesDrillDown = false,
+            startPanX = 0f,
+            startPanY = 0f,
+            startUserZoom = 1f,
+            wallTargetZoom = 1f,
+            startScreenCx = 120f,
+            startScreenCy = 180f,
+            startScreenW = 140f,
+            startScreenH = 196f,
+            targetScreenCx = 230f,
+            targetScreenCy = 330f,
+            targetUncroppedW = 300f,
+            targetUncroppedH = 420f,
+        )
+        val palette = sampleLightPalettes().first()
+        composeRule.setContent {
+            val textMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+            val restingTitleLayout = androidx.compose.runtime.remember {
+                textMeasurer.measure(
+                    text = book.title,
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp),
+                    ),
+                )
+            }
+            val restingGeom = androidx.compose.runtime.remember(restingTitleLayout) {
+                com.squartor.reader.ui.screens.RestingPosterLabelGeometry(
+                    titleLeft = 56f,
+                    titleTop = 210f,
+                    titleWidth = restingTitleLayout.size.width.toFloat().coerceAtLeast(24f),
+                    titleHeight = restingTitleLayout.size.height.toFloat().coerceAtLeast(14f),
+                    titleLayout = restingTitleLayout,
+                    textScale = 1f,
+                    restingAlpha = 1f,
+                    hasSub = true,
+                    subLeft = 56f,
+                    subTop = 232f,
+                    subWidth = 48f,
+                    subHeight = 14f,
+                )
+            }
+            CompositionLocalProvider(LocalReadingStyle provides ReadingStyle()) {
+                Box(modifier = Modifier.size(480.dp, 800.dp)) {
+                    com.squartor.reader.ui.screens.FocusedTileOnCoverHud(
+                        focus = focus,
+                        restingLabelGeom = restingGeom,
+                        targetLeftPx = 80f,
+                        targetTopPx = 120f,
+                        targetWidthPx = 300f,
+                        targetHeightPx = 420f,
+                        focusProgressProvider = { 1f },
+                        interactive = true,
+                        slotAlphaProvider = { 1f },
+                        palette = palette,
+                        onDismiss = {},
+                        onOpenBook = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val titleBounds = composeRule.onNodeWithText("示例无封面轻小说标题").fetchSemanticsNode().boundsInRoot
+        val durationBounds = composeRule.onNodeWithText("35分钟").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "One-shot morph title must resolve cardRootCoordsRef regardless of child-before-parent onPlaced order and translate into focused card (actual=$titleBounds)",
+            titleBounds.left > 80f && titleBounds.top > 250f,
+        )
+        assertTrue(
+            "One-shot morph duration must resolve cardRootCoordsRef regardless of child-before-parent onPlaced order and translate into focused card (actual=$durationBounds)",
+            durationBounds.left > 80f && durationBounds.top > 280f,
+        )
+
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val statsHudSrc = java.io.File(root, "ui/screens/StatsPosterWallHud.kt").readText()
+        val flightSrc = java.io.File(root, "ui/screens/OnlineComicDetailFlightOverlays.kt").readText()
+
+        // 1. FocusedTileOnCoverHud must synchronize title/duration local rects regardless of Compose
+        //    child-before-parent onPlaced ordering and expose a snapshot revision read by graphicsLayer/Canvas.
+        assertTrue(
+            "StatsPosterWallHud must track child LayoutCoordinates and recompute local rects on parent onPlaced",
+            statsHudSrc.contains("val titleCoordsRef =") &&
+                statsHudSrc.contains("val durationCoordsRef =") &&
+                statsHudSrc.contains("var layoutGeomRevision by") &&
+                statsHudSrc.contains("fun syncPlacedRects()") &&
+                statsHudSrc.contains("cardRootCoordsRef[0] = it\n                        syncPlacedRects()"),
+        )
+        assertTrue(
+            "StatsPosterWallHud one-shot morph layer must align sub-pixel targetLeftPx/targetTopPx with settled HUD",
+            statsHudSrc.contains("val endX = targetLeftPx + endLocal.left") &&
+                statsHudSrc.contains("val endY = targetTopPx + endLocal.top"),
+        )
+
+        // 2. Coverless StatsPosterTile Online Detail flight must render ONLY the single StatsTypographicCoverCache
+        //    image (no stacked scaled UnifiedTypographicBookCover causing double-text ghosting during close).
+        val statsTypoBranch = flightSrc
+            .substringAfter("if (statsPosterTypoBitmap != null) {")
+            .substringBefore("} else {")
+        assertTrue(
+            "StatsPosterTile coverless flight branch must draw statsPosterTypoBitmap with upper-third alignment",
+            statsTypoBranch.contains("bitmap = statsPosterTypoBitmap") &&
+                statsTypoBranch.contains("BiasAlignment(0f, -0.64f)"),
+        )
+        assertFalse(
+            "StatsPosterTile coverless flight branch must not stack a second scaled UnifiedTypographicBookCover over statsPosterTypoBitmap",
+            statsTypoBranch.contains("UnifiedTypographicBookCover"),
+        )
+    }
 }

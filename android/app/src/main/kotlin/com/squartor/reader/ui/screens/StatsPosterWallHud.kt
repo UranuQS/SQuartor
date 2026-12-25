@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -351,9 +352,34 @@ internal fun FocusedTileOnCoverHud(
     val settledLeftPx = targetLeftPx.roundToInt().toFloat()
     val settledTopPx = targetTopPx.roundToInt().toFloat()
     val cardRootCoordsRef = remember(focus.tile.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val titleCoordsRef = remember(focus.tile.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val durationCoordsRef = remember(focus.tile.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val titleLocalRectRef = remember(focus.tile.id) { arrayOfNulls<Rect>(1) }
     val durationLocalRectRef = remember(focus.tile.id) { arrayOfNulls<Rect>(1) }
     val targetTitleLayoutRef = remember(focus.tile.id) { arrayOfNulls<TextLayoutResult>(1) }
+    var layoutGeomRevision by remember(focus.tile.id) { mutableIntStateOf(0) }
+
+    fun syncPlacedRects() {
+        val root = cardRootCoordsRef[0]?.takeIf { it.isAttached } ?: return
+        var changed = false
+        titleCoordsRef[0]?.takeIf { it.isAttached }?.let { coords ->
+            val rect = root.localBoundingBoxOf(coords, clipBounds = false)
+            if (titleLocalRectRef[0] != rect) {
+                titleLocalRectRef[0] = rect
+                changed = true
+            }
+        }
+        durationCoordsRef[0]?.takeIf { it.isAttached }?.let { coords ->
+            val rect = root.localBoundingBoxOf(coords, clipBounds = false)
+            if (durationLocalRectRef[0] != rect) {
+                durationLocalRectRef[0] = rect
+                changed = true
+            }
+        }
+        if (changed) {
+            layoutGeomRevision += 1
+        }
+    }
 
     val morphTitle = restingLabelGeom != null
     val morphDuration = restingLabelGeom != null && restingLabelGeom.hasSub
@@ -387,7 +413,10 @@ internal fun FocusedTileOnCoverHud(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .onPlaced { cardRootCoordsRef[0] = it }
+                    .onPlaced {
+                        cardRootCoordsRef[0] = it
+                        syncPlacedRects()
+                    }
                     .padding(16.dp),
             ) {
                 StatsFocusedCardHudOverlayContent(
@@ -402,17 +431,18 @@ internal fun FocusedTileOnCoverHud(
                     hideMorphingTitle = morphTitle,
                     hideMorphingDuration = morphDuration,
                     onTitlePlaced = { coords ->
-                        cardRootCoordsRef[0]?.takeIf { it.isAttached }?.let { root ->
-                            titleLocalRectRef[0] = root.localBoundingBoxOf(coords, clipBounds = false)
-                        }
+                        titleCoordsRef[0] = coords
+                        syncPlacedRects()
                     },
                     onTitleTextLayout = { result ->
-                        targetTitleLayoutRef[0] = result
+                        if (targetTitleLayoutRef[0] != result) {
+                            targetTitleLayoutRef[0] = result
+                            layoutGeomRevision += 1
+                        }
                     },
                     onDurationPlaced = { coords ->
-                        cardRootCoordsRef[0]?.takeIf { it.isAttached }?.let { root ->
-                            durationLocalRectRef[0] = root.localBoundingBoxOf(coords, clipBounds = false)
-                        }
+                        durationCoordsRef[0] = coords
+                        syncPlacedRects()
                     },
                     onDismiss = onDismiss,
                     onOpenBook = {
@@ -439,6 +469,7 @@ internal fun FocusedTileOnCoverHud(
         if (restingLabelGeom != null) {
             // Outgoing resting TextLayoutResult — ONLY renders mid-flight when line wrapping differs.
             Canvas(modifier = Modifier.fillMaxSize()) {
+                if (layoutGeomRevision < 0) return@Canvas
                 val endLocal = titleLocalRectRef[0] ?: return@Canvas
                 val targetLayout = targetTitleLayoutRef[0] ?: return@Canvas
                 if (hasIdenticalLineBreaks(restingLabelGeom.titleLayout, targetLayout)) return@Canvas
@@ -451,8 +482,8 @@ internal fun FocusedTileOnCoverHud(
 
                 val startX = restingLabelGeom.titleLeft
                 val startBottomY = restingLabelGeom.titleTop + restingLabelGeom.titleHeight
-                val endX = settledLeftPx + endLocal.left
-                val endBottomY = settledTopPx + endLocal.bottom
+                val endX = targetLeftPx + endLocal.left
+                val endBottomY = targetTopPx + endLocal.bottom
                 val startLineH = (restingLabelGeom.titleHeight / restingLines).coerceAtLeast(1f)
                 val endLineH = (endLocal.height / targetLines).coerceAtLeast(1f)
                 val outEndScale = restingLabelGeom.textScale * (endLineH / startLineH).coerceIn(0.6f, 2.5f)
@@ -489,6 +520,7 @@ internal fun FocusedTileOnCoverHud(
                 modifier = Modifier
                     .widthIn(max = innerMaxWidthDp)
                     .graphicsLayer {
+                        if (layoutGeomRevision < 0) return@graphicsLayer
                         val endLocal = titleLocalRectRef[0]
                         val targetLayout = targetTitleLayoutRef[0]
                         if (endLocal == null || targetLayout == null) {
@@ -497,8 +529,8 @@ internal fun FocusedTileOnCoverHud(
                         }
                         val t = focusProgressProvider().coerceIn(0f, 1f)
                         val slotA = slotAlphaProvider().coerceIn(0f, 1f)
-                        val endX = settledLeftPx + endLocal.left
-                        val endY = settledTopPx + endLocal.top
+                        val endX = targetLeftPx + endLocal.left
+                        val endY = targetTopPx + endLocal.top
                         val endW = endLocal.width.coerceAtLeast(1f)
                         val endH = endLocal.height.coerceAtLeast(1f)
                         val identicalBreaks = hasIdenticalLineBreaks(restingLabelGeom.titleLayout, targetLayout)
@@ -551,6 +583,7 @@ internal fun FocusedTileOnCoverHud(
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 modifier = Modifier.graphicsLayer {
+                    if (layoutGeomRevision < 0) return@graphicsLayer
                     val endLocal = durationLocalRectRef[0]
                     if (endLocal == null) {
                         alpha = 0f
@@ -558,8 +591,8 @@ internal fun FocusedTileOnCoverHud(
                     }
                     val t = focusProgressProvider().coerceIn(0f, 1f)
                     val slotA = slotAlphaProvider().coerceIn(0f, 1f)
-                    val endX = settledLeftPx + endLocal.left
-                    val endY = settledTopPx + endLocal.top
+                    val endX = targetLeftPx + endLocal.left
+                    val endY = targetTopPx + endLocal.top
                     val endW = endLocal.width.coerceAtLeast(1f)
                     val endH = endLocal.height.coerceAtLeast(1f)
                     val startScale = (restingLabelGeom.subWidth / endW).coerceIn(0.25f, 2.0f)
