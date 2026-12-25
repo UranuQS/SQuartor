@@ -2193,29 +2193,30 @@ private fun MiniDockGlassShellLayer(
                                     val lf = evalEffectiveLightFrac()
                                     val shellIsLight = latestShellAppIsLight
                                     val lum = posterBotLuminanceState?.value ?: (if (lf > 0.5f) 0.84f else 0.28f)
-                                    val photoVeil = if (photoW > 0.004f) {
+                                    val photoVeilRaw = if (photoW > 0.004f) {
                                         val rawBoost = if (!shellIsLight) ((lum - 0.28f) / 0.38f).coerceIn(0f, 1f) else 0f
                                         val smoothBoost = rawBoost * rawBoost * (3f - 2f * rawBoost)
-                                        val raw = Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+                                        Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
                                             appIsLight = shellIsLight,
                                             blurLevel = blurLevel,
                                             lightFrac = lf,
                                             luminance = lum,
                                             standaloneBoostFrac = smoothBoost,
+                                            lightPhotoFrost = shellIsLight,
                                         )
-                                        raw.copy(alpha = (raw.alpha * photoW).coerceIn(0f, 0.90f))
                                     } else {
                                         Color.Transparent
                                     }
-                                    val cleanLightVeil = if (shellIsLight && cleanW > 0.004f) {
-                                        Color.White.copy(alpha = (MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA * cleanW).coerceIn(0f, 0.30f))
+                                    val cleanLightBase = if (shellIsLight) {
+                                        Color.White.copy(alpha = MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA.coerceIn(0f, 0.30f))
                                     } else {
                                         Color.Transparent
                                     }
                                     when {
-                                        photoVeil.alpha <= 0.003f -> cleanLightVeil
-                                        cleanLightVeil.alpha <= 0.003f -> photoVeil
-                                        else -> premulLerpColor(cleanLightVeil, photoVeil, photoW)
+                                        photoW <= 0.004f -> cleanLightBase
+                                        cleanW <= 0.004f -> photoVeilRaw.copy(alpha = photoVeilRaw.alpha.coerceIn(0f, 0.90f))
+                                        shellIsLight -> premulLerpColor(cleanLightBase, photoVeilRaw, photoW)
+                                        else -> photoVeilRaw.copy(alpha = (photoVeilRaw.alpha * photoW).coerceIn(0f, 0.90f))
                                     }
                                 },
                                 fallbackColorProvider = {
@@ -2228,7 +2229,13 @@ private fun MiniDockGlassShellLayer(
                                 },
                                 fallbackBorderColor = fallbackBorderColor,
                                 suspended = false,
-                                shadowScaleProvider = { 1f },
+                                shadowScaleProvider = {
+                                    if (latestShellAppIsLight) {
+                                        lerp(1f, 1.5f, evalPhotoWallWeight().coerceIn(0f, 1f))
+                                    } else {
+                                        1f
+                                    }
+                                },
                                 pillVisibleProvider = { evalDiscoveryPopoverVis() > 0.5f },
                                 pressGlowProvider = { pillW, pillH, pillCx, pillCy, orbCx, orbCy, orbHalf ->
                                     val isDisc = settledModeState.value == UnifiedMiniDockMode.Discovery

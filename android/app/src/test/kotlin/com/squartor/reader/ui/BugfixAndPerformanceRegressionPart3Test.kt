@@ -7168,4 +7168,63 @@ class BugfixAndPerformanceRegressionPart3Test {
                 libraryHandlersSrc.contains("snapshotLocalDeletedBookmarkTombstones()"),
         )
     }
+
+    @Test
+    fun wave55_statsPosterWallLightModeUnifiedMilkyFrostedGlassPlanB() {
+        // 1. Plan B milky-frosted light veil math: stays crisp porcelain white, deepens smoothly over dark covers,
+        //    and guards low blur while leaving clean white canvas (`lightPhotoFrost = false`) zero-chalky.
+        val overDark = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeLightPhotoWallFrostedVeilColor(
+            blurLevel = 0.5f,
+            luminance = 0.10f,
+        )
+        val overMid = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeLightPhotoWallFrostedVeilColor(
+            blurLevel = 0.5f,
+            luminance = 0.42f,
+        )
+        val overBright = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeLightPhotoWallFrostedVeilColor(
+            blurLevel = 0.5f,
+            luminance = 0.90f,
+        )
+        val lowBlur = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeLightPhotoWallFrostedVeilColor(
+            blurLevel = 0.0f,
+            luminance = 0.42f,
+        )
+        assertTrue("Milky frosted veil must stay luminous near-white", overDark.red > 0.95f && overDark.green > 0.96f && overDark.blue > 0.98f)
+        assertTrue("Frost alpha must deepen over darker covers (${overDark.alpha} > ${overMid.alpha} > ${overBright.alpha})", overDark.alpha > overMid.alpha && overMid.alpha > overBright.alpha)
+        assertTrue("Low blur must boost frost guard (${lowBlur.alpha} > ${overMid.alpha})", lowBlur.alpha > overMid.alpha)
+        assertTrue("Frost alpha must stay within balanced translucent bounds", overBright.alpha in 0.46f..0.60f && overDark.alpha in 0.62f..0.72f)
+
+        val viaAdaptive = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+            appIsLight = true,
+            blurLevel = 0.5f,
+            lightFrac = 1f,
+            luminance = 0.25f,
+            lightPhotoFrost = true,
+        )
+        assertTrue("Adaptive veil with lightPhotoFrost=true must emit milky light frost in Light Mode", viaAdaptive.red > 0.95f && viaAdaptive.alpha >= 0.60f)
+
+        // 2. Source contracts: Light Mode Stats PosterWall keeps unified Light polarity, zero edge fog,
+        //    and feeds lightPhotoFrost into TopLeft, TopRight, MiniDock, and MainDock.
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val statsSrc = java.io.File(root, "ui/screens/StatsScreen.kt").readText()
+        val themeHelperSrc = java.io.File(root, "MainThemeAppearanceHelpers.kt").readText()
+        val topLeftSrc = java.io.File(root, "MainTopLeftCapsule.kt").readText()
+        val topRightSrc = java.io.File(root, "MainTopRightCapsule.kt").readText()
+        val miniDockSrc = java.io.File(root, "ui/screens/FloatingBottomMiniDock.kt").readText()
+        val dockSrc = java.io.File(root, "ui/glass/LiquidNavigationDock.kt").readText()
+        assertTrue(
+            "StatsScreen must keep Light Mode capsules unified Light (no forced dark flip) and zero black top scrim",
+            statsSrc.contains("val effectiveTopIsLight = palette.isLight") &&
+                statsSrc.contains("val effectiveMiniDockIsLight = palette.isLight") &&
+                statsSrc.contains("adaptiveChromeHost.dockIsLightOverrideState.value = if (palette.isLight) null else false") &&
+                themeHelperSrc.contains("isLight -> 0f // Plan B: zero edge fog over full-bleed Light PosterWall covers"),
+        )
+        assertTrue(
+            "All 4 chrome glass surfaces must pass lightPhotoFrost on Light Mode Stats PosterWall",
+            topLeftSrc.contains("lightPhotoFrost = isLight") &&
+                topRightSrc.contains("lightPhotoFrost = isLight") &&
+                miniDockSrc.contains("lightPhotoFrost = shellIsLight") &&
+                dockSrc.contains("lightPhotoFrost = appIsLight"),
+        )
+    }
 }

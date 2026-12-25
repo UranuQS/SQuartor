@@ -13,7 +13,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -251,16 +250,14 @@ internal fun BoxScope.StatsScreenOverlays(
             .align(Alignment.TopCenter)
             .padding(top = topInset + if (isPureAllShowcase) 16.dp else 72.dp),
     ) {
-        val noticeBg = Color(0xE6161822)
-        val noticeBorder = Color.White.copy(alpha = 0.16f)
-        val noticeInk = Color.White.copy(alpha = 0.92f)
+        val noticeBg = if (effectiveTopIsLight) Color(0xF0F8FAFE) else Color(0xE6161822)
+        val noticeInk = if (effectiveTopIsLight) Color(0xFF151720) else Color.White.copy(alpha = 0.92f)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .clip(CircleShape)
                 .background(noticeBg)
-                .border(0.6.dp, noticeBorder, CircleShape)
                 .padding(horizontal = 13.dp, vertical = 6.dp),
         ) {
             Icon(
@@ -287,16 +284,17 @@ internal fun BoxScope.StatsScreenOverlays(
             .align(Alignment.TopCenter)
             .padding(top = topInset + 76.dp),
     ) {
+        val toastBg = if (effectiveTopIsLight) Color(0xF2F8FAFE) else Color(0xE816171E)
+        val toastInk = if (effectiveTopIsLight) Color(0xFF151720) else Color.White
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(Color(0xE816171E))
-                .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                .background(toastBg)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             Text(
                 text = posterFeedbackToast.orEmpty(),
-                color = Color.White,
+                color = toastInk,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
             )

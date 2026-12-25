@@ -85,6 +85,22 @@ class StatsAdaptiveChromeHost {
  * - Deepens soft outer shadow on bright white backgrounds so light glass pills stay crisply lifted.
  */
 internal object Ios26AdaptiveGlassPhysics {
+    fun computeLightPhotoWallFrostedVeilColor(
+        blurLevel: Float,
+        luminance: Float,
+    ): Color {
+        val b = blurLevel.coerceIn(0f, 1f)
+        val lum = if (luminance >= 0f) luminance.coerceIn(0f, 1f) else 0.40f
+        // Plan B (Light Mode full-bleed PosterWall without edge white-fog):
+        // Keep all capsules unified Light Liquid Glass with adaptive milky-frosted backing
+        // driven by per-zone cover luminance so dark ink stays crisp over both pure-black
+        // and vivid covers while preserving curved-bevel refraction and specular highlights.
+        val darkPressure = ((0.78f - lum) / 0.70f).coerceIn(0f, 1f)
+        val lowBlurGuard = (1f - b) * 0.08f
+        val alpha = (0.48f + darkPressure * 0.18f + lowBlurGuard).coerceIn(0.46f, 0.72f)
+        return Color(0xFFF8FAFE).copy(alpha = alpha)
+    }
+
     fun computeAdaptiveVeilColor(
         appIsLight: Boolean,
         blurLevel: Float,
@@ -92,6 +108,7 @@ internal object Ios26AdaptiveGlassPhysics {
         luminance: Float,
         standaloneNeutralVitro: Boolean = false,
         standaloneBoostFrac: Float = if (standaloneNeutralVitro) 1f else 0f,
+        lightPhotoFrost: Boolean = false,
     ): Color {
         val lf = lightFrac.coerceIn(0f, 1f)
         val b = blurLevel.coerceIn(0f, 1f)
@@ -108,11 +125,21 @@ internal object Ios26AdaptiveGlassPhysics {
         val effectiveBoost = if (appIsLight) 1f else standaloneBoostFrac.coerceIn(0f, 1f)
         val darkAlpha = baseDarkAlpha + (standaloneDarkAlpha - baseDarkAlpha) * effectiveBoost
 
-        // Unified Light Glass (predominantly bright white canvas): stay crystal clear with zero chalky milk.
-        // In Light Mode, clean AGSL glass already provides its luminous porcelain tone, so transitioning
-        // between smoked dark veil (`lf = 0`) and clean light glass (`lf = 1`) must purely fade smoked
-        // dark alpha rather than mixing straight-RGB white milk into dark charcoal (which caused milky gray fog).
+        // Unified Light Glass:
+        // - Over full-bleed PosterWall (`lightPhotoFrost = true`): emit adaptive milky-frosted
+        //   light glass (`computeLightPhotoWallFrostedVeilColor`) so Light Mode keeps 100% unified
+        //   light polarity with zero edge white-fog covering the poster artwork.
+        // - On clean white canvas (`lightPhotoFrost = false`): stay crystal clear with zero chalky milk.
         if (appIsLight) {
+            if (lightPhotoFrost && lf > 0.002f) {
+                val frostedLight = computeLightPhotoWallFrostedVeilColor(
+                    blurLevel = b,
+                    luminance = lum,
+                )
+                if (lf >= 0.998f) return frostedLight
+                val darkVeil = Color(0xFF191D2A).copy(alpha = darkAlpha)
+                return com.squartor.reader.ui.glass.premulLerpColor(darkVeil, frostedLight, lf)
+            }
             val darkVeilA = (darkAlpha * (1f - lf)).coerceIn(0f, 0.85f)
             return if (darkVeilA > 0.002f) {
                 Color(0xFF191D2A).copy(alpha = darkVeilA)

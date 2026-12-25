@@ -1656,6 +1656,7 @@ fun LiquidNavigationDock(
                                         blurLevel = blurLevel,
                                         darkFrac = df,
                                         luminance = effectiveLum,
+                                        lightPhotoFrost = appIsLight,
                                     )
                                     raw.copy(alpha = (raw.alpha * photoVeilWeight).coerceIn(0f, 0.92f))
                                 } else {
@@ -1666,7 +1667,13 @@ fun LiquidNavigationDock(
                             fallbackColorProvider = { resolveAdaptiveDockFallbackBg(darkSurfaceFracState.value) },
                             fallbackBorderColor = fallbackBorderColor,
                             suspended = isBackgroundGlassSuspended,
-                            shadowScaleProvider = { 1f },
+                            shadowScaleProvider = {
+                                if (appIsLight) {
+                                    1f + 0.5f * adaptiveLumWeightState.value.coerceIn(0f, 1f)
+                                } else {
+                                    1f
+                                }
+                            },
                             pressGlowProvider = { pillW, pillH, pillCx, pillCy, orbCx, orbCy, orbHalf ->
                                 val pGlow = glow.value.coerceIn(0f, 1f)
                                 val oGlow = orbGlow.value.coerceIn(0f, 1f)

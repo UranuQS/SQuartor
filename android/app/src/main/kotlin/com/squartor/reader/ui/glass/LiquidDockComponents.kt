@@ -131,6 +131,7 @@ internal fun resolveAdaptiveDockVeilColor(
     blurLevel: Float,
     darkFrac: Float,
     luminance: Float = -1f,
+    lightPhotoFrost: Boolean = false,
 ): Color {
     val df = darkFrac.coerceIn(0f, 1f)
     if (luminance >= 0f) {
@@ -144,6 +145,7 @@ internal fun resolveAdaptiveDockVeilColor(
             lightFrac = 1f - df,
             luminance = luminance,
             standaloneBoostFrac = smoothBoost,
+            lightPhotoFrost = lightPhotoFrost,
         )
     }
     return if (appIsLight) {

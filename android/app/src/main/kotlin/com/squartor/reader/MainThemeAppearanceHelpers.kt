@@ -133,14 +133,19 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
             val annAlpha = if (isLight) VITRO_LIGHT_SCROLL_EDGE_STRENGTH else 0.72f
             val annExtra = if (isLight) VITRO_LIGHT_TOP_BAR_EXTRA_DP else 16f
             val annBg = if (isLight) palette.background else DarkCoolEdgeBlack
-            val posterActive = statsAdaptiveChromeHost.statusBarIsLightOverrideState.value == false ||
+            val posterActive = statsAdaptiveChromeHost.hasPosterWallContentState.value ||
+                statsAdaptiveChromeHost.statusBarIsLightOverrideState.value == false ||
                 statsAdaptiveChromeHost.dockZoneLuminanceState.floatValue >= 0f
-            val posterColor = if (posterActive) Color.Black else annBg
-            val posterAlpha = if (posterActive) 0.45f else annAlpha
+            val posterColor = if (posterActive && !isLight) Color.Black else annBg
+            val posterAlpha = when {
+                !posterActive -> annAlpha
+                isLight -> 0f // Plan B: zero edge fog over full-bleed Light PosterWall covers
+                else -> 0.45f
+            }
             TabStatusScrimSpec(
                 color = lerpColor(posterColor, annBg, flipP),
                 peakAlpha = lerp(posterAlpha, annAlpha, flipP),
-                extraFadeDp = lerp(24f, annExtra, flipP),
+                extraFadeDp = lerp(if (isLight && posterActive) 14f else 24f, annExtra, flipP),
                 useVitroLightEase = isLight && (!posterActive || flipP > 0.5f),
             )
         }

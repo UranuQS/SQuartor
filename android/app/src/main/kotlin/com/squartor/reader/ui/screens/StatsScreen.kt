@@ -282,7 +282,7 @@ fun StatsScreen(
     // Single unified light/dark chrome polarity across ALL 3 Stats chrome bars
     // (Top Bar + Status Bar, Bottom Mini-Dock, Bottom Main Dock & opened Dashboard/Export popovers)
     // so the top, middle, and bottom chrome NEVER split into jarring mixed light/dark states!
-    var unifiedChromeIsLight by remember(palette.isLight) { mutableStateOf(false) }
+    var unifiedChromeIsLight by remember(palette.isLight) { mutableStateOf(palette.isLight) }
     val topZoneLumState = remember { mutableFloatStateOf(0.25f) }
     val miniDockZoneLumState = remember { mutableFloatStateOf(0.25f) }
     val mainDockZoneLumState = remember { mutableFloatStateOf(0.25f) }
@@ -638,25 +638,47 @@ fun StatsScreen(
         }
     }
 
-    // Plan 5B (Apple Photos full-bleed poster wall rule):
-    // Whenever full-bleed PosterWall covers are displayed, lock Top Chrome, Mini-Dock, Main Dock, Status Bar &
-    // Dashboard sheet to refined Dark Smoked Liquid Glass (100% legible over bright anime artwork).
-    // Empty PosterWall AND AnnotationsWall follow system Light/Dark polarity cleanly across all 3 material tiers.
-    LaunchedEffect(adaptiveChromeHost, activeUnits.isEmpty(), isCameraFocused, style.statsEchoCoverFilter) {
+    // Plan B (Light Mode unified milky-frosted Liquid Glass without edge white-fog):
+    // - Light Mode keeps Top Chrome, Mini-Dock, Main Dock & Export popover strictly Light Liquid Glass
+    //   (zero jarring dark-polarity inversion when swiping Shelf/Home/Settings <-> Stats), while
+    //   publishing live per-zone luminance to drive adaptive milky-frosted backing and status-bar ink.
+    // - Dark Mode retains sleek Dark Smoked Liquid Glass over full-bleed covers.
+    // - Empty PosterWall & AnnotationsWall follow system Light/Dark polarity cleanly.
+    LaunchedEffect(adaptiveChromeHost, palette.isLight, activeUnits.isEmpty(), isCameraFocused, style.statsEchoCoverFilter) {
         val defaultWallLum = if (style.statsEchoCoverFilter == com.squartor.reader.model.StatsEchoCoverFilter.mangaBw) 0.46f else 0.34f
+        var latchedLightStatusBar: Boolean? = null
         snapshotFlow {
             val vis = resolvedIsVisibleState.value
             val fp = adaptiveChromeHost?.wallFlipProgressState?.floatValue
             val statusBackFace = fp?.let { it >= 0.92f } ?: isAnnotationsWall
             val dockBackFace = fp?.let { it >= 0.15f } ?: isAnnotationsWall
-            Triple(vis, statusBackFace, dockBackFace)
-        }.distinctUntilChanged().collect { (vis, statusBackFace, dockBackFace) ->
+            val topLumNow = if (palette.isLight && vis && activeUnits.isNotEmpty() && !statusBackFace) {
+                topZoneLumState.floatValue
+            } else {
+                -1f
+            }
+            val nextStatusLight = if (topLumNow >= 0f) {
+                when {
+                    topLumNow < 0.40f -> false
+                    topLumNow > 0.48f -> true
+                    else -> latchedLightStatusBar ?: (topLumNow >= 0.44f)
+                }.also { latchedLightStatusBar = it }
+            } else {
+                latchedLightStatusBar = null
+                null
+            }
+            Triple(vis to nextStatusLight, statusBackFace, dockBackFace)
+        }.distinctUntilChanged().collect { (visAndStatus, statusBackFace, dockBackFace) ->
+            val (vis, adaptiveLightStatus) = visAndStatus
             if (adaptiveChromeHost != null) {
                 val posterWallActive = vis && activeUnits.isNotEmpty()
-                adaptiveChromeHost.statusBarIsLightOverrideState.value =
-                    if (posterWallActive && !statusBackFace) false else null
+                adaptiveChromeHost.statusBarIsLightOverrideState.value = if (posterWallActive && !statusBackFace) {
+                    if (palette.isLight) adaptiveLightStatus else false
+                } else {
+                    null
+                }
                 if (posterWallActive && !dockBackFace) {
-                    adaptiveChromeHost.dockIsLightOverrideState.value = false
+                    adaptiveChromeHost.dockIsLightOverrideState.value = if (palette.isLight) null else false
                     if (adaptiveChromeHost.dockZoneLuminanceState.floatValue < 0f) {
                         adaptiveChromeHost.dockZoneLuminanceState.floatValue = defaultWallLum
                     }
@@ -889,37 +911,35 @@ fun StatsScreen(
         }
     }
 
-    val effectiveTopIsLight = if (isStatsBackVisualActive || activeUnits.isEmpty()) {
-        palette.isLight
-    } else {
-        false
-    }
-    // Keep Mini-Dock poster polarity steady throughout the flip while `evalPhotoWallWeight()` smoothly crossfades 1 -> 0.
-    val effectiveMiniDockIsLight = if (activeUnits.isEmpty()) {
-        palette.isLight
-    } else {
-        false
-    }
+    val effectiveTopIsLight = palette.isLight
+    // Keep Mini-Dock polarity aligned with app Light/Dark theme across both PosterWall & AnnotationsWall.
+    val effectiveMiniDockIsLight = palette.isLight
+    val isLightPosterWallNow = palette.isLight && !isStatsBackVisualActive && activeUnits.isNotEmpty()
     val topGlassPalette = remember(palette, effectiveTopIsLight) {
         buildAdaptiveGlassPalette(palette, effectiveTopIsLight)
     }
     val miniDockGlassPalette = topGlassPalette
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
     val liveTopLum = sharedTopChromeHost?.tab2TopLumState?.floatValue ?: topZoneLumState.floatValue
-    val restingStatsVeil = if (!effectiveTopIsLight) {
-        val rawBoost = if (!palette.isLight) ((liveTopLum - 0.28f) / 0.38f).coerceIn(0f, 1f) else 0f
-        val smoothBoost = rawBoost * rawBoost * (3f - 2f * rawBoost)
-        Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
-            appIsLight = palette.isLight,
+    val restingStatsVeil = when {
+        !effectiveTopIsLight -> {
+            val rawBoost = if (!palette.isLight) ((liveTopLum - 0.28f) / 0.38f).coerceIn(0f, 1f) else 0f
+            val smoothBoost = rawBoost * rawBoost * (3f - 2f * rawBoost)
+            Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+                appIsLight = palette.isLight,
+                blurLevel = blurLevel,
+                lightFrac = 0f,
+                luminance = liveTopLum,
+                standaloneBoostFrac = smoothBoost,
+            )
+        }
+        isLightPosterWallNow -> Ios26AdaptiveGlassPhysics.computeLightPhotoWallFrostedVeilColor(
             blurLevel = blurLevel,
-            lightFrac = 0f,
             luminance = liveTopLum,
-            standaloneBoostFrac = smoothBoost,
         )
-    } else {
-        Color.Transparent
+        else -> Color.Transparent
     }
-    val restingStatsCapsuleTint = if (!effectiveTopIsLight && restingStatsVeil.alpha > 0.005f) {
+    val restingStatsCapsuleTint = if (restingStatsVeil.alpha > 0.005f) {
         com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
             appIsLight = effectiveTopIsLight,
             blurLevel = blurLevel,
@@ -929,8 +949,6 @@ fun StatsScreen(
         Color.Unspecified
     }
     val exportPopoverPalette = remember(topGlassPalette, effectiveTopIsLight) {
-        // Match the resting top capsule's AGSL dark-glass polarity (`darkPaperOverride = true` on Poster Wall)
-        // so specular, brightness, and outer shadow align 1:1 on open/close handoff.
         if (!effectiveTopIsLight) {
             topGlassPalette.copy(
                 text = Color.White,
@@ -940,14 +958,18 @@ fun StatsScreen(
             topGlassPalette
         }
     }
-    val exportPopoverGlassTint = if (!effectiveTopIsLight) {
-        com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
+    val exportPopoverGlassTint = when {
+        !effectiveTopIsLight -> com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
             appIsLight = effectiveTopIsLight,
             blurLevel = blurLevel,
             veilColor = Color(0xFF191D2A).copy(alpha = (restingStatsVeil.alpha + 0.18f).coerceIn(0.48f, 0.72f)),
         )
-    } else {
-        Color.Unspecified
+        isLightPosterWallNow -> com.squartor.reader.ui.glass.composeChromeVeilAnchorTint(
+            appIsLight = true,
+            blurLevel = blurLevel,
+            veilColor = Color(0xFFF8FAFE).copy(alpha = (restingStatsVeil.alpha + 0.14f).coerceIn(0.64f, 0.84f)),
+        )
+        else -> Color.Unspecified
     }
     // Panel glass tint animation is scoped strictly inside Layer 2b when the Dashboard sheet is active,
     // preventing 240ms (160+ frames) of full 1,556-line StatsScreen recompositions on every wall flip.
@@ -1330,8 +1352,8 @@ fun StatsScreen(
                 targetTopZoneLumState.floatValue = topLum
                 targetMiniDockZoneLumState.floatValue = miniLum
                 targetMainDockZoneLumState.floatValue = dockLum
-                if (unifiedChromeIsLight) {
-                    unifiedChromeIsLight = false
+                if (unifiedChromeIsLight != palette.isLight) {
+                    unifiedChromeIsLight = palette.isLight
                 }
             }
         }
@@ -1766,7 +1788,7 @@ fun StatsScreen(
         // (hidden cleanly on AnnotationsWall and when root MainUnifiedStatusBarEdgeVeilHost owns the status scrim)
         val rootHandlesStatusBarScrim = com.squartor.reader.ui.glass.LocalRootHandlesStatusBarScrim.current
         val topStatusCushionAlpha by animateFloatAsState(
-            targetValue = if (!rootHandlesStatusBarScrim && !isAnnotationsWall && activeUnits.isNotEmpty()) 1f else 0f,
+            targetValue = if (!rootHandlesStatusBarScrim && !palette.isLight && !isAnnotationsWall && activeUnits.isNotEmpty()) 1f else 0f,
             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
             label = "statsTopStatusCushion",
         )

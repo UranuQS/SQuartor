@@ -1320,7 +1320,7 @@ internal fun SharedTopLeftTitlePill(
                     isInteractive = false,
                     showContrastBorder = false,
                     darkPaperOverride = leftSpotIsDarkState.value,
-                    shadowScale = 1f,
+                    shadowScale = if (isLight && activeChromeTabState.value == 2 && !isStatsBackVisualActive && hasPosterWallContent) 1.5f else 1f,
                     suspendVitroBlur = suspended || leftCapsuleBackdrop == null,
                     showFingerHighlight = false,
                     visibleWidthPxProvider = {
@@ -1756,6 +1756,7 @@ internal fun SharedTopLeftTitlePill(
                                 lightFrac = lf,
                                 luminance = topLum,
                                 standaloneBoostFrac = smoothBoost,
+                                lightPhotoFrost = isLight,
                             )
                             val veilA = (baseVeil.alpha * photoWallOverlayWeight).coerceIn(0f, 0.85f)
                             if (veilA > 0.005f) {

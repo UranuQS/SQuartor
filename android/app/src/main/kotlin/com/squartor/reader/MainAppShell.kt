@@ -158,9 +158,15 @@ internal fun SQuartorRootApp(
     val chromeState = rememberMainChromeAndDockState(
         initialStatsGroupBySeries = style.statsGroupBySeries,
     )
-    LaunchedEffect(style.statsGroupBySeries) {
+    LaunchedEffect(style.statsGroupBySeries, isLight) {
         if (chromeState.sharedTopChromeHost.tab2GroupBySeries != style.statsGroupBySeries) {
             chromeState.sharedTopChromeHost.tab2GroupBySeries = style.statsGroupBySeries
+        }
+        if (chromeState.sharedTopChromeHost.tab2TopIsLight != isLight) {
+            chromeState.sharedTopChromeHost.tab2TopIsLight = isLight
+        }
+        if (chromeState.sharedTopChromeHost.tab2BotIsLight != isLight) {
+            chromeState.sharedTopChromeHost.tab2BotIsLight = isLight
         }
     }
     val tabCoord = chromeState.tabTransitionCoordinator
