@@ -67,7 +67,17 @@
        - **真机双验收（`MEIZU_20` R8 正式包对比 `8c713bb`）**：
          - 首页 → 在线轻小说详情（`1.6s` 同窗）：Janky 帧率 `8.90% (13/146) → 1.69% (4/237)`（**-81%**），`90th 21ms → 12ms (-43%)`，`95th 27ms → 18ms (-33%)`，`99th 42ms → 32ms (-24%)`，`GPU 90th 9ms → 6ms (-33%)`，`Slow issue 13 → 4 (-69%)`；`0.75s` 飞行明细中段 `f#020..f#075` 由 `20.5–25.4ms` 降至 `9.1–10.6ms`（>2× 提速），落位 `26.2ms` 尖峰完全消失；36 帧 `ffmpeg` 拼图逐帧核查 **0 闪现 / 0 重影 / 0 L1→L2 接缝 / 0 压暗 / 0 黑帧**。
          - 发现页 → 漫画详情：Round 1 实测 Janky `10.76% (17) → 2.38% (4)`（**-78%**）、`Slow issue 17 → 3 (-82%)`；Round 2 的发现页 `adoptedIdleL23Only` + 封面取色预检与云存储副标题排版已同步编入已覆装的 R8 正式包（检测到用户已醒来并在手机使用 Antigravity 后立即停操，未抢控屏幕复拍 Round 2 发现页与云存储截图）。
-    - **提交与分支状态**：已按阶段提交至 `main`（含 `94af8e6`、`8c713bb` 与本轮 Wave 52 提交）并执行 `git branch -f ai/gemini main` 对齐，未推送远端。
+    10. **Wave 53 全站离场 `HardwareBitmap` 预烘焙安静窗根治、发现页全金字塔升级与云存储防词内断行（2026-12-25 · 全量 64 套件 / 687 单测全绿 / 0 Kotlin 警告，无缓存全量 R8 Release `24 MB` V2 `40298f47...` 已覆装 `MEIZU_20` `tid=2`）**：
+       - **根治全站 6 条离场 `HardwareBitmap` 预烘焙静默失效**（`MainReaderHeroCoordinator.kt` / `MainReaderHeroTransitions.kt` / `OnlineComicDetailPage.kt` / `ReadingNowScreen.kt` / `ReaderScreen.kt` / `WaterfallCoverBackdropEffect.kt` / `MainTabsHost.kt`）：`atrace` 实锤每次轻点抬手触发 `AppInteractionQuietGate` `750ms` 安静窗，而 6 处离场硬件位图晋升在 `100–500ms` 即直调 `IdleGpuPromoteGate.withLockYieldingFrame` 且未等待安静窗，导致全部静默返回 `null`（详情/阅读器关窗 L1/Sharp 与 `detailTransitionFreezeState.frozenBitmap`、发现页回首页 `flipCache.front.frozenBitmap`、阅读器 HUD `readerPreBlur`、退阅读器后四页 Tab 重暖均失效）。新增 `AppInteractionQuietGate.awaitQuietWhile(stillValid)`（交互打断瞬间零延迟退出，空闲期安静等待 750ms 后平滑晋升），在保留触控即刻中止红线的同时令 6 条管线全量生效。
+       - **发现页全量 `sharp+L1+L2+L3` 闲时金字塔 & 零分配翻转渐变缓存**（`MainReaderHeroTransitions.kt` / `MainSharedTopBarComponents.kt`）：发现页无动态瀑布流，升级为完整 4 层闲时硬件金字塔（起飞零录屏、关窗由已修复的 Phase 1 隐藏占位层重烘杜绝重影）；动态瀑布流首页补齐新鲜 `L1` 预烘焙；`DualFaceBackSheetTransitTopBar` 缓存 `veilBrush` 消除 144Hz 逐帧 `Array(7)` 与 `Brush` 分配。
+       - **云端存储空间三项细分防中文词内断行**（`SettingsSyncSubPages.kt`）：3 项细分自动拆为两行（`共 …\n书籍 … · 封面 … · 字体 …`），并在两字中文词内补齐 `\u2060` 词连接符，根治真机实拍中「字 / 体」跨行拆字。
+       - **真机双验收（`MEIZU_20` R8 正式包对比 `d5f6622`）**：
+         - **首页详情关窗（`B2`）**：`Mid avg 18.1ms (gpu 9.7ms) → 7.2ms (gpu 3.9ms)`（**2.5× 提速**），`p50/90/95/99: 12/16/23/29ms → 7/13/14/17ms`，峰值 `41.2ms (gpu 20.4ms) → 17.7ms (gpu 9.2ms)`（**-57%**）；开窗 `B1` 峰值 `59.2ms → 40.6ms`、`p90 24ms → 19ms`。
+         - **发现页 → 漫画详情（`A1` 1.6s）**：Janky `2.63% (5) → 0.95% (2)`（较 `8c713bb` `10.76%` **-91%**），`GPU 50/90: 9/11ms → 5/7ms`，`Mid avg 13.9ms → 10.4ms`。
+         - **漫画详情回发现页（`A2`）**：Janky `2.80% (3) → 0.93% (1)`，**`p50/90/95/99: 8/11/12/15ms → 5/7/7/9ms`**（锁满 144Hz！），峰值 `41.3ms → 11.6ms`（**-72%**），`Slow issue 3 → 0`。
+         - **阅读器进出（`G1/G2`）与发现页回首页（`D2`）**：阅读器关窗 `Mid avg 16.9ms (gpu 9.5ms) → 10.6ms (gpu 5.6ms)`（**-37%**）、开窗 `p99 48ms → 29ms`；发现页回首页 `Janky 3.40% → 2.53%`、`p95/99: 23/30ms → 16/19ms`。
+         - **逐帧画面验收**：首页进出详情、发现页进出漫画详情、阅读器 Hero 进出三套 36 帧 `ffmpeg` 拼图逐帧核查 **0 闪现 / 0 重影 / 0 黑帧 / 0 压暗**，`logcat` **0 崩溃 / 0 `VerifyError` / 0 `SquartorGpuBaker` 警告**。
+    - **提交与分支状态**：已按阶段提交至 `main`（含 `94af8e6`、`8c713bb`、`d5f6622` 与 Wave 53 提交）并执行 `git branch -f ai/gemini main` 对齐，未推送远端。
 
 ## 2. 本轮已完成里程碑（2026-12-18–19）
 1. **Glasmio 液态玻璃物理与主/小 Dock 光学全面对齐 iOS 26**

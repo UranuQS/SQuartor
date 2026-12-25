@@ -1334,7 +1334,12 @@ fun ReaderScreen(
                     pageStatic &&
                     !readerPreBlur.bakedLayerHardwarePromoted
             }
-            if (!stillIdleForReaderPreBlurPromote()) return@LaunchedEffect
+            if (!com.squartor.reader.AppInteractionQuietGate.awaitQuietWhile(
+                    stillValid = ::stillIdleForReaderPreBlurPromote,
+                )
+            ) {
+                return@LaunchedEffect
+            }
             IdleGpuPromoteGate.withLockYieldingFrame(
                 stillIdle = ::stillIdleForReaderPreBlurPromote,
             ) {

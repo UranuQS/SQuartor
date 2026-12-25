@@ -7046,12 +7046,22 @@ class BugfixAndPerformanceRegressionPart3Test {
         )
         val formattedNoFonts = com.squartor.reader.ui.screens.formatCloudStorageReportSubtitle(reportNoFonts)
         assertTrue("Must contain non-breaking spaces before units", formattedNoFonts.contains("\u00A0MB"))
-        assertTrue("Must keep label and size together with NBSP", formattedNoFonts.contains("共\u00A0") && formattedNoFonts.contains("书籍\u00A0") && formattedNoFonts.contains("封面\u00A0"))
-        assertTrue("Must omit 0-byte fonts category", !formattedNoFonts.contains("字体"))
+        assertTrue(
+            "Must keep CJK labels and sizes atomic with word-joiner + NBSP",
+            formattedNoFonts.contains("共\u00A0") &&
+                formattedNoFonts.contains("书\u2060籍\u00A0") &&
+                formattedNoFonts.contains("封\u2060面\u00A0"),
+        )
+        assertTrue("Must omit 0-byte fonts category", !formattedNoFonts.contains("字"))
 
         val reportWithFonts = reportNoFonts.copy(fontsBytes = 20_132_659L, fontsCount = 2)
         val formattedWithFonts = com.squartor.reader.ui.screens.formatCloudStorageReportSubtitle(reportWithFonts)
-        assertTrue("Must keep fonts label and size together with NBSP", formattedWithFonts.contains("字体\u00A0") && formattedWithFonts.contains("\u00A0MB"))
+        assertTrue(
+            "Must break 3-category report into clean 2-line layout with atomic CJK fonts token",
+            formattedWithFonts.contains("\n") &&
+                formattedWithFonts.contains("字\u2060体\u00A0") &&
+                formattedWithFonts.contains("\u00A0MB"),
+        )
 
         val reportUnsupported = reportNoFonts.copy(supportsListing = false)
         assertEquals(
@@ -7093,6 +7103,36 @@ class BugfixAndPerformanceRegressionPart3Test {
                 detailPageSrc.contains("canStartPredicate = { heroOpenSettledState.value }") &&
                 detailBodySrc.contains("ObserverModifierNode") &&
                 !mainShellSrc.contains("OnlineComicBlurredHeaderCache.getOrCreate"),
+        )
+    }
+
+    @Test
+    fun wave53_offFlightHardwarePromotionsAwaitQuietWindowAndOnlineBrowseUsesFullPyramid() {
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val coordSrc = java.io.File(root, "MainReaderHeroCoordinator.kt").readText()
+        val heroTransSrc = java.io.File(root, "MainReaderHeroTransitions.kt").readText()
+        val detailPageSrc = java.io.File(root, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val readingNowSrc = java.io.File(root, "ui/screens/ReadingNowScreen.kt").readText()
+        val readerSrc = java.io.File(root, "ui/reader/ReaderScreen.kt").readText()
+        val waterfallSrc = java.io.File(root, "ui/glass/WaterfallCoverBackdropEffect.kt").readText()
+        val tabsHostSrc = java.io.File(root, "MainTabsHost.kt").readText()
+        val topBarSrc = java.io.File(root, "MainSharedTopBarComponents.kt").readText()
+
+        assertTrue(
+            "AppInteractionQuietGate must provide awaitQuietWhile and all off-flight HardwareBitmap promotions must wait out the 750ms post-tap quiet window",
+            coordSrc.contains("suspend fun awaitQuietWhile(") &&
+                heroTransSrc.contains("AppInteractionQuietGate.awaitQuietWhile") &&
+                detailPageSrc.contains("AppInteractionQuietGate.awaitQuietWhile") &&
+                readingNowSrc.contains("AppInteractionQuietGate.awaitQuietWhile") &&
+                readerSrc.contains("AppInteractionQuietGate.awaitQuietWhile") &&
+                waterfallSrc.contains("AppInteractionQuietGate.awaitQuietWhile") &&
+                tabsHostSrc.contains("AppInteractionQuietGate.awaitQuietWhile"),
+        )
+        assertTrue(
+            "Online Browse idleHeroPyramid must bake full sharp+L1+L2+L3 (l23OnlyMode reserved for dynamic waterfall) and DualFaceBackSheetTransitTopBar must remember veilBrush",
+            heroTransSrc.contains("val curL23Only = !curIsSearchFace && isDynamicWaterfall && (curTab == 0 || curTab == 1)") &&
+                heroTransSrc.contains("val canAdoptIdleL1 = canAdoptIdleL23Only &&") &&
+                topBarSrc.contains("val veilBrush = remember(isLight, isStatsBack, palette.background, veilTotalPx)"),
         )
     }
 }

@@ -149,6 +149,23 @@ internal object AppInteractionQuietGate {
         }
     }
 
+    /**
+     * Suspends while [stillValid] remains true and [isInteractionBusy] is true, aborting
+     * immediately the moment [stillValid] turns false (e.g. quick Back / scroll). Used before
+     * off-flight `IdleGpuPromoteGate.withLockYieldingFrame` calls so promotions triggered within
+     * the 750ms post-tap quiet window wait cleanly and succeed instead of silently returning null.
+     */
+    suspend fun awaitQuietWhile(
+        pollIntervalMs: Long = 60L,
+        stillValid: () -> Boolean,
+    ): Boolean {
+        if (isRobolectric) return stillValid()
+        while (stillValid() && isInteractionBusy()) {
+            kotlinx.coroutines.delay(pollIntervalMs)
+        }
+        return stillValid() && !isInteractionBusy()
+    }
+
     internal fun resetForTest() {
         pointerDown.set(false)
         quietUntilUptimeMs.set(0L)

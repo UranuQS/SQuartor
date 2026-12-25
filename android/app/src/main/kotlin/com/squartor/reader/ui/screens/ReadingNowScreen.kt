@@ -794,6 +794,16 @@ fun ReadingNowScreen(
                     ) {
                         return@collect
                     }
+                    if (!com.squartor.reader.AppInteractionQuietGate.awaitQuietWhile {
+                            homeFlipProgressState.floatValue >= DUAL_FACE_FLIP_REST_HIGH &&
+                                frontSlot.recorded &&
+                                !frontSlot.dirty &&
+                                frontSlot.size == capSize &&
+                                frontSlot.signature == capSig
+                        }
+                    ) {
+                        return@collect
+                    }
                     val captured = IdleGpuPromoteGate.withLockYieldingFrame(
                         stillIdle = {
                             homeFlipProgressState.floatValue >= DUAL_FACE_FLIP_REST_HIGH &&

@@ -2045,7 +2045,12 @@ internal fun OnlineComicDetailFullScreenContent(
                     !detailTopBreathingActiveState.value &&
                     !lazyListState.isScrollInProgress &&
                     !detailPreBlurBundle.preBlur.bakedLayerHardwarePromoted
-            if (!stillIdleForDetailPreBlurPromote()) return@collectLatest
+            if (!com.squartor.reader.AppInteractionQuietGate.awaitQuietWhile(
+                    stillValid = ::stillIdleForDetailPreBlurPromote,
+                )
+            ) {
+                return@collectLatest
+            }
             IdleGpuPromoteGate.withLockYieldingFrame(
                 stillIdle = ::stillIdleForDetailPreBlurPromote,
             ) {
@@ -2074,11 +2079,16 @@ internal fun OnlineComicDetailFullScreenContent(
             detailTransitionFreezeState.recorded &&
             detailTransitionFreezeState.warmBaked &&
             detailTransitionFreezeState.frozenBitmap == null
-        if (!stillIdleForDetailPromote()) {
-            return@LaunchedEffect
-        }
         val expectedSig = detailTransitionFreezeState.signature
         val expectedSize = detailTransitionFreezeState.size
+        if (!com.squartor.reader.AppInteractionQuietGate.awaitQuietWhile {
+                stillIdleForDetailPromote() &&
+                    detailTransitionFreezeState.signature == expectedSig &&
+                    detailTransitionFreezeState.size == expectedSize
+            }
+        ) {
+            return@LaunchedEffect
+        }
         val captured = IdleGpuPromoteGate.withLockYieldingFrame(
             stillIdle = {
                 stillIdleForDetailPromote() &&

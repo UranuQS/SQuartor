@@ -269,6 +269,14 @@ internal fun MainTabLayerPrewarmEffects(
                         activeReaderBookIdState.value == null
                 }.first { it }
                 delay(220L)
+                AppInteractionQuietGate.awaitQuiet(
+                    extraReady = {
+                        !overlayCoveringRootState.value &&
+                            !isTabPagerTransitioningState.value &&
+                            !isThemeRevealingState.value &&
+                            activeReaderBookIdState.value == null
+                    },
+                )
                 for (t in listOf(3, 1, 2, 0)) {
                     if (isTabPagerTransitioningState.value ||
                         overlayCoveringRootState.value ||
@@ -424,14 +432,16 @@ internal fun MainTabLayerPrewarmEffects(
     LaunchedEffect(shelfCoverBurstGen) {
         if (shelfCoverBurstGen <= 0 || !readyForInitialPrewarm) return@LaunchedEffect
         delay(120L)
-        if (selectedTabState.intValue == 1 ||
-            activeReaderBookIdState.value != null ||
-            showStatsDetailState.value ||
-            showImportPageState.value ||
-            isTabPagerTransitioningState.value ||
-            overlayCoveringRootState.value ||
-            isThemeRevealingState.value ||
-            prewarmTabTargetState.intValue >= 0
+        if (!AppInteractionQuietGate.awaitQuietWhile {
+                selectedTabState.intValue != 1 &&
+                    activeReaderBookIdState.value == null &&
+                    !showStatsDetailState.value &&
+                    !showImportPageState.value &&
+                    !isTabPagerTransitioningState.value &&
+                    !overlayCoveringRootState.value &&
+                    !isThemeRevealingState.value &&
+                    prewarmTabTargetState.intValue < 0
+            }
         ) {
             return@LaunchedEffect
         }

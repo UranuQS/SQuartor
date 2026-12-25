@@ -277,7 +277,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
             val isDynamicWaterfall =
                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                     com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
-            val curL23Only = curIsSearchFace || (isDynamicWaterfall && (curTab == 0 || curTab == 1))
+            val curL23Only = !curIsSearchFace && isDynamicWaterfall && (curTab == 0 || curTab == 1)
             val blocked = isThemeRevealing ||
                 curTab == 2 ||
                 !flipSettled ||
@@ -318,7 +318,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
             val isDynamicNow =
                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                     com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
-            val curL23Only = curIsSearchFace || (isDynamicNow && (curTab == 0 || curTab == 1))
+            val curL23Only = !curIsSearchFace && isDynamicNow && (curTab == 0 || curTab == 1)
             if (idleHeroPyramid.valid && (
                     idleHeroPyramid.tab != curTab ||
                         idleHeroPyramid.isLight != curIsLight ||
@@ -350,7 +350,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 }
                 val dyn = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                     com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
-                val l23 = sf || (dyn && (settledDisplayTabState.intValue == 0 || settledDisplayTabState.intValue == 1))
+                val l23 = !sf && dyn && (settledDisplayTabState.intValue == 0 || settledDisplayTabState.intValue == 1)
                 return !AppInteractionQuietGate.isInteractionBusy() &&
                     (coldSplashPrebakeDoneState?.value != false) &&
                     !isThemeRevealing &&
@@ -440,21 +440,19 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 ) ?: return@collectLatest
                 androidx.compose.runtime.withFrameNanos { }
                 if (!stillIdleForPrewarm()) return@collectLatest
-                val l1: ImageBitmap?
+                val l1 = HardwareBitmapGpuBaker.bakeGaussianBlurHardwareBitmap(
+                    source = blurSource,
+                    dstWidth = dsW,
+                    dstHeight = dsH,
+                    blurRadiusPx = radiiDsPx[0],
+                    backingColorArgb = bgArgb,
+                ) ?: return@collectLatest
+                androidx.compose.runtime.withFrameNanos { }
+                if (!stillIdleForPrewarm()) return@collectLatest
                 val hwSharp: ImageBitmap?
                 if (curL23Only) {
-                    l1 = null
                     hwSharp = null
                 } else {
-                    l1 = HardwareBitmapGpuBaker.bakeGaussianBlurHardwareBitmap(
-                        source = blurSource,
-                        dstWidth = dsW,
-                        dstHeight = dsH,
-                        blurRadiusPx = radiiDsPx[0],
-                        backingColorArgb = bgArgb,
-                    ) ?: return@collectLatest
-                    androidx.compose.runtime.withFrameNanos { }
-                    if (!stillIdleForPrewarm()) return@collectLatest
                     val capturedSharp = IdleGpuPromoteGate.withLockYieldingFrame(
                         stillIdle = ::stillIdleForPrewarm,
                     ) {
@@ -557,7 +555,12 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 heroUnifiedFreezeState.l3Bitmap == null
             if (needBlurBitmaps) {
                 if (!needsSlotHiddenRebake) delay(50L)
-                if (!stillOpaqueAndSameGen() || !heroUnifiedFreezeState.bakedQuarter) return@collectLatest
+                if (!AppInteractionQuietGate.awaitQuietWhile {
+                        stillOpaqueAndSameGen() && heroUnifiedFreezeState.bakedQuarter
+                    }
+                ) {
+                    return@collectLatest
+                }
                 // Phase 1: capture the already-recorded 1/3-res quarter layer (360x800 = 1.15MB)
                 // serialized through IdleGpuPromoteGate, then bake L3/L2/L1 with 1-VSync breathers
                 // between HardwareRenderer calls so a sudden quick-close NEVER stalls behind a backlog!
@@ -596,7 +599,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                         }
                         androidx.compose.runtime.withFrameNanos { }
                     }
-                    if ((needsSlotHiddenRebake || heroUnifiedFreezeState.l1Bitmap == null) && stillOpaqueAndSameGen()) {
+                    if ((needsSlotHiddenRebake || needsAdoptedL23Refresh || heroUnifiedFreezeState.l1Bitmap == null) && stillOpaqueAndSameGen()) {
                         val l1 = HardwareBitmapGpuBaker.bakeGaussianBlurHardwareBitmap(
                             source = blurSource,
                             dstWidth = dsSize.width,
@@ -622,7 +625,9 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 stillOpaqueAndSameGen()
             ) {
                 delay(if (needsSlotHiddenRebake) 40L else 110L)
-                if (!stillOpaqueAndSameGen()) return@collectLatest
+                if (!AppInteractionQuietGate.awaitQuietWhile(stillValid = ::stillOpaqueAndSameGen)) {
+                    return@collectLatest
+                }
                 val capturedSharp = IdleGpuPromoteGate.withLockYieldingFrame(
                     stillIdle = ::stillOpaqueAndSameGen,
                 ) {
@@ -1005,7 +1010,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 0
                             }
                             val canAdoptIdlePyramid = curTab != 2 &&
-                                !(isDynamicWaterfall && (curTab == 0 || curTab == 1)) &&
+                                (curIsSearchFaceNow || !(isDynamicWaterfall && (curTab == 0 || curTab == 1))) &&
                                 idleHeroPyramid.valid &&
                                 !idleHeroPyramid.l23OnlyMode &&
                                 idleHeroPyramid.sharpBitmap != null &&
@@ -1014,8 +1019,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 idleHeroPyramid.l3Bitmap != null &&
                                 !seriesOpenNow &&
                                 !hasAnyRetiringNow &&
-                                !curIsSearchFaceNow &&
-                                !idleHeroPyramid.isSearchFace &&
+                                idleHeroPyramid.isSearchFace == curIsSearchFaceNow &&
+                                (!curIsSearchFaceNow || idleHeroPyramid.onlineBrowseSig == curOnlineSigNow) &&
                                 !chromeState.homeSearchFlipHost.showRecentReadingPageState.value &&
                                 !chromeState.homeSearchFlipHost.showComicUpdatesPageState.value &&
                                 idleHeroPyramid.tab == curTab &&
@@ -1025,7 +1030,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 idleHeroPyramid.booksId == curBooksId &&
                                 idleHeroPyramid.filterSig == idleFilterAndBlurSig &&
                                 idleHeroPyramid.visualTick == curVisualTick &&
-                                idleFlowMatches
+                                (curIsSearchFaceNow || idleFlowMatches)
                             val canAdoptIdleL23Only = !canAdoptIdlePyramid &&
                                 curTab != 2 &&
                                 idleHeroPyramid.valid &&
@@ -1044,6 +1049,11 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 idleHeroPyramid.booksId == curBooksId &&
                                 idleHeroPyramid.filterSig == idleFilterAndBlurSig &&
                                 idleHeroPyramid.visualTick == curVisualTick
+                            val canAdoptIdleL1 = canAdoptIdleL23Only &&
+                                idleHeroPyramid.l1Bitmap != null &&
+                                !curFlowSec.isNaN() &&
+                                !idleHeroPyramid.capturedFlowSec.isNaN() &&
+                                kotlin.math.abs(curFlowSec - idleHeroPyramid.capturedFlowSec) <= 0.45f
                             if (canAdoptIdlePyramid) {
                                 heroUnifiedFreezeState.sharpBitmap = idleHeroPyramid.sharpBitmap
                                 heroUnifiedFreezeState.l1Bitmap = idleHeroPyramid.l1Bitmap
@@ -1108,11 +1118,14 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 heroUnifiedFreezeState.bakedQuarter = true
                                 heroUnifiedFreezeState.bakedL23Downsample = canAdoptIdleL23Only
                                 heroUnifiedFreezeState.bakedL3Downsample = canAdoptIdleL23Only
-                                heroUnifiedFreezeState.bakedL1 = false
+                                heroUnifiedFreezeState.bakedL1 = canAdoptIdleL1
                                 heroUnifiedFreezeState.bakedL2 = canAdoptIdleL23Only
                                 heroUnifiedFreezeState.bakedL3 = canAdoptIdleL23Only
                                 heroUnifiedFreezeState.clearBitmaps()
                                 if (canAdoptIdleL23Only) {
+                                    if (canAdoptIdleL1) {
+                                        heroUnifiedFreezeState.l1Bitmap = idleHeroPyramid.l1Bitmap
+                                    }
                                     heroUnifiedFreezeState.l2Bitmap = idleHeroPyramid.l2Bitmap
                                     heroUnifiedFreezeState.l3Bitmap = idleHeroPyramid.l3Bitmap
                                 }

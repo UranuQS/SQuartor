@@ -1061,7 +1061,12 @@ fun WaterfallFixedCoverBackdrop(
                 hostState.bakedBlurPxInt == expectedBlurPxInt &&
                 hostState.blurBakeVersion == expectedVer &&
                 hostState.bakedBlurLayer.size == dsSize
-        if (!stillIdleForWaveBlurPromote()) return@LaunchedEffect
+        if (!com.squartor.reader.AppInteractionQuietGate.awaitQuietWhile(
+                stillValid = ::stillIdleForWaveBlurPromote,
+            )
+        ) {
+            return@LaunchedEffect
+        }
         val captured = IdleGpuPromoteGate.withLockYieldingFrame(
             stillIdle = ::stillIdleForWaveBlurPromote,
         ) {

@@ -1430,11 +1430,15 @@ internal fun formatCloudStorageReportSubtitle(
 ): String {
     if (!report.supportsListing) return "当前服务器不支持目录统计"
     fun fmtNbsp(bytes: Long): String = StorageStats.formatBytes(bytes).replace(' ', '\u00A0')
-    val parts = buildList {
-        add("共\u00A0${fmtNbsp(report.totalBytes)}")
-        if (report.booksBytes > 0L) add("书籍\u00A0${fmtNbsp(report.booksBytes)}")
-        if (report.coversBytes > 0L) add("封面\u00A0${fmtNbsp(report.coversBytes)}")
-        if (report.fontsBytes > 0L) add("字体\u00A0${fmtNbsp(report.fontsBytes)}")
+    val totalPart = "共\u00A0${fmtNbsp(report.totalBytes)}"
+    val details = buildList {
+        if (report.booksBytes > 0L) add("书\u2060籍\u00A0${fmtNbsp(report.booksBytes)}")
+        if (report.coversBytes > 0L) add("封\u2060面\u00A0${fmtNbsp(report.coversBytes)}")
+        if (report.fontsBytes > 0L) add("字\u2060体\u00A0${fmtNbsp(report.fontsBytes)}")
     }
-    return parts.joinToString(" · ")
+    return when {
+        details.isEmpty() -> totalPart
+        details.size >= 3 -> "$totalPart\n${details.joinToString(" · ")}"
+        else -> "$totalPart · ${details.joinToString(" · ")}"
+    }
 }
